@@ -173,7 +173,7 @@ public struct TimerEngine {
     public mutating func finishOvertime() -> FocusSession? {
         guard case .overtime(let accrued) = state else { return nil }
         let session = recordOvertimeFocus(accrued: accrued)
-        settleAfterFocus()
+        settleFocusBoundary()
         return session
     }
 
@@ -195,6 +195,19 @@ public struct TimerEngine {
         let session = recordPartialFocus(remaining: remaining)
         settleAfterFocus()
         return session
+    }
+
+    /// Open the cycle-dictated next segment from `.awaitingNext` (AC-04/05/07). The break kind was
+    /// decided when the focus completed (stored in `awaitingNext.next`); a focus-open re-applies the
+    /// positive-duration guard and, on failure, throws and stays `.awaitingNext`. No-op elsewhere.
+    public mutating func startNext() throws {
+        guard case .awaitingNext(let next) = state else { return }
+        switch next {
+        case .focus:
+            try openFocus()
+        case .shortBreak, .longBreak:
+            openBreak(next)
+        }
     }
 
     /// Abandon the current segment (AC-18): back to `.idle`, reset the tally, discard without

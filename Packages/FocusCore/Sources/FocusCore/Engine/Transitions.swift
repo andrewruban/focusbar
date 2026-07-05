@@ -30,9 +30,10 @@ extension TimerEngine {
     }
 
     /// Record a full focus completion at the zero-crossing (overtime off, AC-03/09): emit a
-    /// `FocusSession` with `actual = planned`, `overtime = 0`, count the tally, and settle. Shared
-    /// by `tick` (T7) and `reconcile`'s overtime-off focus-expiry restore (T11).
-    mutating func completeFocusAtZero() -> FocusSession {
+    /// `FocusSession` with `actual = planned`, `overtime = 0`, count the tally, and settle at the
+    /// auto-start boundary. Shared by `tick` (T7) and `reconcile`'s overtime-off focus-expiry
+    /// restore (T11 passes `boundary: false` — reconcile never chains).
+    mutating func completeFocusAtZero(boundary: Bool = true) -> FocusSession {
         let session = FocusSession(
             id: UUID(),
             planned: latched.focusDuration,
@@ -41,21 +42,61 @@ extension TimerEngine {
             title: title
         )
         cycle = Cycle(currentSegment: .focus, longBreakTally: cycle.longBreakTally + 1, position: .focusPhase)
-        settleAfterFocus()
+        if boundary {
+            settleFocusBoundary()
+        } else {
+            settleAfterFocus()
+        }
         return session
     }
 
-    /// Settle after a focus terminal — the auto-start-off path (T10 adds the auto-start-on chain).
-    /// Rests in `.awaitingNext` with the cycle-dictated next break; the focus title is released.
+    /// Whether auto-start is live-on (read live at each terminal boundary; never latched).
+    var autoStartOn: Bool { liveSettings?.autoStartEnabled ?? false }
+
+    /// Rest after a focus terminal (the auto-start-off / non-boundary path): `.awaitingNext` with
+    /// the cycle-dictated next break; the focus title is released. Used by `endFocus` and reconcile.
     mutating func settleAfterFocus() {
         state = .awaitingNext(next: nextBreakKind())
         title = nil
     }
 
-    /// Complete a break (AC-12): no emit, rest awaiting the next focus.
+    /// Settle at a focus auto-start *boundary* (tick completion, `finishOvertime`): chain into the
+    /// next break if auto-start is live-on, else rest in `.awaitingNext` (AC-15).
+    mutating func settleFocusBoundary() {
+        if autoStartOn {
+            openBreak(nextBreakKind())
+        } else {
+            settleAfterFocus()
+        }
+    }
+
+    /// Complete a break (AC-12): no emit. At this auto-start boundary, chain into the next focus if
+    /// auto-start is live-on — a non-positive focus duration refuses and rests (no livelock, AC-15).
     mutating func completeBreak() {
         cycle = Cycle(currentSegment: cycle.currentSegment, longBreakTally: cycle.longBreakTally, position: .breakPhase)
-        state = .awaitingNext(next: .focus)
+        if autoStartOn {
+            do {
+                try openFocus()
+            } catch {
+                state = .awaitingNext(next: .focus)
+            }
+        } else {
+            state = .awaitingNext(next: .focus)
+        }
+    }
+
+    /// Open a focus segment (shared by `startNext` (T10) and the auto-start break→focus chain):
+    /// re-latch the 5 from live settings and begin counting. Throws (before any mutation) on a
+    /// non-positive — or absent — live focus duration, leaving the state untouched (AC-07).
+    mutating func openFocus() throws {
+        guard let live = liveSettings, live.focusDuration > .zero else {
+            throw TimerError.nonPositiveFocusDuration
+        }
+        latched = makeLatched(from: live)
+        title = nil
+        cycle = Cycle(currentSegment: .focus, longBreakTally: cycle.longBreakTally, position: .focusPhase)
+        state = .focus(remaining: live.focusDuration)
+        anchoredAt = clock.now
     }
 
     /// Record an overtime terminal (AC-16/13/09): `actual = planned + overtime`, tally++. Settles
