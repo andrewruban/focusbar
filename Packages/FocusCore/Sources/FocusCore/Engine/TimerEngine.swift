@@ -219,6 +219,55 @@ public struct TimerEngine {
         title = nil
     }
 
+    /// Restore state from a snapshot + `clock.now` (AC-10/10b/11/14). A pure total function: it
+    /// **never throws**, never re-reads `AppSettings` (uses `snapshot.latched`), and never applies
+    /// auto-start chaining. An invalid snapshot resets to `.idle`; a future `capturedAt` is an AC-11
+    /// clamp, not a reset. Emits a `FocusSession` only on the overtime-off focus-expiry path.
+    public mutating func reconcile(_ snapshot: Snapshot) -> FocusSession? {
+        guard isValid(snapshot) else {
+            resetToIdle()
+            return nil
+        }
+
+        latched = snapshot.latched
+        cycle = snapshot.cycle
+        title = nil
+        let elapsed = clampedElapsed(since: snapshot.capturedAt)   // max(0, now − capturedAt), AC-11
+        anchoredAt = clock.now
+
+        switch snapshot.state {
+        case .idle, .awaitingNext, .paused:
+            state = snapshot.state                                 // resting states restore unchanged
+            return nil
+
+        case .focus(let remaining):
+            let newRemaining = remaining - elapsed
+            if newRemaining > .zero {
+                state = .focus(remaining: newRemaining)
+                return nil
+            }
+            if snapshot.latched.overtimeEnabled {
+                state = .overtime(elapsed: elapsed - remaining)
+                return nil
+            }
+            return completeFocusAtZero(boundary: false)            // emit + tally++, never chains
+
+        case .overtime(let accrued):
+            state = .overtime(elapsed: accrued + elapsed)
+            return nil
+
+        case .breakRunning(let kind, let remaining):
+            let newRemaining = remaining - elapsed
+            if newRemaining > .zero {
+                state = .breakRunning(kind, remaining: newRemaining)
+                return nil
+            }
+            cycle = Cycle(currentSegment: cycle.currentSegment, longBreakTally: cycle.longBreakTally, position: .breakPhase)
+            state = .awaitingNext(next: .focus)                    // break completes; reconcile never chains
+            return nil
+        }
+    }
+
     // MARK: Serialization out
 
     /// Produce a serializable snapshot of the current state, stamping `capturedAt = clock.now`.

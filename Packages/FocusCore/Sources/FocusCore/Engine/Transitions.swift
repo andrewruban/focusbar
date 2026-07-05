@@ -85,6 +85,40 @@ extension TimerEngine {
         }
     }
 
+    /// The reconcile validity gate (AC-14): the snapshot is honoured only if the schema version is
+    /// recognised, every timing duration is non-negative, and the tally is non-negative. A future
+    /// `capturedAt` is **not** checked here — that is an AC-11 clamp, not a reset.
+    func isValid(_ snapshot: Snapshot) -> Bool {
+        guard snapshot.schemaVersion == Self.currentSchemaVersion else { return false }
+        guard snapshot.cycle.longBreakTally >= 0 else { return false }
+
+        let stateDurations: [Duration]
+        switch snapshot.state {
+        case .idle, .awaitingNext:
+            stateDurations = []
+        case .focus(let remaining), .breakRunning(_, let remaining):
+            stateDurations = [remaining]
+        case .overtime(let elapsed):
+            stateDurations = [elapsed]
+        case .paused(let paused):
+            stateDurations = [paused.remaining]
+        }
+        let latchedDurations = [
+            snapshot.latched.focusDuration,
+            snapshot.latched.shortBreakDuration,
+            snapshot.latched.longBreakDuration,
+        ]
+        return (stateDurations + latchedDurations).allSatisfy { $0 >= .zero }
+    }
+
+    /// Reset to `.idle` on an invalid snapshot (AC-14) — no crash, no corrupt restore.
+    mutating func resetToIdle() {
+        state = .idle
+        cycle = Cycle(currentSegment: .focus, longBreakTally: 0, position: .focusPhase)
+        title = nil
+        anchoredAt = clock.now
+    }
+
     /// Open a focus segment (shared by `startNext` (T10) and the auto-start break→focus chain):
     /// re-latch the 5 from live settings and begin counting. Throws (before any mutation) on a
     /// non-positive — or absent — live focus duration, leaving the state untouched (AC-07).
