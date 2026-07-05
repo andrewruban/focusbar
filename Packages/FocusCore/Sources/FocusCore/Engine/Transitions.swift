@@ -57,4 +57,51 @@ extension TimerEngine {
         cycle = Cycle(currentSegment: cycle.currentSegment, longBreakTally: cycle.longBreakTally, position: .breakPhase)
         state = .awaitingNext(next: .focus)
     }
+
+    /// Record an overtime terminal (AC-16/13/09): `actual = planned + overtime`, tally++. Settles
+    /// the un-ticked overtime elapsed to `clock.now` first.
+    mutating func recordOvertimeFocus(accrued: Duration) -> FocusSession {
+        let overtime = accrued + clampedElapsed(since: anchoredAt)
+        anchoredAt = max(anchoredAt, clock.now)
+        let planned = latched.focusDuration
+        let session = FocusSession(
+            id: UUID(),
+            planned: planned,
+            actual: planned + overtime,
+            overtime: overtime,
+            title: title
+        )
+        cycle = Cycle(currentSegment: .focus, longBreakTally: cycle.longBreakTally + 1, position: .focusPhase)
+        return session
+    }
+
+    /// Record an early-ended focus (AC-17/09): `actual = planned − remaining` (settled to now),
+    /// `overtime = 0`, **no** tally increment.
+    mutating func recordPartialFocus(remaining: Duration) -> FocusSession {
+        let settledRemaining = max(.zero, remaining - clampedElapsed(since: anchoredAt))
+        anchoredAt = max(anchoredAt, clock.now)
+        let planned = latched.focusDuration
+        return FocusSession(
+            id: UUID(),
+            planned: planned,
+            actual: max(.zero, planned - settledRemaining),
+            overtime: .zero,
+            title: title
+        )
+    }
+
+    /// Open a break segment (shared by `convertToBreak` (T9) and `startNext` (T10)): re-latch the 5
+    /// from live settings, size the break from the latched duration, reset the tally when opening a
+    /// long break (data-model: reset on long-break start), and begin counting.
+    mutating func openBreak(_ kind: SegmentKind) {
+        if let live = liveSettings {
+            latched = makeLatched(from: live)
+        }
+        let duration = (kind == .longBreak) ? latched.longBreakDuration : latched.shortBreakDuration
+        let tally = (kind == .longBreak) ? 0 : cycle.longBreakTally
+        cycle = Cycle(currentSegment: kind, longBreakTally: tally, position: .breakPhase)
+        state = .breakRunning(kind, remaining: duration)
+        title = nil
+        anchoredAt = clock.now
+    }
 }

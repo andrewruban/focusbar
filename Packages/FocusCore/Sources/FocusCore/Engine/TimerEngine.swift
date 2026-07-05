@@ -22,8 +22,9 @@ public struct TimerEngine {
     /// terminal boundary.
     private(set) var liveSettings: AppSettings?
 
-    /// The current segment's latched settings (embedded into every `snapshot()`).
-    private(set) var latched: LatchedSettings
+    /// The current segment's latched settings (embedded into every `snapshot()`). Module-internal
+    /// write (re-latched at segment entry by the transition helpers).
+    var latched: LatchedSettings
 
     /// Cycle position + long-break tally. Module-internal write (set by the transition helpers).
     var cycle: Cycle
@@ -35,7 +36,8 @@ public struct TimerEngine {
     /// The wall-clock instant the current state's timing (`remaining`/`elapsed`) was computed.
     /// `tick` advances by `clock.now − anchoredAt`; segment entry re-anchors to `clock.now`. Moves
     /// only forward (`max`), so a backward clock cannot manufacture elapsed time (AC-11).
-    private(set) var anchoredAt: Instant
+    /// Module-internal write (advanced by `tick` and re-set at segment entry).
+    var anchoredAt: Instant
 
     public init(clock: any Clock) {
         self.clock = clock
@@ -164,6 +166,35 @@ public struct TimerEngine {
             state = .breakRunning(paused.segment, remaining: paused.remaining)
         }
         anchoredAt = clock.now
+    }
+
+    /// End overtime and record the focus (`actual = planned + overtime`, tally++), resting in
+    /// `.awaitingNext` (AC-16). A no-op outside `.overtime`.
+    public mutating func finishOvertime() -> FocusSession? {
+        guard case .overtime(let accrued) = state else { return nil }
+        let session = recordOvertimeFocus(accrued: accrued)
+        settleAfterFocus()
+        return session
+    }
+
+    /// End overtime, record the focus (as `finishOvertime`, tally++) and open the cycle-dictated
+    /// break **immediately**, bypassing `.awaitingNext` even with auto-start off (AC-13). A no-op
+    /// outside `.overtime`.
+    public mutating func convertToBreak() -> FocusSession? {
+        guard case .overtime(let accrued) = state else { return nil }
+        let session = recordOvertimeFocus(accrued: accrued)
+        openBreak(nextBreakKind())
+        return session
+    }
+
+    /// End a focus early (AC-17): record a partial (`actual < planned`, `overtime = 0`) **without**
+    /// counting the tally, and rest in `.awaitingNext`. Not an auto-start boundary. A no-op outside
+    /// `.focus`.
+    public mutating func endFocus() -> FocusSession? {
+        guard case .focus(let remaining) = state else { return nil }
+        let session = recordPartialFocus(remaining: remaining)
+        settleAfterFocus()
+        return session
     }
 
     /// Abandon the current segment (AC-18): back to `.idle`, reset the tally, discard without

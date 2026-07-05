@@ -13,7 +13,7 @@
 | T6 | `start` + `cancel` + guards | app | Lib owner (FocusCore) | M | T5 | done |
 | T7 | `tick` advance + overtime + break completion | app | Lib owner (FocusCore) | L | T5 | done |
 | T8 | `pause` + `resume` | app | Lib owner (FocusCore) | S | T5 | done |
-| T9 | Overtime terminals + early end | app | Lib owner (FocusCore) | M | T7 | todo |
+| T9 | Overtime terminals + early end | app | Lib owner (FocusCore) | M | T7 | done |
 | T10 | Cycle sequencing + `startNext` + auto-start | app | Lib owner (FocusCore) | M | T7, T9 | todo |
 | T11 | `reconcile` restore contract | app | Lib owner (FocusCore) | L | T3, T7 | todo |
 | T12 | KPI test suites (transitions, property, restore) | tests | Lib owner (FocusCore) | M | T10, T11 | todo |
