@@ -66,7 +66,7 @@ target_surfaces: [library-sdk]  # Read (never re-derived) by api/sequences/tasks
 |---|---|---|
 | Engineer | Person | Issues session commands via the app UI |
 | Host app loop | System (internal) | Forwards commands; drives `tick(now)` / `reconcile(snapshot, now)`; owns the observable state |
-| Settings provider | System (internal) | Supplies the `AppSettings` value; the engine latches six parameters per segment |
+| Settings provider | System (internal) | Supplies the `AppSettings` value; the engine reads six parameters and latches five per segment (the auto-start flag is read live at each boundary) |
 | Session persistence | System (internal) | Stores emitted `FocusSession` records + the live snapshot; replays the snapshot on relaunch |
 | Third-party / external | — | **None** (deliberate — offline v1, N4) |
 
@@ -81,24 +81,16 @@ C4Context
     System(engine, "TimerEngine (timer-core)", "Headless overtime-aware focus/break state machine; pure reducer over an injected Clock")
 
     System_Ext(host, "Host app loop", "Drives tick(now)/reconcile(snapshot, now) at a 1 s cadence; owns observable state")
-    System_Ext(settings, "Settings provider", "Supplies the AppSettings value the engine latches per segment")
+    System_Ext(settings, "Settings provider", "Supplies AppSettings; engine latches 5 of 6 params per segment")
     System_Ext(persistence, "Session persistence", "Stores emitted FocusSession records + the live snapshot; replays it on relaunch")
 
     Rel(engineer, host, "Issues session commands via the app UI")
     Rel(host, engine, "Forwards commands + drives tick/reconcile", "Swift calls")
-    Rel(engine, settings, "Reads six timer parameters, latched per segment", "value")
+    Rel(engine, settings, "Reads six params, latches five per segment", "value")
     Rel(engine, persistence, "Emits FocusSession + snapshot; restored from snapshot", "value")
 ```
 
-The context shows the **Engineer** driving the **TimerEngine** *through* the host app loop — the human never touches the engine directly. The engine has exactly two in-process data dependencies: it **reads** the six timer parameters from the **Settings provider** (latched per segment) and **emits** `FocusSession` records plus a live snapshot to **Session persistence**, from which it is restored on relaunch. There are **no external / third-party systems** — the trust boundary is the app process itself.
-
-## 2. Constraints
-
-<!-- draft pending Socratic walk -->
-
-## 3. Context and scope
-
-<!-- draft pending Socratic walk -->
+The context shows the **Engineer** driving the **TimerEngine** *through* the host app loop — the human never touches the engine directly. The engine has exactly two in-process data dependencies: it **reads** six timer parameters from the **Settings provider** (latches five per segment — the auto-start flag is read live at each boundary) and **emits** `FocusSession` records plus a live snapshot to **Session persistence**, from which it is restored on relaunch. There are **no external / third-party systems** — the trust boundary is the app process itself.
 
 ## 4. Solution strategy
 
@@ -157,7 +149,7 @@ C4Container
     Rel(host, engine, "Forwards commands + drives tick/reconcile", "Swift calls")
     Rel(engine, clock, "Reads current time", "port")
     Rel(engine, model, "Produces/consumes values")
-    Rel(engine, settings, "Reads six params, latched per segment", "value")
+    Rel(engine, settings, "Reads six params, latches five per segment", "value")
     Rel(engine, persistence, "Emits FocusSession + snapshot; restored from snapshot", "value")
 ```
 
@@ -256,18 +248,6 @@ sequenceDiagram
 
 ADR files live under `docs/features/timer-core/adr/NNNN-<title>.md`.
 
-## 7. Deployment view
-
-<!-- draft pending Socratic walk -->
-
-## 8. Crosscutting concepts
-
-<!-- draft pending Socratic walk -->
-
-## 9. Architecture decisions
-
-<!-- draft pending Socratic walk -->
-
 ## 10. Quality requirements
 
 Each top-3 goal from §1, expanded. Numbers are verbatim from spec §6 NFR + §7 KPI.
@@ -294,12 +274,11 @@ Each top-3 goal from §1, expanded. Numbers are verbatim from spec §6 NFR + §7
 | Risk / debt | Severity | Mitigation | Owner |
 |---|---|---|---|
 | Effort budget undefined (§2 — spec quotes none) | Low | Tech Lead sets a budget before sprint planning | Tech Lead |
-| Open question: can the Engineer pause *during* overtime? (spec §8 OQ1) | Open question | Resolve before `/sdd:tasks`; default = no pause in overtime — endable only via finish / convert-to-break | Tech Lead |
 | Open question: cap/flag overtime after an extreme sleep? (spec §8 OQ2) | Open question | Resolve after beta (V3 retention signal); default = no cap in v1 — engine lands in a valid overtime state without overflow (AC-11, §6.1) | PM |
 | Open question: ship overtime on by default? (spec §8 OQ4) | Open question | Resolve before `/sdd:tasks`; default = yes (signature behaviour, v1 plan OQ4) | PM |
 | SwiftData snapshot-persistence edge behaviour (downstream) | Low | Engine emits a pure value + schema version; the persistence feature owns SwiftData migration/atomicity (repo `docs/adr/0003`) | Backend |
 
-> Spec §8 OQ3 (ownership of the snapshot value type) is **closed by ADR-0004** (the engine owns it) and is therefore not carried as an open question.
+> Spec §8 OQ1 (pause during overtime) is **resolved**: `paused` is reachable only from `focus` / `break` (§5) — overtime is endable only via finish / convert-to-break, so there is no pause-in-overtime. Spec §8 OQ3 (ownership of the snapshot value type) is **closed by ADR-0004** (the engine owns it). Neither is carried as an open question.
 
 **Accepted debt (acceptable in v1, plan to fix later):**
 - The snapshot is v1-only — exactly one schema version, no migration path yet (AC-14). OK for v1; the session-persistence feature adds `VersionedSchema` when a v2 shape first appears.
@@ -322,11 +301,3 @@ Each top-3 goal from §1, expanded. Numbers are verbatim from spec §6 NFR + §7
 | latched settings | The five settings read once at segment entry and held for that segment (the auto-start flag is **not** latched). |
 | reconcile | The pure total function `(snapshot, now) → correct current state`; restores across relaunch and sleep/wake. |
 | zero-crossing | The moment `remaining ≤ 0`; overtime counts up from it. |
-
-## 11. Risks and technical debt
-
-<!-- draft pending Socratic walk -->
-
-## 12. Glossary
-
-<!-- draft pending Socratic walk -->
