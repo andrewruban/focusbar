@@ -53,6 +53,31 @@ public struct TimerEngine {
         liveSettings = settings
     }
 
+    // MARK: Commands
+
+    /// Begin a focus segment (AC-01/07/19). Latches the 5 settings, captures the optional title,
+    /// enters `.focus`. A silent no-op outside `.idle` (AC-08); throws on a non-positive focus
+    /// duration (AC-07).
+    public mutating func start(settings: AppSettings, title: String?) throws {
+        guard state == .idle else { return }
+        guard settings.focusDuration > .zero else { throw TimerError.nonPositiveFocusDuration }
+
+        liveSettings = settings
+        latched = makeLatched(from: settings)
+        self.title = title
+        cycle = Cycle(currentSegment: .focus, longBreakTally: cycle.longBreakTally, position: .focusPhase)
+        state = .focus(remaining: settings.focusDuration)
+    }
+
+    /// Abandon the current segment (AC-18): back to `.idle`, reset the tally, discard without
+    /// recording (distinct from `endFocus`). A no-op when already `.idle`.
+    public mutating func cancel() {
+        guard state != .idle else { return }
+        state = .idle
+        cycle = Cycle(currentSegment: .focus, longBreakTally: 0, position: .focusPhase)
+        title = nil
+    }
+
     // MARK: Serialization out
 
     /// Produce a serializable snapshot of the current state, stamping `capturedAt = clock.now`.

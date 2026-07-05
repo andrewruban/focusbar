@@ -10,7 +10,7 @@
 | T3 | Engine-owned `Snapshot` + schema version | domain | Lib owner (FocusCore) | S | T1, T2 | done |
 | T4 | Controllable test `Clock` + builders | tests | Lib owner (FocusCore) | S | T3 | done |
 | T5 | `TimerEngine` skeleton + latching | app | Lib owner (FocusCore) | M | T4 | done |
-| T6 | `start` + `cancel` + guards | app | Lib owner (FocusCore) | M | T5 | todo |
+| T6 | `start` + `cancel` + guards | app | Lib owner (FocusCore) | M | T5 | done |
 | T7 | `tick` advance + overtime + break completion | app | Lib owner (FocusCore) | L | T5 | todo |
 | T8 | `pause` + `resume` | app | Lib owner (FocusCore) | S | T5 | todo |
 | T9 | Overtime terminals + early end | app | Lib owner (FocusCore) | M | T7 | todo |
