@@ -137,6 +137,35 @@ public struct TimerEngine {
         }
     }
 
+    /// Freeze the running focus/break into `.paused` (AC-06/20). Settles the un-ticked elapsed into
+    /// the frozen remaining first, so the freeze reflects the pause instant. A no-op elsewhere —
+    /// including overtime (no pause in overtime, spec §8 OQ1).
+    public mutating func pause() {
+        let elapsed = clampedElapsed(since: anchoredAt)
+        switch state {
+        case .focus(let remaining):
+            state = .paused(Paused(segment: .focus, remaining: max(.zero, remaining - elapsed)))
+        case .breakRunning(let kind, let remaining):
+            state = .paused(Paused(segment: kind, remaining: max(.zero, remaining - elapsed)))
+        default:
+            return
+        }
+        anchoredAt = max(anchoredAt, clock.now)
+    }
+
+    /// Restore the exact prior focus/break from `.paused` (AC-06/20) and re-anchor to `clock.now`,
+    /// so the paused span is excluded from the countdown. A no-op from any non-paused state (AC-08).
+    public mutating func resume() {
+        guard case .paused(let paused) = state else { return }
+        switch paused.segment {
+        case .focus:
+            state = .focus(remaining: paused.remaining)
+        case .shortBreak, .longBreak:
+            state = .breakRunning(paused.segment, remaining: paused.remaining)
+        }
+        anchoredAt = clock.now
+    }
+
     /// Abandon the current segment (AC-18): back to `.idle`, reset the tally, discard without
     /// recording (distinct from `endFocus`). A no-op when already `.idle`.
     public mutating func cancel() {
