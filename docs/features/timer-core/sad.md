@@ -211,6 +211,168 @@ sequenceDiagram
     end
 ```
 
+### Flow 3: pause and resume (focus or break)
+
+```mermaid
+sequenceDiagram
+    actor Engineer
+    participant Host as Host app loop
+    participant Engine as TimerEngine
+    participant Clock
+    Note over Engine: precondition — an active focus or break is running
+    Engineer->>Host: Pause
+    Host->>Engine: pause(now)
+    Engine->>Clock: read now
+    Engine-->>Host: state = paused, remaining frozen
+    Note over Engine: paused is time-invariant — elapsed wall-clock is ignored
+    Engineer->>Host: Resume
+    Host->>Engine: resume(now)
+    Engine->>Clock: read now
+    alt was a focus (AC-06)
+        Engine-->>Host: state = focus, resumes from exact frozen remaining
+    else was a break (AC-20)
+        Engine-->>Host: state = break, resumes from exact frozen remaining
+    end
+    Note over Engine: postcondition — no time lost or skipped
+```
+
+### Flow 4: focus reaches zero — overtime-off completion and finish overtime
+
+```mermaid
+sequenceDiagram
+    actor Engineer
+    participant Host as Host app loop
+    participant Engine as TimerEngine
+    participant Clock
+    participant Store as Session persistence
+    Note over Engine: precondition — an active focus is counting down
+    Host->>Engine: tick(now)
+    Engine->>Clock: read now
+    Note over Engine: remaining reaches zero
+    alt overtime disabled (AC-03)
+        Engine-->>Host: completes at zero, state = awaitingNext (auto-start off)
+        Note over Engine,Store: persists FocusSession (actual = planned, overtime = 0), counts toward long-break tally
+    else overtime enabled, Engineer finishes overtime (AC-16)
+        Engine-->>Host: state = overtime, counting up
+        Engineer->>Host: Finish overtime
+        Host->>Engine: finishOvertime(now)
+        Engine-->>Host: state = awaitingNext, break is the next segment
+        Note over Engine,Store: persists FocusSession (planned, actual, overtime), counts toward long-break tally
+    end
+    Note over Engine: postcondition — three durations recorded separately (AC-09), with auto-start on this chains per Flow 6
+```
+
+### Flow 5: end focus early and cancel/stop
+
+```mermaid
+sequenceDiagram
+    actor Engineer
+    participant Host as Host app loop
+    participant Engine as TimerEngine
+    participant Store as Session persistence
+    Note over Engine: precondition — an active or paused session (or awaitingNext, for cancel)
+    alt end focus early (AC-17)
+        Engineer->>Host: End focus early
+        Host->>Engine: endFocus(now)
+        Engine-->>Host: state = awaitingNext, break is the next segment
+        Note over Engine,Store: persists FocusSession (actual < planned, overtime = 0), does NOT count toward tally
+        Note over Engine: not an auto-start boundary — rests in awaitingNext even if auto-start is on
+    else cancel / stop (AC-18)
+        Engineer->>Host: Cancel
+        Host->>Engine: cancel()
+        Engine-->>Host: state = idle, long-break tally reset to zero
+        Note over Engine: current segment discarded WITHOUT recording (no FocusSession emitted)
+    end
+```
+
+### Flow 6: cycle progression — long-break tally and manual vs auto-start chaining
+
+```mermaid
+sequenceDiagram
+    actor Engineer
+    participant Host as Host app loop
+    participant Engine as TimerEngine
+    Note over Engine: precondition — a focus that reached zero has just been recorded
+    Note over Engine: tally counts only focuses that reached zero, reset on long-break start or idle
+    alt auto-start off (AC-05)
+        Engine-->>Host: state = awaitingNext, next segment remembered
+        Engineer->>Host: Start next
+        Host->>Engine: startNext(now)
+        alt tally reached the configured threshold (AC-04)
+            Engine-->>Host: state = break(long), tally reset to zero
+        else below threshold
+            Engine-->>Host: state = break(short)
+        end
+    else auto-start on (AC-15)
+        Engine-->>Host: skips awaitingNext, immediately begins the next cycle segment counting
+    end
+    Note over Engine: postcondition — a long break is offered after the configured number of zero-reaching focuses
+```
+
+### Flow 7: command guards — invalid duration and illegal transition
+
+```mermaid
+sequenceDiagram
+    actor Engineer
+    participant Host as Host app loop
+    participant Engine as TimerEngine
+    alt invalid focus duration (AC-07)
+        Engineer->>Host: Start focus with a non-positive duration
+        Host->>Engine: start(now, settings, title)
+        Engine-->>Host: refuses, stays idle, signals a positive duration is required (typed error)
+        Note over Engine: the same guard applies to every focus entry — startNext and auto-start chaining also refuse a non-positive duration
+    else illegal transition (AC-08)
+        Engineer->>Host: Resume while idle, or start while already running
+        Host->>Engine: resume() or start()
+        Engine-->>Host: ignored, no-op, state unchanged
+        Note over Engine: only startNext advances the cycle from awaitingNext
+    end
+```
+
+### Flow 8: defensive restore — invalid snapshot, backward clock, break snapshot
+
+```mermaid
+sequenceDiagram
+    actor Engineer
+    participant Host as Host app loop
+    participant Engine as TimerEngine
+    participant Store as Session persistence
+    Engineer->>Host: Reopen app after quit or sleep
+    Host->>Store: load last snapshot
+    Store-->>Host: snapshot
+    Host->>Engine: reconcile(snapshot, now)
+    alt snapshot fails the validity gate (AC-14)
+        Engine-->>Host: resets to idle without crashing, corrupt session not restored
+    else backward clock, now earlier than the snapshot timestamp (AC-11)
+        Engine-->>Host: elapsed clamped to zero, session preserved, no negative remaining or overtime
+    else break snapshot, deadline passed during the absence (AC-10b)
+        Engine-->>Host: completes the break, state = awaitingNext (breaks never enter overtime)
+    else break snapshot, deadline not passed (AC-10b)
+        Engine-->>Host: state = break, remaining reduced by elapsed
+    end
+    Note over Engine: reconcile settles only its own segment — it never re-applies auto-start chaining across crossed boundaries
+```
+
+> **§6 flow notes.** No new participants beyond §5 (Engineer, Host app loop, TimerEngine, Clock, Session persistence) — nothing to flag for `design`. No new ADR-worthy runtime decisions surfaced (idempotency / retry / sync-vs-async are N/A — this is a synchronous in-process engine with no external calls, message bus, or webhooks). Persist notes on Flows 1, 4, 5 mark every `FocusSession` write for `data-model`.
+
+**Coverage (both passes — every §4 user story and §5 AC accounted for; no non-runtime N/A needed):**
+
+| §5 AC | Shown in |
+|---|---|
+| AC-01, AC-02, AC-12, AC-13 | Flow 1 |
+| AC-19 (title captured at start) | Flow 1 |
+| AC-09 (three durations recorded) | Persist notes on Flows 1, 4, 5 |
+| AC-10 | Flow 2 |
+| AC-10b | Flow 2 (paused / overtime / awaitingNext / idle) + Flow 8 (break snapshot) |
+| AC-06, AC-20 | Flow 3 |
+| AC-03, AC-16 | Flow 4 |
+| AC-17, AC-18 | Flow 5 |
+| AC-04, AC-05, AC-15 | Flow 6 |
+| AC-07, AC-08 | Flow 7 |
+| AC-11, AC-14 | Flow 8 |
+
+**§4 user story → flow:** US-01 → 1, 7 · US-02 → 1, 4 · US-03 → 3, 5 · US-04 → 1, 4, 5 · US-05 → 2, 8 · US-06 → 1, 4, 6 · US-07 → 4. Every user story maps to ≥ 1 flow.
+
 ## 7. Deployment view
 
 `timer-core` ships as source in the `FocusCore` SPM package, compiled into the single sandboxed **FocusBar.app** and run **in-process** on the Engineer's Mac (macOS 14.0+). There is no server, no replica set, and no network path (N4) — a single local user, one process. "Deployment" is the app bundle; the engine has no independent lifecycle.
