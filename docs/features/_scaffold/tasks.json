@@ -1,0 +1,91 @@
+{
+  "slug": "_scaffold",
+  "mode": "greenfield-bootstrap",
+  "reflects_map": "docs/architecture-map.md",
+  "notes": "Materializes the FocusBar foundation from docs/architecture-map.md + docs/adr/*. Scaffold tasks carry no feature AC; implement anchors red->green on the structural smoke test: RED = project does not generate/build/boot or tooling doesn't run; GREEN = xcodegen generate + xcodebuild build + swift test (empty, green) + ModelContainer(SchemaV1) loads + the app launches a menu-bar status item.",
+  "tasks": [
+    {
+      "id": "S1",
+      "title": "Create the SPM core packages + port/type skeleton",
+      "layer": "scaffold",
+      "deps": [],
+      "acs": [],
+      "dod": "`swift build` succeeds for FocusCore and FocusData. FocusCore exposes empty-but-compiling FocusSession/AppSettings/FocusMode models, a TimerEngine stub, and the ports (SessionStoring, SettingsStoring, Clock, Notifying). FocusData depends on FocusCore. Core imports no AppKit/SwiftData.",
+      "files_hint": [
+        "Packages/FocusCore/Package.swift",
+        "Packages/FocusCore/Sources/FocusCore/Model/",
+        "Packages/FocusCore/Sources/FocusCore/Engine/TimerEngine.swift",
+        "Packages/FocusCore/Sources/FocusCore/Ports/",
+        "Packages/FocusData/Package.swift",
+        "Packages/FocusData/Sources/FocusData/"
+      ]
+    },
+    {
+      "id": "S2",
+      "title": "Add the XcodeGen project.yml + thin menu-bar app target that boots",
+      "layer": "scaffold",
+      "deps": ["S1"],
+      "acs": [],
+      "dod": "`xcodegen generate` produces FocusBar.xcodeproj (git-ignored); `xcodebuild -scheme FocusBar -destination 'platform=macOS' build` succeeds. The app is a SwiftUI @main that links FocusCore/FocusData and, on launch, installs an NSStatusItem (empty popover) — it boots and shows in the menu bar. App Sandbox entitlement + LSUIElement set in project.yml/Info.plist.",
+      "files_hint": [
+        "project.yml",
+        ".gitignore",
+        "App/FocusBar/FocusBarApp.swift",
+        "App/FocusBar/MenuBar/MenuBarController.swift",
+        "App/FocusBar/Support/Info.plist",
+        "App/FocusBar/Support/FocusBar.entitlements"
+      ]
+    },
+    {
+      "id": "S3",
+      "title": "Wire the Swift Testing harness + a smoke test per package",
+      "layer": "scaffold",
+      "deps": ["S1"],
+      "acs": [],
+      "dod": "`swift test` runs green for FocusCore and FocusData. Each package has a Swift Testing target with one @Test smoke test (e.g. TimerEngine can be constructed with an injected Clock). Test targets are declared in Package.swift.",
+      "files_hint": [
+        "Packages/FocusCore/Tests/FocusCoreTests/SmokeTests.swift",
+        "Packages/FocusData/Tests/FocusDataTests/SmokeTests.swift"
+      ]
+    },
+    {
+      "id": "S4",
+      "title": "Establish the SwiftData store + SchemaV1 (the migration baseline)",
+      "layer": "scaffold",
+      "deps": ["S3"],
+      "acs": [],
+      "dod": "FocusData defines @Model FocusSession + AppSettings under a VersionedSchema `SchemaV1` and a SchemaMigrationPlan seeded with V1. A test constructs an in-memory ModelContainer(for: SchemaV1) and it loads without error (the 'migration tool applies cleanly' analogue). SessionStore/SettingsStore stubs conform to the FocusCore ports.",
+      "files_hint": [
+        "Packages/FocusData/Sources/FocusData/Schema/SchemaV1.swift",
+        "Packages/FocusData/Sources/FocusData/Schema/MigrationPlan.swift",
+        "Packages/FocusData/Sources/FocusData/SessionStore.swift",
+        "Packages/FocusData/Sources/FocusData/SettingsStore.swift",
+        "Packages/FocusData/Tests/FocusDataTests/SchemaTests.swift"
+      ]
+    },
+    {
+      "id": "S5",
+      "title": "Add the CI workflow (generate + build + test + lint)",
+      "layer": "scaffold",
+      "deps": ["S2", "S3"],
+      "acs": [],
+      "dod": "A GitHub Actions workflow on a macOS runner runs, in order: swiftlint, xcodegen generate, swift test, and xcodebuild build. The workflow YAML is valid and the commands match the toolchain in docs/architecture-map.md §Stack.",
+      "files_hint": [
+        ".github/workflows/ci.yml"
+      ]
+    },
+    {
+      "id": "S6",
+      "title": "Write CLAUDE.md + lint/format config from the chosen conventions",
+      "layer": "scaffold",
+      "deps": ["S1"],
+      "acs": [],
+      "dod": "CLAUDE.md documents the foundation (macOS 14+, ports/DI + Clock rule, SwiftData VersionedSchema migrations, Swift Testing, `xcodegen generate` after structural changes) reflecting docs/architecture-map.md. .swiftformat and .swiftlint.yml exist and run clean over the skeleton.",
+      "files_hint": [
+        "CLAUDE.md",
+        ".swiftformat",
+        ".swiftlint.yml"
+      ]
+    }
+  ]
+}

@@ -68,6 +68,32 @@ struct ReconcileTests {
         #expect(engine.state == .awaitingNext(next: .shortBreak))
     }
 
+    @Test("focus past zero with overtime off emits the session carrying the snapshot's title (AC-19 across restore)")
+    func restoreFocusOvertimeOffKeepsTitle() throws {
+        let snap = makeSnapshot(
+            state: .focus(remaining: .seconds(100)),
+            latched: makeLatched(focus: .seconds(100), overtime: false),
+            capturedAt: d0,
+            title: "deep-work block"
+        )
+        let (_, emitted) = reconciling(snap, at: d0.addingTimeInterval(150))
+        let session = try #require(emitted)
+        #expect(session.title == "deep-work block")
+    }
+
+    @Test("reconcile emits a snapshot-deterministic session id — re-reconciling the same snapshot yields the same id")
+    func reconcileEmitsDeterministicID() throws {
+        let snap = makeSnapshot(
+            state: .focus(remaining: .seconds(100)),
+            latched: makeLatched(focus: .seconds(100), overtime: false),
+            capturedAt: d0,
+            title: "deep-work block"
+        )
+        let (_, first) = reconciling(snap, at: d0.addingTimeInterval(150))
+        let (_, second) = reconciling(snap, at: d0.addingTimeInterval(150))
+        #expect(try #require(first).id == (try #require(second)).id)
+    }
+
     @Test("overtime restores with the accrued elapsed extended")
     func restoreOvertime() {
         let snap = makeSnapshot(state: .overtime(elapsed: .seconds(20)), latched: makeLatched(overtime: true), capturedAt: d0)

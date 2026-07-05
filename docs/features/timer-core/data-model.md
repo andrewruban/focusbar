@@ -38,6 +38,8 @@ erDiagram
     SNAPSHOT {
         Int schemaVersion
         TimerState state
+        Instant capturedAt
+        String title "optional running-focus title"
     }
     LATCHED_SETTINGS {
         Duration focusDuration
@@ -89,8 +91,10 @@ erDiagram
 | `state` | TimerState | one of the defined states (AC-14) | `idle · focus · overtime · break(short\|long) · paused · awaitingNext` |
 | `latched` | LatchedSettings | embedded (see below) | makes `reconcile` pure of `AppSettings` (ADR-0003) |
 | `cycle` | Cycle | embedded (tally + position) | so restore sequences the next break correctly |
+| `capturedAt` | Instant | the `Clock` port's **wall-clock** instant the snapshot was taken (must survive sleep/relaunch — a monotonic clock would not) | `reconcile` computes `elapsed = now − capturedAt` (clamped ≥ 0, AC-11); a `capturedAt` **later** than `now` ⇒ AC-11 clamp, **not** a reset (AC-14, N1 > future-timestamp reset) |
+| `title` | String? | optional running-focus title, opaque + immutable (AC-19) | embedded so a focus completed by `reconcile` (overtime-off past deadline) emits a `FocusSession` carrying the title, and a restored running focus keeps it for its eventual record; `nil` for non-focus / untitled states |
 
-**Owned by:** the engine (ADR-0004). **Input/output of `reconcile(snapshot, now)`** — a pure total function (ADR-0003). **Validity gate (AC-14):** `schemaVersion` recognised, `state` defined, durations non-negative and representable (within the value-type range, not overflowing); any failure → engine resets to `idle` without crashing. A **future** timestamp is **not** a reset trigger — the backward-clock clamp (AC-11) applies and the session is preserved (N1 > future-timestamp reset).
+**Owned by:** the engine (ADR-0004). **Input/output of `reconcile(snapshot, now)`** — a pure total function (ADR-0003). **Validity gate (AC-14):** `schemaVersion` recognised, `state` defined, durations non-negative and representable (within the value-type range, not overflowing); any failure → engine resets to `idle` without crashing. A **`capturedAt` later than `now`** (a future timestamp) is **not** a reset trigger — the backward-clock clamp (AC-11) applies and the session is preserved (N1 > future-timestamp reset).
 
 ### `LatchedSettings` — the five settings latched at segment entry (embedded in `Snapshot`)
 

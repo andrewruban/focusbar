@@ -18,18 +18,24 @@ public struct Snapshot: Sendable, Equatable, Codable {
     /// `elapsed = clock.now − capturedAt` (clamped ≥ 0, AC-11); a `capturedAt` later than `now`
     /// is an AC-11 clamp, **not** a reset (N1 > future-timestamp reset).
     public let capturedAt: Instant
+    /// The running focus's title (AC-19). Embedded so a focus completed by `reconcile`
+    /// (overtime-off past its deadline) emits a `FocusSession` carrying the title, and a restored
+    /// running focus keeps it for its eventual record. `nil` for non-focus / untitled states.
+    public let title: String?
 
     public init(
         schemaVersion: Int,
         state: TimerState,
         latched: LatchedSettings,
         cycle: Cycle,
-        capturedAt: Instant
+        capturedAt: Instant,
+        title: String? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.state = state
         self.latched = latched
         self.cycle = cycle
         self.capturedAt = capturedAt
+        self.title = title
     }
 }

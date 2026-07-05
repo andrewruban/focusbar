@@ -1,0 +1,129 @@
+{
+  "slug": "timer-core",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Define observable state value types (TimerState, SegmentKind, Paused)",
+      "layer": "domain",
+      "deps": [],
+      "acs": ["AC-02", "AC-05", "AC-06", "AC-08"],
+      "dod": "TimerState/SegmentKind/Paused compile as Sendable+Equatable+Codable and a Codable round-trip test passes for every case incl. the timing payloads.",
+      "files_hint": ["Packages/FocusCore/Sources/FocusCore/Model/TimerState.swift"]
+    },
+    {
+      "id": "T2",
+      "title": "Define record, input and error value types (FocusSession, AppSettings, LatchedSettings, Cycle, TimerError)",
+      "layer": "domain",
+      "deps": [],
+      "acs": ["AC-07", "AC-09", "AC-19"],
+      "dod": "FocusSession/AppSettings/LatchedSettings/Cycle/CyclePosition/TimerError compile with the contract's conformances and a test asserts the three-duration non-negative shape of FocusSession.",
+      "files_hint": [
+        "Packages/FocusCore/Sources/FocusCore/Model/FocusSession.swift",
+        "Packages/FocusCore/Sources/FocusCore/Model/AppSettings.swift",
+        "Packages/FocusCore/Sources/FocusCore/Model/Cycle.swift",
+        "Packages/FocusCore/Sources/FocusCore/Model/TimerError.swift"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "Define the engine-owned Snapshot value type + currentSchemaVersion",
+      "layer": "domain",
+      "deps": ["T1", "T2"],
+      "acs": ["AC-14"],
+      "dod": "Snapshot (schemaVersion, state, latched, cycle, capturedAt) is Codable and a serialize→deserialize round-trip test returns an equal Snapshot for a representative state.",
+      "files_hint": ["Packages/FocusCore/Sources/FocusCore/Model/Snapshot.swift"]
+    },
+    {
+      "id": "T4",
+      "title": "Add the controllable test Clock stub and value builders",
+      "layer": "tests",
+      "deps": ["T3"],
+      "acs": ["AC-11"],
+      "dod": "A controllable Clock stub (advance/reverse) plus makeSettings/makeSnapshot/makeFocusSession builders exist and a self-test drives the stub forward and backward deterministically.",
+      "files_hint": [
+        "Packages/FocusCore/Tests/FocusCoreTests/Support/TestClock.swift",
+        "Packages/FocusCore/Tests/FocusCoreTests/Support/Builders.swift",
+        "Packages/FocusCore/Sources/FocusCore/Ports/Clock.swift"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "Build the TimerEngine skeleton: init(clock:), state, latching, snapshot(), updateSettings, elapsed clamp",
+      "layer": "app",
+      "deps": ["T4"],
+      "acs": ["AC-08", "AC-11"],
+      "dod": "TimerEngine starts .idle, snapshot() stamps capturedAt=clock.now, updateSettings replaces live settings without transition, the segment-entry latch helper embeds the 5 settings, and the elapsed helper clamps negative deltas to zero — each covered by a unit test.",
+      "files_hint": [
+        "Packages/FocusCore/Sources/FocusCore/Engine/TimerEngine.swift",
+        "Packages/FocusCore/Sources/FocusCore/Engine/Transitions.swift"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "Implement start and cancel commands with the input + illegal-transition guards",
+      "layer": "app",
+      "deps": ["T5"],
+      "acs": ["AC-01", "AC-07", "AC-08", "AC-18", "AC-19"],
+      "dod": "start latches 5 settings, captures the optional title, enters .focus, throws nonPositiveFocusDuration on duration ≤ 0 and is a no-op outside .idle; cancel returns to .idle, resets the tally and emits no FocusSession — all asserted by tests.",
+      "files_hint": ["Packages/FocusCore/Sources/FocusCore/Engine/TimerEngine.swift"]
+    },
+    {
+      "id": "T7",
+      "title": "Implement tick advance: countdown, zero-crossing to overtime, overtime-off completion, break completion, backward clamp",
+      "layer": "app",
+      "deps": ["T5"],
+      "acs": ["AC-02", "AC-03", "AC-09", "AC-11", "AC-12"],
+      "dod": "tick counts down; at remaining ≤ 0 it enters .overtime when enabled, else completes the focus (emits FocusSession actual=planned/overtime=0, tally++) and settles awaitingNext; a break at zero completes with no emit; a backward clock never grows remaining — each path unit-tested.",
+      "files_hint": ["Packages/FocusCore/Sources/FocusCore/Engine/TimerEngine.swift"]
+    },
+    {
+      "id": "T8",
+      "title": "Implement pause and resume for focus and break",
+      "layer": "app",
+      "deps": ["T5"],
+      "acs": ["AC-06", "AC-08", "AC-20"],
+      "dod": "pause freezes remaining into .paused (time-invariant across an advanced clock), resume restores the exact prior .focus/.breakRunning from Paused.segment, and resume is a no-op from .idle — asserted by tests.",
+      "files_hint": ["Packages/FocusCore/Sources/FocusCore/Engine/TimerEngine.swift"]
+    },
+    {
+      "id": "T9",
+      "title": "Implement overtime terminals and early end: finishOvertime, convertToBreak, endFocus",
+      "layer": "app",
+      "deps": ["T7"],
+      "acs": ["AC-13", "AC-16", "AC-17", "AC-09"],
+      "dod": "finishOvertime and convertToBreak record the focus (actual=planned+overtime) and tally++ (convert opens the break immediately, finish rests in awaitingNext); endFocus records a partial (actual<planned, overtime=0) without incrementing the tally — each asserted by tests.",
+      "files_hint": ["Packages/FocusCore/Sources/FocusCore/Engine/TimerEngine.swift"]
+    },
+    {
+      "id": "T10",
+      "title": "Implement cycle sequencing: startNext, long-vs-short break selection, auto-start ON chaining",
+      "layer": "app",
+      "deps": ["T7", "T9"],
+      "acs": ["AC-04", "AC-05", "AC-07", "AC-15"],
+      "dod": "startNext opens the cycle-dictated segment (long break once tally ≥ threshold, resetting the tally; short otherwise) and re-applies the positive-duration guard; with auto-start on, a terminal boundary skips awaitingNext and opens the next segment counting (a non-positive focus duration refuses and rests) — asserted by tests.",
+      "files_hint": ["Packages/FocusCore/Sources/FocusCore/Engine/TimerEngine.swift"]
+    },
+    {
+      "id": "T11",
+      "title": "Implement reconcile: validity gate + restore-by-state + backward clamp + emit-on-restore",
+      "layer": "app",
+      "deps": ["T3", "T7"],
+      "acs": ["AC-10", "AC-10b", "AC-11", "AC-14"],
+      "dod": "reconcile honours a snapshot only when the validity gate passes (else resets to .idle without throwing), restores each source state per the §3 table (focus/overtime/break/paused/awaitingNext/idle), clamps a future capturedAt (no reset, no negative durations) and emits the FocusSession only on the overtime-off focus-expiry path — asserted by tests.",
+      "files_hint": ["Packages/FocusCore/Sources/FocusCore/Engine/TimerEngine.swift"]
+    },
+    {
+      "id": "T12",
+      "title": "Add the KPI test suites: exhaustive transitions, duration-integrity property/fuzz, reconcile scenarios",
+      "layer": "tests",
+      "deps": ["T10", "T11"],
+      "acs": ["AC-08", "AC-09", "AC-10", "AC-10b", "AC-11"],
+      "dod": "an exhaustive command-in-every-state suite (100% defined transitions, never crashes), a property/fuzz suite yielding 0 sessions with negative/overlapping durations, and ≥ 12 relaunch + sleep/wake reconcile scenarios (incl. clock-backward and long-sleep) all pass.",
+      "files_hint": [
+        "Packages/FocusCore/Tests/FocusCoreTests/TransitionSafetyTests.swift",
+        "Packages/FocusCore/Tests/FocusCoreTests/DurationIntegrityTests.swift",
+        "Packages/FocusCore/Tests/FocusCoreTests/ReconcileScenariosTests.swift"
+      ]
+    }
+  ]
+}

@@ -52,9 +52,10 @@ func makeSnapshot(
     state: TimerState = .idle,
     latched: LatchedSettings = makeLatched(),
     cycle: Cycle = makeCycle(),
-    capturedAt: Instant = Date(timeIntervalSince1970: 1_700_000_000)
+    capturedAt: Instant = Date(timeIntervalSince1970: 1_700_000_000),
+    title: String? = nil
 ) -> Snapshot {
-    Snapshot(schemaVersion: schemaVersion, state: state, latched: latched, cycle: cycle, capturedAt: capturedAt)
+    Snapshot(schemaVersion: schemaVersion, state: state, latched: latched, cycle: cycle, capturedAt: capturedAt, title: title)
 }
 
 func makeFocusSession(

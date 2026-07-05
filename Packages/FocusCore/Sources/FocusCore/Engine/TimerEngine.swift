@@ -231,7 +231,7 @@ public struct TimerEngine {
 
         latched = snapshot.latched
         cycle = snapshot.cycle
-        title = nil
+        title = snapshot.title                                     // preserve the focus title across restore (AC-19)
         let elapsed = clampedElapsed(since: snapshot.capturedAt)   // max(0, now − capturedAt), AC-11
         anchoredAt = clock.now
 
@@ -250,7 +250,10 @@ public struct TimerEngine {
                 state = .overtime(elapsed: elapsed - remaining)
                 return nil
             }
-            return completeFocusAtZero(boundary: false)            // emit + tally++, never chains
+            // Snapshot-deterministic id so re-reconciling the same snapshot emits an identical
+            // record — reconcile is a pure total function (§7 determinism, guards N1 duplicates).
+            let id = deterministicSessionID(capturedAt: snapshot.capturedAt, planned: snapshot.latched.focusDuration)
+            return completeFocusAtZero(id: id, boundary: false)    // emit + tally++, never chains
 
         case .overtime(let accrued):
             state = .overtime(elapsed: accrued + elapsed)
@@ -277,7 +280,8 @@ public struct TimerEngine {
             state: state,
             latched: latched,
             cycle: cycle,
-            capturedAt: clock.now
+            capturedAt: clock.now,
+            title: title
         )
     }
 }

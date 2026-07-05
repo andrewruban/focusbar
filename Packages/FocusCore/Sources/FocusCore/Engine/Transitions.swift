@@ -17,6 +17,19 @@ extension TimerEngine {
         )
     }
 
+    /// A snapshot-deterministic `FocusSession.id` for the emit-on-restore path: packing the
+    /// snapshot's `capturedAt` and latched `focusDuration` into 16 bytes yields the same id for the
+    /// same snapshot, so re-`reconcile`-ing an unsettled focus snapshot cannot fabricate a second,
+    /// differently-identified record (§7 determinism / N1).
+    func deterministicSessionID(capturedAt: Instant, planned: Duration) -> UUID {
+        let words = (capturedAt.timeIntervalSince1970.bitPattern,
+                     UInt64(bitPattern: planned.components.seconds))
+        return withUnsafeBytes(of: words) { raw in
+            UUID(uuid: (raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7],
+                        raw[8], raw[9], raw[10], raw[11], raw[12], raw[13], raw[14], raw[15]))
+        }
+    }
+
     /// Wall-clock elapsed since `capturedAt`, clamped to zero on a backward clock (AC-11).
     func clampedElapsed(since capturedAt: Instant) -> Duration {
         let delta = clock.now.timeIntervalSince(capturedAt)
@@ -33,9 +46,9 @@ extension TimerEngine {
     /// `FocusSession` with `actual = planned`, `overtime = 0`, count the tally, and settle at the
     /// auto-start boundary. Shared by `tick` (T7) and `reconcile`'s overtime-off focus-expiry
     /// restore (T11 passes `boundary: false` — reconcile never chains).
-    mutating func completeFocusAtZero(boundary: Bool = true) -> FocusSession {
+    mutating func completeFocusAtZero(id: UUID = UUID(), boundary: Bool = true) -> FocusSession {
         let session = FocusSession(
-            id: UUID(),
+            id: id,
             planned: latched.focusDuration,
             actual: latched.focusDuration,
             overtime: .zero,
