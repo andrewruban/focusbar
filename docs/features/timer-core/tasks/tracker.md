@@ -6,7 +6,7 @@
 | # | Task | Layer | Owner | Estimate | Blocked by | Status |
 |---|---|---|---|---|---|---|
 | T1 | Observable state value types | domain | Lib owner (FocusCore) | S | — | done |
-| T2 | Record/input/error value types | domain | Lib owner (FocusCore) | S | — | todo |
+| T2 | Record/input/error value types | domain | Lib owner (FocusCore) | S | — | done |
 | T3 | Engine-owned `Snapshot` + schema version | domain | Lib owner (FocusCore) | S | T1, T2 | todo |
 | T4 | Controllable test `Clock` + builders | tests | Lib owner (FocusCore) | S | T3 | todo |
 | T5 | `TimerEngine` skeleton + latching | app | Lib owner (FocusCore) | M | T4 | todo |
