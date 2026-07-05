@@ -1,0 +1,23 @@
+7c3e5d4 2026-07-05 design: timer-core bootstrap sad.md
+fee0cd1 2026-07-05 design: timer-core sad §1-§3 — intro/goals, constraints, context (C4 Context)
+c751084 2026-07-05 design: timer-core sad §4-§5 — solution strategy (surface=library-sdk) + building blocks (C4 Container) + ADR-0001..0004
+08828ad 2026-07-05 design: timer-core sad §6-§12 — runtime, deployment, crosscutting, ADR index, quality, risks, glossary + ADR-0005
+5128677 2026-07-05 design: timer-core finalization (critic pass) — fix §3 six/five latching, resolve spec §8 OQ1, remove duplicate section stubs
+ea1c901 2026-07-05 sequences: timer-core runtime flows — 6 flows (pause/resume, zero-completion, early-end/cancel, cycle, guards, defensive restore) covering all 20 ACs
+34f58af 2026-07-05 data-model: timer-core (value-type model — no datastore, no migrations)
+d94bd85 2026-07-05 chore(timer-core): scaffold FocusCore SwiftPM package + Swift Testing wiring
+6243796 2026-07-05 feat(timer-core): observable state value types (TimerState, SegmentKind, Paused)
+3a9fa2c 2026-07-05 feat(timer-core): record/input/error value types (FocusSession, AppSettings, Cycle, TimerError)
+4fe2354 2026-07-05 feat(timer-core): engine-owned Snapshot value type + Instant alias
+c484530 2026-07-05 feat(timer-core): Clock port + controllable TestClock + value builders
+2a9fb65 2026-07-05 feat(timer-core): TimerEngine skeleton — init/state/snapshot/updateSettings + helpers
+92eb3ad 2026-07-05 feat(timer-core): start + cancel commands with input & transition guards
+d6d4820 2026-07-05 feat(timer-core): tick advance — countdown, overtime, completion, break, backward clamp
+9b61f29 2026-07-05 feat(timer-core): pause + resume for focus and break
+db520eb 2026-07-05 feat(timer-core): overtime terminals + early end (finishOvertime, convertToBreak, endFocus)
+2dcbfde 2026-07-05 feat(timer-core): cycle sequencing — startNext, long/short selection, auto-start chaining
+c624eda 2026-07-05 feat(timer-core): reconcile — validity gate, restore-by-state, backward clamp, emit-on-restore
+253800f 2026-07-05 test(timer-core): KPI suites — transition safety, duration-integrity fuzz, reconcile scenarios
+60eb5cf 2026-07-05 feat(timer-core): review fixes (title-on-restore, deterministic reconcile id) + SDD artifacts
+b517590 2026-07-05 docs(reports): add 12-month roadmap + monthly report system
+2ab669b 2026-07-05 docs(menu-bar-mvp): add spec + size (Month 1 / v0.1.0)

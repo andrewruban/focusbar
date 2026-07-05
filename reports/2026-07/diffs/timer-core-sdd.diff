@@ -1,0 +1,2868 @@
+diff --git a/docs/features/timer-core/.size b/docs/features/timer-core/.size
+new file mode 100644
+index 0000000..ab77689
+--- /dev/null
++++ b/docs/features/timer-core/.size
+@@ -0,0 +1 @@
++M
+diff --git a/docs/features/timer-core/CONTEXT.md b/docs/features/timer-core/CONTEXT.md
+new file mode 100644
+index 0000000..7a49e16
+--- /dev/null
++++ b/docs/features/timer-core/CONTEXT.md
+@@ -0,0 +1,28 @@
++---
++status: Living
++updated_at: "2026-07-05"
++---
++
++# Domain Context — timer-core
++
++<!--
++CONTEXT.md is the domain glossary — not a spec and not a scratch pad. NO implementation
++detail here (no datastore/broker/framework names, no API contracts) — only domain words
++and the boundaries between them.
++-->
++
++## Glossary
++
++- **`AppSettings`** — the value the engine reads its six timer parameters from (focus duration, short/long-break durations, focuses-before-long-break threshold, overtime flag, auto-start flag). NOT owned or edited by the engine — editing/validating/persisting it is a separate feature (§3); the engine only consumes it.
++- **`awaitingNext`** — the resting state after a segment ends while auto-start is off: the segment is complete and the cycle position is remembered, and the single `startNext` command begins the next segment the cycle dictates. NOT `idle` — `idle` is the fresh nothing-started engine with no remembered cycle position, whereas `awaitingNext` holds a pending next segment.
++- **cycle position** — where the Engineer is in the `focus → break → focus …` pomodoro sequence, together with the long-break tally, so the next segment (and long vs short break) is correctly sequenced. NOT the same as the current state — it is remembered across `awaitingNext` and embedded in the snapshot for restore.
++- **Engineer** — the launch-target end-user of FocusBar — a software / platform / DevOps engineer or tech lead running deep-work sessions — and the sole human actor who issues the start / pause / resume / finish / convert / cancel commands to the engine. NOT the host loop — the host loop is the software that drives `tick(now)` / `reconcile` at the 1 s cadence, whereas the Engineer is the human issuing intent commands.
++- **`FocusSession`** — the recorded domain value a completed focus emits, carrying its planned, actual, and overtime durations as three separate values (plus the optional opaque title). NOT emitted by a break — completing a break is a pure state transition that records no session value.
++- **long-break tally** — the running count of focuses that each reached zero, used to decide when the next break is a long break; reset to zero when a long break starts or the engine returns to `idle`. NOT incremented by a focus ended early before zero (AC-17) nor by a break.
++- **overtime** — the first-class state a focus enters when it reaches zero with overtime enabled, counting **up** from the zero-crossing until finished or converted to a break; its duration is only the time accrued strictly after zero. NOT a break behaviour — breaks never enter overtime (AC-12).
++- **segment** — one focus or one break instance; the unit at whose entry the five latched settings are read and held. NOT the whole cycle — a cycle is a sequence of segments.
++- **snapshot** — the serializable value capturing the engine's current state plus the five latched settings, the long-break tally, and the cycle position, from which `reconcile(snapshot, now)` deterministically restores the correct state. NOT persistence — the engine emits the snapshot but writes nothing to disk; a later feature stores it (§3).
++
++## Out of scope
++
++- **`FocusMode` / presets** — choosing which durations apply happens upstream; the engine treats focus duration as a single injected `AppSettings` value (§3).
+diff --git a/docs/features/timer-core/_audit/data-model-2026-07-05.md b/docs/features/timer-core/_audit/data-model-2026-07-05.md
+new file mode 100644
+index 0000000..a235764
+--- /dev/null
++++ b/docs/features/timer-core/_audit/data-model-2026-07-05.md
+@@ -0,0 +1,48 @@
++# Data-model audit — timer-core — 2026-07-05
++
++## Outcome: value-type model, no migrations (user-confirmed)
++
++`timer-core` is a no-persistence `library-sdk` headless engine (spec §3 — "writes nothing to disk
++or a datastore"; §1¶4 — "transient state in memory only"). The standard `data-model` output
++(relational tables + staged `.up.sql`/`.down.sql`) **does not apply** — there is no database. The
++user chose **Option A**: document the engine's in-memory Swift **value types** as the data model,
++with **no migrations**.
++
++- **Written:** `docs/features/timer-core/data-model.md` — `erDiagram` + entity tables for
++  `FocusSession`, `Snapshot`, `LatchedSettings`, `Cycle`, `AppSettings`, with fields / types /
++  runtime invariants.
++- **Migrations staged:** **none.** No `docs/features/timer-core/migrations/` tree, no SQL. Nothing
++  written to the live `migrations/` tree either.
++
++## Promote-time hint
++
++N/A — there is nothing to promote. The persistence stack is **SwiftData `VersionedSchema`**
++(architecture-map §Migrations — "no external migration tool"), and the store + schema are owned by
++the **separate future session-persistence feature**, which maps `Snapshot` + `FocusSession` to
++`SchemaV1`. `Snapshot.schemaVersion` starts at **1**.
++
++## Self-checks (stack-agnostic, adapted for no-DB)
++
++1. **Naming matches the repo's convention** — ✓ Swift value-type naming; `FocusSession.id` is `UUID`
++   (architecture-map §Conventions).
++2. **Down reversibility** — N/A (no migrations to reverse).
++3. **FK indexes** — N/A (no datastore; the "embeds" relationships are value composition, not
++   foreign-key references — no ids held between types).
++4. **Convention adherence** — ✓ follows the repo: `FocusCore` owns domain value types + ports
++   (`Snapshot` owned by the engine per ADR-0004), persistence is a separate "dumb storage" module.
++   **Flagged deviation:** produced a value-type model instead of SQL migrations — deliberate,
++   user-confirmed, because the feature has no datastore.
++
++## Drift detection
++
++N/A — greenfield repo, no domain-layer source exists yet (the scaffold is not materialized). Nothing
++to diff a struct against. Re-run drift once `implement` has produced the `FocusCore` types.
++
++## `<!-- TBD -->` items
++
++None. All field shapes + invariants are pinned from spec §5 ACs (AC-07/09/14/17/19) and the SAD ADRs.
++
++## Next stage
++
++`api timer-core` — the `library-sdk` public-API contract (`contracts/public-api.md`): the command
++signatures + these value types are the contract.
+diff --git a/docs/features/timer-core/_review/pr-body.md b/docs/features/timer-core/_review/pr-body.md
+new file mode 100644
+index 0000000..62f6d77
+--- /dev/null
++++ b/docs/features/timer-core/_review/pr-body.md
+@@ -0,0 +1,65 @@
++## Summary
++
++Ships `timer-core` — FocusBar's headless, pure-reducer timer engine (`Packages/FocusCore`). It drives
++the full `focus → overtime → break → focus` pomodoro loop with pause/resume, treats overtime as a
++first-class up-counting state (no hard-stop at zero), records each focus as three separate values
++(planned / actual / overtime), and deterministically reconciles state from a snapshot + the current
++time so a session survives quit and sleep/wake (N1 — never lose a session). Spec:
++`docs/features/timer-core/spec.md`.
++
++## Acceptance criteria
++
++- AC-01 — start begins an active focus counting down ✓
++- AC-02 — overtime on: reaching zero enters a distinct up-counting overtime state ✓
++- AC-03 — overtime off: completes at zero, emits the focus record, rests in `awaitingNext` ✓
++- AC-04 — long break offered after the configured number of zero-reaching focuses ✓
++- AC-05 — auto-start off: waits in `awaitingNext` until the Engineer starts the next segment ✓
++- AC-06 / AC-20 — pause/resume (focus + break) preserves remaining exactly ✓
++- AC-07 — non-positive focus duration refused at every focus entry; stays idle ✓
++- AC-08 — illegal transitions (resume when idle, start when not idle) are no-ops ✓
++- AC-09 — planned/actual/overtime captured as three non-negative, non-overlapping values ✓
++- AC-10 / AC-10b — relaunch + sleep/wake reconciliation across all source states ✓
++- AC-11 — backward-clock elapsed clamped to zero in both tick and reconcile ✓
++- AC-12 — break completion is a pure transition, emits no record ✓
++- AC-13 / AC-16 — convert-to-break (bypasses `awaitingNext`) / finish-overtime (rests) ✓
++- AC-14 — snapshot validity gate: reset-to-idle on a corrupt snapshot, no crash ✓
++- AC-15 — auto-start on chains straight to the next segment ✓
++- AC-17 — early end records a partial, does not count the tally, is not an auto-start boundary ✓
++- AC-18 — cancel returns to idle, resets the tally, discards without recording ✓
++- AC-19 — optional immutable task title captured at start, attached to the record ✓
++
++## Design
++
++- Spec: `docs/features/timer-core/spec.md`
++- Decisions: `docs/features/timer-core/adr/` (0001 host-driven pure reducer · 0002 overtime as a
++  distinct state · 0003 embed latched settings in snapshot · 0004 engine owns snapshot type ·
++  0005 illegal-transition no-op / invalid-input error)
++- Data model: `docs/features/timer-core/data-model.md`
++- Public API: `docs/features/timer-core/contracts/public-api.md`
++- Changelog: `docs/features/timer-core/changelog.md`
++
++## Tasks (commits)
++
++```
++3a9fa2c…253800f  feat(timer-core): value types → Clock port → engine skeleton → start/cancel →
++                 tick → pause/resume → overtime terminals → cycle sequencing → reconcile → KPI suites
+++ review fixes:  title-on-restore (AC-19 across relaunch) + deterministic reconcile session id (§7)
++```
++
++## Verification
++
++- Unit: `make test` → **82 tests in 14 suites, all pass**.
++- Integration: n/a — pure in-memory `library-sdk`, no external surface.
++- Lint + vet: `make vet` → clean build.
++- Ran the feature: drove the real engine through 6 critical ACs via its public API (not just
++  tests): AC-01 (start→countdown), AC-02 (overtime up-count), AC-03 (overtime-off emit + awaitingNext),
++  AC-06 (pause span excluded), AC-07 (non-positive refused), AC-10 (relaunch past deadline emits the
++  session, title kept) — all observed as specified.
++
++## Operational notes
++
++- Migration: none — no persistence in this feature; the engine only emits a serializable `Snapshot`.
++- Feature flag / config: none. Defaults: overtime **on**, auto-start **off**.
++- Rollback: pure library addition, no wired consumers — revert the branch to back out.
++
++🤖 Generated with [Claude Code](https://claude.com/claude-code)
+diff --git a/docs/features/timer-core/_review/review-2026-07-05.md b/docs/features/timer-core/_review/review-2026-07-05.md
+new file mode 100644
+index 0000000..ee319f7
+--- /dev/null
++++ b/docs/features/timer-core/_review/review-2026-07-05.md
+@@ -0,0 +1,84 @@
++---
++feature: timer-core
++date: "2026-07-05"
++reviewer: "independent (sdd:reviewer, clean-context) + Tech Lead adjudication"
++verdict: PASS
++---
++
++# Independent review — timer-core (2026-07-05)
++
++## Scope
++
++Whole feature diff on branch `sdd/timer-core`, base = merge-base with `main` (`34f58af`).
++Implementation: `Packages/FocusCore/` — engine (`TimerEngine.swift`, `Transitions.swift`),
++model value types, `Clock` port, and 16 test files. `target_surfaces: [library-sdk]` (pure
++in-memory engine — no UI/backend surface; traces land at unit / e2e / contract level).
++
++Baseline before review: 80 tests, all green (`make test`).
++
++## Stage 1 — AC / user-story compliance (end-to-end trace)
++
++All 20 acceptance criteria (AC-01…AC-20, incl. AC-10b) and all 7 user stories (US-01…US-07)
++traced end-to-end: spec §5 → sad §6 flow → data-model → public-api contract → tasks.json →
++code + a real (non-tautological) test. **No AC or user story dropped out of the chain.**
++The independent reviewer produced a full AC→code→test coverage table; every row PASS.
++
++Trust-critical logic verified sound:
++- backward-clock clamp applied identically in `tick` (forward-only `anchoredAt`) and `reconcile`;
++- overtime = only time strictly past the zero-crossing, never shrinks;
++- long-break tally increments only on zero-reaching focus completions and resets on
++  long-break open / cancel / reset-to-idle;
++- `reconcile` never re-reads `AppSettings` and never applies auto-start chaining across
++  crossed boundaries (ADR-0003 purity);
++- no forbidden imports — core is `import Foundation` only (ADR-0002 honoured);
++- no weakened tests (property/fuzz has an anti-vacuous `emittedCount > 100` guard, reconcile
++  scenarios assert a ≥12 count, transition-safety exercises the full command×state matrix).
++
++## Findings & resolutions
++
++### F1 — [stage-1] Task title dropped on restore (AC-19 × AC-10) — **FIXED**
++`Model/Snapshot.swift` had no `title` field, so a focus completed by `reconcile` on the
++overtime-off past-deadline path emitted `FocusSession.title == nil`, and a restored running
++focus lost its title for its eventual record — AC-19's "attached to the recorded session" did
++not survive a relaunch boundary. Code faithfully matched the governing contract
++(`data-model.md §Snapshot` / `public-api.md §1.4` both omitted `title`), so this was a
++spec/contract gap, not a code defect.
++**Resolution (Tech Lead: Fix now).** Added `title: String?` to `Snapshot` (Codable, default
++`nil`); `snapshot()` embeds the live title; `reconcile` restores `title = snapshot.title`
++instead of nil. Updated `data-model.md §Snapshot` and `public-api.md §1.4`. New tests:
++`restoreFocusOvertimeOffKeepsTitle` (emit-on-restore carries the title) and a strengthened
++`Snapshot` round-trip asserting `title`.
++
++### F2 — [stage-2] Non-deterministic emitted record id in reconcile (§7 determinism / N1) — **FIXED**
++`reconcile`'s emit-on-restore path built `FocusSession` with `id: UUID()`, so re-reconciling
++the same unsettled focus snapshot emitted two records with different ids — a duplicate-session
++risk vs N1 if the host retried without persisting the settled snapshot.
++**Resolution (Tech Lead: Fix now).** Added `deterministicSessionID(capturedAt:planned:)` —
++packs the snapshot's `capturedAt` + latched `focusDuration` into 16 bytes — and threaded a
++deterministic `id` into `completeFocusAtZero(id:boundary:)` on the reconcile path only (the
++live `tick` path keeps a fresh `UUID()`). New test: `reconcileEmitsDeterministicID`
++(re-reconciling the same snapshot yields the same id). Dependency-free (no CryptoKit —
++ADR-0002 core stays `Foundation`-only).
++
++### F3 — [stage-2] AC-14 "state is one of the defined states" gate is vacuous — **dismissed (N/A by construction)**
++`Snapshot.state: TimerState` is a strongly-typed enum; a foreign case is unrepresentable and
++`JSONDecoder` rejects it before `reconcile` runs. The clause is satisfied by construction, not
++by a runtime branch. Correct for a `library-sdk`; no code or test change needed.
++
++### F4 — [stage-2] `swift test` needs explicit Testing.framework flags on this host — **dismissed (CI note, not a defect)**
++CommandLineTools-only host (no full Xcode) requires the `-F` / `-rpath` flags. Already wired in
++the repo `Makefile` (`make test`); on a full-Xcode host the flags are harmless no-ops. All
++tests pass. No action.
++
++## Re-verification after fixes
++
++`make vet` — clean build. `make test` — **82 tests in 14 suites, all pass** (80 baseline + 2
++new: title-on-restore, deterministic-id). The two Fix-now findings re-entered the TDD loop
++(failing test first, then minimal production code) and the changed surface was re-reviewed
++against AC-19 and §7 determinism.
++
++## Gate result
++
++**PASS.** Every §4 user story and §5 AC is satisfied and covered end-to-end by real tests;
++both stage-1/stage-2 Fix-now findings are resolved and re-verified; the two informational
++findings are dismissed with reason. No open stage-1 finding remains.
+diff --git a/docs/features/timer-core/adr/0001-host-driven-pure-reducer.md b/docs/features/timer-core/adr/0001-host-driven-pure-reducer.md
+new file mode 100644
+index 0000000..ce7ca2a
+--- /dev/null
++++ b/docs/features/timer-core/adr/0001-host-driven-pure-reducer.md
+@@ -0,0 +1,62 @@
++---
++status: Accepted
++owner: "Architect"
++reviewers: ["Tech Lead"]
++updated_at: "2026-07-05"
++feature_size: "M"
++ticket: "timer-core"
++---
++
++# 0001 — Drive the engine as a host-driven pure reducer (no internal timer)
++
++- **Status:** Accepted
++- **Date:** 2026-07-05
++- **Deciders:** Architect + author (Socratic walk)
++
++## Context
++
++`timer-core` is the trust-critical engine that drives the `focus → overtime → break → focus`
++loop and must restore correctly across relaunch and sleep/wake (N1). How the engine advances
++time — whether it owns a scheduler or is driven from outside — shapes its entire public API,
++its testability, and its idle cost. This decision is taken at §4 before any other tactical choice.
++
++## Decision drivers
++
++- State-machine safety NFR (spec §6): every command in every state → valid state or no-op; never crash.
++- Idle / paused cost NFR (spec §6): ≤ 1% CPU idle/paused; **0 scheduled tick wakeups when not counting**.
++- Headless testability convention (`architecture-map.md`): the engine is tested with an injected `Clock`.
++- Reconciliation determinism (spec §6): `reconcile` is a pure total function of snapshot + time.
++
++## Considered options
++
++1. **Host-driven pure reducer** — the engine holds no `Timer`, schedules no wakeups; exposes
++   `tick(now)` / `reconcile(snapshot, now)` / command handlers; an external host loop drives it at 1 s.
++2. **Self-driving engine** — the engine owns a `DispatchSourceTimer`/`Timer` and advances itself.
++
++## Decision outcome
++
++**Chosen:** Option 1 (host-driven pure reducer). A pure reducer is trivially testable by
++feeding an injected `Clock`, cannot leak wakeups while idle (the host simply stops calling it),
++and makes `reconcile` a pure function — directly satisfying the determinism and idle-cost NFRs.
++A self-driving engine would couple scheduling into the core, defeat the 0-wakeup target, and be
++far harder to test deterministically.
++
++## Consequences
++
++**Positive**
++- Deterministic, fully headless-testable with a controllable clock.
++- 0 scheduled wakeups when not counting — the idle-cost NFR is met by construction.
++- The 1 s cadence + drive lifecycle become the host's responsibility, keeping core pure.
++
++**Negative**
++- The host loop must be built and correct (a driving responsibility outside this feature).
++- The engine returns updated state on every `tick(now)`; throttling to ≤ 1 Hz is the host's job.
++
++**Neutral**
++- Switching to a self-driving model later is possible but would rewrite the public API and every consumer.
++
++## Links
++
++- Spec: [[../spec.md]] §1 ¶3, §6 (Display cadence / Idle cost / State-machine safety)
++- SAD: [[../sad.md]] §4
++- Related ADR: [[0003-embed-latched-settings-in-snapshot]]
+diff --git a/docs/features/timer-core/adr/0002-overtime-as-distinct-state.md b/docs/features/timer-core/adr/0002-overtime-as-distinct-state.md
+new file mode 100644
+index 0000000..1b6e91c
+--- /dev/null
++++ b/docs/features/timer-core/adr/0002-overtime-as-distinct-state.md
+@@ -0,0 +1,58 @@
++---
++status: Accepted
++owner: "Architect"
++reviewers: ["Tech Lead"]
++updated_at: "2026-07-05"
++feature_size: "M"
++ticket: "timer-core"
++---
++
++# 0002 — Model overtime as a distinct first-class state
++
++- **Status:** Accepted
++- **Date:** 2026-07-05
++- **Deciders:** Architect + author (Socratic walk)
++
++## Context
++
++FocusBar's signature behaviour is keeping the timer counting past zero (overtime) and recording
++the real end time. The engine's state set is the contract every observer (menu bar, notifications,
++widget) switches on. How overtime is represented — a dedicated state vs a sign flip inside `focus`
++— determines both that observation contract and how overtime duration is isolated from planned time.
++
++## Decision drivers
++
++- Overtime integrity (spec §6 / quality goal #3): time past zero captured as a separate value, never conflated with planned.
++- State-machine safety: a small, explicit state set is exhaustively testable (spec §7 — 100% transition coverage).
++- Clean observation contract for downstream UI features (menu bar / notifications).
++
++## Considered options
++
++1. **Distinct `overtime` state** — on the zero-crossing (overtime enabled) the engine enters a
++   dedicated `overtime` state counting up from zero.
++2. **Negative `remaining` inside `focus`** — stay in `focus` and let `remaining` go negative past zero.
++
++## Decision outcome
++
++**Chosen:** Option 1 (distinct state). A dedicated state makes overtime observable without
++sign-checking, keeps the overtime duration (time strictly after zero) trivially separable from
++planned, and yields an exhaustively enumerable state set. A negative-`remaining` model overloads
++one state with two meanings and forces every observer to special-case the sign.
++
++## Consequences
++
++**Positive**
++- Overtime is directly observable; planned/actual/overtime stay cleanly separable (AC-09).
++- The finite state set (`idle · focus · overtime · break · paused · awaitingNext`) is exhaustively testable.
++
++**Negative**
++- One more state and its transitions to specify and cover (finish, convert-to-break, restore-into-overtime).
++
++**Neutral**
++- Breaks deliberately never enter overtime — overtime is a focus-only behaviour (AC-12).
++
++## Links
++
++- Spec: [[../spec.md]] §1 ¶3, AC-02, AC-09, AC-13, AC-16
++- SAD: [[../sad.md]] §4, §5
++- Related ADR: [[0003-embed-latched-settings-in-snapshot]]
+diff --git a/docs/features/timer-core/adr/0003-embed-latched-settings-in-snapshot.md b/docs/features/timer-core/adr/0003-embed-latched-settings-in-snapshot.md
+new file mode 100644
+index 0000000..2e2d7e0
+--- /dev/null
++++ b/docs/features/timer-core/adr/0003-embed-latched-settings-in-snapshot.md
+@@ -0,0 +1,57 @@
++---
++status: Accepted
++owner: "Architect"
++reviewers: ["Tech Lead"]
++updated_at: "2026-07-05"
++feature_size: "M"
++ticket: "timer-core"
++---
++
++# 0003 — Embed the latched settings in the snapshot; reconcile is pure of AppSettings
++
++- **Status:** Accepted
++- **Date:** 2026-07-05
++- **Deciders:** Architect + author (Socratic walk)
++
++## Context
++
++The engine restores an in-progress session from a snapshot + the current time across relaunch and
++sleep/wake (N1). Whether `reconcile` re-reads the live `AppSettings` or reads settings captured in
++the snapshot determines whether restore is deterministic when settings changed between sessions.
++
++## Decision drivers
++
++- Reconciliation determinism (spec §6): `reconcile(snapshot, now)` is a pure total function — identical inputs → identical state, 100% of runs.
++- Never lose / never corrupt a session (N1): restore must not depend on mutable external state.
++- AC-10 / AC-10b: reconcile reads the overtime flag from the snapshot's embedded settings, not a live read.
++
++## Considered options
++
++1. **Embed the five latched settings in the snapshot** — reconcile is a pure function of snapshot + now.
++2. **Reconcile re-reads live `AppSettings`** — a smaller snapshot, but restore depends on current settings.
++
++## Decision outcome
++
++**Chosen:** Option 1 (embed latched settings). Embedding the five latched values (focus duration,
++both break durations, focus-count threshold, overtime flag) makes `reconcile` pure and total, so a
++settings change between sessions cannot alter how a mid-flight session restores. The auto-start flag
++is deliberately **not** latched — it is a live-operation behaviour read at each terminal boundary,
++and reconcile never consults it (AC-10b), so a long sleep never fabricates segments.
++
++## Consequences
++
++**Positive**
++- `reconcile` is deterministic and unit/property-testable in isolation (quality goal #1).
++- A between-session settings change cannot corrupt an in-flight restore.
++
++**Negative**
++- The snapshot is larger and carries a schema version; changing its shape later needs versioning/migration.
++
++**Neutral**
++- Snapshot validity (schema version, defined state, non-negative durations) is gated on restore (AC-14).
++
++## Links
++
++- Spec: [[../spec.md]] §1 ¶3, §6 (Reconciliation determinism), AC-10, AC-10b, AC-14
++- SAD: [[../sad.md]] §4, §8
++- Related ADR: [[0001-host-driven-pure-reducer]], [[0004-engine-owns-snapshot-type]]
+diff --git a/docs/features/timer-core/adr/0004-engine-owns-snapshot-type.md b/docs/features/timer-core/adr/0004-engine-owns-snapshot-type.md
+new file mode 100644
+index 0000000..ead1056
+--- /dev/null
++++ b/docs/features/timer-core/adr/0004-engine-owns-snapshot-type.md
+@@ -0,0 +1,57 @@
++---
++status: Accepted
++owner: "Architect"
++reviewers: ["Tech Lead"]
++updated_at: "2026-07-05"
++feature_size: "M"
++ticket: "timer-core"
++---
++
++# 0004 — The engine owns the serializable snapshot value type
++
++- **Status:** Accepted
++- **Date:** 2026-07-05
++- **Deciders:** Architect + author (Socratic walk)
++
++## Context
++
++The serializable snapshot is emitted by the engine and consumed by a later session-persistence
++feature that stores and reloads it. Spec §8 OQ3 left ownership of the value type open (default:
++the engine owns it). Design needs a concrete type for §5 and as the output of `reconcile`, so the
++question is resolved now. This ADR closes spec §8 OQ3.
++
++## Decision drivers
++
++- Clean layering (`architecture-map.md`): `FocusCore` defines domain values + ports; adapters live outside; **core imports no persistence layer**.
++- Reconciliation determinism (ADR-0003): the snapshot is `reconcile`'s input/output — it belongs where reconcile lives.
++- Downstream (`data-model`, `api`) needs a fixed type to generate against.
++
++## Considered options
++
++1. **The engine owns `Snapshot`** — defined as a value type in `FocusCore`; persistence serializes/stores it.
++2. **The persistence feature defines `Snapshot`** — the engine depends on the persistence module's type.
++
++## Decision outcome
++
++**Chosen:** Option 1 (engine owns it). Placing `Snapshot` (and its schema version) in `FocusCore`
++keeps the core dependency-free — it never imports the persistence layer — and matches the existing
++convention that domain values + ports live in `FocusCore`. Option 2 would invert the layering,
++making the trust-critical core depend on a storage feature.
++
++## Consequences
++
++**Positive**
++- Core stays dependency-free and pure; `reconcile`'s I/O type is co-located with it.
++- `data-model` / `api` have a concrete, fixed type to target.
++
++**Negative**
++- The engine owns the snapshot schema version and its evolution/versioning going forward.
++
++**Neutral**
++- The persistence feature adapts (serializes) the engine's type rather than defining its own.
++
++## Links
++
++- Spec: [[../spec.md]] §8 (OQ3 — resolved here)
++- SAD: [[../sad.md]] §4, §5
++- Related ADR: [[0003-embed-latched-settings-in-snapshot]]
+diff --git a/docs/features/timer-core/adr/0005-illegal-transition-noop-invalid-input-error.md b/docs/features/timer-core/adr/0005-illegal-transition-noop-invalid-input-error.md
+new file mode 100644
+index 0000000..c804121
+--- /dev/null
++++ b/docs/features/timer-core/adr/0005-illegal-transition-noop-invalid-input-error.md
+@@ -0,0 +1,63 @@
++---
++status: Accepted
++owner: "Architect"
++reviewers: ["Tech Lead"]
++updated_at: "2026-07-05"
++feature_size: "M"
++ticket: "timer-core"
++---
++
++# 0005 — Illegal transitions are silent no-ops; invalid input is a typed error
++
++- **Status:** Accepted
++- **Date:** 2026-07-05
++- **Deciders:** Architect + author (Socratic walk)
++
++## Context
++
++The engine exposes a command API (`start`, `pause`, `resume`, `finish`, `convertToBreak`, `cancel`,
++`startNext`) consumed by the host loop, menu bar, and hotkeys. Two distinct failure kinds arise:
++a command that is not valid in the current state (e.g. `resume` while idle), and structurally
++invalid input (a non-positive focus duration). How each is signalled is a contract seen by ≥ 2
++consuming modules.
++
++## Decision drivers
++
++- State-machine safety (spec §6): every command in every state → valid new state or a no-op; never crash.
++- AC-08: illegal transitions (`resume` from idle, `start` from a non-idle state) are ignored.
++- AC-07: a non-positive focus duration is refused and signals that a positive duration is required.
++- Repo convention (`architecture-map.md`): typed `throws` with a per-package `enum …Error`.
++
++## Considered options
++
++1. **No-op for illegal transitions + typed error for invalid input** — structural illegality is
++   ignored (the engine stays in its current state); bad input throws a typed error.
++2. **Throw on everything** — both illegal transitions and invalid input raise typed errors.
++3. **Return a `Result` / command-outcome value** for every command instead of throwing.
++
++## Decision outcome
++
++**Chosen:** Option 1. Treating an illegal transition as a no-op directly realises the
++state-machine-safety NFR (a mis-timed command from a hotkey or a double-tap can never crash or
++corrupt the session) and matches AC-08's "ignored" wording, while reserving a typed error for the
++one case a caller must handle — a non-positive duration (AC-07). Throwing on every illegal
++transition (Option 2) would force every call site to wrap benign, expected no-ops in error
++handling; a `Result` for every command (Option 3) is heavier than the single real error case warrants.
++
++## Consequences
++
++**Positive**
++- Callers issue commands without defensive guards; the engine is crash-proof under any command in any state.
++- Exactly one error path (invalid duration) to handle, matching the repo's typed-`throws` convention.
++
++**Negative**
++- A silent no-op gives the caller no signal that a command was rejected — the UI must read state to confirm.
++
++**Neutral**
++- The same positive-duration guard applies to every focus entry (`start`, `startNext`, auto-start chaining — AC-07).
++
++## Links
++
++- Spec: [[../spec.md]] AC-07, AC-08, §6 (State-machine safety)
++- SAD: [[../sad.md]] §8
++- Related ADR: [[0001-host-driven-pure-reducer]]
+diff --git a/docs/features/timer-core/changelog.md b/docs/features/timer-core/changelog.md
+new file mode 100644
+index 0000000..46a7223
+--- /dev/null
++++ b/docs/features/timer-core/changelog.md
+@@ -0,0 +1,48 @@
++# Changelog — timer-core
++
++## timer-core — overtime-aware headless timer engine
++
++**What:** FocusBar now has its core state machine — a pure, headless timer engine (`FocusCore`)
++that drives the full `focus → overtime → break → focus` pomodoro loop with pause/resume, keeps
++counting *past zero* into a first-class overtime state instead of hard-stopping, and records every
++completed focus as three separate values (planned / actual / overtime). It reconciles the correct
++state from a snapshot + the current time, so an in-progress session survives quit and sleep/wake
++and is never silently lost.
++
++**Why:** Engineers doing deep work get broken out of flow by timers that hard-stop at zero and log
++the *planned* 25/50 minutes instead of the *real* time worked ([spec](./spec.md) §1–§2, v1 pains
++#1–#2). This is the first feature after the greenfield scaffold and the trust gate for the whole
++app (N1 — never lose a session): nothing else (menu bar, notifications, worklog, stats) can be
++built until the engine's state model and reconciliation exist. Key decisions:
++[ADR-0001](./adr/0001-host-driven-pure-reducer.md) (host-driven pure reducer — the engine holds no
++`Timer`, schedules no wakeups), [ADR-0002](./adr/0002-overtime-as-distinct-state.md) (overtime as a
++distinct up-counting state), [ADR-0003](./adr/0003-embed-latched-settings-in-snapshot.md) (embed the
++latched settings in the snapshot so `reconcile` is pure of `AppSettings`),
++[ADR-0004](./adr/0004-engine-owns-snapshot-type.md) (the engine owns the snapshot value type),
++[ADR-0005](./adr/0005-illegal-transition-noop-invalid-input-error.md) (illegal transitions are
++silent no-ops; only a non-positive focus duration throws).
++
++**How to use:** Consume the `FocusCore` SwiftPM library (`Packages/FocusCore`). The host owns a
++`TimerEngine` value, injects a `Clock`, drives it at a 1 s cadence, and re-reads `state` after each
++call. Public surface is in [`contracts/public-api.md`](./contracts/public-api.md). Example:
++
++```swift
++var engine = TimerEngine(clock: wallClock)
++try engine.start(settings: appSettings, title: "write the RFC")   // → .focus(remaining:)
++let record = engine.tick()                                        // drive each second
++// on relaunch:
++let restored = engine.reconcile(savedSnapshot)                    // pure of AppSettings; emits if a focus expired while closed
++```
++
++**Operational notes:**
++- Migration: <!-- none — no persistence in this feature; the engine only *emits* a serializable `Snapshot`, a later session-persistence feature stores it (spec §3). -->
++- Feature flag / config: <!-- none. --> Behaviour defaults: overtime **on**, auto-start **off**
++  (spec §1 assumption ledger).
++- Rollback: pure library addition under `Packages/FocusCore`; no wired consumers yet — revert the
++  branch to back out.
++
++**Acceptance criteria delivered:** AC-01…AC-20 (incl. AC-10b) — start/countdown, overtime,
++overtime-off completion, long-break tally, manual `awaitingNext`, pause/resume (focus + break),
++positive-duration guard, illegal-transition no-ops, three-value recording, relaunch + sleep/wake
++reconciliation (incl. backward-clock clamp and snapshot validity gate), auto-start chaining,
++finish/convert overtime, early end, cancel, and the optional immutable task title.
+diff --git a/docs/features/timer-core/contracts/api-sync-report.md b/docs/features/timer-core/contracts/api-sync-report.md
+new file mode 100644
+index 0000000..112efe6
+--- /dev/null
++++ b/docs/features/timer-core/contracts/api-sync-report.md
+@@ -0,0 +1,103 @@
++---
++status: Draft
++owner: "Lib owner (FocusCore)"
++updated_at: "2026-07-05"
++contract: public-api.md
++surface: library-sdk
++last_reconcile: "2026-07-05 — data-model.md gained Snapshot.capturedAt; F1 closed"
++---
++
++# API sync report — timer-core
++
++Drift check for [`public-api.md`](./public-api.md). The contract form is **`library-sdk`** (public Swift
++signatures), so the standard HTTP checklist is read in its library analogue:
++`endpoint↔model → signature↔model`, `error-code↔repo → error↔ADR`, `validation↔constraint` (unchanged),
++`OpenAPI↔sequence → signature↔sequence`.
++
++## Inputs read
++
++| Input | Status | Used for |
++|---|---|---|
++| `data-model.md` | ✓ found | value types, fields, invariants |
++| `sad.md` §6 (8 flows) | ✓ found | command list, error/guard branches, restore cases |
++| `sad.md` §4/§5, ADR-0001..0005 | ✓ found | reducer shape, overtime state, reconcile purity, snapshot ownership, error model |
++| `spec.md` §4/§5 | ✓ found | 7 user stories, 20 ACs |
++| `sad.md` frontmatter `target_surfaces` | ✓ `[library-sdk]` | contract form (read, not re-derived) |
++| async flows | none | → **no `events.md`** (§6 note: synchronous in-process engine) |
++
++## Forward drift checklist (contract derived correctly)
++
++| # | Check (library-sdk analogue) | Result |
++|---|---|---|
++| 1 | **signature ↔ model** — every public field traces to a `data-model.md` column | ⚠ **1 gap** — `CyclePosition` shape (F2, under-specified). `Snapshot.capturedAt` **now in the model** (F1 closed via `--reconcile`). All other fields ✓ |
++| 2 | **error ↔ ADR** — every typed error exists in the decided error model | ✓ `TimerError.nonPositiveFocusDuration` ↔ ADR-0005 + AC-07; illegal transitions = no-op (no error) ✓ |
++| 3 | **validation ↔ constraint** — every guard traces to a model/AC constraint | ✓ `focusDuration > 0` guard ↔ data-model constraint + AC-07 (applied at **every** focus entry — `start` + `startNext`) |
++| 4 | **signature ↔ sequence** — every command appears in a §6 flow | ⚠ **2 gaps** — `updateSettings` (F5, no flow) & `snapshot()` producer (F5b, only the *load* is shown). All 10 other commands ✓ |
++
++## Back-feed coverage cross-check (bidirectional)
++
++- **Every §5 AC → ≥ 1 API element:** ✓ all 20 ACs mapped (see `public-api.md` §6). No AC unmapped.
++- **Every command → a §4 US + ≥ 1 AC:** ✓ (see `public-api.md` §6 footer). No orphan command.
++- **Every §6 `alt` branch → a contract response:** ✓ — Flow 2/8 restore branches → `reconcile` rows (§3);
++  Flow 7 guard branches → `throws` / no-op; Flow 4/5 emit branches → `FocusSession?` returns.
++- **API elements the contract needs but no §6 flow shows:** `updateSettings` (F5) and the `snapshot()`
++  producer (F5b) — recorded below as OQs owned by the upstream stage, not silently absorbed.
++
++## Field-origins table (one row per public element)
++
++`origin`: the input a field/signature traces to. `confidence`: **high** = copied verbatim; **med** =
++derived from an AC/ADR with a shape choice; **low** = under-specified upstream, modelled minimally here.
++
++| Public element | Origin | Confidence |
++|---|---|---|
++| `FocusSession.{id,planned,actual,overtime,title}` | data-model §FocusSession | high |
++| `Snapshot.{schemaVersion,state,latched,cycle}` | data-model §Snapshot | high |
++| `Snapshot.capturedAt` | data-model §Snapshot (added via `--reconcile`) + AC-11 + AC-14 | high *(was low → F1, now closed)* |
++| `LatchedSettings.*` (5 fields) | data-model §LatchedSettings | high |
++| `AppSettings.*` (6 fields) | data-model §AppSettings | high |
++| `Cycle.{currentSegment,longBreakTally,position}` | data-model §Cycle | high |
++| `CyclePosition` (members) | data-model §Cycle (type named, members not) | **low → F2** |
++| `SegmentKind` | data-model (`focus\|break(short\|long)`) | high |
++| `TimerState` cases | data-model §64 + spec §1¶3 state set | high |
++| `TimerState` **payloads** (`remaining`/`elapsed`) | D2 (ADR-0002); spec §6 cadence | med |
++| `Paused` (frozen remaining + segment) | AC-06/20/10b — internal representation | med → F4 |
++| `TimerError.nonPositiveFocusDuration` | ADR-0005 + AC-07 | high |
++| `TimerEngine.init(clock:)` | D3; architecture-map §68/§84 | high |
++| `start` / `tick` / `pause` / `resume` / `endFocus` / `finishOvertime` / `convertToBreak` / `startNext` / `cancel` / `reconcile` | §6 Flows 1–8 | high |
++| command return `FocusSession?` | D1 | med |
++| `snapshot()` producer | §3 persistence handoff (load shown, produce implied) | med → F5b |
++| `updateSettings(_:)` | AC-15/AC-10b "auto-start read live" + parameter-free `tick` | med → F5 |
++
++## Findings & resolutions (4-state)
++
++Load-bearing API-shape forks (return shape D1, timing readout D2, time source D3) were resolved
++interactively with the owner before writing — recorded in `public-api.md` §0. Remaining findings:
++
++| # | Sev | Finding | 4-state resolution |
++|---|---|---|---|
++| **F1** | ~~core~~ **closed** | `Snapshot.capturedAt: Instant` was required by AC-11 (elapsed across relaunch) & AC-14 (future-timestamp gate) but was absent from `data-model.md` §Snapshot. | **Fixed (upstream) → `data-model.md` §Snapshot gained `capturedAt`** during `--reconcile` (2026-07-05, owner-authorized; the model's own prose already presumed the field). Field-origin tightened low→high. `reconcile` is now a sound pure function of `(snapshot, now)`. |
++| **F2** | low | `CyclePosition` is named in `data-model.md` §Cycle but has no members; contract models it as a two-phase marker (`focusPhase`/`breakPhase`). | **Accept** (contract) + note for `data-model` to firm up during `implement`. Low blast radius — internal to `Cycle`. |
++| **F3** | — | **Resolved.** Artifact conflict on the time source: spec §1¶3 / sequence labels write `tick(now)` (parameter) vs architecture-map §68/§84 / SAD §2/§5 (injected `Clock`). | **Fixed (contract) → injected `Clock` (D3)**, owner-confirmed. The spec's `(now)` reads as the logical input obtained from `clock.now`. |
++| **F4** | note | `Paused` struct introduced to hold frozen `remaining` + `segment` so `resume` restores focus-vs-break (AC-06/20) and a paused snapshot restores time-invariantly (AC-10b). No named data-model entity. | **Accept** — internal representation of the `.paused` case; fully AC-traced. |
++| **F5** | med | `updateSettings(_:)` is needed to deliver a **live** `autoStartEnabled` (read at each terminal boundary, AC-15/AC-10b) and the next segment's latched-5, but **no §6 flow shows mid-session settings delivery** into a parameter-free `tick`. | **Save-as-OQ → owner `sequences`**, due before finalize. Recommended: add a short "settings delivered live" flow (host → engine), *or* confirm the engine holds settings from `start` + `updateSettings`. Contract includes the method now (marked ⚠). |
++| **F5b** | low | `snapshot()` producer: Flow 2 shows the host *loading* the last snapshot but no flow shows the engine *producing* it, though §3 (persistence stores "the live snapshot") + ADR-0004 (engine owns it) require a producer. | **Accept** — clear consequence of ADR-0004; a `snapshot()` accessor is the minimal producer. Optional: `sequences` add the persist arrow. |
++
++**Reconcile note (2026-07-05):** F1 (the core signature↔model gap) was closed by the owner-authorized
++one-row addition of `Snapshot.capturedAt` to `data-model.md` — the model's own prose (future-timestamp
++rule, AC-11 fixture) already presumed the field, so this fixed an internal model inconsistency too. F5
++remains the analogous back-feed to `sequences`, carried below.
++
++## Open questions raised (back-feed to upstream owners)
++
++- [x] ~~**`Snapshot.capturedAt` missing from the data model.**~~ **Closed 2026-07-05** — added to
++  `data-model.md` §Snapshot via `--reconcile`.
++- [ ] **Live settings delivery flow.** How does the live `autoStartEnabled` (+ next-segment latched-5)
++  reach a parameter-free `tick` at a terminal boundary? Contract assumes an `updateSettings(_:)` method;
++  confirm or add a §6 flow. — owner: **`sequences`**, due: *before the contract is finalized*.
++
++## Verdict
++
++Contract **written and internally coherent**; all 20 ACs traced both directions. **1 upstream OQ remains**
++(F5 med → `sequences`) to close before this contract is marked final — resolve it, then optionally
++`/sdd:api timer-core --reconcile` again. F1 (core) is **closed**. No `events.md` (no async). Lint N/A
++(no OpenAPI); the Swift signatures are checked by the compiler when `implement` builds the module.
+diff --git a/docs/features/timer-core/contracts/public-api.md b/docs/features/timer-core/contracts/public-api.md
+new file mode 100644
+index 0000000..ab4d4d9
+--- /dev/null
++++ b/docs/features/timer-core/contracts/public-api.md
+@@ -0,0 +1,373 @@
++---
++status: Draft
++owner: "Lib owner (FocusCore)"
++reviewers: ["Tech Lead", "PM"]
++updated_at: "2026-07-05"
++feature_size: "M"
++surface: library-sdk
++derived_from:
++  - data-model.md            # value types + invariants
++  - sad.md §6                # 8 sequence flows (command list, error branches)
++  - spec.md §4/§5            # 7 user stories, 20 acceptance criteria
++  - sad.md ADR-0001..0005    # reducer shape, overtime state, reconcile purity, snapshot ownership, error model
++---
++
++# Public API contract — timer-core
++
++> **Surface: `library-sdk`** (`sad.md` frontmatter `target_surfaces: [library-sdk]`). `timer-core` has
++> **no HTTP / gRPC / CLI surface** — its contract is the **public Swift signatures + value types** the
++> `FocusCore` module exposes. This document is **derived**, not hand-typed: every type traces to a
++> `data-model.md` entity, every command to a `sad.md` §6 flow, every guard to a `spec.md` §5 AC.
++> Drift against those sources is tracked in [`api-sync-report.md`](./api-sync-report.md).
++>
++> **No `events.md`** — the engine is a synchronous in-process reducer with no message bus, webhook, or
++> async actor (`sad.md` §6 note). There are no async flows to contract.
++
++Module: **`FocusCore`** · Path: `Packages/FocusCore/Sources/FocusCore/` · Swift 6, macOS 14.0+.
++
++---
++
++## 0. API-shape decisions (locked during derivation)
++
++Three public-API ergonomics the upstream artifacts left open, resolved with the owner:
++
++| # | Decision | Chosen | Rationale |
++|---|---|---|---|
++| D1 | How a command surfaces state + an emitted record | **Mutating `struct`; `private(set) var state`; commands return `FocusSession?`** (the only value that leaves) | Compact; "host owns the observable state" (SAD §1). `tick`/`reconcile` can also emit (AC-03/AC-10). |
++| D2 | How the host reads remaining/elapsed for the ≤1 s cadence | **Timing payloads on `TimerState`** (`.focus(remaining:)`, `.overtime(elapsed:)`, …) | ADR-0002 "observers switch on the state"; recomputed each `tick`. |
++| D3 | How the engine obtains "now" | **Constructor-injected `Clock`** (`init(clock:)`); reads `clock.now` internally | architecture-map §68/§84 ("injected Clock", "tests inject a controllable one") + SAD §2/§5. Resolves the spec's `tick(now)` notation (the `now` is the logical input, read from the injected clock). |
++
++---
++
++## 1. Public value types
++
++All types below are **`Sendable` + `Equatable`**. Types the persistence feature serializes
++(`Snapshot`, `FocusSession`, and everything they embed) are additionally **`Codable`**. `Duration` is
++Swift's `Duration`; identity is `UUID` (repo convention). Ownership per ADR-0004.
++
++### 1.1 `TimerState` — the observable state (payloads carry live timing · D2, ADR-0002)
++
++```swift
++public enum TimerState: Sendable, Equatable, Codable {
++    case idle
++    case focus(remaining: Duration)                     // counting down
++    case overtime(elapsed: Duration)                    // counting UP from the zero-crossing
++    case breakRunning(SegmentKind, remaining: Duration) // short or long break, counting down
++    case paused(Paused)                                 // frozen; time-invariant
++    case awaitingNext(next: SegmentKind)                // resting; startNext opens `next`
++}
++
++public struct Paused: Sendable, Equatable, Codable {
++    public let segment: SegmentKind   // what was paused — focus / shortBreak / longBreak
++    public let remaining: Duration    // frozen remaining at the pause instant (never decays)
++}
++```
++
++- `overtime` carries **`elapsed`** (time strictly after zero, counting up), not `remaining` — overtime
++  has no deadline (ADR-0002; AC-02).
++- `paused` is reachable **only from `focus` / `breakRunning`** — never from `overtime` (spec §8 OQ1
++  resolved: no pause in overtime). `Paused.segment` lets `resume` restore the exact prior case (AC-06 /
++  AC-20), and lets a paused snapshot restore time-invariantly (AC-10b).
++- `awaitingNext(next:)` remembers the cycle-dictated next segment so `startNext` opens the right one
++  and a restored `awaitingNext` preserves it (AC-05 / AC-10b).
++
++### 1.2 `SegmentKind` — the unit of latching
++
++```swift
++public enum SegmentKind: Sendable, Equatable, Codable {
++    case focus
++    case shortBreak
++    case longBreak
++}
++```
++
++`data-model.md` writes this `focus | break(short) | break(long)`; flattened here to three cases (a break's
++long/short-ness is intrinsic to the segment, so it is one enum, not `break(BreakKind)`).
++
++### 1.3 `FocusSession` — the emitted record (the only value that leaves as a "record")
++
++```swift
++public struct FocusSession: Sendable, Equatable, Codable, Identifiable {
++    public let id: UUID           // app-generated at focus start (repo ID convention)
++    public let planned: Duration  // ≥ 0 — the focus duration chosen at start
++    public let actual: Duration   // ≥ 0 — real focused wall-clock, EXCLUDING paused spans
++    public let overtime: Duration // ≥ 0 — only time accrued STRICTLY after the zero-crossing
++    public let title: String?     // optional, opaque, immutable for the session's life (AC-19)
++}
++```
++
++**Invariant (AC-09 / §7 KPI):** the three durations are three separate, non-negative, non-overlapping
++values — `actual = planned + overtime` on the overtime path; `actual < planned, overtime = 0` on an
++early end. Emitted per completed **focus** only; **break completion emits nothing** (AC-12).
++
++### 1.4 `Snapshot` — the serializable restore value (engine-owned · ADR-0004)
++
++```swift
++public struct Snapshot: Sendable, Equatable, Codable {
++    public let schemaVersion: Int        // == TimerEngine.currentSchemaVersion (1) — validity gate (AC-14)
++    public let state: TimerState
++    public let latched: LatchedSettings  // the 5 settings latched at segment entry (ADR-0003)
++    public let cycle: Cycle              // tally + position, so restore sequences the next break
++    public let capturedAt: Instant       // wall-clock instant the snapshot was taken
++    public let title: String?            // running-focus title, so a focus completed by reconcile keeps it (AC-19)
++}
++```
++
++> **`capturedAt`** traces to `data-model.md` §Snapshot (added during `--reconcile`, closing finding F1).
++> `reconcile` computes `elapsed = clock.now − capturedAt` (clamped ≥ 0, AC-11); AC-14's "`capturedAt`
++> later than the current time ⇒ backward clock" gate reads exactly this field (a future value is an
++> AC-11 clamp, **not** a reset — N1 > future-timestamp reset).
++>
++> **`title`** traces to `data-model.md` §Snapshot (added during `review`, closing the title-on-restore
++> finding). The running focus's title is embedded so a focus that `reconcile` completes on the
++> overtime-off past-deadline path emits a `FocusSession` carrying the title, and a restored running
++> focus keeps it for its eventual record — AC-19's "attached to the recorded session" survives a
++> relaunch boundary. `nil` for non-focus / untitled states.
++
++`Instant` is the `Clock` port's **wall-clock** instant (must survive sleep/relaunch — a monotonic clock
++would not). Concrete type fixed by `Ports/Clock.swift`; wall-clock `Date` is the expected choice.
++
++### 1.5 `LatchedSettings` — the five settings latched at segment entry (embedded in `Snapshot`)
++
++```swift
++public struct LatchedSettings: Sendable, Equatable, Codable {
++    public let focusDuration: Duration        // > 0 (guarded at the command boundary — AC-07)
++    public let shortBreakDuration: Duration   // trusted upstream (no validation here)
++    public let longBreakDuration: Duration    // trusted upstream
++    public let focusesBeforeLongBreak: Int    // the long-break threshold; trusted upstream
++    public let overtimeEnabled: Bool          // read once at segment entry, held for the segment
++}
++```
++
++**The `autoStartEnabled` flag is deliberately absent** — it is *not* latched (read live at each terminal
++boundary, AC-10b/AC-15), so `reconcile` never consults it.
++
++### 1.6 `Cycle` — cycle position + long-break tally (embedded in `Snapshot`)
++
++```swift
++public struct Cycle: Sendable, Equatable, Codable {
++    public let currentSegment: SegmentKind
++    public let longBreakTally: Int          // ≥ 0 — counts only focuses that reached zero;
++                                            //   reset to 0 on long-break start or return to idle
++    public let position: CyclePosition
++}
++
++public enum CyclePosition: Sendable, Equatable, Codable {
++    case focusPhase   // current/last segment is a focus → next is a break
++    case breakPhase   // current/last segment is a break → next is a focus
++}
++```
++
++> `CyclePosition`'s concrete shape is under-specified in `data-model.md` (listed as a field type with no
++> members). Modelled minimally here as the two-phase sequence marker; `position` + `longBreakTally` +
++> the latched `focusesBeforeLongBreak` together dictate whether the next break is long or short. Tracked
++> as **finding F2** (owner: `data-model`, low).
++
++### 1.7 `AppSettings` — input value (consumed, **not owned**)
++
++```swift
++public struct AppSettings: Sendable, Equatable, Codable {
++    public let focusDuration: Duration        // > 0 enforced at the engine's command boundary (AC-07)
++    public let shortBreakDuration: Duration   // trusted upstream
++    public let longBreakDuration: Duration    // trusted upstream
++    public let focusesBeforeLongBreak: Int    // trusted upstream
++    public let overtimeEnabled: Bool          // latched
++    public let autoStartEnabled: Bool         // NOT latched — read live at each terminal boundary
++}
++```
++
++The engine reads six fields and **latches five**; editing / validating / persisting `AppSettings` is out
++of scope (a separate settings module owns it).
++
++### 1.8 `TimerError` — the only typed error (ADR-0005)
++
++```swift
++public enum TimerError: Error, Sendable, Equatable {
++    case nonPositiveFocusDuration   // a focus was opened with duration ≤ 0 (AC-07)
++}
++```
++
++**ADR-0005:** illegal transitions are **silent no-ops** (no error); the **only** typed error is invalid
++input — a non-positive focus duration at any focus entry (`start` or `startNext`). Neutral-name
++convention: the case `nonPositiveFocusDuration` is the `module.error_name` analogue for a Swift library.
++
++### 1.9 `Clock` — the injected time port (owned by `Ports/`, shown for completeness)
++
++```swift
++public protocol Clock: Sendable {
++    var now: Instant { get }   // wall-clock; the app injects a real clock, tests a controllable one
++}
++```
++
++Referenced by `TimerEngine.init(clock:)`. Not authored by this contract — it is an existing port
++(architecture-map §69). The engine **never calls `Date()`** directly; it reads `clock.now`.
++
++---
++
++## 2. `TimerEngine` — the public API
++
++```swift
++public struct TimerEngine {
++
++    /// Current observable state. Reflects the last advancing call's `clock.now`. Starts `.idle`.
++    public private(set) var state: TimerState
++
++    /// The snapshot schema version this engine reads/writes (v1 — exactly one version, no migration).
++    public static let currentSchemaVersion: Int   // == 1
++
++    /// Constructor injection (D3, repo convention). Engine begins `.idle`.
++    public init(clock: any Clock)
++
++    // ── Settings lifecycle ──────────────────────────────────────────────
++    /// Deliver a live `AppSettings` change. Latched-5 take effect from the NEXT segment entry; the
++    /// live `autoStartEnabled` takes effect at the NEXT terminal boundary (spec §1¶3; AC-15/AC-10b).
++    /// ⚠ Not shown in any §6 flow — see finding F5.
++    public mutating func updateSettings(_ settings: AppSettings)
++
++    // ── Commands ────────────────────────────────────────────────────────
++    public mutating func start(settings: AppSettings, title: String?) throws  // → focus  (AC-01/07/19)
++    public mutating func tick() -> FocusSession?                              // advance  (AC-02/03/11/12/15)
++    public mutating func pause()                                              // → paused (AC-06/20)
++    public mutating func resume()                                             // paused → (AC-06/20)
++    public mutating func endFocus() -> FocusSession?                         // early end (AC-17)
++    public mutating func finishOvertime() -> FocusSession?                   // (AC-16)
++    public mutating func convertToBreak() -> FocusSession?                   // (AC-13)
++    public mutating func startNext() throws                                  // awaitingNext → (AC-04/05/07)
++    public mutating func cancel()                                            // → idle    (AC-18)
++    public mutating func reconcile(_ snapshot: Snapshot) -> FocusSession?    // restore   (AC-10/10b/11/14)
++
++    // ── Serialization out ───────────────────────────────────────────────
++    /// Produce a serializable snapshot of the current state (stamps `capturedAt = clock.now`).
++    public func snapshot() -> Snapshot
++}
++```
++
++### 2.1 Per-command contract
++
++Legend — **Emits**: returns a `FocusSession?` (non-nil only in the noted case). **Throws**: only
++`TimerError.nonPositiveFocusDuration`. Any command issued from a state not in **Valid from** is a
++**silent no-op** — state unchanged, nothing emitted (ADR-0005; QG-2 state-machine safety).
++
++| Command | Valid from | Effect | Emits | Throws | Trace |
++|---|---|---|---|---|---|
++| `start(settings:title:)` | `idle` | Latch 5 settings; capture optional `title`; → `.focus(remaining: focusDuration)`. Seeds the engine's live settings. | — | `focusDuration ≤ 0` | AC-01/07/19 · Flow 1/7 |
++| `updateSettings(_:)` | any | Replace live settings. No transition, no emit. Latched-5 apply next segment; `autoStart` applies next boundary. | — | — | AC-15/10b (derived) · F5 |
++| `tick()` | `focus`, `overtime`, `breakRunning` | Advance by `clock.now`. Focus→zero: `overtimeEnabled` ⇒ `.overtime(0)`; else complete (see below). Break→zero: complete break (AC-12). Backward clock: elapsed clamped ≥ 0 (AC-11). No-op in `idle`/`paused`/`awaitingNext`. | **focus completion only** (overtime-off, AC-03; `actual=planned, overtime=0`, tally++). Break completion emits nothing. | — | AC-02/03/11/12/15 · Flow 1/4 |
++| `pause()` | `focus`, `breakRunning` | Freeze remaining → `.paused`. | — | — | AC-06/20 · Flow 3 |
++| `resume()` | `paused` | Restore `.focus`/`.breakRunning` from the frozen remaining. | — | — | AC-06/20 · Flow 3 |
++| `endFocus()` | `focus` | Record partial (`actual < planned, overtime = 0`), **does NOT** count tally → `.awaitingNext(next: break)`. Not an auto-start boundary (rests even if auto-start on). | **yes** | — | AC-17 · Flow 5 |
++| `finishOvertime()` | `overtime` | Record (`actual = planned + overtime`), **tally++** → `.awaitingNext(next: break)`; or chain if auto-start on (AC-15). | **yes** | — | AC-16 · Flow 4 |
++| `convertToBreak()` | `overtime` | Record (as finish), **tally++**, open the break **immediately** (bypass `awaitingNext` even if auto-start off) → `.breakRunning(kind)`. | **yes** | — | AC-13 · Flow 1 |
++| `startNext()` | `awaitingNext` | Open the cycle-dictated next segment, latching 5 from live settings. Focus-open guards duration → throws & stays `awaitingNext` (AC-07). Long vs short break from tally vs threshold (AC-04). | — | focus-open with `focusDuration ≤ 0` | AC-04/05/07 · Flow 6/7 |
++| `cancel()` | `focus`, `overtime`, `breakRunning`, `paused`, `awaitingNext` | → `.idle`, reset tally to 0, **discard the current segment without recording** (distinct from `endFocus`). | — | — | AC-18 · Flow 5 |
++| `reconcile(_:)` | any (replaces state) | Restore the correct state from `snapshot` + `clock.now` (§3). **Never throws** — an invalid snapshot resets to `.idle` (AC-14). | **overtime-off restore completion only** (AC-10) | — | AC-10/10b/11/14 · Flow 2/8 |
++| `snapshot()` | any | Produce a `Snapshot` (`capturedAt = clock.now`). Non-mutating. | — | — | §3 persistence handoff · Flow 2 |
++
++### 2.2 Auto-start chaining (AC-15)
++
++At a **terminal boundary** reached by `tick` (focus completes overtime-off), by `finishOvertime`, or by a
++break completing under `tick`, the engine reads the **live** `autoStartEnabled` (from the last
++`start`/`updateSettings`, never latched, never from a snapshot):
++
++- **off** → settle into `.awaitingNext(next:)` (the Engineer issues `startNext`).
++- **on** → skip `awaitingNext`, immediately open the next cycle segment counting (re-applying the AC-07
++  positive-duration guard on a focus-open; a non-positive resolved focus duration refuses and rests in
++  `awaitingNext` — no auto-start livelock).
++
++`endFocus` and `convertToBreak` are **not** auto-start boundaries (early end rests in `awaitingNext`;
++convert opens a break immediately regardless). `reconcile` **never** applies chaining — it settles only
++the snapshot's own segment (AC-10b).
++
++---
++
++## 3. `reconcile(_:)` — the trust-critical restore contract (N1)
++
++`reconcile` is a **pure total function** of `(snapshot, clock.now)` — identical inputs → identical state,
++100% of runs (QG-1; ADR-0003). It **never re-reads `AppSettings`** (uses `snapshot.latched`) and **never
++consults `autoStartEnabled`**.
++
++**Validity gate (AC-14)** — the snapshot is honoured only if **all** hold; otherwise → `.idle` (no crash,
++no corrupt restore):
++1. `schemaVersion == currentSchemaVersion` (v1 — exactly one version, no migration).
++2. `state` is one of the defined `TimerState` cases.
++3. Durations are non-negative and representable (not overflowing).
++- A `capturedAt` **later than** `clock.now` is **NOT** a reset trigger — the AC-11 backward-skew clamp
++  applies and the session is preserved (N1 > future-timestamp reset).
++
++**Restore by source state** (`elapsed = max(0, clock.now − capturedAt)`, AC-11):
++
++| Snapshot state | Condition | Result |
++|---|---|---|
++| `focus` | end time not passed | `.focus(remaining − elapsed)` (AC-10) |
++| `focus` | end passed, `overtimeEnabled` | `.overtime(elapsed past zero-crossing)` (AC-10) |
++| `focus` | end passed, `!overtimeEnabled` | clamp to zero, **emit** `FocusSession` (`actual=planned, overtime=0`, tally++), `.awaitingNext(next: break)` (AC-10) |
++| `overtime` | — | `.overtime(original elapsed + elapsed)` — still counting up from the zero-crossing (AC-10b) |
++| `breakRunning` | deadline not passed | `.breakRunning(kind, remaining − elapsed)` (AC-10b) |
++| `breakRunning` | deadline passed | complete the break (breaks never enter overtime) → `.awaitingNext(next: focus)` (AC-10b) |
++| `paused` | — | restored **unchanged** — time-invariant, elapsed ignored (AC-10b) |
++| `awaitingNext` / `idle` | — | restored **unchanged** — no running countdown (AC-10b) |
++
++The overtime-off `focus` row is the **only** path where `reconcile` returns a non-nil `FocusSession`
++(mirrors the live AC-03 path so a session is never lost on restore — N1).
++
++---
++
++## 4. Concurrency, cadence & usage
++
++- **Non-concurrent reducer** (SAD §8): the host confines all `start`/`tick`/command/`reconcile`/`snapshot`
++  calls to **one actor** — no internal locking. The engine is a value `struct`; the host holds it (e.g.
++  behind an `@Observable` wrapper) and re-reads `state` after each call.
++- **Cadence** (spec §6): the host drives `tick()` at a ≤ 1 s cadence and schedules **0 wakeups when not
++  counting** (idle/paused). The engine holds **no `Timer`**, no last-emitted-second state — it returns
++  updated `state` on every `tick`. The ≤ 1 emitted-tick/second bound is a host-drive precondition, not
++  enforced inside the engine.
++- **Typical loop:**
++  ```swift
++  var engine = TimerEngine(clock: SystemClock())
++  try engine.start(settings: settings, title: "deep-work block")   // → .focus(remaining:)
++  // every ≤1s while counting:
++  if let done = engine.tick() { store.record(done) }               // persist emitted FocusSession
++  store.save(engine.snapshot())                                    // persist live snapshot
++  // on relaunch:
++  if let done = engine.reconcile(store.lastSnapshot()) { store.record(done) }
++  ```
++
++---
++
++## 5. Not in this API (scope guard — spec §3)
++
++No persistence/storage, no UI/notifications/sounds/hotkeys, no stats/worklog/export, no settings
++editing/validation, no mode/preset selection, and **no command to rename a running focus** (the title is
++immutable for the session's life — AC-19). These are separate features that *consume* this SDK.
++
++---
++
++## 6. Traceability — every §5 AC → an API element
++
++| AC | API element(s) |
++|---|---|
++| AC-01 start happy | `start` → `.focus` |
++| AC-02 overtime | `tick` zero-crossing → `.overtime(elapsed:)` |
++| AC-03 overtime-off complete | `tick` → emit `FocusSession` (`actual=planned`), tally++, `.awaitingNext` / chain |
++| AC-04 long-break tally | `startNext` long-vs-short from `Cycle.longBreakTally` vs `focusesBeforeLongBreak` |
++| AC-05 manual awaitingNext | `.awaitingNext` after a segment; `startNext` to advance |
++| AC-06 pause/resume focus | `pause` → `.paused`; `resume` → `.focus` |
++| AC-07 invalid duration | `start` / `startNext` throw `TimerError.nonPositiveFocusDuration` |
++| AC-08 illegal transition | no-op contract (§2.1 "Valid from"); `resume`/`start` from wrong state |
++| AC-09 three durations | `FocusSession.{planned,actual,overtime}` invariant |
++| AC-10 restore focus | `reconcile` focus rows (§3) |
++| AC-10b restore paused/overtime/break/awaitingNext/idle | `reconcile` rows (§3) |
++| AC-11 backward clock | elapsed clamped ≥ 0 in `tick` + `reconcile` |
++| AC-12 break completion | `tick` completes break, no emit, `.awaitingNext` |
++| AC-13 convert to break | `convertToBreak` |
++| AC-14 validity gate | `reconcile` validity gate (§3) + `Snapshot.schemaVersion` |
++| AC-15 auto-start chaining | §2.2 (live `autoStartEnabled`) |
++| AC-16 finish overtime | `finishOvertime` |
++| AC-17 end early | `endFocus` |
++| AC-18 cancel | `cancel` |
++| AC-19 optional title | `start(title:)` → `FocusSession.title` (immutable) |
++| AC-20 pause during break | `pause`/`resume` on `.breakRunning`; `Paused.segment` |
++
++Every command also maps to a §4 user story (US-01→start; US-02→tick/overtime/finishOvertime;
++US-03→pause/resume/endFocus/cancel; US-04→FocusSession; US-05→reconcile/snapshot; US-06→startNext/tick/
++convertToBreak; US-07→tick overtime-off).
+diff --git a/docs/features/timer-core/data-model.md b/docs/features/timer-core/data-model.md
+new file mode 100644
+index 0000000..690499c
+--- /dev/null
++++ b/docs/features/timer-core/data-model.md
+@@ -0,0 +1,152 @@
++---
++status: Draft
++owner: "Backend Lead"
++reviewers: ["Tech Lead"]
++updated_at: "2026-07-05"
++feature_size: "M"
++---
++
++# Data model — timer-core
++
++> **No datastore — no migrations.** `timer-core` persists nothing (spec §3; §1¶4 — "transient
++> state in memory only"). The types below are **in-memory Swift value types** owned by `FocusCore`
++> (the engine owns `Snapshot` per ADR-0004). There is **no database, no `migrations/` tree, and no
++> `.up.sql`/`.down.sql`** for this feature. The separate future **session-persistence** feature maps
++> these value types to a SwiftData `VersionedSchema` (`SchemaV1`) — that is where the actual store
++> and any migration live (repo `docs/adr/0003`). This document exists to fix the **shape +
++> invariants** of the emitted/serialized value types so `api` (the public-API contract) and the
++> later persistence feature both build against a single source of truth.
++
++## ER diagram
++
++<!-- Value-type composition, not DB tables. "embeds" = value composition (a copy held inline),
++     not a foreign-key reference — these types hold no ids into each other. -->
++
++```mermaid
++erDiagram
++    APP_SETTINGS ||..o{ LATCHED_SETTINGS : "5 of 6 latched per segment"
++    SNAPSHOT ||--|| LATCHED_SETTINGS : "embeds"
++    SNAPSHOT ||--|| CYCLE : "embeds tally and position"
++
++    FOCUS_SESSION {
++        UUID id PK
++        Duration planned
++        Duration actual
++        Duration overtime
++        String title "optional opaque immutable"
++    }
++    SNAPSHOT {
++        Int schemaVersion
++        TimerState state
++        Instant capturedAt
++        String title "optional running-focus title"
++    }
++    LATCHED_SETTINGS {
++        Duration focusDuration
++        Duration shortBreakDuration
++        Duration longBreakDuration
++        Int focusesBeforeLongBreak
++        Bool overtimeEnabled
++    }
++    CYCLE {
++        SegmentKind currentSegment
++        Int longBreakTally
++        CyclePosition position
++    }
++    APP_SETTINGS {
++        Duration focusDuration
++        Duration shortBreakDuration
++        Duration longBreakDuration
++        Int focusesBeforeLongBreak
++        Bool overtimeEnabled
++        Bool autoStartEnabled
++    }
++```
++
++`TimerState` is a value enum (`idle · focus · overtime · break(short|long) · paused · awaitingNext`) held inline in `SNAPSHOT.state`; it is not a separate entity. `Duration` is the Swift duration type (`Duration` / `TimeInterval`).
++
++## Entities
++
++<!-- These are Swift value types (struct/enum), not tables. "Constraints" are runtime invariants
++     enforced in the engine, not DB constraints. No PK/FK machinery except FocusSession.id (UUID),
++     which is the repo's ID convention (architecture-map §Conventions). -->
++
++### `FocusSession` — emitted record (the only value that leaves the engine as a "record")
++
++| Field | Type | Constraints / invariants | Notes |
++|---|---|---|---|
++| `id` | UUID | identity (repo convention — `FocusSession.id` is `UUID`) | app-generated at focus start |
++| `planned` | Duration | ≥ 0 | the focus duration chosen at start |
++| `actual` | Duration | ≥ 0; real focused wall-clock start→end **excluding paused spans** | overtime path → `actual = planned + overtime`; early-end → `actual < planned` |
++| `overtime` | Duration | ≥ 0; only time accrued **strictly after** the zero-crossing | 0 when overtime disabled or ended before zero |
++| `title` | String? | optional, opaque, **immutable** for the session's life (AC-19) | captured at focus start; never renamed |
++
++**Owned by:** the engine, emitted per completed focus (convert / finish-overtime / complete-at-zero / early-end). **Break completion emits no `FocusSession`** (AC-12). **Invariant (AC-09 / §7 KPI):** the three durations are three separate values, all non-negative, never overlapping — target 0 defective records across the property/fuzz suite.
++
++### `Snapshot` — serializable restore value (engine-owned, ADR-0004)
++
++| Field | Type | Constraints / invariants | Notes |
++|---|---|---|---|
++| `schemaVersion` | Int | == current version (v1 — exactly one version, no migration yet — AC-14) | validity-gate field |
++| `state` | TimerState | one of the defined states (AC-14) | `idle · focus · overtime · break(short\|long) · paused · awaitingNext` |
++| `latched` | LatchedSettings | embedded (see below) | makes `reconcile` pure of `AppSettings` (ADR-0003) |
++| `cycle` | Cycle | embedded (tally + position) | so restore sequences the next break correctly |
++| `capturedAt` | Instant | the `Clock` port's **wall-clock** instant the snapshot was taken (must survive sleep/relaunch — a monotonic clock would not) | `reconcile` computes `elapsed = now − capturedAt` (clamped ≥ 0, AC-11); a `capturedAt` **later** than `now` ⇒ AC-11 clamp, **not** a reset (AC-14, N1 > future-timestamp reset) |
++| `title` | String? | optional running-focus title, opaque + immutable (AC-19) | embedded so a focus completed by `reconcile` (overtime-off past deadline) emits a `FocusSession` carrying the title, and a restored running focus keeps it for its eventual record; `nil` for non-focus / untitled states |
++
++**Owned by:** the engine (ADR-0004). **Input/output of `reconcile(snapshot, now)`** — a pure total function (ADR-0003). **Validity gate (AC-14):** `schemaVersion` recognised, `state` defined, durations non-negative and representable (within the value-type range, not overflowing); any failure → engine resets to `idle` without crashing. A **`capturedAt` later than `now`** (a future timestamp) is **not** a reset trigger — the backward-clock clamp (AC-11) applies and the session is preserved (N1 > future-timestamp reset).
++
++### `LatchedSettings` — the five settings latched at segment entry (embedded in `Snapshot`)
++
++| Field | Type | Constraints / invariants | Notes |
++|---|---|---|---|
++| `focusDuration` | Duration | > 0 guarded at the command boundary (AC-07) | the only guarded setting |
++| `shortBreakDuration` | Duration | trusted upstream (no validation here) | §3 — settings validation is out of scope |
++| `longBreakDuration` | Duration | trusted upstream | |
++| `focusesBeforeLongBreak` | Int | trusted upstream | the long-break threshold |
++| `overtimeEnabled` | Bool | — | read once at segment entry, held for the segment |
++
++**Read once at segment entry, held for the whole segment** (a mid-segment `AppSettings` change takes effect only from the next segment). The **auto-start flag is deliberately absent** — it is *not* latched (read live at each terminal boundary, AC-10b/AC-15), so `reconcile` never consults it.
++
++### `Cycle` — cycle position + long-break tally (embedded in `Snapshot`)
++
++| Field | Type | Constraints / invariants | Notes |
++|---|---|---|---|
++| `currentSegment` | SegmentKind | `focus \| break(short) \| break(long)` | |
++| `longBreakTally` | Int | ≥ 0; counts only focuses that **reached zero**; reset to 0 on long-break start or return to `idle` | not incremented by an early-ended focus (AC-17) or a break |
++| `position` | CyclePosition | where in the `focus → break → focus …` sequence | dictates the next segment (long vs short break) |
++
++### `AppSettings` — input value (consumed, **not owned**)
++
++| Field | Type | Constraints / invariants | Notes |
++|---|---|---|---|
++| `focusDuration` | Duration | > 0 enforced at the engine's command boundary (AC-07) | latched |
++| `shortBreakDuration` | Duration | trusted upstream | latched |
++| `longBreakDuration` | Duration | trusted upstream | latched |
++| `focusesBeforeLongBreak` | Int | trusted upstream | latched |
++| `overtimeEnabled` | Bool | — | latched |
++| `autoStartEnabled` | Bool | — | **not latched** — read live at each terminal boundary (AC-10b/AC-15) |
++
++**Owned by:** a separate settings module (§3). The engine reads six fields and **latches five**; editing / validating / persisting `AppSettings` is out of scope.
++
++## Access patterns (in-memory)
++
++<!-- No datastore → no indexes. This section replaces the DB "Indexes" section. -->
++
++- **No indexes** — there is no store to query. `reconcile(snapshot, now)` is **O(1)** over a single in-memory `Snapshot`; `tick(now)` is O(1) over the current state. The engine holds only the current session's state.
++- The `FocusSession` records emitted here are handed to the host; **querying/aggregating them (today-view, worklog) is the downstream stats feature's job**, and any index it needs is that feature's `data-model`, not this one.
++
++## Test fixtures
++
++<!-- Swift Testing value builders (architecture-map §Conventions), NOT migrations. PII guard: none
++     needed — no email/name/phone fields; title is opaque free text, seeded as a non-PII literal. -->
++
++- `makeSettings(focus:shortBreak:longBreak:threshold:overtime:autoStart:)` — builds an `AppSettings` for a test (sensible defaults; overrides per case).
++- `makeSnapshot(state:latched:cycle:schemaVersion:)` — builds a `Snapshot` for `reconcile` tests (including invalid variants for the AC-14 validity-gate cases and a future-timestamp case for AC-11).
++- `makeFocusSession(planned:actual:overtime:title:)` — builds an expected `FocusSession` for emit-assertion tests; `title` seeded as `"deep-work block"` (opaque, non-PII).
++- A **controllable `Clock`** stub (the injected time source) — advances/reverses time deterministically for the wall-clock-accuracy and backward-clock (AC-11) property tests.
++
++## Handoff to the future session-persistence feature
++
++- `Snapshot.schemaVersion` starts at **1**; the persistence feature maps `Snapshot` + `FocusSession` to a SwiftData `SchemaV1` and adds a `SchemaVN` + migration stage only when a v2 shape first appears (repo `docs/adr/0003`).
++- The **validity gate** (AC-14) is the engine's responsibility on `reconcile`; the persistence feature is "dumb storage" (architecture-map §Conventions) — it serializes/stores the engine's value, it does not re-validate domain invariants.
+diff --git a/docs/features/timer-core/sad.md b/docs/features/timer-core/sad.md
+new file mode 100644
+index 0000000..81ab153
+--- /dev/null
++++ b/docs/features/timer-core/sad.md
+@@ -0,0 +1,465 @@
++---
++status: Draft
++owner: "Tech Lead"
++reviewers: ["Tech Lead", "PM"]
++updated_at: "2026-07-05"
++feature_size: "M"
++target_surfaces: [library-sdk]  # Read (never re-derived) by api/sequences/tasks/plan-tests/review → _shared/surfaces.md
++---
++
++# Software Architecture Document — timer-core
++
++<!-- 12 Arc42 sections. Empty section → N/A with a one-line reason. -->
++<!-- C4 Context (L1) lives inline in §3. C4 Container (L2) lives inline in §5. -->
++<!-- Numbers in §10 come VERBATIM from spec.md §6 NFR — no inventing, no rounding. -->
++
++## 1. Introduction and goals
++
++**Intent.** `timer-core` is the headless, deterministic state machine at the heart of FocusBar — the single source of truth for "what is the timer doing right now." It drives the full `focus → overtime → break → focus` pomodoro loop (plus pause/resume) over an injected `Clock`, treats time worked past zero (**overtime**) as a first-class state that is never conflated with planned time, and reconciles the correct state from a **snapshot** + the current time so an in-progress session survives relaunch and sleep/wake (N1 — never lose a session). It is built for the **Engineer** (software / platform / DevOps engineer, tech lead) running deep-work blocks. UI, persistence, notifications, sounds, hotkeys and stats are out of scope — they *consume* this engine.
++
++**Top-3 quality goals (1-liners; full scenarios in §10):**
++
++1. **Session continuity / reconciliation determinism** — from a snapshot + the current time the engine deterministically restores the correct state across relaunch and sleep/wake; an in-progress session is never silently lost (N1).
++2. **State-machine safety** — every command in every state yields either a valid new state or a no-op; the engine never crashes on any command in any state.
++3. **Wall-clock & overtime integrity** — reported remaining / elapsed within ≤ 1 s of true wall-clock; planned / actual / overtime captured as three separate values, never conflated.
++
++**Stakeholders.**
++
++| Role | Interest | Sign-off owner? |
++|---|---|---|
++| Engineer | Runs sessions; issues start / pause / resume / finish / convert / cancel commands | No |
++| Host app loop / downstream features (menu bar, session-persistence, stats) | Observe & command the engine; consume its emitted values + snapshot | No |
++| Tech Lead | SAD approval | Yes |
++| PM | Consulted on §10 quality goals + §11 risk severities | No |
++
++<!-- Decision overrides (¶4) — none. -->
++
++## 2. Constraints
++
++**Technical.**
++- Swift 6 (Swift 6 language mode); macOS **14.0+** minimum pin.
++- Lives in the local SPM package **`FocusCore`** at `Packages/FocusCore/Sources/FocusCore/Engine/`; **core imports no AppKit and no SwiftData**.
++- Depends on the **`Clock` port** (protocol) for all time — never calls `Date()` directly.
++- Hexagonal / ports-and-adapters style: ports (protocols) in `FocusCore`, concrete adapters composed by the app at `@main` (constructor injection).
++
++**Organisational.**
++- Effort budget: `TBD by Tech Lead` — the spec quotes no person-weeks or deadline (tracked in §11).
++- First feature after the greenfield scaffold (commit `a2588bf`); named the highest-risk core and the whole app's trust gate (v1 plan §14).
++- Team: solo/small; author-as-Tech-Lead drives, PM consulted on §10/§11.
++
++**Conventions.**
++- `docs/architecture-map.md` §Conventions is the rule set: constructor injection; typed `throws` with a per-package `enum …Error`; `UUID` for `FocusSession.id`; **Swift Testing** (`@Test` / `#expect`); the engine is tested headlessly with an injected clock.
++- Repo-level foundation already fixed by `docs/adr/0001–0004` (Swift/SwiftUI/SwiftData stack, SPM-core + thin app, SwiftData persistence, XcodeGen).
++
++**Regulatory / external.**
++- N/A beyond privacy posture — sandboxed, offline, single local user, no accounts, no PII, no network (spec §6.1; v1 plan §9, N4). No compliance controls apply.
++
++## 3. Context and scope
++
++`timer-core` is the in-process engine every FocusBar surface observes. The Engineer issues intent commands (start / pause / resume / finish / convert / cancel) *through the app UI*; the **host app loop** forwards them and drives `tick(now)` / `reconcile(snapshot, now)` at a 1 s cadence; the engine reads six parameters from an **`AppSettings`** value supplied by the settings module and emits **`FocusSession`** records plus a serializable **snapshot** that the later **session-persistence** feature stores and replays. No data leaves the process (N4).
++
++<!-- brownfield: N/A — greenfield repo; context drawn from docs/architecture-map.md target baseline -->
++
++**External systems (in / out):**
++
++| Actor or system | Type | Interaction |
++|---|---|---|
++| Engineer | Person | Issues session commands via the app UI |
++| Host app loop | System (internal) | Forwards commands; drives `tick(now)` / `reconcile(snapshot, now)`; owns the observable state |
++| Settings provider | System (internal) | Supplies the `AppSettings` value; the engine reads six parameters and latches five per segment (the auto-start flag is read live at each boundary) |
++| Session persistence | System (internal) | Stores emitted `FocusSession` records + the live snapshot; replays the snapshot on relaunch |
++| Third-party / external | — | **None** (deliberate — offline v1, N4) |
++
++**C4 Context (L1):**
++
++```mermaid
++C4Context
++    title timer-core — System Context
++
++    Person(engineer, "Engineer", "Runs deep-work sessions; issues start/pause/resume/finish/convert/cancel intent")
++
++    System(engine, "TimerEngine (timer-core)", "Headless overtime-aware focus/break state machine; pure reducer over an injected Clock")
++
++    System_Ext(host, "Host app loop", "Drives tick(now)/reconcile(snapshot, now) at a 1 s cadence; owns observable state")
++    System_Ext(settings, "Settings provider", "Supplies AppSettings; engine latches 5 of 6 params per segment")
++    System_Ext(persistence, "Session persistence", "Stores emitted FocusSession records + the live snapshot; replays it on relaunch")
++
++    Rel(engineer, host, "Issues session commands via the app UI")
++    Rel(host, engine, "Forwards commands + drives tick/reconcile", "Swift calls")
++    Rel(engine, settings, "Reads six params, latches five per segment", "value")
++    Rel(engine, persistence, "Emits FocusSession + snapshot; restored from snapshot", "value")
++```
++
++The context shows the **Engineer** driving the **TimerEngine** *through* the host app loop — the human never touches the engine directly. The engine has exactly two in-process data dependencies: it **reads** six timer parameters from the **Settings provider** (latches five per segment — the auto-start flag is read live at each boundary) and **emits** `FocusSession` records plus a live snapshot to **Session persistence**, from which it is restored on relaunch. There are **no external / third-party systems** — the trust boundary is the app process itself.
++
++## 4. Solution strategy
++
++**Target surface: `library-sdk`.** `timer-core` is a headless Swift module in `FocusCore`; its **public command signatures + emitted value types (`FocusSession`, `Snapshot`) are the contract** — there is no server, UI, or CLI of its own. Single surface, so downstream stages gate to: `api` → `contracts/public-api.md` (public signatures, not OpenAPI); `sequences` → usage flows; `tasks` → `domain`·`app` layers; `plan-tests` → `unit`·`contract` tiers. The menu bar, notifications, hotkeys and stats are separate features that *consume* this SDK.
++
++**Top strategic choices (the ADR seeds):**
++
++1. **Host-driven pure reducer (ADR-0001).** The engine holds no `Timer` and schedules no wakeups; it exposes `tick(now)` / `reconcile(snapshot, now)` / command handlers and is advanced by an external host loop at a 1 s cadence. This serves state-machine safety, the ≤ 1% idle / 0-wakeup NFR, and headless testability with an injected `Clock`. The rejected alternative — the engine owning a `DispatchSourceTimer` and self-driving — is harder to test and not pure.
++2. **Overtime as a distinct first-class state (ADR-0002).** A dedicated `overtime` state counts up from the zero-crossing, rather than `focus` with a negative `remaining`. This gives a clean observation contract (observers switch on the state) and overtime integrity (time past zero never conflated with planned). The rejected alternative is a negative `remaining` inside `focus`.
++3. **Deterministic reconcile with settings embedded in the snapshot (ADR-0003).** The snapshot carries the five latched settings, so `reconcile(snapshot, now)` is a pure total function of snapshot + time and never re-reads `AppSettings`. This is the trust core (quality goal #1, N1). The rejected alternative — reconcile re-reads live `AppSettings` — makes restore non-deterministic across a between-session settings change.
++4. **The engine owns the serializable snapshot value type (ADR-0004).** `Snapshot` (and its schema version) is a value type in `FocusCore`; the later session-persistence feature only serializes/stores it. This keeps the core dependency-free (it never imports the persistence layer) and closes spec §8 OQ3. The rejected alternative is the persistence feature defining the type, which would invert the layering.
++
++**Settings-latching detail (mechanism behind choice #3).** Five parameters — focus duration, both break durations, the focus-count threshold, and the overtime flag — are **latched at segment entry** (read once when a segment starts, held for that segment) and embedded in the snapshot. The **auto-start flag is not latched** — it is read **live at each terminal boundary** (auto-start is a live-operation behaviour, AC-10b/AC-15); `reconcile` therefore never consults it. Described inline in §8 (Crosscutting).
++
++Each tactical decision in later sections traces to one of these seeds; any that contradicts one is surfaced in §11.
++
++## 5. Building block view
++
++**Style: hexagonal / ports-and-adapters** — the repo convention (`docs/architecture-map.md` §Conventions), no divergence. `timer-core` is a pure value-reducer inside `FocusCore`; the app composes the real `Clock` adapter and the host loop around it. Core imports no AppKit and no SwiftData.
++
++**Internal decomposition** (`Packages/FocusCore/Sources/FocusCore/`):
++
++```
++Engine/
++├── TimerEngine.swift      reducer: command handlers, tick(now), reconcile(snapshot, now)
++├── TimerState.swift       enum: idle · focus · overtime · break(short|long) · paused · awaitingNext
++└── Transitions.swift      per-state transition + zero-boundary + backward-clock clamp logic
++Model/
++├── FocusSession.swift     emitted record: planned · actual · overtime · optional title · UUID
++├── Snapshot.swift         serializable: state + 5 latched settings + tally + cycle position + schema version (owned here — ADR-0004)
++├── AppSettings.swift      read-only input value (six params) — consumed, not owned
++└── Cycle.swift            SegmentKind + long-break tally + cycle position value types
++Ports/
++└── Clock.swift            injected time source (existing port; core never calls Date())
++```
++
++**C4 Container (L2):**
++
++```mermaid
++C4Container
++    title timer-core — Containers
++
++    Person(engineer, "Engineer")
++
++    System_Ext(host, "Host app loop", "Owns observable state; drives tick/reconcile at 1 s")
++    System_Ext(settings, "Settings provider", "Supplies AppSettings")
++    System_Ext(persistence, "Session persistence", "Stores/replays snapshot + FocusSession")
++
++    Container_Boundary(core, "FocusCore — timer-core") {
++        Container(engine, "TimerEngine", "Swift / FocusCore", "Pure reducer: command handlers, tick(now), reconcile(snapshot, now), overtime, cycle sequencing")
++        Container(model, "Domain values", "Swift / FocusCore", "TimerState, FocusSession, Snapshot (owned here), SegmentKind, cycle position + long-break tally")
++        Container(clock, "Clock port", "Swift protocol", "Injected time source; core never calls Date()")
++    }
++
++    Rel(engineer, host, "Commands via UI")
++    Rel(host, engine, "Forwards commands + drives tick/reconcile", "Swift calls")
++    Rel(engine, clock, "Reads current time", "port")
++    Rel(engine, model, "Produces/consumes values")
++    Rel(engine, settings, "Reads six params, latches five per segment", "value")
++    Rel(engine, persistence, "Emits FocusSession + snapshot; restored from snapshot", "value")
++```
++
++The container view brackets the **FocusCore — timer-core** boundary around three logical containers: **TimerEngine** (the reducer), **Domain values** (`TimerState`, `FocusSession`, `Snapshot`, cycle/tally — `Snapshot` owned here per ADR-0004), and the **Clock port**. Outside the boundary the **Engineer** commands *through* the **Host app loop**, which drives tick/reconcile; the engine reads from the **Settings provider** and emits `FocusSession` + snapshot to **Session persistence**. Its only time dependency is the injected `Clock`.
++
++## 6. Runtime view
++
++design seeds the two primary flows; the `sequences` stage covers every remaining §5 AC (pause/resume, cancel, early-end, auto-start ON chaining, long-break tally, backward-clock clamp) with no cap.
++
++**Critical flow 1: focus → overtime → break → next (happy path)**
++
++```mermaid
++sequenceDiagram
++    actor Engineer
++    participant Host as Host app loop
++    participant Engine as TimerEngine
++    participant Clock
++    Engineer->>Host: Start focus (optional title)
++    Host->>Engine: start(now, settings, title)
++    Engine->>Clock: read now
++    Engine-->>Host: state = focus, counting down
++    loop every 1 s while counting
++        Host->>Engine: tick(now)
++        Engine->>Clock: read now
++        Engine-->>Host: updated remaining
++    end
++    Note over Engine: remaining reaches zero, overtime enabled
++    Engine-->>Host: state = overtime, counting up
++    Engineer->>Host: Convert to break
++    Host->>Engine: convertToBreak(now)
++    Engine-->>Host: emits FocusSession (planned, actual, overtime) and state = break
++    Note over Engine: break reaches zero, auto-start off
++    Engine-->>Host: state = awaitingNext, break complete
++    Engineer->>Host: Start next
++    Host->>Engine: startNext(now)
++    Engine-->>Host: state = focus, next cycle segment
++```
++
++**Critical flow 2: restore via `reconcile` (trust-critical, N1)**
++
++```mermaid
++sequenceDiagram
++    actor Engineer
++    participant Host as Host app loop
++    participant Engine as TimerEngine
++    participant Store as Session persistence
++    Engineer->>Host: Reopen app after quit or sleep
++    Host->>Store: load last snapshot
++    Store-->>Host: snapshot (state, latched settings, tally, cycle)
++    Host->>Engine: reconcile(snapshot, now)
++    alt end time passed, overtime enabled (from snapshot)
++        Engine-->>Host: state = overtime, counting up from zero-crossing
++    else end time passed, overtime disabled
++        Engine-->>Host: clamps to zero, emits FocusSession, state = awaitingNext
++    else end time not passed
++        Engine-->>Host: state = focus, remaining reduced by elapsed
++    else paused / awaitingNext / idle snapshot
++        Engine-->>Host: restored unchanged (time-invariant)
++    end
++```
++
++### Flow 3: pause and resume (focus or break)
++
++```mermaid
++sequenceDiagram
++    actor Engineer
++    participant Host as Host app loop
++    participant Engine as TimerEngine
++    participant Clock
++    Note over Engine: precondition — an active focus or break is running
++    Engineer->>Host: Pause
++    Host->>Engine: pause(now)
++    Engine->>Clock: read now
++    Engine-->>Host: state = paused, remaining frozen
++    Note over Engine: paused is time-invariant — elapsed wall-clock is ignored
++    Engineer->>Host: Resume
++    Host->>Engine: resume(now)
++    Engine->>Clock: read now
++    alt was a focus (AC-06)
++        Engine-->>Host: state = focus, resumes from exact frozen remaining
++    else was a break (AC-20)
++        Engine-->>Host: state = break, resumes from exact frozen remaining
++    end
++    Note over Engine: postcondition — no time lost or skipped
++```
++
++### Flow 4: focus reaches zero — overtime-off completion and finish overtime
++
++```mermaid
++sequenceDiagram
++    actor Engineer
++    participant Host as Host app loop
++    participant Engine as TimerEngine
++    participant Clock
++    participant Store as Session persistence
++    Note over Engine: precondition — an active focus is counting down
++    Host->>Engine: tick(now)
++    Engine->>Clock: read now
++    Note over Engine: remaining reaches zero
++    alt overtime disabled (AC-03)
++        Engine-->>Host: completes at zero, state = awaitingNext (auto-start off)
++        Note over Engine,Store: persists FocusSession (actual = planned, overtime = 0), counts toward long-break tally
++    else overtime enabled, Engineer finishes overtime (AC-16)
++        Engine-->>Host: state = overtime, counting up
++        Engineer->>Host: Finish overtime
++        Host->>Engine: finishOvertime(now)
++        Engine-->>Host: state = awaitingNext, break is the next segment
++        Note over Engine,Store: persists FocusSession (planned, actual, overtime), counts toward long-break tally
++    end
++    Note over Engine: postcondition — three durations recorded separately (AC-09), with auto-start on this chains per Flow 6
++```
++
++### Flow 5: end focus early and cancel/stop
++
++```mermaid
++sequenceDiagram
++    actor Engineer
++    participant Host as Host app loop
++    participant Engine as TimerEngine
++    participant Store as Session persistence
++    Note over Engine: precondition — an active or paused session (or awaitingNext, for cancel)
++    alt end focus early (AC-17)
++        Engineer->>Host: End focus early
++        Host->>Engine: endFocus(now)
++        Engine-->>Host: state = awaitingNext, break is the next segment
++        Note over Engine,Store: persists FocusSession (actual < planned, overtime = 0), does NOT count toward tally
++        Note over Engine: not an auto-start boundary — rests in awaitingNext even if auto-start is on
++    else cancel / stop (AC-18)
++        Engineer->>Host: Cancel
++        Host->>Engine: cancel()
++        Engine-->>Host: state = idle, long-break tally reset to zero
++        Note over Engine: current segment discarded WITHOUT recording (no FocusSession emitted)
++    end
++```
++
++### Flow 6: cycle progression — long-break tally and manual vs auto-start chaining
++
++```mermaid
++sequenceDiagram
++    actor Engineer
++    participant Host as Host app loop
++    participant Engine as TimerEngine
++    Note over Engine: precondition — a focus that reached zero has just been recorded
++    Note over Engine: tally counts only focuses that reached zero, reset on long-break start or idle
++    alt auto-start off (AC-05)
++        Engine-->>Host: state = awaitingNext, next segment remembered
++        Engineer->>Host: Start next
++        Host->>Engine: startNext(now)
++        alt tally reached the configured threshold (AC-04)
++            Engine-->>Host: state = break(long), tally reset to zero
++        else below threshold
++            Engine-->>Host: state = break(short)
++        end
++    else auto-start on (AC-15)
++        Engine-->>Host: skips awaitingNext, immediately begins the next cycle segment counting
++    end
++    Note over Engine: postcondition — a long break is offered after the configured number of zero-reaching focuses
++```
++
++### Flow 7: command guards — invalid duration and illegal transition
++
++```mermaid
++sequenceDiagram
++    actor Engineer
++    participant Host as Host app loop
++    participant Engine as TimerEngine
++    alt invalid focus duration (AC-07)
++        Engineer->>Host: Start focus with a non-positive duration
++        Host->>Engine: start(now, settings, title)
++        Engine-->>Host: refuses, stays idle, signals a positive duration is required (typed error)
++        Note over Engine: the same guard applies to every focus entry — startNext and auto-start chaining also refuse a non-positive duration
++    else illegal transition (AC-08)
++        Engineer->>Host: Resume while idle, or start while already running
++        Host->>Engine: resume() or start()
++        Engine-->>Host: ignored, no-op, state unchanged
++        Note over Engine: only startNext advances the cycle from awaitingNext
++    end
++```
++
++### Flow 8: defensive restore — invalid snapshot, backward clock, break snapshot
++
++```mermaid
++sequenceDiagram
++    actor Engineer
++    participant Host as Host app loop
++    participant Engine as TimerEngine
++    participant Store as Session persistence
++    Engineer->>Host: Reopen app after quit or sleep
++    Host->>Store: load last snapshot
++    Store-->>Host: snapshot
++    Host->>Engine: reconcile(snapshot, now)
++    alt snapshot fails the validity gate (AC-14)
++        Engine-->>Host: resets to idle without crashing, corrupt session not restored
++    else backward clock, now earlier than the snapshot timestamp (AC-11)
++        Engine-->>Host: elapsed clamped to zero, session preserved, no negative remaining or overtime
++    else break snapshot, deadline passed during the absence (AC-10b)
++        Engine-->>Host: completes the break, state = awaitingNext (breaks never enter overtime)
++    else break snapshot, deadline not passed (AC-10b)
++        Engine-->>Host: state = break, remaining reduced by elapsed
++    end
++    Note over Engine: reconcile settles only its own segment — it never re-applies auto-start chaining across crossed boundaries
++```
++
++> **§6 flow notes.** No new participants beyond §5 (Engineer, Host app loop, TimerEngine, Clock, Session persistence) — nothing to flag for `design`. No new ADR-worthy runtime decisions surfaced (idempotency / retry / sync-vs-async are N/A — this is a synchronous in-process engine with no external calls, message bus, or webhooks). Persist notes on Flows 1, 4, 5 mark every `FocusSession` write for `data-model`.
++
++**Coverage (both passes — every §4 user story and §5 AC accounted for; no non-runtime N/A needed):**
++
++| §5 AC | Shown in |
++|---|---|
++| AC-01, AC-02, AC-12, AC-13 | Flow 1 |
++| AC-19 (title captured at start) | Flow 1 |
++| AC-09 (three durations recorded) | Persist notes on Flows 1, 4, 5 |
++| AC-10 | Flow 2 |
++| AC-10b | Flow 2 (paused / overtime / awaitingNext / idle) + Flow 8 (break snapshot) |
++| AC-06, AC-20 | Flow 3 |
++| AC-03, AC-16 | Flow 4 |
++| AC-17, AC-18 | Flow 5 |
++| AC-04, AC-05, AC-15 | Flow 6 |
++| AC-07, AC-08 | Flow 7 |
++| AC-11, AC-14 | Flow 8 |
++
++**§4 user story → flow:** US-01 → 1, 7 · US-02 → 1, 4 · US-03 → 3, 5 · US-04 → 1, 4, 5 · US-05 → 2, 8 · US-06 → 1, 4, 6 · US-07 → 4. Every user story maps to ≥ 1 flow.
++
++## 7. Deployment view
++
++`timer-core` ships as source in the `FocusCore` SPM package, compiled into the single sandboxed **FocusBar.app** and run **in-process** on the Engineer's Mac (macOS 14.0+). There is no server, no replica set, and no network path (N4) — a single local user, one process. "Deployment" is the app bundle; the engine has no independent lifecycle.
++
++**Monitoring:**
++- None external — no telemetry (N4). Diagnostics ride the app's structured logging (`os_log`); the engine returns state-transition and reconcile outcomes to the host for logging.
++- No alerts, no distributed tracing (offline, single process).
++
++**Scaling thresholds:**
++- N/A — one user, one active session. The engine is O(1) per tick and holds only the current session's state in memory.
++
++## 8. Crosscutting concepts
++
++| Concept | Convention | Where defined |
++|---|---|---|
++| Logging | Structured `os_log`, no telemetry (N4); the engine returns transition / reconcile outcomes for the host to log | architecture-map §Conventions |
++| Authentication / Authorization | N/A — single local user, no accounts, no permission model | spec §6.1 |
++| Error handling | **Illegal transitions = silent no-op (AC-08); invalid input (non-positive focus duration) = typed error** via a per-package `enum …Error` (AC-07) | ADR-0005 |
++| ID strategy | `UUID` for `FocusSession.id` | architecture-map §Conventions |
++| Time | `Clock` port injected; core never calls `Date()`; elapsed clamped ≥ 0 on a backward clock (AC-11), evaluated identically in `tick` and `reconcile` | architecture-map §Conventions |
++| Concurrency | Non-concurrent reducer; the host confines all command / `tick` / `reconcile` calls to one actor — no internal locking | here |
++| Settings latching | Five settings latched at segment entry + embedded in the snapshot (ADR-0003); the auto-start flag is read live at each terminal boundary and never consulted by `reconcile` | ADR-0003 / §4 |
++| Internationalisation | N/A — the engine has no user-facing strings; the optional task title is an opaque pass-through (AC-19) | here |
++| Observability / events | No event bus — direct Swift calls via ports; the host exposes `@Observable` state to the UI | architecture-map §Conventions |
++
++## 9. Architecture decisions
++
++| # | Title | Status | Section |
++|---|---|---|---|
++| 0001 | Drive the engine as a host-driven pure reducer (no internal timer) | Accepted | §4 |
++| 0002 | Model overtime as a distinct first-class state | Accepted | §4 |
++| 0003 | Embed the latched settings in the snapshot; reconcile is pure of AppSettings | Accepted | §4 |
++| 0004 | The engine owns the serializable snapshot value type | Accepted | §4 |
++| 0005 | Illegal transitions are silent no-ops; invalid input is a typed error | Accepted | §8 |
++
++ADR files live under `docs/features/timer-core/adr/NNNN-<title>.md`.
++
++## 10. Quality requirements
++
++Each top-3 goal from §1, expanded. Numbers are verbatim from spec §6 NFR + §7 KPI.
++
++**QG-1. Session continuity / reconciliation determinism**
++- **When:** the app relaunches or the Mac sleeps/wakes with a persisted snapshot.
++- **Then:** `reconcile(snapshot, now)` is a pure total function — identical inputs → identical state, **100% of runs** — and an in-progress session is never silently lost (N1).
++- **How verify:** unit + property tests for reconcile purity; restore-correctness KPI — **≥ 12** relaunch + sleep/wake scenarios (incl. clock-backward and long-sleep) pass **100%** before the feature is marked done (spec §7).
++
++**QG-2. State-machine safety**
++- **When:** any command is issued in any state (including duplicate or mis-timed commands).
++- **Then:** the engine yields a valid new state or a no-op and never crashes.
++- **How verify:** exhaustive transition tests covering **100%** of defined state transitions (spec §7 KPI) + a fuzz / property command-sequence suite.
++
++**QG-3. Wall-clock & overtime integrity**
++- **When:** the engine advances over a full session (including into overtime and across sleep).
++- **Then:** reported remaining / elapsed is within **≤ 1 s** of true wall-clock; planned / actual / overtime are captured as three separate values, with overtime equal to only the time accrued strictly after zero.
++- **How verify:** property test with an injected controllable `Clock`; session-integrity KPI = **0** recorded sessions with negative or overlapping durations across the property/fuzz suite, held at 0 through v1 (spec §7).
++
++*Idle ≤ 1% CPU / 0 scheduled wakeups when not counting (spec §6) is met by construction — see ADR-0001 (host-driven pure reducer) and §6.*
++
++## 11. Risks and technical debt
++
++| Risk / debt | Severity | Mitigation | Owner |
++|---|---|---|---|
++| Effort budget undefined (§2 — spec quotes none) | Low | Tech Lead sets a budget before sprint planning | Tech Lead |
++| Open question: cap/flag overtime after an extreme sleep? (spec §8 OQ2) | Open question | Resolve after beta (V3 retention signal); default = no cap in v1 — engine lands in a valid overtime state without overflow (AC-11, §6.1) | PM |
++| Open question: ship overtime on by default? (spec §8 OQ4) | Open question | Resolve before `/sdd:tasks`; default = yes (signature behaviour, v1 plan OQ4) | PM |
++| SwiftData snapshot-persistence edge behaviour (downstream) | Low | Engine emits a pure value + schema version; the persistence feature owns SwiftData migration/atomicity (repo `docs/adr/0003`) | Backend |
++
++> Spec §8 OQ1 (pause during overtime) is **resolved**: `paused` is reachable only from `focus` / `break` (§5) — overtime is endable only via finish / convert-to-break, so there is no pause-in-overtime. Spec §8 OQ3 (ownership of the snapshot value type) is **closed by ADR-0004** (the engine owns it). Neither is carried as an open question.
++
++**Accepted debt (acceptable in v1, plan to fix later):**
++- The snapshot is v1-only — exactly one schema version, no migration path yet (AC-14). OK for v1; the session-persistence feature adds `VersionedSchema` when a v2 shape first appears.
++- The engine sees only elapsed time and cannot distinguish sleep from active work (AC-09) — accepted; the extreme-sleep cap is OQ2 above.
++
++## 12. Glossary
++
++| Term | Meaning |
++|---|---|
++| Engineer | The launch-target end-user (software / platform / DevOps engineer, tech lead); the sole human actor issuing commands. |
++| Host app loop | The software that drives `tick(now)` / `reconcile` at a 1 s cadence and owns the observable state — **not** the Engineer. |
++| `FocusSession` | The recorded value a completed focus emits: planned, actual, and overtime durations (three separate values) plus an optional opaque title. |
++| `AppSettings` | The value the engine reads its six timer parameters from; consumed, not owned or edited by the engine. |
++| overtime | The first-class state a focus enters at zero when overtime is enabled, counting **up**; its duration is only the time accrued strictly after zero. |
++| `awaitingNext` | The resting state after a segment ends while auto-start is off; the single `startNext` command begins the next segment the cycle dictates. |
++| segment | One focus or one break instance — the unit at whose entry the five latched settings are read and held. |
++| cycle position | Where the Engineer is in the `focus → break → focus …` sequence, together with the long-break tally. |
++| long-break tally | The running count of focuses that each reached zero; decides when the next break is long; reset on long-break start or return to `idle`. |
++| snapshot | The serializable value: state + the five latched settings + tally + cycle position + schema version; the input/output of `reconcile`. |
++| latched settings | The five settings read once at segment entry and held for that segment (the auto-start flag is **not** latched). |
++| reconcile | The pure total function `(snapshot, now) → correct current state`; restores across relaunch and sleep/wake. |
++| zero-crossing | The moment `remaining ≤ 0`; overtime counts up from it. |
+diff --git a/docs/features/timer-core/spec.md b/docs/features/timer-core/spec.md
+new file mode 100644
+index 0000000..20015d2
+--- /dev/null
++++ b/docs/features/timer-core/spec.md
+@@ -0,0 +1,226 @@
++---
++status: Draft
++owner: "Tech Lead"
++reviewers: ["Tech Lead", "PM"]
++updated_at: "2026-07-05"
++feature_size: "M"
++---
++
++# Spec — timer-core
++
++> **Glossary:** canonical domain terms are fixed in [`CONTEXT.md`](./CONTEXT.md) `## Glossary` (`FocusSession`, `AppSettings`, overtime, `awaitingNext`, segment, cycle position, long-break tally, snapshot). (`FocusMode` is out of this feature — see §3.)
++> **Reference module / docs used:** `focusbar_v1_plan.md` (§0–§12, esp. F2/F6, R1–R6, N1–N2, §11), `docs/architecture-map.md` (TimerEngine, the `Clock` port + "tested headlessly with an injected clock" convention), `docs/adr/0001–0003`.
++
++## 1. Context
++
++**¶1 — What we're solving.** Engineers doing deep work are broken out of flow by timers that hard-stop at zero, and their timers log the *planned* 25 or 50 minutes instead of the *real* time worked. FocusBar's answer is an overtime-aware timer that keeps counting past zero and records planned vs. actual vs. overtime as separate values (v1 plan pains #1–#2). `timer-core` is the headless engine that makes that behaviour real: the single active-session state machine that every other surface (menu bar, notifications, floating widget, stats) will observe. It is for the launch-target **Engineer** — software / platform / DevOps engineers and tech leads running deep-work sessions.
++
++**¶2 — Why now.** This is the first feature after the greenfield scaffold (`survey`, commit `a2588bf`). The architecture map and the v1 plan §14 both name the engine + wall-clock reconciliation as the highest-risk core and the gate for the whole app's trust story (N1 — never lose a session). Nothing else — menu bar, notifications, worklog — can be built until the engine's state model and reconciliation logic exist.
++
++**¶3 — The committed approach.** A pure, headless state-machine module in the core layer, sitting behind a time-source abstraction (never reading the wall clock directly). It is a **pure reducer driven by an external host loop**: it exposes `tick(now)` / `reconcile(snapshot, now)` / command handlers, holds no `Timer`, and schedules no wakeups of its own (the 1 s drive cadence is the host's responsibility — see §6). It reads exactly six fields from the injected `AppSettings` value — focus duration, short-break duration, long-break duration, number of focuses before a long break, the overtime on/off flag, and the auto-start on/off flag — and depends on nothing else in that value. Five of these — focus duration, both break durations, the focus-count threshold, and the overtime on/off flag — are **latched at segment entry**: read once when a segment (focus or break) starts and held for that whole segment, so a settings change mid-segment takes effect only from the next segment. The **auto-start flag is not latched** — it is read **live at each terminal boundary** (auto-start is a live-operation behaviour, AC-10b/AC-15), so toggling it mid-segment takes effect at the very next boundary. The serializable snapshot **embeds the five latched settings**, so `reconcile(snapshot, now)` stays a pure function of the snapshot and the current time — reconcile never re-reads `AppSettings` and never consults the auto-start flag (it settles only the snapshot's own segment, AC-10b). The break durations and the focus-count threshold are **trusted upstream** values — settings validation is a non-goal (§3); only the focus-start duration is guarded, at the command boundary (AC-07). Its state set is `idle`, `focus`, `overtime`, `break(short|long)`, `paused`, and `awaitingNext` — the flow is `idle → focus → overtime → break(short|long) → awaitingNext → focus …`, where `awaitingNext` is the resting state after any segment ends **while auto-start is off** (segment complete, cycle position remembered), from which the single `startNext` command begins the next segment the cycle dictates — a break after a focus, a focus after a break; the engine dictates it and there is no skip in v1. When **auto-start is on**, the engine skips `awaitingNext` at each terminal boundary and immediately begins the next cycle segment. `paused` is reachable from `focus`/`break`, and `idle` is reserved for the fresh, nothing-started engine. When a focus segment reaches zero and overtime is enabled, it transitions to a distinct `overtime` state and counts **up** from the zero-crossing until the Engineer ends it or converts it to a break. The zero boundary is reached when `remaining <= 0` (a remaining of exactly zero counts as reached), evaluated identically in `tick(now)` and `reconcile` so the live and restored paths never differ by a tick. It emits, per completed **focus** session, the planned / actual / overtime durations as three separate values, plus a serializable snapshot (which includes the long-break tally and the cycle position, so a restored session sequences the next break — long vs short — correctly; ownership of the snapshot value type is a §8 question); break-segment completion is a pure state transition that emits no such record (observers see the state change, not a session value); and it exposes a **deterministic reconciliation** — given a snapshot and the current time, compute the correct current state — used to restore across relaunch and system sleep/wake. Persistence, UI, notifications, sounds, hotkeys, and stats aggregation are explicitly **out** (see §3); they consume this engine.
++
++**¶4 — Traceability & assumption ledger.** Derived from `focusbar_v1_plan.md` F2/F6, R1–R6, N1–N2, §11 and `docs/architecture-map.md` (TimerEngine module, the `Clock` port, constructor-injected DI, "core imports no AppKit/SwiftData"). Assumptions recorded during the interview (medium depth, streamlined — no ideation subagents):
++> - **Assumption:** overtime is **on** by default (v1 plan OQ4 — the signature behaviour).
++> - **Assumption:** `countOvertimeAsFocus` is a *stats-aggregation* concern (R4); the engine always records the three raw durations separately regardless of it — so it is out of this feature's decision surface.
++> - **Assumption:** auto-start of breaks / next focus is **off** by default (manual) — chosen in the interview for the deep-work audience.
++> - **Assumption:** on restore, the engine **lands in overtime counting from the zero-crossing** when the original focus deadline has passed and overtime is enabled — chosen in the interview.
++> - **Assumption:** the engine holds transient state **in memory only** and performs no disk / datastore writes — scope decided as engine-only in the interview.
++
++## 2. Goals
++
++- A deterministic, headless-testable state machine that drives the full `focus → overtime → break → focus` loop (plus pause/resume) with an injected time source — the single source of truth for "what is the timer doing right now".
++- Overtime as a **first-class state**: time worked past zero is captured, visibly distinct, and never conflated with planned time.
++- Trustworthy session continuity: from a snapshot + the current time, the engine reconciles the correct state across relaunch and sleep/wake so an in-progress session is never silently lost (N1).
++
++## 3. Non-goals
++
++- **No persistence / storage** — this feature writes nothing to disk or a datastore; it emits domain values and a snapshot that a later *session-persistence* feature stores and reloads. (Keeps the trust-critical reconciliation logic pure and testable.)
++- **No UI, notifications, sounds, or hotkeys** — the menu bar, popover, actionable notifications, and global hotkeys observe/command the engine but are separate features.
++- **No stats, worklog, or export** — today-view rollups and Markdown copy are a downstream read-side feature; the engine only emits per-session raw durations.
++- **No settings editing / preset management** — the engine *consumes* an `AppSettings` value; editing, validating, and persisting settings is out of scope.
++- **No mode / preset selection** — the engine treats focus duration as a single injected value from `AppSettings`; choosing a `FocusMode` (e.g. classic vs deep) or any preset that changes durations happens upstream, not inside this engine.
++
++## 4. User stories
++
++### US-01: Start a focus session
++**As an** Engineer
++**I want** to start a focus session for my chosen duration (optionally naming what I'm working on)
++**So that** I have a running countdown that anchors the deep-work block.
++
++### US-02: Keep working past zero
++**As an** Engineer
++**I want** the timer to keep counting after it reaches zero instead of hard-stopping
++**So that** I can stay in flow and still have my real end-time captured.
++
++### US-03: Pause and resume without losing time
++**As an** Engineer
++**I want** to pause and later resume the session from exactly where I left off
++**So that** an interruption doesn't corrupt or reset the session.
++
++### US-04: See a truthful record of the session
++**As an** Engineer
++**I want** the finished session to record planned, actual, and overtime time separately
++**So that** my worklog reflects the real work, not the planned 25/50 minutes.
++
++### US-05: Recover my session after quitting or sleeping
++**As an** Engineer
++**I want** the app to restore the correct timer state after I quit it or my Mac slept
++**So that** I never lose an in-progress session or land in a wrong state.
++
++### US-06: Progress through the pomodoro cycle
++**As an** Engineer
++**I want** the engine to move me through focus and breaks, giving a long break after my configured number of focuses, and to wait for me to start the next segment
++**So that** the rhythm matches my configured preset without auto-running ahead of me.
++
++### US-07: Turn overtime off
++**As an** Engineer
++**I want** to disable overtime so the timer completes at zero
++**So that** I can use a strict pomodoro rhythm when I choose to.
++
++## 5. Acceptance criteria
++
++<!-- Coverage-type mapping for a local, single-user, offline engine: "authorization" is realised as the
++     illegal-state-transition guard (a command the Engineer is not permitted to issue in the current state);
++     "cross-context" is realised as the engine's dependency on the AppSettings context supplied by another module. -->
++
++### AC-01 (US-01) — happy path
++**Given** an Engineer with a chosen focus duration and no session running
++**When** they start a focus session
++**Then** the timer begins counting down from that duration and is shown as an active focus session.
++
++### AC-02 (US-02) — happy path (overtime)
++**Given** an Engineer in an active focus session with overtime enabled
++**When** the remaining time reaches zero
++**Then** the timer moves into a distinct overtime state and begins counting upward from zero instead of stopping.
++
++### AC-03 (US-07) — cross-context (settings dependency)
++**Given** an Engineer who has disabled overtime in their settings
++**When** an active focus session's remaining time reaches zero
++**Then** the session completes at zero, no overtime is entered, the completed focus is **recorded and emitted** with its planned/actual/overtime durations (actual = planned, overtime = 0) and **counts toward the long-break tally** (it reached zero) — mirroring AC-10's restore path and consistent with AC-04 — and, **with auto-start off**, the engine settles into the `awaitingNext` resting state rather than counting past zero; **with auto-start on this is a terminal boundary that chains straight to the next segment per AC-15** (no `awaitingNext`).
++
++### AC-04 (US-06) — cross-context (settings dependency)
++**Given** an Engineer whose settings specify a number of focus sessions before a long break
++**When** they complete that many focus sessions that each reached zero — a focus ended before reaching zero does not count toward the tally, and the tally resets to zero once a long break starts (begins) or the engine returns to idle
++**Then** the next break offered is a long break rather than a short break.
++
++### AC-05 (US-06) — happy path (manual auto-start)
++**Given** an Engineer with auto-start disabled who has just ended a focus session
++**When** the focus session ends
++**Then** the engine waits in the `awaitingNext` state and does not begin the break until the Engineer starts it.
++
++### AC-06 (US-03) — happy path
++**Given** an Engineer in an active focus session
++**When** they pause and later resume
++**Then** the session resumes from exactly the remaining time it had at the moment of pausing, with no time lost or skipped.
++
++### AC-07 (US-01) — error (invalid input)
++**Given** an Engineer
++**When** a focus session is started with a zero or negative duration
++**Then** the engine refuses to start, the timer stays idle, and it signals that a positive duration is required. The same positive-duration guard applies to **every** focus entry — a focus opened via `startNext` or auto-start chaining with a non-positive resolved duration is likewise refused (the engine rests in `awaitingNext` rather than opening a zero-length focus), so a non-positive `AppSettings` focus duration cannot drive an auto-start livelock of instant completions.
++
++### AC-08 (US-03) — illegal-transition guard ("authorization" analogue)
++**Given** an Engineer with no active or paused session (the engine is idle)
++**When** a resume command is issued
++**Then** the engine ignores it and remains idle — resume is only valid for a paused session. Likewise, the `start` command (which begins a fresh focus) is valid only from `idle`: issued from `awaitingNext` or any active/paused state it is a no-op — only `startNext` advances the cycle from `awaitingNext`, since starting a focus directly would skip the dictated break (no skip in v1).
++
++### AC-09 (US-04) — domain invariant
++**Given** an Engineer who worked past zero and then ended a focus session
++**When** the session is recorded
++**Then** its planned, actual, and overtime durations are captured as three separate values — where **actual** is the real focused wall-clock time from start to end excluding any paused spans (so a session carried into overtime has actual = planned + overtime, and a session ended before zero has actual < planned with overtime zero) — and the overtime value equals only the time accrued strictly after the timer reached zero; wall-clock elapsed while the Mac slept is counted the same as any other elapsed time (the engine sees only elapsed time and cannot distinguish sleep from active work — an extreme-sleep cap is an open question, §8).
++
++### AC-10 (US-05) — happy path (restore)
++**Given** an Engineer who quit the app during an active focus session
++**When** the app reopens and the engine reconciles against the current time
++**Then** it restores the correct state — if the original end time has passed and overtime was enabled (read from the snapshot's embedded settings, not a live `AppSettings` read), it resumes in overtime counting from the zero-crossing; if the end time has passed and overtime is disabled, it clamps the remaining time to zero, records and **emits** the completed focus session, and lands in `awaitingNext` (mirroring AC-03 — reconcile emits the session so it is never lost, N1); otherwise (the end time has not passed) it resumes the countdown with the correctly reduced remaining time.
++
++### AC-10b (US-05) — restore from paused / overtime / break snapshots
++**Given** an Engineer who quit the app or whose Mac slept while the session was paused, in overtime, in a break, resting in `awaitingNext`, or idle
++**When** the app reopens and the engine reconciles against the current time
++**Then** it restores each source state correctly: a **paused** snapshot is time-invariant — the remaining time is frozen and the elapsed wall-clock (including any sleep) is ignored, restoring the paused session unchanged; an **overtime** snapshot resumes in overtime, still counting up from the original zero-crossing; a **break** snapshot whose deadline passed during the absence completes the break (breaks never enter overtime) and the engine waits in the `awaitingNext` state, rather than remaining in an expired break, while a **break** snapshot whose deadline has **not** passed resumes the running break with its correctly reduced remaining time (the break analogue of AC-10's not-yet-expired focus); and an **`awaitingNext` or `idle`** snapshot is likewise time-invariant — reconcile restores it unchanged (for `awaitingNext`, the remembered cycle position and tally are preserved; `idle` stays `idle`), since neither has a running countdown. In all of these, `reconcile` settles only the snapshot's own segment and lands in `awaitingNext` — it never re-applies the auto-start chaining rule across crossed boundaries (auto-start is a live-operation behaviour only), so a long sleep never fabricates segments the Engineer did not work.
++
++### AC-11 (US-05) — error / defensive edge
++**Given** any advance — a live `tick(now)` or a `reconcile` — in which the elapsed wall-clock time appears negative (for example, the system clock moved backward after a network time correction, whether between two live ticks mid-session or across a relaunch)
++**When** the engine advances or reconciles
++**Then** it clamps elapsed time to zero in both paths and never produces a negative remaining time or a negative overtime value — remaining never grows and overtime never shrinks from a backward clock.
++
++### AC-12 (US-06) — break completion
++**Given** an Engineer in an active break (short or long) with auto-start disabled
++**When** the break's remaining time reaches zero
++**Then** the break completes at zero without entering any overtime (overtime is a focus-only behaviour), and the engine waits in the `awaitingNext` state until the Engineer starts the next focus. Completing a break is a pure state transition — it emits no session record (only focus sessions produce a recorded value); observers still see the state change.
++
++### AC-13 (US-06) — convert overtime to a break
++**Given** an Engineer in an overtime state
++**When** they convert the overtime into a break
++**Then** the current focus session is recorded with its planned, actual, and overtime durations (the same recording as ending it), that focus counts toward the long-break tally (it reached zero), and the break that opens is a long break if the tally has reached the configured number or a short break otherwise. Convert is an explicit *start-a-break-now* command, so the break **opens immediately, bypassing `awaitingNext` even when auto-start is off** (distinct from finishing overtime, AC-16, which rests in `awaitingNext`).
++
++### AC-14 (US-05) — snapshot validity gate (reset vs recover)
++**Given** a snapshot presented for restore
++**When** the engine reconciles
++**Then** it treats the snapshot as valid only if its schema version equals the current version (v1 recognises exactly one version — there is no migration, since no earlier snapshot format exists yet), its state is one of the defined states, and its recorded durations are non-negative and structurally sane (representable — within the snapshot serialization types' own range — and not overflowing; there is no product cap on magnitude, consistent with the no-cap decision, so the representability bound is fixed by the snapshot value-type ownership decision in §8); a snapshot whose timestamp is later than the current time (the clock moved backward while the app was closed) is **not** rejected on that basis — the backward-skew clamp of AC-11 applies and the session is preserved (N1 takes precedence over a future-timestamp reset); if any of the remaining checks fails, the engine resets to idle without crashing and without restoring a corrupt session.
++
++### AC-15 (US-06) — auto-start ON chaining
++**Given** an Engineer with auto-start enabled
++**When** a segment reaches its terminal boundary (a focus completes at zero with overtime off, an overtime is finished, or a break completes)
++**Then** the engine skips the `awaitingNext` resting state and immediately begins the next segment the cycle dictates, counting straight away, without waiting for a command.
++
++### AC-16 (US-02) — finish overtime (without converting)
++**Given** an Engineer in an overtime state
++**When** they finish the overtime — ending it without converting it to a break
++**Then** the focus session is recorded with its planned, actual, and overtime durations, that focus counts toward the long-break tally (it reached zero), and — with auto-start off — the engine waits in `awaitingNext` with a break as the next segment (a long break if the tally has reached the configured number, otherwise a short break).
++
++### AC-17 (US-06) — ending a focus early
++**Given** an Engineer in an active focus session before it reaches zero
++**When** they end the focus early
++**Then** the session is recorded (planned, actual < planned, overtime zero), it does not count toward the long-break tally, and the engine waits in `awaitingNext` with a break as the next segment — an early end is a manual interruption, not a natural completion, so it is **not** an auto-start chaining boundary: it rests in `awaitingNext` even when auto-start is on.
++
++### AC-18 (US-03) — cancel / stop the timer
++**Given** an Engineer with an active, paused, or `awaitingNext` session
++**When** they cancel — stopping the timer entirely
++**Then** the engine returns to `idle`, resets the long-break tally to zero, and discards the current segment **without recording it** (this is distinct from ending a focus early, which records the partial session) — `idle` is thus reachable at runtime, which is the return-to-idle reset trigger AC-04 refers to.
++
++### AC-19 (US-01) — optional task title
++**Given** an Engineer starting a focus (via `start`, or a `startNext` that opens a focus)
++**When** they supply an optional task title / note
++**Then** the title is captured **at focus start** as an opaque string, held unchanged for that whole session, and attached to the recorded session value when the focus is recorded — the engine exposes **no** command to rename a running focus (the title is immutable for the session's life).
++
++### AC-20 (US-03) — pause during a break
++**Given** an Engineer in an active break (short or long)
++**When** they pause and later resume
++**Then** the break resumes from exactly the remaining time it had at the moment of pausing, with no time lost — pause/resume behaves identically to a focus pause (AC-06), and a paused-break snapshot restores per AC-10b's time-invariant paused rule.
++
++## 6. Non-functional requirements
++
++| Aspect | Target | Measurement |
++|---|---|---|
++| Display cadence | active-timer state advances at a 1 s cadence (N2) — driven by the host loop; the engine is a throttle-free pure reducer holding no last-emitted-second state | host-drive test asserts the ≤ 1 s drive interval via the injected `Clock`; the ≤ 1 emitted tick/second bound is a host-drive precondition, not enforced inside the engine |
++| Wall-clock accuracy | reported remaining/elapsed within ≤ 1 s of true wall-clock over a full session | property test with an injected controllable `Clock` |
++| Reconciliation determinism | `reconcile(snapshot, now)` is a pure total function: identical inputs → identical state, 100% of runs | unit + property tests |
++| Idle / paused cost | ≤ 1% CPU on an Apple-silicon Mac while idle or paused; 0 scheduled tick wakeups when not counting | Instruments / Activity Monitor spot-check |
++| State-machine safety | every command in every state yields either a valid new state or a no-op; the engine never crashes on any command in any state | exhaustive transition tests |
++
++> **Execution model:** the engine schedules no wakeups of its own — it is a pure reducer advanced by an external host loop (§1 ¶3). The 1 s cadence and the «0 scheduled tick wakeups when not counting» targets are therefore properties of that host drive, each verified through an injected controllable `Clock`. The «≤ 1 emitted tick/second» target is likewise a host-drive precondition: the engine returns updated state on every `tick(now)` the host calls and holds no last-emitted-second state; driving at ≤ 1 Hz is the host's responsibility.
++
++## 6.1 Security / privacy
++
++- **Data classification:** internal / on-device only. The engine holds transient session state in memory; no data leaves the process (N4 — no network in v1).
++- **Personal data touched:** none. Optional free-text task title / note pass through as opaque strings attached to the session value; they are never transmitted and are not treated as classified PII.
++- **AuthZ/AuthN impact:** none — single local user, no accounts, no permission model.
++- **Robustness / abuse cases** (no remote attacker in a sandboxed offline app — these are integrity edges):
++  - Malformed or foreign snapshot on restore → the engine applies a validity gate (schema-version recognised, state is one of the defined states, durations non-negative and within bounds, timestamp not in the future) and, on any failure, resets to idle without crashing or losing the app (see AC-14).
++  - System clock moved backward (time correction / sleep) → elapsed clamped to ≥ 0; no negative durations (AC-11).
++  - Extremely long sleep past zero → the engine still lands in a valid overtime state without overflow or crash (capping is an open question, §8).
++  - Rapid or duplicate commands (e.g. double-start) → guarded/idempotent; no duplicate concurrent sessions.
++- **Security review:** N/A — sandboxed, offline, single local user, no accounts, no PII, no network (v1 plan §9 App Sandbox, N4).
++
++## 7. Metrics / KPIs
++
++- **State-machine transition coverage** — baseline: 0, target: 100% of defined state transitions exercised by tests before the feature is marked done.
++- **Session-integrity defects** — baseline: 0 known, target: 0 recorded sessions with negative or overlapping planned/actual/overtime durations across the property/fuzz suite, held at 0 through v1.
++- **Restore-correctness scenarios** — baseline: 0, target: 100% of the relaunch + sleep/wake reconciliation scenarios pass (≥ 12 cases incl. clock-backward and long-sleep), before the feature is marked done.
++
++## 8. Open questions
++
++- [ ] Can the Engineer pause *during* overtime, or is overtime endable only via Finish / convert-to-break? Default now: no pause in overtime. — owner: Tech Lead, due: before `sdd:design`
++- [ ] Should overtime be capped or flagged after an extreme sleep (e.g. > 2 h past zero) even though we "land in overtime"? Default now: no cap in v1. — owner: PM, due: after beta (V3 retention signal)
++- [ ] Does the engine own the serializable session-snapshot value type (consumed by the later persistence feature), or does the persistence feature define it? Default now: the engine owns it. — owner: Architect, due: before the session-persistence feature
++- [ ] Ship with overtime on by default? Default now: yes (signature behaviour, v1 plan OQ4). — owner: PM, due: before `sdd:tasks`
+diff --git a/docs/features/timer-core/tasks.json b/docs/features/timer-core/tasks.json
+new file mode 100644
+index 0000000..5c3442b
+--- /dev/null
++++ b/docs/features/timer-core/tasks.json
+@@ -0,0 +1,129 @@
++{
++  "slug": "timer-core",
++  "tasks": [
++    {
++      "id": "T1",
++      "title": "Define observable state value types (TimerState, SegmentKind, Paused)",
++      "layer": "domain",
++      "deps": [],
++      "acs": ["AC-02", "AC-05", "AC-06", "AC-08"],
++      "dod": "TimerState/SegmentKind/Paused compile as Sendable+Equatable+Codable and a Codable round-trip test passes for every case incl. the timing payloads.",
++      "files_hint": ["Packages/FocusCore/Sources/FocusCore/Model/TimerState.swift"]
++    },
++    {
++      "id": "T2",
++      "title": "Define record, input and error value types (FocusSession, AppSettings, LatchedSettings, Cycle, TimerError)",
++      "layer": "domain",
++      "deps": [],
++      "acs": ["AC-07", "AC-09", "AC-19"],
++      "dod": "FocusSession/AppSettings/LatchedSettings/Cycle/CyclePosition/TimerError compile with the contract's conformances and a test asserts the three-duration non-negative shape of FocusSession.",
++      "files_hint": [
++        "Packages/FocusCore/Sources/FocusCore/Model/FocusSession.swift",
++        "Packages/FocusCore/Sources/FocusCore/Model/AppSettings.swift",
++        "Packages/FocusCore/Sources/FocusCore/Model/Cycle.swift",
++        "Packages/FocusCore/Sources/FocusCore/Model/TimerError.swift"
++      ]
++    },
++    {
++      "id": "T3",
++      "title": "Define the engine-owned Snapshot value type + currentSchemaVersion",
++      "layer": "domain",
++      "deps": ["T1", "T2"],
++      "acs": ["AC-14"],
++      "dod": "Snapshot (schemaVersion, state, latched, cycle, capturedAt) is Codable and a serialize→deserialize round-trip test returns an equal Snapshot for a representative state.",
++      "files_hint": ["Packages/FocusCore/Sources/FocusCore/Model/Snapshot.swift"]
++    },
++    {
++      "id": "T4",
++      "title": "Add the controllable test Clock stub and value builders",
++      "layer": "tests",
++      "deps": ["T3"],
++      "acs": ["AC-11"],
++      "dod": "A controllable Clock stub (advance/reverse) plus makeSettings/makeSnapshot/makeFocusSession builders exist and a self-test drives the stub forward and backward deterministically.",
++      "files_hint": [
++        "Packages/FocusCore/Tests/FocusCoreTests/Support/TestClock.swift",
++        "Packages/FocusCore/Tests/FocusCoreTests/Support/Builders.swift",
++        "Packages/FocusCore/Sources/FocusCore/Ports/Clock.swift"
++      ]
++    },
++    {
++      "id": "T5",
++      "title": "Build the TimerEngine skeleton: init(clock:), state, latching, snapshot(), updateSettings, elapsed clamp",
++      "layer": "app",
++      "deps": ["T4"],
++      "acs": ["AC-08", "AC-11"],
++      "dod": "TimerEngine starts .idle, snapshot() stamps capturedAt=clock.now, updateSettings replaces live settings without transition, the segment-entry latch helper embeds the 5 settings, and the elapsed helper clamps negative deltas to zero — each covered by a unit test.",
++      "files_hint": [
++        "Packages/FocusCore/Sources/FocusCore/Engine/TimerEngine.swift",
++        "Packages/FocusCore/Sources/FocusCore/Engine/Transitions.swift"
++      ]
++    },
++    {
++      "id": "T6",
++      "title": "Implement start and cancel commands with the input + illegal-transition guards",
++      "layer": "app",
++      "deps": ["T5"],
++      "acs": ["AC-01", "AC-07", "AC-08", "AC-18", "AC-19"],
++      "dod": "start latches 5 settings, captures the optional title, enters .focus, throws nonPositiveFocusDuration on duration ≤ 0 and is a no-op outside .idle; cancel returns to .idle, resets the tally and emits no FocusSession — all asserted by tests.",
++      "files_hint": ["Packages/FocusCore/Sources/FocusCore/Engine/TimerEngine.swift"]
++    },
++    {
++      "id": "T7",
++      "title": "Implement tick advance: countdown, zero-crossing to overtime, overtime-off completion, break completion, backward clamp",
++      "layer": "app",
++      "deps": ["T5"],
++      "acs": ["AC-02", "AC-03", "AC-09", "AC-11", "AC-12"],
++      "dod": "tick counts down; at remaining ≤ 0 it enters .overtime when enabled, else completes the focus (emits FocusSession actual=planned/overtime=0, tally++) and settles awaitingNext; a break at zero completes with no emit; a backward clock never grows remaining — each path unit-tested.",
++      "files_hint": ["Packages/FocusCore/Sources/FocusCore/Engine/TimerEngine.swift"]
++    },
++    {
++      "id": "T8",
++      "title": "Implement pause and resume for focus and break",
++      "layer": "app",
++      "deps": ["T5"],
++      "acs": ["AC-06", "AC-08", "AC-20"],
++      "dod": "pause freezes remaining into .paused (time-invariant across an advanced clock), resume restores the exact prior .focus/.breakRunning from Paused.segment, and resume is a no-op from .idle — asserted by tests.",
++      "files_hint": ["Packages/FocusCore/Sources/FocusCore/Engine/TimerEngine.swift"]
++    },
++    {
++      "id": "T9",
++      "title": "Implement overtime terminals and early end: finishOvertime, convertToBreak, endFocus",
++      "layer": "app",
++      "deps": ["T7"],
++      "acs": ["AC-13", "AC-16", "AC-17", "AC-09"],
++      "dod": "finishOvertime and convertToBreak record the focus (actual=planned+overtime) and tally++ (convert opens the break immediately, finish rests in awaitingNext); endFocus records a partial (actual<planned, overtime=0) without incrementing the tally — each asserted by tests.",
++      "files_hint": ["Packages/FocusCore/Sources/FocusCore/Engine/TimerEngine.swift"]
++    },
++    {
++      "id": "T10",
++      "title": "Implement cycle sequencing: startNext, long-vs-short break selection, auto-start ON chaining",
++      "layer": "app",
++      "deps": ["T7", "T9"],
++      "acs": ["AC-04", "AC-05", "AC-07", "AC-15"],
++      "dod": "startNext opens the cycle-dictated segment (long break once tally ≥ threshold, resetting the tally; short otherwise) and re-applies the positive-duration guard; with auto-start on, a terminal boundary skips awaitingNext and opens the next segment counting (a non-positive focus duration refuses and rests) — asserted by tests.",
++      "files_hint": ["Packages/FocusCore/Sources/FocusCore/Engine/TimerEngine.swift"]
++    },
++    {
++      "id": "T11",
++      "title": "Implement reconcile: validity gate + restore-by-state + backward clamp + emit-on-restore",
++      "layer": "app",
++      "deps": ["T3", "T7"],
++      "acs": ["AC-10", "AC-10b", "AC-11", "AC-14"],
++      "dod": "reconcile honours a snapshot only when the validity gate passes (else resets to .idle without throwing), restores each source state per the §3 table (focus/overtime/break/paused/awaitingNext/idle), clamps a future capturedAt (no reset, no negative durations) and emits the FocusSession only on the overtime-off focus-expiry path — asserted by tests.",
++      "files_hint": ["Packages/FocusCore/Sources/FocusCore/Engine/TimerEngine.swift"]
++    },
++    {
++      "id": "T12",
++      "title": "Add the KPI test suites: exhaustive transitions, duration-integrity property/fuzz, reconcile scenarios",
++      "layer": "tests",
++      "deps": ["T10", "T11"],
++      "acs": ["AC-08", "AC-09", "AC-10", "AC-10b", "AC-11"],
++      "dod": "an exhaustive command-in-every-state suite (100% defined transitions, never crashes), a property/fuzz suite yielding 0 sessions with negative/overlapping durations, and ≥ 12 relaunch + sleep/wake reconcile scenarios (incl. clock-backward and long-sleep) all pass.",
++      "files_hint": [
++        "Packages/FocusCore/Tests/FocusCoreTests/TransitionSafetyTests.swift",
++        "Packages/FocusCore/Tests/FocusCoreTests/DurationIntegrityTests.swift",
++        "Packages/FocusCore/Tests/FocusCoreTests/ReconcileScenariosTests.swift"
++      ]
++    }
++  ]
++}
+diff --git a/docs/features/timer-core/tasks/T1-state-value-types.md b/docs/features/timer-core/tasks/T1-state-value-types.md
+new file mode 100644
+index 0000000..93a62fe
+--- /dev/null
++++ b/docs/features/timer-core/tasks/T1-state-value-types.md
+@@ -0,0 +1,38 @@
++---
++id: T1
++title: "Define observable state value types (TimerState, SegmentKind, Paused)"
++layer: "domain"
++deps: []
++acs: ["AC-02", "AC-05", "AC-06", "AC-08"]
++files_hint: ["Packages/FocusCore/Sources/FocusCore/Model/TimerState.swift"]
++owner: "Lib owner (FocusCore)"
++estimate: "S"
++status: "todo"
++---
++
++# T1 — Define observable state value types (TimerState, SegmentKind, Paused)
++
++## Why
++
++Derives from [public-api §1.1/§1.2](../contracts/public-api.md) and [sad §5 building blocks](../sad.md); the state set is fixed in [spec §1 ¶3](../spec.md) and [ADR-0002](../adr/0002-overtime-as-distinct-state.md) (overtime is a distinct case, not a negative `remaining`).
++
++## What
++
++Author `Model/TimerState.swift` with the observable state enum and its payload types, exactly per the contract (D2 — timing lives on the state):
++
++- `TimerState`: `idle`, `focus(remaining:)`, `overtime(elapsed:)`, `breakRunning(SegmentKind, remaining:)`, `paused(Paused)`, `awaitingNext(next:)`.
++- `SegmentKind`: `focus`, `shortBreak`, `longBreak`.
++- `Paused`: `{ segment: SegmentKind, remaining: Duration }`.
++
++All `Sendable + Equatable + Codable`. No engine logic — value types only.
++
++## Definition of Done
++
++- [ ] Types compile in `FocusCore` (no AppKit/SwiftData import).
++- [ ] A Codable round-trip `#expect` test passes for every `TimerState` case incl. the `overtime(elapsed:)` and `paused(Paused)` payloads.
++- [ ] SwiftFormat + SwiftLint clean.
++
++## Notes
++
++- `overtime` carries `elapsed` (counting **up**), never `remaining` — it has no deadline (ADR-0002).
++- Shares no files with T2; the two domain roots run in parallel.
+diff --git a/docs/features/timer-core/tasks/T10-cycle-startnext-autostart.md b/docs/features/timer-core/tasks/T10-cycle-startnext-autostart.md
+new file mode 100644
+index 0000000..bbffc0a
+--- /dev/null
++++ b/docs/features/timer-core/tasks/T10-cycle-startnext-autostart.md
+@@ -0,0 +1,41 @@
++---
++id: T10
++title: "Implement cycle sequencing: startNext, long-vs-short break selection, auto-start ON chaining"
++layer: "app"
++deps: ["T7", "T9"]
++acs: ["AC-04", "AC-05", "AC-07", "AC-15"]
++files_hint: ["Packages/FocusCore/Sources/FocusCore/Engine/TimerEngine.swift"]
++owner: "Lib owner (FocusCore)"
++estimate: "M"
++status: "todo"
++---
++
++# T10 — Implement cycle sequencing, startNext and auto-start chaining
++
++## Why
++
++Derives from [spec §5 AC-04/05/07/15](../spec.md), [sad §6 Flow 6/7](../sad.md), and [public-api §2.1/§2.2](../contracts/public-api.md). Depends on the boundary/record path (T7) and the terminal commands (T9) that reach it.
++
++## What
++
++On `TimerEngine`:
++
++- `startNext() throws` — valid from `.awaitingNext`: open the cycle-dictated next segment, latching five settings from live settings. Break-open selects **long** when `longBreakTally ≥ focusesBeforeLongBreak` (resetting the tally to 0) else **short** (AC-04). A focus-open re-applies the positive-duration guard → throws `nonPositiveFocusDuration` and stays `.awaitingNext` (AC-07).
++- **Auto-start ON chaining (§2.2 / AC-15):** at a terminal boundary reached by `tick` (focus completes overtime-off) or `finishOvertime` or a break completing, read the **live** `autoStartEnabled`:
++  - **off** → settle `.awaitingNext(next:)`;
++  - **on** → skip `awaitingNext`, immediately open the next cycle segment counting (re-applying the AC-07 guard on a focus-open — a non-positive resolved duration refuses and rests, no livelock).
++
++`endFocus` and `convertToBreak` are **not** chaining boundaries.
++
++## Definition of Done
++
++- [ ] `startNext` opens a long break once the tally reaches the threshold (and resets it), short otherwise (AC-04/05).
++- [ ] A `startNext`/chained focus-open with duration ≤ 0 throws and rests in `.awaitingNext` (AC-07).
++- [ ] With auto-start on, a focus-completes-overtime-off boundary and a break-completes boundary chain straight into the next segment counting (AC-15).
++- [ ] Lint clean.
++
++## Notes
++
++- The long-vs-short selection is a shared helper T9's `convertToBreak` also calls.
++- `reconcile` (T11) **never** applies this chaining — it settles only the snapshot's own segment.
++- Same-file lane as T5–T9/T11.
+diff --git a/docs/features/timer-core/tasks/T11-reconcile.md b/docs/features/timer-core/tasks/T11-reconcile.md
+new file mode 100644
+index 0000000..d220821
+--- /dev/null
++++ b/docs/features/timer-core/tasks/T11-reconcile.md
+@@ -0,0 +1,38 @@
++---
++id: T11
++title: "Implement reconcile: validity gate + restore-by-state + backward clamp + emit-on-restore"
++layer: "app"
++deps: ["T3", "T7"]
++acs: ["AC-10", "AC-10b", "AC-11", "AC-14"]
++files_hint: ["Packages/FocusCore/Sources/FocusCore/Engine/TimerEngine.swift"]
++owner: "Lib owner (FocusCore)"
++estimate: "L"
++status: "todo"
++---
++
++# T11 — Implement reconcile (the trust-critical restore contract, N1)
++
++## Why
++
++Derives from [spec §5 AC-10/10b/11/14](../spec.md), [sad §6 Flow 2/8](../sad.md), and the [public-api §3 restore table](../contracts/public-api.md). Purity is fixed by [ADR-0003](../adr/0003-embed-latched-settings-in-snapshot.md) (reconcile reads `snapshot.latched`, never live `AppSettings`, never `autoStartEnabled`). This is quality goal QG-1.
++
++## What
++
++`reconcile(_ snapshot:) -> FocusSession?` — a pure total function of `(snapshot, clock.now)`, **never throws**:
++
++- **Validity gate (AC-14):** honour only when `schemaVersion == currentSchemaVersion`, `state` is a defined case, and durations are non-negative + representable; otherwise reset to `.idle` (no crash). A `capturedAt` **later than** `clock.now` is **not** a reset — apply the AC-11 clamp and preserve the session (N1 > future-timestamp reset).
++- **Restore by source state** (`elapsed = max(0, clock.now − capturedAt)`, AC-11), per the §3 table: `focus` not-expired → reduced remaining; `focus` expired + overtime → `.overtime`; `focus` expired + overtime-off → clamp, **emit** `FocusSession` (`actual=planned`, tally++), `.awaitingNext`; `overtime` → keep counting up; `breakRunning` not-expired → reduced remaining; `breakRunning` expired → complete → `.awaitingNext(next: focus)`; `paused`/`awaitingNext`/`idle` → restored **unchanged** (time-invariant).
++- Settle only the snapshot's own segment — **never** re-apply auto-start chaining across crossed boundaries (AC-10b).
++
++## Definition of Done
++
++- [ ] Each §3 restore row is covered by a unit test with `TestClock` + `makeSnapshot` (AC-10/10b).
++- [ ] An invalid snapshot (bad version / undefined state / negative duration) resets to `.idle` without throwing (AC-14).
++- [ ] A future `capturedAt` preserves the session (clamp, not reset) and yields no negative remaining/overtime (AC-11/14).
++- [ ] The overtime-off focus-expiry path is the **only** one returning a non-nil `FocusSession` (AC-10, N1).
++- [ ] Lint clean.
++
++## Notes
++
++- Reuse T7's shared zero-boundary + elapsed helpers so live and restored paths never differ by a tick.
++- Same-file lane as T5–T10.
+diff --git a/docs/features/timer-core/tasks/T12-kpi-test-suites.md b/docs/features/timer-core/tasks/T12-kpi-test-suites.md
+new file mode 100644
+index 0000000..59ab773
+--- /dev/null
++++ b/docs/features/timer-core/tasks/T12-kpi-test-suites.md
+@@ -0,0 +1,38 @@
++---
++id: T12
++title: "Add the KPI test suites: exhaustive transitions, duration-integrity property/fuzz, reconcile scenarios"
++layer: "tests"
++deps: ["T10", "T11"]
++acs: ["AC-08", "AC-09", "AC-10", "AC-10b", "AC-11"]
++files_hint:
++  - "Packages/FocusCore/Tests/FocusCoreTests/TransitionSafetyTests.swift"
++  - "Packages/FocusCore/Tests/FocusCoreTests/DurationIntegrityTests.swift"
++  - "Packages/FocusCore/Tests/FocusCoreTests/ReconcileScenariosTests.swift"
++owner: "Lib owner (FocusCore)"
++estimate: "M"
++status: "todo"
++---
++
++# T12 — Add the KPI test suites
++
++## Why
++
++Derives from [spec §7 KPIs](../spec.md) and [sad §10 QG-1/2/3](../sad.md). These are the cross-cutting suites that gate "feature marked done" — beyond the per-task unit tests. Needs all commands (through T10) and `reconcile` (T11) in place.
++
++## What
++
++- **`TransitionSafetyTests.swift`** — exhaustive "every command in every state" matrix: each yields a valid new state or a no-op and **never crashes**; asserts 100% of defined transitions are exercised (QG-2 / §7 transition-coverage KPI).
++- **`DurationIntegrityTests.swift`** — a property/fuzz suite over random command+clock sequences asserting **0** recorded `FocusSession`s with negative or overlapping planned/actual/overtime durations, with `actual = planned + overtime` on the overtime path (QG-3 / §7 session-integrity KPI).
++- **`ReconcileScenariosTests.swift`** — **≥ 12** relaunch + sleep/wake reconcile scenarios incl. clock-backward and long-sleep, each asserting the deterministic restored state; reconcile purity (identical inputs → identical state) (QG-1 / §7 restore-correctness KPI).
++
++## Definition of Done
++
++- [ ] Transition matrix runs green with 100% of defined transitions exercised and no crash on any command/state pair (AC-08).
++- [ ] Property/fuzz suite yields 0 defective duration records over its generated runs (AC-09).
++- [ ] ≥ 12 reconcile scenarios (incl. clock-backward + long-sleep) pass; a repeated identical `(snapshot, now)` returns an identical state (AC-10/10b/11).
++- [ ] `swift test` green for the `FocusCore` package; lint clean.
++
++## Notes
++
++- Test-only; adds no production code. Build on the T4 `TestClock` + builders.
++- These suites are the measurable evidence for the §7 KPIs and §10 quality goals — keep the scenario count and coverage assertions explicit.
+diff --git a/docs/features/timer-core/tasks/T2-record-input-error-types.md b/docs/features/timer-core/tasks/T2-record-input-error-types.md
+new file mode 100644
+index 0000000..26fe5f0
+--- /dev/null
++++ b/docs/features/timer-core/tasks/T2-record-input-error-types.md
+@@ -0,0 +1,44 @@
++---
++id: T2
++title: "Define record, input and error value types (FocusSession, AppSettings, LatchedSettings, Cycle, TimerError)"
++layer: "domain"
++deps: []
++acs: ["AC-07", "AC-09", "AC-19"]
++files_hint:
++  - "Packages/FocusCore/Sources/FocusCore/Model/FocusSession.swift"
++  - "Packages/FocusCore/Sources/FocusCore/Model/AppSettings.swift"
++  - "Packages/FocusCore/Sources/FocusCore/Model/Cycle.swift"
++  - "Packages/FocusCore/Sources/FocusCore/Model/TimerError.swift"
++owner: "Lib owner (FocusCore)"
++estimate: "S"
++status: "todo"
++---
++
++# T2 — Define record, input and error value types
++
++## Why
++
++Derives from [data-model §Entities](../data-model.md) and [public-api §1.3/§1.5/§1.6/§1.7/§1.8](../contracts/public-api.md); the error model is fixed by [ADR-0005](../adr/0005-illegal-transition-noop-invalid-input-error.md).
++
++## What
++
++Author the emitted, input and error value types (no engine logic):
++
++- `Model/FocusSession.swift` — `{ id: UUID, planned, actual, overtime: Duration, title: String? }`, `Codable + Identifiable`.
++- `Model/AppSettings.swift` — the six input params (`autoStartEnabled` present but **not** latched).
++- `Model/Cycle.swift` — `LatchedSettings` (the five latched settings), `Cycle` (`currentSegment`, `longBreakTally`, `position`), and `CyclePosition` (`focusPhase`/`breakPhase`).
++- `Model/TimerError.swift` — `enum TimerError: Error { case nonPositiveFocusDuration }`.
++
++All `Sendable + Equatable`; the serialized ones additionally `Codable`.
++
++## Definition of Done
++
++- [ ] All types compile with the contract's conformances.
++- [ ] A test asserts `FocusSession`'s three durations are three separate, non-negative fields (the AC-09 shape) and that `title` is immutable (`let`).
++- [ ] SwiftFormat + SwiftLint clean.
++
++## Notes
++
++- `LatchedSettings` deliberately **omits** `autoStartEnabled` — it is read live, never latched (AC-10b/AC-15).
++- `CyclePosition`'s minimal two-phase shape is finding F2 in [api-sync-report](../contracts/api-sync-report.md) — build it as the contract models it.
++- Parallel with T1 (disjoint files).
+diff --git a/docs/features/timer-core/tasks/T3-snapshot-type.md b/docs/features/timer-core/tasks/T3-snapshot-type.md
+new file mode 100644
+index 0000000..9ac721b
+--- /dev/null
++++ b/docs/features/timer-core/tasks/T3-snapshot-type.md
+@@ -0,0 +1,37 @@
++---
++id: T3
++title: "Define the engine-owned Snapshot value type + currentSchemaVersion"
++layer: "domain"
++deps: ["T1", "T2"]
++acs: ["AC-14"]
++files_hint: ["Packages/FocusCore/Sources/FocusCore/Model/Snapshot.swift"]
++owner: "Lib owner (FocusCore)"
++estimate: "S"
++status: "todo"
++---
++
++# T3 — Define the engine-owned Snapshot value type
++
++## Why
++
++Derives from [data-model §Snapshot](../data-model.md) and [public-api §1.4](../contracts/public-api.md); ownership is fixed by [ADR-0004](../adr/0004-engine-owns-snapshot-type.md) (the engine owns `Snapshot`, closing spec §8 OQ3), and its embedded latched settings make `reconcile` pure per [ADR-0003](../adr/0003-embed-latched-settings-in-snapshot.md).
++
++## What
++
++Author `Model/Snapshot.swift`:
++
++- `Snapshot` — `{ schemaVersion: Int, state: TimerState, latched: LatchedSettings, cycle: Cycle, capturedAt: Instant }`, `Sendable + Equatable + Codable`.
++- The `capturedAt` field is the `Clock` port's **wall-clock** `Instant` (must survive sleep/relaunch — a monotonic clock would not).
++
++The `currentSchemaVersion` constant lives on `TimerEngine` (T5); this task only fixes `schemaVersion` as a snapshot field.
++
++## Definition of Done
++
++- [ ] `Snapshot` compiles, embedding the T1/T2 types.
++- [ ] A serialize → deserialize round-trip test returns a `Snapshot` equal to the original for a representative non-idle state.
++- [ ] SwiftFormat + SwiftLint clean.
++
++## Notes
++
++- `Instant`'s concrete type is fixed by `Ports/Clock.swift` (wall-clock `Date` expected). If the port is still a scaffold stub, T4 authors it — coordinate the `Instant` typealias there.
++- The validity-gate *logic* over these fields lives in `reconcile` (T11); this task only fixes the shape.
+diff --git a/docs/features/timer-core/tasks/T4-test-clock-and-builders.md b/docs/features/timer-core/tasks/T4-test-clock-and-builders.md
+new file mode 100644
+index 0000000..b831d86
+--- /dev/null
++++ b/docs/features/timer-core/tasks/T4-test-clock-and-builders.md
+@@ -0,0 +1,37 @@
++---
++id: T4
++title: "Add the controllable test Clock stub and value builders"
++layer: "tests"
++deps: ["T3"]
++acs: ["AC-11"]
++files_hint:
++  - "Packages/FocusCore/Tests/FocusCoreTests/Support/TestClock.swift"
++  - "Packages/FocusCore/Tests/FocusCoreTests/Support/Builders.swift"
++  - "Packages/FocusCore/Sources/FocusCore/Ports/Clock.swift"
++owner: "Lib owner (FocusCore)"
++estimate: "S"
++status: "todo"
++---
++
++# T4 — Add the controllable test Clock stub and value builders
++
++## Why
++
++Derives from [data-model §Test fixtures](../data-model.md) and the [architecture-map §Conventions](../../../architecture-map.md) ("`TimerEngine` is tested headlessly with an injected clock"). This is the shared test infrastructure every engine task (T5–T12) builds its tests on.
++
++## What
++
++- **Confirm/author `Ports/Clock.swift`** — the `Clock` protocol (`var now: Instant { get }`, `Sendable`) and the `Instant` type. It is expected to exist from the foundation scaffold; if it is a stub, author it here per [public-api §1.9](../contracts/public-api.md).
++- **`Support/TestClock.swift`** — a controllable `Clock` whose `now` can be advanced **and reversed** deterministically (for the AC-11 backward-clock property).
++- **`Support/Builders.swift`** — `makeSettings(...)`, `makeSnapshot(...)` (incl. invalid + future-timestamp variants for the AC-14/AC-11 cases), `makeFocusSession(...)` (`title` seeded `"deep-work block"`, non-PII).
++
++## Definition of Done
++
++- [ ] A self-test drives `TestClock` forward and backward and `#expect`s the reported `now` moves as set.
++- [ ] Builders compile and produce the T1/T2/T3 value types with sensible defaults + overrides.
++- [ ] SwiftFormat + SwiftLint clean.
++
++## Notes
++
++- Test-only code (except `Ports/Clock.swift`); no production engine logic here.
++- Keep `Instant` a wall-clock type (must survive relaunch) — do not use a monotonic clock.
+diff --git a/docs/features/timer-core/tasks/T5-engine-skeleton.md b/docs/features/timer-core/tasks/T5-engine-skeleton.md
+new file mode 100644
+index 0000000..288860e
+--- /dev/null
++++ b/docs/features/timer-core/tasks/T5-engine-skeleton.md
+@@ -0,0 +1,43 @@
++---
++id: T5
++title: "Build the TimerEngine skeleton: init(clock:), state, latching, snapshot(), updateSettings, elapsed clamp"
++layer: "app"
++deps: ["T4"]
++acs: ["AC-08", "AC-11"]
++files_hint:
++  - "Packages/FocusCore/Sources/FocusCore/Engine/TimerEngine.swift"
++  - "Packages/FocusCore/Sources/FocusCore/Engine/Transitions.swift"
++owner: "Lib owner (FocusCore)"
++estimate: "M"
++status: "todo"
++---
++
++# T5 — Build the TimerEngine skeleton
++
++## Why
++
++Derives from [public-api §2](../contracts/public-api.md) and [ADR-0001](../adr/0001-host-driven-pure-reducer.md) (host-driven pure reducer — holds no `Timer`, schedules no wakeups). This is the shared spine every command task hangs off.
++
++## What
++
++Author `Engine/TimerEngine.swift` (+ helper `Engine/Transitions.swift`):
++
++- `public struct TimerEngine`, `private(set) var state: TimerState` starting `.idle`, `static let currentSchemaVersion = 1`, `init(clock: any Clock)`.
++- `snapshot() -> Snapshot` — non-mutating, stamps `capturedAt = clock.now`.
++- `updateSettings(_:)` — replaces the held live settings; no transition, no emit.
++- The **segment-entry latch helper** — captures the five `LatchedSettings` from live settings when a segment opens.
++- The **elapsed helper** in `Transitions.swift` — `elapsed = max(0, clock.now − reference)` (the AC-11 clamp), used identically by `tick` and `reconcile`.
++- The **no-op contract scaffold** — a command issued outside its valid states leaves `state` unchanged and emits nothing (ADR-0005).
++
++## Definition of Done
++
++- [ ] A fresh engine reports `.idle` and `currentSchemaVersion == 1`.
++- [ ] `snapshot()` stamps `capturedAt` from the injected clock (unit test with `TestClock`).
++- [ ] `updateSettings` changes held settings without altering `state`.
++- [ ] The elapsed helper clamps a reversed clock to zero (unit test).
++- [ ] Lint clean.
++
++## Notes
++
++- **Hard rule:** never call `Date()` — read `clock.now`. Core imports no AppKit/SwiftData.
++- Shares `TimerEngine.swift` with T6–T11 → `implement` serializes them into one file-overlap lane; keep this task to the spine only.
+diff --git a/docs/features/timer-core/tasks/T6-start-cancel.md b/docs/features/timer-core/tasks/T6-start-cancel.md
+new file mode 100644
+index 0000000..6d9abab
+--- /dev/null
++++ b/docs/features/timer-core/tasks/T6-start-cancel.md
+@@ -0,0 +1,36 @@
++---
++id: T6
++title: "Implement start and cancel commands with the input + illegal-transition guards"
++layer: "app"
++deps: ["T5"]
++acs: ["AC-01", "AC-07", "AC-08", "AC-18", "AC-19"]
++files_hint: ["Packages/FocusCore/Sources/FocusCore/Engine/TimerEngine.swift"]
++owner: "Lib owner (FocusCore)"
++estimate: "M"
++status: "todo"
++---
++
++# T6 — Implement start and cancel
++
++## Why
++
++Derives from [spec §5 AC-01/07/18/19](../spec.md), [sad §6 Flow 1/5/7](../sad.md), and the [public-api §2.1 per-command table](../contracts/public-api.md). Error model per [ADR-0005](../adr/0005-illegal-transition-noop-invalid-input-error.md).
++
++## What
++
++On `TimerEngine`:
++
++- `start(settings:title:) throws` — valid only from `.idle`: latch the five settings, capture the optional opaque `title`, enter `.focus(remaining: focusDuration)`, and seed live settings. Throws `TimerError.nonPositiveFocusDuration` when `focusDuration ≤ 0` (AC-07). Issued from any non-idle state → silent no-op (AC-08).
++- `cancel()` — valid from `.focus`/`.overtime`/`.breakRunning`/`.paused`/`.awaitingNext`: return to `.idle`, reset the long-break tally to 0, and **discard the current segment without recording** (no `FocusSession` — distinct from `endFocus`) (AC-18).
++
++## Definition of Done
++
++- [ ] `start` from `.idle` enters `.focus` with the chosen remaining and captured title (AC-01/19).
++- [ ] `start` with duration ≤ 0 throws `nonPositiveFocusDuration` and stays `.idle` (AC-07).
++- [ ] `start` from a running/paused state is a no-op; `cancel` returns to `.idle`, resets the tally, emits nothing (AC-08/18).
++- [ ] Lint clean.
++
++## Notes
++
++- Title is immutable for the session's life — expose **no** rename command (AC-19).
++- Same-file lane as T5/T7–T11.
+diff --git a/docs/features/timer-core/tasks/T7-tick-advance.md b/docs/features/timer-core/tasks/T7-tick-advance.md
+new file mode 100644
+index 0000000..d466390
+--- /dev/null
++++ b/docs/features/timer-core/tasks/T7-tick-advance.md
+@@ -0,0 +1,39 @@
++---
++id: T7
++title: "Implement tick advance: countdown, zero-crossing to overtime, overtime-off completion, break completion, backward clamp"
++layer: "app"
++deps: ["T5"]
++acs: ["AC-02", "AC-03", "AC-09", "AC-11", "AC-12"]
++files_hint: ["Packages/FocusCore/Sources/FocusCore/Engine/TimerEngine.swift"]
++owner: "Lib owner (FocusCore)"
++estimate: "L"
++status: "todo"
++---
++
++# T7 — Implement tick advance
++
++## Why
++
++Derives from [spec §5 AC-02/03/09/11/12](../spec.md), [sad §6 Flow 1/4](../sad.md), and the [public-api §2.1 `tick` row](../contracts/public-api.md). Overtime as a distinct state per [ADR-0002](../adr/0002-overtime-as-distinct-state.md). This is the engine's core advance path and introduces the shared **record-focus** and **tally++** helpers reused by T9–T11.
++
++## What
++
++`tick() -> FocusSession?` — valid from `.focus`/`.overtime`/`.breakRunning`; no-op in `.idle`/`.paused`/`.awaitingNext`. Advance by `clock.now`:
++
++- `.focus` counting down; at `remaining ≤ 0` (zero-crossing) → `.overtime(0)` when `overtimeEnabled`, else **complete the focus**: emit `FocusSession` (`actual = planned`, `overtime = 0`), tally++, settle `.awaitingNext(next: break)` (auto-start-off path; the auto-start-on chain is T10) (AC-02/03).
++- `.overtime` counting **up** (no completion from tick — ended only via T9 commands).
++- `.breakRunning` at zero → complete the break, **no emit**, `.awaitingNext(next: focus)` (AC-12).
++- Backward clock → elapsed clamped ≥ 0 via the T5 helper; remaining never grows, overtime never shrinks (AC-11).
++
++## Definition of Done
++
++- [ ] Countdown reduces `remaining` by the clock delta within ≤ 1 s (AC-02 setup).
++- [ ] Zero-crossing with overtime on → `.overtime`; with overtime off → emits `FocusSession` (`actual=planned`), tally++, `.awaitingNext` (AC-02/03/09).
++- [ ] Break at zero completes with no emit (AC-12).
++- [ ] A reversed clock never grows remaining nor shrinks overtime (AC-11).
++- [ ] Lint clean.
++
++## Notes
++
++- Zero boundary is `remaining ≤ 0` (exactly zero counts as reached) — evaluate identically to `reconcile` (T11).
++- Same-file lane as T5/T6/T8–T11; the record/tally helpers land here for reuse.
+diff --git a/docs/features/timer-core/tasks/T8-pause-resume.md b/docs/features/timer-core/tasks/T8-pause-resume.md
+new file mode 100644
+index 0000000..cafbfe7
+--- /dev/null
++++ b/docs/features/timer-core/tasks/T8-pause-resume.md
+@@ -0,0 +1,37 @@
++---
++id: T8
++title: "Implement pause and resume for focus and break"
++layer: "app"
++deps: ["T5"]
++acs: ["AC-06", "AC-08", "AC-20"]
++files_hint: ["Packages/FocusCore/Sources/FocusCore/Engine/TimerEngine.swift"]
++owner: "Lib owner (FocusCore)"
++estimate: "S"
++status: "todo"
++---
++
++# T8 — Implement pause and resume
++
++## Why
++
++Derives from [spec §5 AC-06/20](../spec.md), [sad §6 Flow 3](../sad.md), and the [public-api §2.1 `pause`/`resume` rows](../contracts/public-api.md).
++
++## What
++
++On `TimerEngine`:
++
++- `pause()` — valid from `.focus`/`.breakRunning`: freeze the current remaining into `.paused(Paused(segment:remaining:))`. **Not** reachable from `.overtime` (spec §8 OQ1 resolved — no pause in overtime).
++- `resume()` — valid from `.paused`: restore the exact prior `.focus`/`.breakRunning` from the frozen remaining via `Paused.segment`. No-op from `.idle` (AC-08).
++
++`paused` is **time-invariant** — an advanced clock while paused is ignored.
++
++## Definition of Done
++
++- [ ] Pause → advance the clock → resume restores the **exact** pre-pause remaining, no time lost (AC-06 focus, AC-20 break).
++- [ ] `resume` from `.idle` is a no-op (AC-08).
++- [ ] Lint clean.
++
++## Notes
++
++- Logically parallel with T7 (both depend only on T5) but shares `TimerEngine.swift` → serialized in the same file lane by `implement`.
++- The time-invariance here is the live-path mirror of the AC-10b paused-snapshot restore (T11).
+diff --git a/docs/features/timer-core/tasks/T9-overtime-terminals-early-end.md b/docs/features/timer-core/tasks/T9-overtime-terminals-early-end.md
+new file mode 100644
+index 0000000..3de843a
+--- /dev/null
++++ b/docs/features/timer-core/tasks/T9-overtime-terminals-early-end.md
+@@ -0,0 +1,37 @@
++---
++id: T9
++title: "Implement overtime terminals and early end: finishOvertime, convertToBreak, endFocus"
++layer: "app"
++deps: ["T7"]
++acs: ["AC-13", "AC-16", "AC-17", "AC-09"]
++files_hint: ["Packages/FocusCore/Sources/FocusCore/Engine/TimerEngine.swift"]
++owner: "Lib owner (FocusCore)"
++estimate: "M"
++status: "todo"
++---
++
++# T9 — Implement overtime terminals and early end
++
++## Why
++
++Derives from [spec §5 AC-13/16/17](../spec.md), [sad §6 Flow 4/5](../sad.md), and the [public-api §2.1 rows](../contracts/public-api.md). Reuses the record/tally helpers introduced in T7.
++
++## What
++
++On `TimerEngine`:
++
++- `finishOvertime() -> FocusSession?` — valid from `.overtime`: record the focus (`actual = planned + overtime`), **tally++**, settle `.awaitingNext(next: break)` (or chain when auto-start on — the chain itself is T10) (AC-16).
++- `convertToBreak() -> FocusSession?` — valid from `.overtime`: record (as finish), **tally++**, open the break **immediately**, bypassing `awaitingNext` even when auto-start is off (AC-13).
++- `endFocus() -> FocusSession?` — valid from `.focus`: record a partial (`actual < planned`, `overtime = 0`), **does NOT** count the tally, settle `.awaitingNext(next: break)`. Not an auto-start boundary — rests even if auto-start on (AC-17).
++
++## Definition of Done
++
++- [ ] `finishOvertime` records `actual = planned + overtime`, tally++, `.awaitingNext` (AC-16/09).
++- [ ] `convertToBreak` records, tally++, opens `.breakRunning` immediately regardless of the auto-start flag (AC-13).
++- [ ] `endFocus` records `actual < planned, overtime = 0`, tally **unchanged**, `.awaitingNext` (AC-17/09).
++- [ ] Lint clean.
++
++## Notes
++
++- The long-vs-short break kind selected when the break opens is decided by the cycle logic in T10 — call into that helper.
++- Same-file lane as T5–T8/T10/T11.
+diff --git a/docs/features/timer-core/tasks/_epic.md b/docs/features/timer-core/tasks/_epic.md
+new file mode 100644
+index 0000000..e5130e8
+--- /dev/null
++++ b/docs/features/timer-core/tasks/_epic.md
+@@ -0,0 +1,63 @@
++# Epic — timer-core
++
++> **Spec:** [spec.md](../spec.md) · **Design:** [sad.md](../sad.md) · **Data model:** [data-model.md](../data-model.md) · **API:** [public-api.md](../contracts/public-api.md) · **ADRs:** [adr/](../adr/)
++
++## Goal
++
++Build the headless, deterministic `TimerEngine` — the single source of truth for "what is the timer doing right now" — as a pure reducer over an injected `Clock` (spec §2). It drives the full `focus → overtime → break → focus` loop with overtime as a first-class state, and reconciles the correct state from a snapshot + the current time so an in-progress session survives relaunch and sleep/wake (N1). Shipping this epic unblocks every downstream surface (menu bar, persistence, notifications, stats) that *consumes* the engine.
++
++## Scope
++
++- **In:** the `library-sdk` surface only — `domain` value types (`TimerState`, `FocusSession`, `Snapshot` + embedded values) and the `app`-layer reducer (`TimerEngine` command handlers, `tick`, `reconcile`), plus the test support + KPI suites. All in `Packages/FocusCore` (`FocusCore` imports no AppKit/SwiftData).
++- **Out (spec §3):** no persistence/storage, no UI/notifications/sounds/hotkeys, no stats/worklog/export, no settings editing/validation, no mode/preset selection. `Snapshot`/`FocusSession` are emitted values a downstream feature stores.
++
++> **Precondition (not a task here):** the `FocusCore` SPM package skeleton + the `Clock` port are materialized by the greenfield foundation scaffold (`docs/features/_scaffold/tasks.json`, architecture-map §Module inventory). T4 confirms/authors `Ports/Clock.swift` if the scaffold left it a stub.
++
++## Task map
++
++```mermaid
++flowchart LR
++    T1[T1 domain: state types] --> T3[T3 domain: Snapshot]
++    T2[T2 domain: record/input/error types] --> T3
++    T3 --> T4[T4 tests: Clock stub + builders]
++    T4 --> T5[T5 app: engine skeleton + latching]
++    T5 --> T6[T6 app: start + cancel]
++    T5 --> T7[T7 app: tick advance + overtime]
++    T5 --> T8[T8 app: pause/resume]
++    T7 --> T9[T9 app: overtime terminals + early end]
++    T7 --> T10[T10 app: cycle + startNext + auto-start]
++    T9 --> T10
++    T3 --> T11[T11 app: reconcile]
++    T7 --> T11
++    T10 --> T12[T12 tests: KPI suites]
++    T11 --> T12
++```
++
++Parallel branches: **T1 ∥ T2** (domain roots) start together; after T5, **T6 ∥ T7 ∥ T8** are logically independent (they share `TimerEngine.swift`, so `implement` serializes them into one file-overlap lane); **T11** branches off T7 alongside the T9→T10 chain.
++
++## Tasks
++
++See [tracker.md](./tracker.md) for status. Machine contract: [tasks.json](../tasks.json).
++
++| # | Task | Layer | Blocked by | DoD (short) |
++|---|---|---|---|---|
++| T1 | Observable state value types (`TimerState`, `SegmentKind`, `Paused`) | domain | — | Codable round-trip passes for every state case + payloads |
++| T2 | Record/input/error types (`FocusSession`, `AppSettings`, `LatchedSettings`, `Cycle`, `TimerError`) | domain | — | Types compile with contract conformances; three-duration shape asserted |
++| T3 | Engine-owned `Snapshot` + `currentSchemaVersion` | domain | T1, T2 | Snapshot serialize→deserialize round-trip returns an equal value |
++| T4 | Controllable test `Clock` stub + value builders | tests | T3 | Stub advances/reverses deterministically; builders compile |
++| T5 | `TimerEngine` skeleton: `init(clock:)`, state, latching, `snapshot()`, `updateSettings`, elapsed clamp | app | T4 | Starts `.idle`; snapshot stamps `capturedAt`; latch + clamp helpers unit-tested |
++| T6 | `start` + `cancel` with input & illegal-transition guards | app | T5 | `start` latches/guards/throws; `cancel` → `.idle`, resets tally, no emit |
++| T7 | `tick` advance: countdown, zero→overtime, overtime-off completion, break completion, backward clamp | app | T5 | Each zero-boundary path + backward-clock clamp unit-tested |
++| T8 | `pause` + `resume` (focus & break) | app | T5 | Frozen remaining restores exactly; time-invariant; no-op from `.idle` |
++| T9 | Overtime terminals + early end: `finishOvertime`, `convertToBreak`, `endFocus` | app | T7 | Recording + tally rules per AC asserted |
++| T10 | Cycle sequencing: `startNext`, long-vs-short selection, auto-start ON chaining | app | T7, T9 | Long/short from tally; chaining skips `awaitingNext`; guard re-applied |
++| T11 | `reconcile`: validity gate + restore-by-state + backward clamp + emit-on-restore | app | T3, T7 | Each §3 restore row + reset-on-invalid + emit path unit-tested |
++| T12 | KPI suites: exhaustive transitions, duration-integrity property/fuzz, reconcile scenarios | tests | T10, T11 | 100% transitions, 0 defective durations, ≥ 12 restore scenarios pass |
++
++## Risks / Hard rules
++
++- **`FocusCore` imports no AppKit and no SwiftData** (sad §2; architecture-map §Conventions) — pure value reducer only.
++- **Never call `Date()` in core** — all time via the injected `Clock` port; elapsed clamped ≥ 0 identically in `tick` and `reconcile` (sad §8; AC-11).
++- **`reconcile` is a pure total function of `(snapshot, clock.now)`** — never re-reads `AppSettings`, never consults `autoStartEnabled` (ADR-0003; QG-1). It settles only the snapshot's own segment and never re-applies auto-start chaining across crossed boundaries (AC-10b).
++- **Error model (ADR-0005):** illegal transitions are silent no-ops; the only typed error is `TimerError.nonPositiveFocusDuration` at any focus entry (AC-07/AC-08).
++- **N1 — never lose a session:** a future `capturedAt` is an AC-11 clamp, not a reset (AC-14); the overtime-off focus-expiry restore path must emit its `FocusSession`.
+diff --git a/docs/features/timer-core/tasks/tracker.md b/docs/features/timer-core/tasks/tracker.md
+new file mode 100644
+index 0000000..ab82894
+--- /dev/null
++++ b/docs/features/timer-core/tasks/tracker.md
+@@ -0,0 +1,21 @@
++# Tracker — timer-core
++
++> Status of every task in the epic. `implement` updates `done` as it commits each task.
++> States: `todo` · `in_progress` · `blocked` · `review` · `done`.
++
++| # | Task | Layer | Owner | Estimate | Blocked by | Status |
++|---|---|---|---|---|---|---|
++| T1 | Observable state value types | domain | Lib owner (FocusCore) | S | — | done |
++| T2 | Record/input/error value types | domain | Lib owner (FocusCore) | S | — | done |
++| T3 | Engine-owned `Snapshot` + schema version | domain | Lib owner (FocusCore) | S | T1, T2 | done |
++| T4 | Controllable test `Clock` + builders | tests | Lib owner (FocusCore) | S | T3 | done |
++| T5 | `TimerEngine` skeleton + latching | app | Lib owner (FocusCore) | M | T4 | done |
++| T6 | `start` + `cancel` + guards | app | Lib owner (FocusCore) | M | T5 | done |
++| T7 | `tick` advance + overtime + break completion | app | Lib owner (FocusCore) | L | T5 | done |
++| T8 | `pause` + `resume` | app | Lib owner (FocusCore) | S | T5 | done |
++| T9 | Overtime terminals + early end | app | Lib owner (FocusCore) | M | T7 | done |
++| T10 | Cycle sequencing + `startNext` + auto-start | app | Lib owner (FocusCore) | M | T7, T9 | done |
++| T11 | `reconcile` restore contract | app | Lib owner (FocusCore) | L | T3, T7 | done |
++| T12 | KPI test suites (transitions, property, restore) | tests | Lib owner (FocusCore) | M | T10, T11 | done |
++
++**Total:** 12 tasks, ~11 person-days.
+diff --git a/docs/features/timer-core/test-plan.md b/docs/features/timer-core/test-plan.md
+new file mode 100644
+index 0000000..082bf20
+--- /dev/null
++++ b/docs/features/timer-core/test-plan.md
+@@ -0,0 +1,108 @@
++---
++status: Draft
++owner: "QA"
++reviewers: ["Implementing Engineer", "Tech Lead"]
++updated_at: "2026-07-05"
++feature_size: "M"
++---
++
++# Test plan — timer-core
++
++> The headless, deterministic state machine driving `focus → overtime → break → focus`
++> (plus pause/resume) over an injected `Clock`, treating overtime as a first-class state and
++> reconciling the correct state from a `Snapshot` + the current time so an in-progress session
++> survives relaunch and sleep/wake (N1). Pure in-memory value-type engine — `target_surfaces:
++> [library-sdk]`. No datastore, no UI, no external process. This plan maps every §5 acceptance
++> criterion (AC-01…AC-20, incl. AC-10b) to ≥1 named test; `implement` writes the red tests against it.
++
++## Levels
++
++<!-- library-sdk, pure engine: the classic "integration = throwaway DB container" and "load = rate×duration"
++     levels do not apply (no owned external dependency; no numeric throughput/latency NFR) — both N/A below.
++     The UI tiers (component / visual-regression / e2e-through-UI) do not apply — target_surfaces is not a UI surface. -->
++
++| Level | Scope | Strategy (generic — no tool names) |
++|---|---|---|
++| Unit | A single pure transition / rule / calculation / validator on the engine — one command in one state, or one reconcile case. Includes **property-based** tests (generated inputs + a controllable `Clock`) for the invariants. | In-memory, no external dependency. Fresh engine + fresh `Clock` stub per test. |
++| E2E (through the public API) | One full command sequence driven end-to-end through the engine's **public API** against the injected `Clock` stub — the entry point for a `library-sdk`. The 8 `sad.md §6` flows are the e2e candidates. | The flow exercised through the real public facade against the in-memory `Clock` stub; assert final state + every emitted `FocusSession`. |
++| Contract | The library's **boundary shapes**: the public API signatures (`contracts/openapi.yaml`) and the `Snapshot` serialization shape agreed with the future *session-persistence* feature (data-model.md handoff). | Validate the engine's real emitted/serialized shapes against the agreed contract; no hand-rolled stubs. |
++| Integration | <!-- N/A: the engine owns no external dependency (no store / cache / queue). Its only collaborator is an injected in-memory `Clock` stub, exercised at the unit + e2e levels. Mocking a datastore here would test nothing real. --> |
++| Load | <!-- N/A: no numeric throughput / latency-under-load NFR. The §6 numeric targets (1 s cadence, ≤1 s wall-clock accuracy, 100% reconcile determinism, exhaustive state safety) are verified by property-based + host-drive + exhaustive-transition tests with an injected `Clock`; the ≤1% idle/paused CPU + 0-wakeup target is an Instruments spot-check, not a load scenario. --> |
++
++## AC coverage
++
++<!-- Every §5 AC → ≥1 row. Level column is authoritative — `implement` writes at that level, does not re-decide.
++     Outcomes in plain words: no status numbers, no error-code strings. -->
++
++| AC (spec.md §5) | Test name (intent-based) | Level | Expected outcome |
++|---|---|---|---|
++| AC-01 — start focus (happy) | starting a focus begins the countdown | unit + e2e | timer counts down from the chosen duration and is shown as an active focus session |
++| AC-02 — overtime at zero (happy) | focus reaching zero enters overtime counting up | unit + e2e | moves into a distinct `overtime` state and counts upward from zero instead of stopping |
++| AC-03 — overtime off (cross-context) | overtime-off focus completes at zero, records, counts to tally, rests | unit + e2e | completes at zero; emits a `FocusSession` (actual = planned, overtime = 0); counts toward the long-break tally; settles in `awaitingNext` with auto-start off, or chains per AC-15 with auto-start on |
++| AC-04 — long-break tally (cross-context) | N zero-reaching focuses offer a long break | unit | after the configured count of zero-reaching focuses the next break is long; an early-ended focus does not count; the tally resets on long-break start or return to idle |
++| AC-05 — manual next (happy) | focus end waits in awaitingNext when auto-start off | unit | engine rests in `awaitingNext`; the break does not begin until the Engineer issues `startNext` |
++| AC-06 — pause/resume focus (happy) | pause then resume a focus keeps the exact remaining | unit + e2e | resumes from the exact remaining it had at the pause moment; no time lost or skipped |
++| AC-07 — invalid duration (**error**) | non-positive focus duration is refused at every entry | unit | refuses to start, stays idle (or rests in `awaitingNext` for `startNext`/auto-start), signals a positive duration is required; no zero-length focus, no auto-start livelock |
++| AC-08 — illegal transition (**authz analogue**) | resume-while-idle and start-while-running are no-ops | unit | the command is ignored and state is unchanged; only `startNext` advances the cycle from `awaitingNext` |
++| AC-09 — three durations (domain invariant) | planned/actual/overtime recorded as three separate non-negative values | unit (property) | actual excludes paused spans (overtime path → actual = planned + overtime; early-end → actual < planned, overtime = 0); overtime = only time strictly after the zero-crossing; never overlapping |
++| AC-10 — restore active focus (happy) | reconcile restores an active-focus snapshot correctly | unit | past deadline + overtime (from snapshot) → overtime from the zero-crossing; past + overtime-off → clamp to zero, **emit** the session, land in `awaitingNext`; not passed → resume with reduced remaining |
++| AC-10b — restore paused/overtime/break/awaitingNext/idle | reconcile restores each source state correctly | unit | paused / awaitingNext / idle are time-invariant (restored unchanged); overtime resumes counting up from the original zero-crossing; expired break → completes → `awaitingNext`; live break → reduced remaining; never re-applies auto-start chaining across crossed boundaries |
++| AC-11 — backward clock (**error / defensive**) | backward clock clamps elapsed to zero in tick and reconcile | unit (property) | elapsed clamped to zero in both paths; remaining never grows, overtime never shrinks; never a negative remaining or overtime |
++| AC-12 — break completion | break completes at zero and emits no record | unit | no overtime entered (overtime is focus-only); lands in `awaitingNext`; emits no `FocusSession`; observers still see the state change |
++| AC-13 — convert overtime to break | converting overtime opens a break now and records the focus | unit + e2e | `FocusSession` recorded; focus counts toward the tally; break is long/short per the tally; opens immediately, bypassing `awaitingNext` even when auto-start is off |
++| AC-14 — validity gate (**error**) | invalid snapshot resets to idle; future timestamp does NOT reset | unit | unknown schema version / undefined state / negative or overflowing durations → reset to `idle` without crashing; a `capturedAt` later than now is preserved via the AC-11 clamp (N1 > future-timestamp reset) |
++| AC-15 — auto-start ON chaining | auto-start chains straight into the next segment | unit + e2e | skips `awaitingNext` at a terminal boundary and immediately begins the next cycle segment, counting, without a command |
++| AC-16 — finish overtime | finishing overtime records the focus and rests | unit | `FocusSession` recorded; focus counts toward the tally; lands in `awaitingNext` with a break as the next segment (long if the tally hit the threshold, else short) |
++| AC-17 — end focus early | ending a focus early records a partial, no tally, no auto-chain | unit | `FocusSession` recorded (actual < planned, overtime = 0); does not count toward the tally; rests in `awaitingNext` even when auto-start is on |
++| AC-18 — cancel / stop | cancel returns to idle, resets tally, discards unrecorded | unit | returns to `idle`; long-break tally reset to zero; current segment discarded with no `FocusSession` emitted |
++| AC-19 — optional task title | task title captured at start, immutable, attached on record | unit | title captured at focus start as an opaque string, held unchanged for the session, attached to the recorded `FocusSession`; no rename command exists |
++| AC-20 — pause/resume break | pause then resume a break keeps the exact remaining | unit + e2e | break resumes from the exact remaining it had at the pause moment; a paused-break snapshot restores time-invariant (AC-10b) |
++
++## Edge cases / error paths
++
++<!-- Each error / guard / validity AC gets its OWN dedicated row — never folded into a happy path.
++     Outcomes named in plain words. -->
++
++- **AC-07** non-positive duration via `start` → engine refuses, stays `idle`, signals a positive duration is required.
++- **AC-07** non-positive resolved duration via `startNext` or auto-start chaining → engine refuses to open a zero-length focus, rests in `awaitingNext` (no instant-completion auto-start livelock).
++- **AC-08** `resume` issued while `idle` → no-op, remains `idle`.
++- **AC-08** `start` issued from `awaitingNext` or any active/paused state → no-op, state unchanged (only `startNext` advances the cycle).
++- **AC-11** clock moves backward between two live `tick(now)` calls mid-session → elapsed clamped to zero; remaining does not grow.
++- **AC-11** clock moved backward across relaunch (`capturedAt` > now) → elapsed clamped to zero, session preserved, no negative overtime.
++- **AC-14** snapshot with an unrecognised `schemaVersion` → reset to `idle` without crashing.
++- **AC-14** snapshot with a state not in the defined set → reset to `idle` without crashing.
++- **AC-14** snapshot with a negative or overflowing duration → reset to `idle` without crashing.
++- **AC-14** snapshot with a future `capturedAt` but otherwise valid → **not** reset; preserved via the AC-11 clamp.
++- **Extreme long sleep past zero** (§6.1) → engine lands in a valid `overtime` state, no overflow or crash (an extreme-sleep cap is §8 OQ, not enforced in v1).
++- **Rapid / duplicate commands** (§6.1, e.g. double-`start`) → guarded / idempotent; no duplicate concurrent session.
++
++## Test data
++
++<!-- Swift Testing value builders (data-model.md §Test fixtures), NOT migrations. No PII: title is opaque free text. -->
++
++- **Seed strategy:** the value builders from `data-model.md §Test fixtures` —
++  `makeSettings(focus:shortBreak:longBreak:threshold:overtime:autoStart:)`,
++  `makeSnapshot(state:latched:cycle:schemaVersion:)` (including invalid variants for the AC-14 gate and a future-timestamp case for AC-11),
++  `makeFocusSession(planned:actual:overtime:title:)` with `title` seeded as `"deep-work block"` (opaque, non-PII),
++  and a **controllable `Clock` stub** that advances/reverses time deterministically for the wall-clock-accuracy and backward-clock (AC-11) property tests.
++- **Integration dependency:** none — the engine owns no store; its only collaborator is the injected in-memory `Clock` stub. No throwaway container, **no mocked datastore**.
++- **Cleanup boundary:** **per-test** — each test constructs a fresh engine + a fresh `Clock` stub; no shared state and no external resource to tear down (pure in-memory), so runs are independent.
++
++## NFR validation (load)
++
++<!-- N/A: no numeric throughput / latency-under-load NFR to load-test. -->
++
++The §6 numeric targets are verified without a load tool:
++
++- **Display cadence 1 s (N2)** → a host-drive test asserts the ≤ 1 s drive interval via the injected `Clock` (a host-drive precondition; the engine is a throttle-free pure reducer) — unit/e2e level.
++- **Wall-clock accuracy ≤ 1 s over a full session** → property test with an injected controllable `Clock` — unit (property) level.
++- **Reconciliation determinism (identical inputs → identical state, 100%)** → unit + property tests.
++- **State-machine safety (every command in every state → valid state or no-op, never crashes)** → exhaustive transition tests — unit level.
++- **Idle / paused ≤ 1% CPU, 0 scheduled wakeups when not counting** → an Instruments / Activity-Monitor spot-check (manual), not an automated level.
++
++## CI placement
++
++<!-- Advice, not pipeline config — `implement` and the repo's CI own the real wiring. -->
++
++- **On every PR:** all **unit** tests (pure, fast), the **contract** tests (public API + `Snapshot` shape), and the **e2e** flow tests (in-process against the `Clock` stub — fast, no external deps). The whole suite is CI-cheap because nothing leaves the process.
++- **On schedule / pre-release:** the long-running **property / fuzz** suites — the session-integrity KPI (0 defective records) and the ≥ 12 reconciliation scenarios incl. clock-backward and long-sleep — plus the Instruments idle/paused-CPU spot-check.
