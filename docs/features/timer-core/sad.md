@@ -165,7 +165,96 @@ The container view brackets the **FocusCore — timer-core** boundary around thr
 
 ## 6. Runtime view
 
-<!-- draft pending Socratic walk -->
+design seeds the two primary flows; the `sequences` stage covers every remaining §5 AC (pause/resume, cancel, early-end, auto-start ON chaining, long-break tally, backward-clock clamp) with no cap.
+
+**Critical flow 1: focus → overtime → break → next (happy path)**
+
+```mermaid
+sequenceDiagram
+    actor Engineer
+    participant Host as Host app loop
+    participant Engine as TimerEngine
+    participant Clock
+    Engineer->>Host: Start focus (optional title)
+    Host->>Engine: start(now, settings, title)
+    Engine->>Clock: read now
+    Engine-->>Host: state = focus, counting down
+    loop every 1 s while counting
+        Host->>Engine: tick(now)
+        Engine->>Clock: read now
+        Engine-->>Host: updated remaining
+    end
+    Note over Engine: remaining reaches zero, overtime enabled
+    Engine-->>Host: state = overtime, counting up
+    Engineer->>Host: Convert to break
+    Host->>Engine: convertToBreak(now)
+    Engine-->>Host: emits FocusSession (planned, actual, overtime) and state = break
+    Note over Engine: break reaches zero, auto-start off
+    Engine-->>Host: state = awaitingNext, break complete
+    Engineer->>Host: Start next
+    Host->>Engine: startNext(now)
+    Engine-->>Host: state = focus, next cycle segment
+```
+
+**Critical flow 2: restore via `reconcile` (trust-critical, N1)**
+
+```mermaid
+sequenceDiagram
+    actor Engineer
+    participant Host as Host app loop
+    participant Engine as TimerEngine
+    participant Store as Session persistence
+    Engineer->>Host: Reopen app after quit or sleep
+    Host->>Store: load last snapshot
+    Store-->>Host: snapshot (state, latched settings, tally, cycle)
+    Host->>Engine: reconcile(snapshot, now)
+    alt end time passed, overtime enabled (from snapshot)
+        Engine-->>Host: state = overtime, counting up from zero-crossing
+    else end time passed, overtime disabled
+        Engine-->>Host: clamps to zero, emits FocusSession, state = awaitingNext
+    else end time not passed
+        Engine-->>Host: state = focus, remaining reduced by elapsed
+    else paused / awaitingNext / idle snapshot
+        Engine-->>Host: restored unchanged (time-invariant)
+    end
+```
+
+## 7. Deployment view
+
+`timer-core` ships as source in the `FocusCore` SPM package, compiled into the single sandboxed **FocusBar.app** and run **in-process** on the Engineer's Mac (macOS 14.0+). There is no server, no replica set, and no network path (N4) — a single local user, one process. "Deployment" is the app bundle; the engine has no independent lifecycle.
+
+**Monitoring:**
+- None external — no telemetry (N4). Diagnostics ride the app's structured logging (`os_log`); the engine returns state-transition and reconcile outcomes to the host for logging.
+- No alerts, no distributed tracing (offline, single process).
+
+**Scaling thresholds:**
+- N/A — one user, one active session. The engine is O(1) per tick and holds only the current session's state in memory.
+
+## 8. Crosscutting concepts
+
+| Concept | Convention | Where defined |
+|---|---|---|
+| Logging | Structured `os_log`, no telemetry (N4); the engine returns transition / reconcile outcomes for the host to log | architecture-map §Conventions |
+| Authentication / Authorization | N/A — single local user, no accounts, no permission model | spec §6.1 |
+| Error handling | **Illegal transitions = silent no-op (AC-08); invalid input (non-positive focus duration) = typed error** via a per-package `enum …Error` (AC-07) | ADR-0005 |
+| ID strategy | `UUID` for `FocusSession.id` | architecture-map §Conventions |
+| Time | `Clock` port injected; core never calls `Date()`; elapsed clamped ≥ 0 on a backward clock (AC-11), evaluated identically in `tick` and `reconcile` | architecture-map §Conventions |
+| Concurrency | Non-concurrent reducer; the host confines all command / `tick` / `reconcile` calls to one actor — no internal locking | here |
+| Settings latching | Five settings latched at segment entry + embedded in the snapshot (ADR-0003); the auto-start flag is read live at each terminal boundary and never consulted by `reconcile` | ADR-0003 / §4 |
+| Internationalisation | N/A — the engine has no user-facing strings; the optional task title is an opaque pass-through (AC-19) | here |
+| Observability / events | No event bus — direct Swift calls via ports; the host exposes `@Observable` state to the UI | architecture-map §Conventions |
+
+## 9. Architecture decisions
+
+| # | Title | Status | Section |
+|---|---|---|---|
+| 0001 | Drive the engine as a host-driven pure reducer (no internal timer) | Accepted | §4 |
+| 0002 | Model overtime as a distinct first-class state | Accepted | §4 |
+| 0003 | Embed the latched settings in the snapshot; reconcile is pure of AppSettings | Accepted | §4 |
+| 0004 | The engine owns the serializable snapshot value type | Accepted | §4 |
+| 0005 | Illegal transitions are silent no-ops; invalid input is a typed error | Accepted | §8 |
+
+ADR files live under `docs/features/timer-core/adr/NNNN-<title>.md`.
 
 ## 7. Deployment view
 
@@ -181,7 +270,58 @@ The container view brackets the **FocusCore — timer-core** boundary around thr
 
 ## 10. Quality requirements
 
-<!-- draft pending Socratic walk -->
+Each top-3 goal from §1, expanded. Numbers are verbatim from spec §6 NFR + §7 KPI.
+
+**QG-1. Session continuity / reconciliation determinism**
+- **When:** the app relaunches or the Mac sleeps/wakes with a persisted snapshot.
+- **Then:** `reconcile(snapshot, now)` is a pure total function — identical inputs → identical state, **100% of runs** — and an in-progress session is never silently lost (N1).
+- **How verify:** unit + property tests for reconcile purity; restore-correctness KPI — **≥ 12** relaunch + sleep/wake scenarios (incl. clock-backward and long-sleep) pass **100%** before the feature is marked done (spec §7).
+
+**QG-2. State-machine safety**
+- **When:** any command is issued in any state (including duplicate or mis-timed commands).
+- **Then:** the engine yields a valid new state or a no-op and never crashes.
+- **How verify:** exhaustive transition tests covering **100%** of defined state transitions (spec §7 KPI) + a fuzz / property command-sequence suite.
+
+**QG-3. Wall-clock & overtime integrity**
+- **When:** the engine advances over a full session (including into overtime and across sleep).
+- **Then:** reported remaining / elapsed is within **≤ 1 s** of true wall-clock; planned / actual / overtime are captured as three separate values, with overtime equal to only the time accrued strictly after zero.
+- **How verify:** property test with an injected controllable `Clock`; session-integrity KPI = **0** recorded sessions with negative or overlapping durations across the property/fuzz suite, held at 0 through v1 (spec §7).
+
+*Idle ≤ 1% CPU / 0 scheduled wakeups when not counting (spec §6) is met by construction — see ADR-0001 (host-driven pure reducer) and §6.*
+
+## 11. Risks and technical debt
+
+| Risk / debt | Severity | Mitigation | Owner |
+|---|---|---|---|
+| Effort budget undefined (§2 — spec quotes none) | Low | Tech Lead sets a budget before sprint planning | Tech Lead |
+| Open question: can the Engineer pause *during* overtime? (spec §8 OQ1) | Open question | Resolve before `/sdd:tasks`; default = no pause in overtime — endable only via finish / convert-to-break | Tech Lead |
+| Open question: cap/flag overtime after an extreme sleep? (spec §8 OQ2) | Open question | Resolve after beta (V3 retention signal); default = no cap in v1 — engine lands in a valid overtime state without overflow (AC-11, §6.1) | PM |
+| Open question: ship overtime on by default? (spec §8 OQ4) | Open question | Resolve before `/sdd:tasks`; default = yes (signature behaviour, v1 plan OQ4) | PM |
+| SwiftData snapshot-persistence edge behaviour (downstream) | Low | Engine emits a pure value + schema version; the persistence feature owns SwiftData migration/atomicity (repo `docs/adr/0003`) | Backend |
+
+> Spec §8 OQ3 (ownership of the snapshot value type) is **closed by ADR-0004** (the engine owns it) and is therefore not carried as an open question.
+
+**Accepted debt (acceptable in v1, plan to fix later):**
+- The snapshot is v1-only — exactly one schema version, no migration path yet (AC-14). OK for v1; the session-persistence feature adds `VersionedSchema` when a v2 shape first appears.
+- The engine sees only elapsed time and cannot distinguish sleep from active work (AC-09) — accepted; the extreme-sleep cap is OQ2 above.
+
+## 12. Glossary
+
+| Term | Meaning |
+|---|---|
+| Engineer | The launch-target end-user (software / platform / DevOps engineer, tech lead); the sole human actor issuing commands. |
+| Host app loop | The software that drives `tick(now)` / `reconcile` at a 1 s cadence and owns the observable state — **not** the Engineer. |
+| `FocusSession` | The recorded value a completed focus emits: planned, actual, and overtime durations (three separate values) plus an optional opaque title. |
+| `AppSettings` | The value the engine reads its six timer parameters from; consumed, not owned or edited by the engine. |
+| overtime | The first-class state a focus enters at zero when overtime is enabled, counting **up**; its duration is only the time accrued strictly after zero. |
+| `awaitingNext` | The resting state after a segment ends while auto-start is off; the single `startNext` command begins the next segment the cycle dictates. |
+| segment | One focus or one break instance — the unit at whose entry the five latched settings are read and held. |
+| cycle position | Where the Engineer is in the `focus → break → focus …` sequence, together with the long-break tally. |
+| long-break tally | The running count of focuses that each reached zero; decides when the next break is long; reset on long-break start or return to `idle`. |
+| snapshot | The serializable value: state + the five latched settings + tally + cycle position + schema version; the input/output of `reconcile`. |
+| latched settings | The five settings read once at segment entry and held for that segment (the auto-start flag is **not** latched). |
+| reconcile | The pure total function `(snapshot, now) → correct current state`; restores across relaunch and sleep/wake. |
+| zero-crossing | The moment `remaining ≤ 0`; overtime counts up from it. |
 
 ## 11. Risks and technical debt
 
