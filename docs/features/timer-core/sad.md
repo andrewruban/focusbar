@@ -4,7 +4,7 @@ owner: "Tech Lead"
 reviewers: ["Tech Lead", "PM"]
 updated_at: "2026-07-05"
 feature_size: "M"
-target_surfaces: []  # filled in §4 — subset of: backend-service | web-frontend | mobile-app | desktop-app | cli | worker | library-sdk. Read (never re-derived) by api/sequences/tasks/plan-tests/review → _shared/surfaces.md
+target_surfaces: [library-sdk]  # Read (never re-derived) by api/sequences/tasks/plan-tests/review → _shared/surfaces.md
 ---
 
 # Software Architecture Document — timer-core
@@ -102,11 +102,66 @@ The context shows the **Engineer** driving the **TimerEngine** *through* the hos
 
 ## 4. Solution strategy
 
-<!-- draft pending Socratic walk -->
+**Target surface: `library-sdk`.** `timer-core` is a headless Swift module in `FocusCore`; its **public command signatures + emitted value types (`FocusSession`, `Snapshot`) are the contract** — there is no server, UI, or CLI of its own. Single surface, so downstream stages gate to: `api` → `contracts/public-api.md` (public signatures, not OpenAPI); `sequences` → usage flows; `tasks` → `domain`·`app` layers; `plan-tests` → `unit`·`contract` tiers. The menu bar, notifications, hotkeys and stats are separate features that *consume* this SDK.
+
+**Top strategic choices (the ADR seeds):**
+
+1. **Host-driven pure reducer (ADR-0001).** The engine holds no `Timer` and schedules no wakeups; it exposes `tick(now)` / `reconcile(snapshot, now)` / command handlers and is advanced by an external host loop at a 1 s cadence. This serves state-machine safety, the ≤ 1% idle / 0-wakeup NFR, and headless testability with an injected `Clock`. The rejected alternative — the engine owning a `DispatchSourceTimer` and self-driving — is harder to test and not pure.
+2. **Overtime as a distinct first-class state (ADR-0002).** A dedicated `overtime` state counts up from the zero-crossing, rather than `focus` with a negative `remaining`. This gives a clean observation contract (observers switch on the state) and overtime integrity (time past zero never conflated with planned). The rejected alternative is a negative `remaining` inside `focus`.
+3. **Deterministic reconcile with settings embedded in the snapshot (ADR-0003).** The snapshot carries the five latched settings, so `reconcile(snapshot, now)` is a pure total function of snapshot + time and never re-reads `AppSettings`. This is the trust core (quality goal #1, N1). The rejected alternative — reconcile re-reads live `AppSettings` — makes restore non-deterministic across a between-session settings change.
+4. **The engine owns the serializable snapshot value type (ADR-0004).** `Snapshot` (and its schema version) is a value type in `FocusCore`; the later session-persistence feature only serializes/stores it. This keeps the core dependency-free (it never imports the persistence layer) and closes spec §8 OQ3. The rejected alternative is the persistence feature defining the type, which would invert the layering.
+
+**Settings-latching detail (mechanism behind choice #3).** Five parameters — focus duration, both break durations, the focus-count threshold, and the overtime flag — are **latched at segment entry** (read once when a segment starts, held for that segment) and embedded in the snapshot. The **auto-start flag is not latched** — it is read **live at each terminal boundary** (auto-start is a live-operation behaviour, AC-10b/AC-15); `reconcile` therefore never consults it. Described inline in §8 (Crosscutting).
+
+Each tactical decision in later sections traces to one of these seeds; any that contradicts one is surfaced in §11.
 
 ## 5. Building block view
 
-<!-- draft pending Socratic walk -->
+**Style: hexagonal / ports-and-adapters** — the repo convention (`docs/architecture-map.md` §Conventions), no divergence. `timer-core` is a pure value-reducer inside `FocusCore`; the app composes the real `Clock` adapter and the host loop around it. Core imports no AppKit and no SwiftData.
+
+**Internal decomposition** (`Packages/FocusCore/Sources/FocusCore/`):
+
+```
+Engine/
+├── TimerEngine.swift      reducer: command handlers, tick(now), reconcile(snapshot, now)
+├── TimerState.swift       enum: idle · focus · overtime · break(short|long) · paused · awaitingNext
+└── Transitions.swift      per-state transition + zero-boundary + backward-clock clamp logic
+Model/
+├── FocusSession.swift     emitted record: planned · actual · overtime · optional title · UUID
+├── Snapshot.swift         serializable: state + 5 latched settings + tally + cycle position + schema version (owned here — ADR-0004)
+├── AppSettings.swift      read-only input value (six params) — consumed, not owned
+└── Cycle.swift            SegmentKind + long-break tally + cycle position value types
+Ports/
+└── Clock.swift            injected time source (existing port; core never calls Date())
+```
+
+**C4 Container (L2):**
+
+```mermaid
+C4Container
+    title timer-core — Containers
+
+    Person(engineer, "Engineer")
+
+    System_Ext(host, "Host app loop", "Owns observable state; drives tick/reconcile at 1 s")
+    System_Ext(settings, "Settings provider", "Supplies AppSettings")
+    System_Ext(persistence, "Session persistence", "Stores/replays snapshot + FocusSession")
+
+    Container_Boundary(core, "FocusCore — timer-core") {
+        Container(engine, "TimerEngine", "Swift / FocusCore", "Pure reducer: command handlers, tick(now), reconcile(snapshot, now), overtime, cycle sequencing")
+        Container(model, "Domain values", "Swift / FocusCore", "TimerState, FocusSession, Snapshot (owned here), SegmentKind, cycle position + long-break tally")
+        Container(clock, "Clock port", "Swift protocol", "Injected time source; core never calls Date()")
+    }
+
+    Rel(engineer, host, "Commands via UI")
+    Rel(host, engine, "Forwards commands + drives tick/reconcile", "Swift calls")
+    Rel(engine, clock, "Reads current time", "port")
+    Rel(engine, model, "Produces/consumes values")
+    Rel(engine, settings, "Reads six params, latched per segment", "value")
+    Rel(engine, persistence, "Emits FocusSession + snapshot; restored from snapshot", "value")
+```
+
+The container view brackets the **FocusCore — timer-core** boundary around three logical containers: **TimerEngine** (the reducer), **Domain values** (`TimerState`, `FocusSession`, `Snapshot`, cycle/tally — `Snapshot` owned here per ADR-0004), and the **Clock port**. Outside the boundary the **Engineer** commands *through* the **Host app loop**, which drives tick/reconcile; the engine reads from the **Settings provider** and emits `FocusSession` + snapshot to **Session persistence**. Its only time dependency is the injected `Clock`.
 
 ## 6. Runtime view
 
