@@ -7,7 +7,8 @@ import Foundation
 public struct TimerEngine {
 
     /// Current observable state. Reflects the last advancing call's `clock.now`. Starts `.idle`.
-    public private(set) var state: TimerState
+    /// Public read; module-internal write (the transition helpers in `Transitions.swift` set it).
+    public internal(set) var state: TimerState
 
     /// The snapshot schema version this engine reads/writes (v1 — exactly one version, no migration).
     public static let currentSchemaVersion: Int = 1
@@ -24,11 +25,17 @@ public struct TimerEngine {
     /// The current segment's latched settings (embedded into every `snapshot()`).
     private(set) var latched: LatchedSettings
 
-    /// Cycle position + long-break tally.
-    private(set) var cycle: Cycle
+    /// Cycle position + long-break tally. Module-internal write (set by the transition helpers).
+    var cycle: Cycle
 
     /// The current focus title, captured at focus start; immutable for the session (AC-19).
-    private(set) var title: String?
+    /// Module-internal write (released by `settleAfterFocus`).
+    var title: String?
+
+    /// The wall-clock instant the current state's timing (`remaining`/`elapsed`) was computed.
+    /// `tick` advances by `clock.now − anchoredAt`; segment entry re-anchors to `clock.now`. Moves
+    /// only forward (`max`), so a backward clock cannot manufacture elapsed time (AC-11).
+    private(set) var anchoredAt: Instant
 
     public init(clock: any Clock) {
         self.clock = clock
@@ -43,6 +50,28 @@ public struct TimerEngine {
         )
         self.cycle = Cycle(currentSegment: .focus, longBreakTally: 0, position: .focusPhase)
         self.title = nil
+        self.anchoredAt = clock.now
+    }
+
+    /// State-construction initializer used by the restore path (`reconcile`, T11) and by tests to
+    /// place the engine in a specific running state. `liveSettings` starts `nil` — a restored engine
+    /// has no live `AppSettings` until the host calls `updateSettings` (ADR-0003: reconcile is pure
+    /// of `AppSettings`).
+    init(
+        clock: any Clock,
+        state: TimerState,
+        latched: LatchedSettings,
+        cycle: Cycle,
+        title: String?,
+        anchoredAt: Instant
+    ) {
+        self.clock = clock
+        self.state = state
+        self.liveSettings = nil
+        self.latched = latched
+        self.cycle = cycle
+        self.title = title
+        self.anchoredAt = anchoredAt
     }
 
     // MARK: Settings lifecycle
@@ -67,6 +96,45 @@ public struct TimerEngine {
         self.title = title
         cycle = Cycle(currentSegment: .focus, longBreakTally: cycle.longBreakTally, position: .focusPhase)
         state = .focus(remaining: settings.focusDuration)
+        anchoredAt = clock.now
+    }
+
+    /// Advance the running segment by `clock.now` (AC-02/03/11/12). No-op in `.idle`/`.paused`/
+    /// `.awaitingNext`. Focus/break count down; overtime counts up. Emits a `FocusSession` only on
+    /// an overtime-off focus completion.
+    public mutating func tick() -> FocusSession? {
+        let elapsed = clampedElapsed(since: anchoredAt)
+        anchoredAt = max(anchoredAt, clock.now)   // forward-only: a backward clock cannot rewind it
+
+        switch state {
+        case .idle, .paused, .awaitingNext:
+            return nil
+
+        case .focus(let remaining):
+            let newRemaining = remaining - elapsed
+            if newRemaining > .zero {
+                state = .focus(remaining: newRemaining)
+                return nil
+            }
+            if latched.overtimeEnabled {
+                state = .overtime(elapsed: elapsed - remaining)   // excess past the zero-crossing (≥ 0)
+                return nil
+            }
+            return completeFocusAtZero()
+
+        case .overtime(let accrued):
+            state = .overtime(elapsed: accrued + elapsed)
+            return nil
+
+        case .breakRunning(let kind, let remaining):
+            let newRemaining = remaining - elapsed
+            if newRemaining > .zero {
+                state = .breakRunning(kind, remaining: newRemaining)
+                return nil
+            }
+            completeBreak()
+            return nil
+        }
     }
 
     /// Abandon the current segment (AC-18): back to `.idle`, reset the tally, discard without

@@ -22,4 +22,39 @@ extension TimerEngine {
         let delta = clock.now.timeIntervalSince(capturedAt)
         return delta > 0 ? .seconds(delta) : .zero
     }
+
+    /// The cycle-dictated next break: long once the tally has reached the latched threshold,
+    /// short otherwise (AC-04). Reads the post-increment tally.
+    func nextBreakKind() -> SegmentKind {
+        cycle.longBreakTally >= latched.focusesBeforeLongBreak ? .longBreak : .shortBreak
+    }
+
+    /// Record a full focus completion at the zero-crossing (overtime off, AC-03/09): emit a
+    /// `FocusSession` with `actual = planned`, `overtime = 0`, count the tally, and settle. Shared
+    /// by `tick` (T7) and `reconcile`'s overtime-off focus-expiry restore (T11).
+    mutating func completeFocusAtZero() -> FocusSession {
+        let session = FocusSession(
+            id: UUID(),
+            planned: latched.focusDuration,
+            actual: latched.focusDuration,
+            overtime: .zero,
+            title: title
+        )
+        cycle = Cycle(currentSegment: .focus, longBreakTally: cycle.longBreakTally + 1, position: .focusPhase)
+        settleAfterFocus()
+        return session
+    }
+
+    /// Settle after a focus terminal — the auto-start-off path (T10 adds the auto-start-on chain).
+    /// Rests in `.awaitingNext` with the cycle-dictated next break; the focus title is released.
+    mutating func settleAfterFocus() {
+        state = .awaitingNext(next: nextBreakKind())
+        title = nil
+    }
+
+    /// Complete a break (AC-12): no emit, rest awaiting the next focus.
+    mutating func completeBreak() {
+        cycle = Cycle(currentSegment: cycle.currentSegment, longBreakTally: cycle.longBreakTally, position: .breakPhase)
+        state = .awaitingNext(next: .focus)
+    }
 }
