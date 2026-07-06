@@ -141,3 +141,55 @@ feature_size: "S"
 - [x] ~~Should the ephemeral duration picker offer a very short value (e.g. seconds) for quickly demoing overtime, or minutes only?~~ **Resolved (clarify 2026-07-06):** the custom-minutes field accepts positive **fractional** minutes (e.g. `0.1` = 6 s), so overtime and the full loop are demoable in one sitting; empty / zero / negative / non-numeric input is blocked with the AC-03 message.
 - [ ] Does the MVP need a Dock-icon show/hide toggle, or is a menu-bar-only agent app (no Dock) fine for v0.1.0? Default now: menu-bar-only agent app. — owner: PM, due: before `sdd:design`
 - [ ] Should right-click on the status item offer quick actions (v1 plan R8) in M1, or is the left-click popover enough? Default now: left-click popover only. — owner: Tech Lead, due: before `sdd:tasks`
+
+## Test plan
+
+> Size **S** → the plan lives inline here (no separate `test-plan.md`). Levels are generic (unit / integration / component / e2e-through-UI); the concrete runners are detected by `implement` against the repo, not named here. `target_surfaces: [desktop-app]` adds the frontend tiers **component** (a SwiftUI view exercised in isolation) and **e2e-through-UI** (the loop driven through the real menu-bar UI); visual-regression is a web-only tier and is not used.
+
+### Coverage — every §5 acceptance criterion maps to ≥1 test
+
+| AC (intent) | Named test | Level(s) | Expected outcome |
+|---|---|---|---|
+| **AC-01** start focus (happy) | `focus title renders glyph + counting mm:ss` | unit | For a running focus, the title is the focus glyph followed by `mm:ss` with unbounded minutes. |
+| | `start-focus begins a counting session` | integration | `SessionController.start` drives the real engine to a counting focus and starts the tick loop. |
+| | `running-focus popover shows pause + end-early controls` | component | The popover, rendered for a running focus, shows exactly the running-focus control set. |
+| **AC-02** overtime visible (happy) | `overtime renders as a distinct signed +mm:ss` | unit | The formatter renders overtime as signed `+mm:ss`, visibly distinct from an ordinary countdown. |
+| | `crossing zero carries into overtime counting up` | integration | Advancing the injected `Clock` past `remaining` moves the engine to overtime; the title switches to the signed indicator counting upward. |
+| **AC-03** invalid input (error) | `empty focus length is rejected with the positive-length message` | unit · component | Validator rejects empty input; the popover shows "a positive focus length is required" and issues no start. |
+| | `zero or negative focus length is rejected` | unit | Validator rejects `0` and negative values. |
+| | `non-numeric focus length is rejected` | unit | Validator rejects non-numeric text. |
+| | `positive fractional focus length (0.1 min) is accepted` | unit | Validator accepts positive fractional minutes (e.g. `0.1` = 6 s). |
+| | `rejected input leaves state idle and issues no start` | component | On any rejected input the popover commands the engine nothing; state stays idle. |
+| **AC-04** state-validity guard (authz analogue) | `each engine state offers exactly its valid action set` | unit | Pure state→action-set map: idle→start; focus→pause/end-early; overtime→finish/convert; paused→resume; break→pause/stop; awaitingNext→start-next; a stop/discard in every running state. |
+| | `popover in each state renders only the valid controls` | component | The rendered popover offers only the state-valid actions — no invalid action is presented. |
+| | `an invalid action for the current state is a no-op` | unit | Triggering an action not valid for the current state has no effect on state. |
+| **AC-05** truthful display (invariant) | `title reflects an engine state change within one second` | integration | After the engine's state advances, the published title matches the new state within ≤1 s (injected `Clock`). |
+| | `paused session shows a frozen time that does not tick` | integration | While paused, no `tick()` fires; the displayed time stays frozen. |
+| **AC-06** cross-context cadence | `while counting the host advances at a ≤1s cadence` | integration | In a counting state the tick loop drives the engine at ≤1 s intervals (injected `Clock`). |
+| | `idle / paused / awaiting-next schedule zero advances` | integration | On transition to idle/paused/awaitingNext the tick loop is cancelled — zero scheduled advances retained. |
+| **AC-07** loop traversal (happy) | `finish overtime rests before the next break` | integration | `finish` from overtime advances the engine to rest ahead of the next break. |
+| | `convert overtime opens the break immediately` | integration | `convertToBreak` from overtime opens the break at once, emitting the partial `FocusSession`. |
+| | `start-next opens the cycle's next segment` | integration | `startNext` from awaitingNext opens the correct next segment per the cycle. |
+| | `full focus→overtime→break→next loop is drivable through the UI` | e2e-through-UI | The whole loop is driven end-to-end through the real menu-bar UI without a crash. |
+
+Each error case (AC-03) and each state-guard case (AC-04) is its own row — none folded into a happy path.
+
+**AC-04 boundary note.** The chosen levels for AC-04 are unit + component — the app layer verifies which actions are *offered* and the state→action mapping. The engine-side *effect* of ending a segment early (a focus records a partial `FocusSession`; a break `cancel`s back to idle) is behavior of the frozen `timer-core` engine and is covered by that engine's own suite; this plan does not re-test upstream engine behavior.
+
+### Integration strategy — real dependency, not a mock
+
+There is **no datastore** (in-memory only, §3 / N1), so the "ephemeral real dependency" is realised as the **real frozen `TimerEngine` value type driven by a deterministic, constructor-injected `Clock`** — never a mocked engine (a passing mock is not a passing production). All integration tests run in-process; time is a test input, so a full `focus → overtime → break → next` loop is driven deterministically with no wall-clock waits.
+
+- **Seed:** construct a fresh `SessionController` per test with (a) a controllable fake `Clock` and (b) `AppSettings` at the MVP's fixed defaults (overtime on, auto-start off, 5-min short / 15-min long break, long break every 4) plus the chosen focus duration. A small settings/duration builder supplies these.
+- **Cleanup boundary:** **per-test.** Each test builds its own `SessionController` and, in teardown, cancels the async tick `Task` so no counting loop leaks into the next test — a leaked tick `Task` is exactly what makes the cadence assertions (AC-06) flaky.
+
+### Load
+
+<!-- N/A: no numeric throughput/rate NFR. The §6 numbers (≤1 s cadence, 0 advances / ≤1% CPU idle, ≤150 ms popover) are behavioral timing/quiescence assertions covered by AC-05/AC-06 integration tests plus manual Instruments/Activity Monitor spot-checks — not a sustained-load target. -->
+
+### CI placement
+
+- **Every PR (fast):** unit + component + integration — all in-process and deterministic (injected `Clock`), so the full loop runs in milliseconds with no external dependency.
+- **Pre-release / on the `v0.1.0` tag build (heavier):** the e2e-through-UI loop test + the manual smoke run (full loop, 0 crashes) + the Instruments/Activity Monitor spot-checks for popover latency and idle CPU.
+
+This split is advice for `implement` and the repo's CI, not a pipeline config.
