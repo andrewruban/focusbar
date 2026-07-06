@@ -230,6 +230,67 @@ menu-bar host.
 
 ## 6. Runtime view
 
+design seeds the two primary flows; the `sequences` stage then covers every remaining §5 AC (pause/resume,
+cancel, early-end of focus vs break, invalid focus input, the truthful-display invariant) with no cap.
+
+**Critical flow 1: drive the full loop from the menu bar (AC-01/02/04/07)**
+
+```mermaid
+sequenceDiagram
+    actor Engineer
+    participant MB as MenuBarController
+    participant PV as Popover UI
+    participant SC as SessionController
+    participant Eng as TimerEngine
+    Engineer->>MB: Click status item
+    MB->>PV: Show popover (idle → Start + focus picker)
+    Engineer->>PV: Pick focus length, Start
+    PV->>SC: start focus (duration, optional title)
+    SC->>Eng: start(settings, title)
+    Eng-->>SC: state = focus, counting down
+    SC->>SC: start async tick loop (now counting)
+    SC-->>MB: title = glyph + mm:ss (updates within 1 s)
+    loop every ~1 s while counting
+        SC->>Eng: tick()
+        Eng-->>SC: updated remaining
+    end
+    Note over Eng: remaining reaches zero, overtime on
+    Eng-->>SC: state = overtime, counting up
+    SC-->>MB: title = signed +mm:ss
+    Engineer->>PV: Convert to break (offered only in overtime)
+    PV->>SC: convert to break
+    SC->>Eng: convertToBreak()
+    Eng-->>SC: emits FocusSession; state = break running
+    Note over Eng: break reaches zero, auto-start off
+    Eng-->>SC: state = awaitingNext (next: focus)
+    SC->>SC: cancel tick loop (no longer counting)
+    Engineer->>PV: Start next
+    PV->>SC: start next
+    SC->>Eng: startNext()
+    Eng-->>SC: state = focus, next cycle segment
+    SC->>SC: restart tick loop
+```
+
+**Critical flow 2: cadence gating — 0 wakeups when not counting (spec §6 NFR)**
+
+```mermaid
+sequenceDiagram
+    participant SC as SessionController
+    participant Loop as Async tick Task
+    participant Eng as TimerEngine
+    Note over SC: on any transition INTO a counting state (focus / overtime / break running)
+    SC->>Loop: start Task
+    loop while not cancelled
+        Loop->>Loop: await sleep ~1 s
+        Loop->>Eng: tick()
+        Eng-->>Loop: updated state
+        Loop->>SC: publish state (title + popover refresh)
+    end
+    Note over SC: on any transition to idle / paused / awaitingNext
+    SC->>Loop: cancel()
+    Note over SC,Loop: no Task retained ⇒ 0 scheduled wakeups, ≤ 1% CPU
+```
+
 ## 7. Deployment view
 
 ## 8. Crosscutting concepts
