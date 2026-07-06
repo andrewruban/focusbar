@@ -2,7 +2,7 @@
 status: Draft
 owner: "Tech Lead"
 reviewers: ["Tech Lead", "PM"]
-updated_at: "2026-07-05"
+updated_at: "2026-07-06"
 feature_size: "S"
 ---
 
@@ -17,10 +17,11 @@ feature_size: "S"
 
 **¶2 — Why now.** This is **Month 1 (v0.1.0)** of the roadmap and the MVP gate: the engine is built and frozen, and nothing about the product is usable, demoable, or shippable until a surface exists over it. Everything downstream — persistence (Month 2), presets (Month 3), notifications (Month 4) — assumes a running app with a menu-bar loop already wired. This is the first clickable, tagged build.
 
-**¶3 — The committed approach.** A **thin app** that holds the value-type engine behind an observable wrapper and drives it from a **host loop** that advances the timer at a ≤1 s cadence *only while it is counting* (no wakeups when idle, paused, or awaiting the next segment). The menu-bar title shows a per-state glyph + `mm:ss`, with **overtime as a visibly distinct signed `+mm:ss`**. A left-click popover exposes exactly the commands **valid in the current state** (so the full `focus → overtime → break → focus` loop can be driven by hand), plus an **ephemeral focus-duration picker** (quick-picks + a custom-minutes field) that both makes the MVP usable at any length and surfaces the engine's non-positive-duration guard. State is held **in memory only**; durability, settings persistence, notifications, sounds, hotkeys, and the floating widget are later features that build on this loop.
+**¶3 — The committed approach.** A **thin app** that holds the value-type engine behind an observable wrapper and drives it from a **host loop** that advances the timer at a ≤1 s cadence *only while it is counting* (no wakeups when idle, paused, or awaiting the next segment). The menu-bar title shows a per-state glyph + `mm:ss`, with **overtime as a visibly distinct signed `+mm:ss`**. A left-click popover exposes exactly the commands **valid in the current state** (so the full `focus → overtime → break → focus` loop can be driven by hand), plus an **ephemeral focus-duration picker** (quick-picks + a custom-minutes field) that both makes the MVP usable at any length and surfaces the engine's non-positive-duration guard. State is held **in memory only**; durability, settings persistence, notifications, sounds, hotkeys, and the floating widget are later features that build on this loop. The five non-focus settings are **fixed defaults** in the MVP (overtime on, auto-start off, 5-min short / 15-min long breaks, long break every 4 focuses); only the focus duration is user-chosen (the picker). Time renders as fixed `mm:ss` with **unbounded minutes** (no `h:mm:ss` rollover); overtime as signed `+mm:ss`; the two time-less states (`idle`, `awaitingNext`) show the state glyph + `Ready` with no timer.
 
 **¶4 — Traceability & assumptions.** Derived from `ROADMAP.md` Month 1, `focusbar_v1_plan.md` F1/F2/R7–R8/N2, `docs/architecture-map.md` (thin app target + `MenuBarController` precedent, `@Observable` view models, constructor-injected `Clock`, "core imports no AppKit"), and the frozen `timer-core` public API. Assumptions recorded during the interview (medium depth; ideation + critic run inline rather than via subagents, given the S size and a frozen upstream engine):
-> - **Assumption:** the popover wires the **full** engine command set contextually (not just Start/Pause/Resume/Reset), so the whole session loop is drivable in the MVP — chosen in the interview.
+> - **Assumption:** the popover wires the **full** engine command set contextually (not just Start/Pause/Resume/Reset), so the whole session loop is drivable in the MVP — chosen in the interview. Ending a focus early records a partial session; ending a break early discards it back to idle (the engine has no end-break command, so early-end for a break maps to cancel) — clarified.
+> - **Assumption (clarified):** the MVP fixes the five non-focus `AppSettings` — overtime **on**, auto-start **off**, short break **5 min**, long break **15 min**, long break every **4** focuses; only the focus duration is user-chosen. This keeps the overtime path (AC-02) and the by-hand loop (AC-07) reachable.
 > - **Assumption:** the focus-duration picker is **ephemeral** (not persisted) — full settings management is Month 3.
 > - **Assumption:** the menu-bar title uses **glyph + time with a signed overtime indicator** — chosen in the interview.
 > - **Assumption:** the app is a **menu-bar-only agent** (no Dock icon) for the MVP — see §8.
@@ -79,19 +80,19 @@ feature_size: "S"
 **Then** a focus session begins, the menu-bar title shows the focus glyph with the time counting down, and the popover shows the controls for a running focus.
 
 ### AC-02 (US-01) — happy path (overtime visible)
-**Given** an Engineer in a running focus with overtime enabled
+**Given** an Engineer in a running focus (overtime is on by the MVP's fixed default)
 **When** the remaining time reaches zero and the session carries into overtime
 **Then** the menu-bar title switches to the distinct signed overtime indicator counting upward, visibly different from a normal countdown.
 
 ### AC-03 (US-04) — error (invalid input)
 **Given** an Engineer composing a focus to start
-**When** they try to start it with a zero, negative, or empty focus length
+**When** they try to start it with an empty, zero, negative, or non-numeric focus length (positive fractional values such as `0.1` min are accepted)
 **Then** the app blocks the start, stays with no session running, and tells the Engineer in plain language that a positive focus length is required.
 
 ### AC-04 (US-03) — state-validity guard ("authorization" analogue)
 **Given** an Engineer whose session is in a particular state
 **When** they open the popover
-**Then** it offers only the actions valid in that state — resume only when paused, finish/convert only in overtime, start-next only when awaiting the next segment, start only when nothing is running — and an action not valid for the current state is never presented nor has any effect if triggered.
+**Then** it offers only the actions valid in that state — start only when nothing is running; pause and end-early while a focus runs; finish/convert only in overtime; pause while a break runs; resume only when paused; start-next only when awaiting the next segment; and a stop/discard action in every running state — where ending a **focus** early records a partial session and ending a **break** early discards it back to idle — and an action not valid for the current state is never presented nor has any effect if triggered.
 
 ### AC-05 (US-05) — domain invariant (truthful display)
 **Given** an Engineer with a session in any state
@@ -125,7 +126,7 @@ feature_size: "S"
 - **AuthZ/AuthN impact:** none — single local user, no accounts, no permission model.
 - **Abuse / robustness cases** (integrity edges — no remote attacker in a sandboxed offline app):
   - Rapid or duplicate clicks (e.g. double Start) → start is valid only when nothing is running; the state-aware controls plus the engine's guard make extra clicks no-ops (no duplicate sessions).
-  - An extremely large custom focus length → accepted (no product cap, consistent with the engine); the title formatter must render it without overflow or crash.
+  - An extremely large custom focus length → accepted (no product cap, consistent with the engine); the title formatter uses fixed `mm:ss` with **unbounded minutes** (e.g. `200:00`, overtime `+615:23`) — no `h:mm:ss` rollover — so large values render without overflow or crash.
   - Mac sleeps or the app is backgrounded mid-count → on the next host advance the engine self-corrects from the injected clock; because M1 is in-memory, *quitting* loses the session (documented non-goal, N1 lands in Month 2).
 - **Security review:** N/A — sandboxed, offline, single local user, no accounts, no PII, no network (v1 plan §9, N4).
 
@@ -137,6 +138,6 @@ feature_size: "S"
 
 ## 8. Open questions
 
-- [ ] Should the ephemeral duration picker offer a very short value (e.g. seconds) for quickly demoing overtime, or minutes only? Default now: minutes only with small quick-picks (a debug-short value is out). — owner: Tech Lead, due: before `sdd:tasks`
+- [x] ~~Should the ephemeral duration picker offer a very short value (e.g. seconds) for quickly demoing overtime, or minutes only?~~ **Resolved (clarify 2026-07-06):** the custom-minutes field accepts positive **fractional** minutes (e.g. `0.1` = 6 s), so overtime and the full loop are demoable in one sitting; empty / zero / negative / non-numeric input is blocked with the AC-03 message.
 - [ ] Does the MVP need a Dock-icon show/hide toggle, or is a menu-bar-only agent app (no Dock) fine for v0.1.0? Default now: menu-bar-only agent app. — owner: PM, due: before `sdd:design`
 - [ ] Should right-click on the status item offer quick actions (v1 plan R8) in M1, or is the left-click popover enough? Default now: left-click popover only. — owner: Tech Lead, due: before `sdd:tasks`
