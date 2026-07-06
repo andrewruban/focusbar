@@ -291,6 +291,92 @@ sequenceDiagram
     Note over SC,Loop: no Task retained ⇒ 0 scheduled wakeups, ≤ 1% CPU
 ```
 
+**Critical flow 3: invalid focus input is blocked (AC-03 / US-04)**
+
+```mermaid
+sequenceDiagram
+    actor Engineer
+    participant MB as MenuBarController
+    participant PV as Popover UI
+    participant SC as SessionController
+    participant Eng as TimerEngine
+    Note over Eng: precondition — no session running (idle)
+    Engineer->>MB: Click status item
+    MB->>PV: Show popover (idle → Start + focus picker)
+    Engineer->>PV: Enter focus length, Start
+    alt empty / zero / negative / non-numeric
+        PV->>PV: reject before commanding the engine
+        PV-->>Engineer: show "a positive focus length is required"
+        Note over Eng: no start issued — state stays idle, no session begins
+    else positive (incl. fractional, e.g. 0.1 min = 6 s)
+        PV->>SC: start focus (duration, optional title)
+        SC->>Eng: start(settings, title)
+        Note over SC,Eng: engine guard also rejects non-positive → TimerError.nonPositiveFocusDuration (defence in depth)
+        Eng-->>SC: state = focus, counting down
+        SC->>SC: start async tick loop (now counting)
+        SC-->>MB: title = glyph + mm:ss
+    end
+```
+
+**Critical flow 4: pause and resume a running focus (AC-04 pause·resume / AC-05 frozen display / US-03·US-05)**
+
+```mermaid
+sequenceDiagram
+    actor Engineer
+    participant MB as MenuBarController
+    participant PV as Popover UI
+    participant SC as SessionController
+    participant Eng as TimerEngine
+    Note over Eng: precondition — a focus is running (counting), tick loop active
+    Engineer->>MB: Click status item
+    MB->>PV: Show popover (focus → Pause + End early)
+    Engineer->>PV: Pause (offered only while a focus runs)
+    PV->>SC: pause
+    SC->>Eng: pause()
+    Eng-->>SC: state = paused, remaining frozen
+    SC->>SC: cancel tick loop (no longer counting)
+    SC-->>MB: title = frozen mm:ss (does not tick down)
+    Note over SC,MB: while paused no tick() fires ⇒ time stays frozen (AC-05); 0 wakeups (ties to flow 2)
+    Engineer->>PV: Resume (offered only when paused)
+    PV->>SC: resume
+    SC->>Eng: resume()
+    Eng-->>SC: state = focus, counting again
+    SC->>SC: restart tick loop
+    SC-->>MB: title resumes counting mm:ss (within 1 s)
+```
+
+**Critical flow 5: end a segment early — focus records a partial, break discards (AC-04 / US-03)**
+
+```mermaid
+sequenceDiagram
+    actor Engineer
+    participant MB as MenuBarController
+    participant PV as Popover UI
+    participant SC as SessionController
+    participant Eng as TimerEngine
+    Note over Eng: precondition — a segment is running (focus or break), tick loop active
+    Engineer->>MB: Click status item
+    MB->>PV: Show popover (running → End early / Stop)
+    Engineer->>PV: End early (state-valid stop/discard)
+    alt a focus is running
+        PV->>SC: end focus early
+        SC->>Eng: endFocus()
+        Note over Eng: emits a partial FocusSession (in memory only — not persisted, N1)
+        Eng-->>SC: state advances to the next segment (per the cycle)
+    else a break is running
+        PV->>SC: stop / discard break
+        SC->>Eng: cancel()
+        Eng-->>SC: break discarded; state = idle
+    end
+    SC->>SC: re-gate tick loop on the new state (cancel if non-counting, per ADR-0002)
+    SC-->>MB: title refreshes to the new state
+```
+
+> **Runtime-view notes (flags, not decisions):**
+> - **Participants** use the design-seeded concrete §5 component names (`MenuBarController` / `Popover UI` / `SessionController` / `TimerEngine`) rather than the generic sequence vocabulary — deliberate, for coherence with the two design-seeded flows (1–2). No new participant beyond §5 was needed.
+> - **No persist steps / no `data-store`:** state is **in-memory only** (§3, N1). No mutating step reaches persistence — the partial `FocusSession` emitted in flow 5 lives in memory and is dropped on quit. **Signal for `data-model`: no schema change → fast-lane eligible** (`↳ or /sdd:api`).
+> - The exact frozen-engine state after `endFocus()` (flow 5) is generalized as "advances to the next segment per the cycle"; pin it against the `timer-core` contract at `tasks`/`implement` time — not ADR-worthy.
+
 ## 7. Deployment view
 
 A single **macOS `.app` bundle** running on the Engineer's Mac (macOS 14.0+) — no servers, replicas,
