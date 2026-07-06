@@ -61,6 +61,9 @@ fastlane/Preview.html
 fastlane/screenshots/**/*.png
 fastlane/test_output
 
+# XcodeGen-generated project (source of truth is project.yml — ADR 0004)
+*.xcodeproj/
+
 # SDD per-developer settings & worktrees
 .claude/*.local.md
 .worktrees/
