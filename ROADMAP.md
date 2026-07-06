@@ -108,6 +108,7 @@ Legend for per-month blocks: **Core** = `FocusCore` engine; **App** = SwiftUI/Ap
 
 ### Month 1 — `v0.1.0` — Menu-bar MVP
 
+- **Status:** ✅ implemented & gate-green (2026-07-06) — `App/FocusBar` target, 45 app tests, full loop drivable; PR open, `v0.1.0` tag pending W4. See `docs/features/menu-bar-mvp/` + `CHANGELOG.md`.
 - **Goal:** turn the finished engine into a clickable menu-bar app that runs a full focus→overtime session by hand.
 - **Product scope:** menu-bar timer + popover controls. No persistence, presets, or notifications yet.
 - **Features:** (1) XcodeGen `project.yml` + `App/FocusBar` target; (2) `MenuBarExtra` status item; (3) host loop (`DispatchSourceTimer` → `engine.tick(now)` @ 1 s); (4) popover Start/Pause/Resume/Reset; (5) menu-bar title formatting per state; (6) distinct overtime indicator `+mm:ss`; (7) invalid-duration guard surfaced in UI (AC-07).
