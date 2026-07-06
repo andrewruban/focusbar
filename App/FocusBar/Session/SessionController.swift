@@ -16,11 +16,21 @@ final class SessionController {
     /// The owned value-type engine. Private — callers drive it only through the wrappers below.
     private var engine: TimerEngine
 
-    init(clock: any Clock) {
+    /// The tick cadence while counting (spec §6 NFR ≤1s). Injectable so tests use a short interval.
+    private let tickInterval: Duration
+
+    /// The async tick loop (ADR-0002). Non-nil **only** while a segment is counting; cancelled and
+    /// released the instant the state stops counting, so no wakeup is retained (the 0-idle-cost NFR).
+    @ObservationIgnored private var tickTask: Task<Void, Never>?
+
+    init(clock: any Clock, tickInterval: Duration = .seconds(1)) {
         let engine = TimerEngine(clock: clock)
         self.engine = engine
         self.state = engine.state
+        self.tickInterval = tickInterval
     }
+
+    deinit { tickTask?.cancel() }
 
     // MARK: Commands — wrap the engine surface (contract §2): mutate, then re-read `state`.
 
@@ -29,13 +39,13 @@ final class SessionController {
     /// through, the engine throws (AC-07) and the caught error leaves the state unchanged.
     func start(focusDuration: Duration, title: String?) {
         try? engine.start(settings: .mvpDefaults(focusDuration: focusDuration), title: title)
-        state = engine.state
+        refresh()
     }
 
-    func pause() { engine.pause(); state = engine.state }
-    func resume() { engine.resume(); state = engine.state }
-    func startNext() { try? engine.startNext(); state = engine.state }
-    func cancel() { engine.cancel(); state = engine.state }
+    func pause() { engine.pause(); refresh() }
+    func resume() { engine.resume(); refresh() }
+    func startNext() { try? engine.startNext(); refresh() }
+    func cancel() { engine.cancel(); refresh() }
 
     /// End the current segment early (AC-04 reconciled edge, sad §11): a running **focus** records a
     /// partial session (`endFocus`), a running **break** is discarded to idle (`cancel`, the engine
@@ -66,10 +76,45 @@ final class SessionController {
     /// The commands valid in the current state — the popover (T8) renders only these (AC-04).
     var validActions: Set<SessionAction> { SessionAction.validActions(for: state) }
 
-    @discardableResult func tick() -> FocusSession? { defer { state = engine.state }; return engine.tick() }
-    @discardableResult func endFocus() -> FocusSession? { defer { state = engine.state }; return engine.endFocus() }
-    @discardableResult func finishOvertime() -> FocusSession? { defer { state = engine.state }; return engine.finishOvertime() }
-    @discardableResult func convertToBreak() -> FocusSession? { defer { state = engine.state }; return engine.convertToBreak() }
+    @discardableResult func tick() -> FocusSession? { defer { refresh() }; return engine.tick() }
+    @discardableResult func endFocus() -> FocusSession? { defer { refresh() }; return engine.endFocus() }
+    @discardableResult func finishOvertime() -> FocusSession? { defer { refresh() }; return engine.finishOvertime() }
+    @discardableResult func convertToBreak() -> FocusSession? { defer { refresh() }; return engine.convertToBreak() }
+
+    // MARK: Tick-loop gating
+
+    /// Re-read the engine's state and re-gate the tick loop. Every command funnels through here, so
+    /// the loop is (re)started or cancelled exactly when the state crosses the counting boundary.
+    private func refresh() {
+        state = engine.state
+        syncTickLoop()
+    }
+
+    private var isCounting: Bool {
+        switch state {
+        case .focus, .overtime, .breakRunning: return true
+        case .idle, .paused, .awaitingNext: return false
+        }
+    }
+
+    /// Start the loop on entering a counting state; cancel and release it on leaving one. Idempotent:
+    /// staying within counting (e.g. focus→overtime) keeps the same task; leaving retains nothing.
+    private func syncTickLoop() {
+        if isCounting {
+            guard tickTask == nil else { return }
+            let interval = tickInterval
+            tickTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: interval)
+                    if Task.isCancelled { break }
+                    self?.tick()
+                }
+            }
+        } else {
+            tickTask?.cancel()
+            tickTask = nil
+        }
+    }
 }
 
 /// The user-facing commands, decoupled from the engine's method names so the popover (T8) can
