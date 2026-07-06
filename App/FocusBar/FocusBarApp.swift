@@ -9,13 +9,27 @@ enum AppConfiguration {
     static let activationPolicy: NSApplication.ActivationPolicy = .accessory
 }
 
-/// Composition root and app lifecycle owner. For the T1 scaffold it stands up a **bare** status
-/// item so the agent is visibly running; T6/T9 replace this with the real `MenuBarController` +
-/// `SessionController` wiring. Nothing here is business logic — it is pure app assembly.
+/// Pure app assembly (no business logic): builds ONE `SessionController` over the given clock and
+/// wires it into both the `MenuBarController` title and the popover's `PopoverView`, so the status
+/// item and the popover always reflect the same single state (spec §5 / §7 full-loop KPI).
+enum AppComposition {
+    @MainActor
+    static func makeMenuBar(clock: any Clock, statusBar: NSStatusBar = .system) -> (SessionController, MenuBarController) {
+        let controller = SessionController(clock: clock)
+        let menuBar = MenuBarController(controller: controller, statusBar: statusBar)
+        menuBar.setPopoverContent(PopoverView(controller: controller))
+        return (controller, menuBar)
+    }
+}
+
+/// Composition root and app lifecycle owner. Holds the single `SessionController` +
+/// `MenuBarController` for the app's lifetime; the popover hosts `PopoverView` bound to that same
+/// controller, closing the focus → overtime → break → next loop end-to-end.
 @main
 final class AppDelegate: NSObject, NSApplicationDelegate {
 
-    private var statusItem: NSStatusItem?
+    private var controller: SessionController?
+    private var menuBar: MenuBarController?
 
     static func main() {
         let app = NSApplication.shared
@@ -26,8 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.title = "FocusBar"
-        statusItem = item
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: SystemClock())
+        self.controller = controller
+        self.menuBar = menuBar
     }
 }
