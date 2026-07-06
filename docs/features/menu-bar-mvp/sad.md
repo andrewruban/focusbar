@@ -161,6 +161,73 @@ surfaced in §11.
 
 ## 5. Building block view
 
+**Style: hexagonal / ports-and-adapters** — the repo convention (`architecture-map.md` §Conventions), no
+divergence. The app target is the **composition root**: at `@main` it builds a real `Clock` adapter and
+the `SessionController`, wires the frozen `FocusCore.TimerEngine` behind it, and sets the `.accessory`
+activation policy (menu-bar-only, §3). All UI observes the one controller; the core imports no AppKit.
+`FocusCore` ships only the `Clock` *protocol* (no concrete adapter), so the app provides a `SystemClock`.
+
+**Internal decomposition** (`App/FocusBar/` — new; `Packages/FocusCore/` is reused unchanged):
+
+```
+App/FocusBar/
+├── FocusBarApp.swift          @main composition root: builds SystemClock + SessionController;
+│                              sets .accessory (LSUIElement) policy; owns the MenuBarController
+├── Session/
+│   └── SessionController.swift @Observable @MainActor host (ADR-0001): owns TimerEngine, drives the
+│                              async tick loop gated on counting states (ADR-0002); exposes `state`,
+│                              the display model, and the state-valid action set; builds AppSettings
+│                              from the fixed MVP defaults + the picked focus duration
+├── MenuBar/
+│   ├── MenuBarController.swift NSStatusItem + NSPopover + NSHostingController (ADR-0003)
+│   └── TitleFormatter.swift    state → attributed title: glyph + mm:ss (unbounded min) /
+│                              signed +mm:ss overtime / glyph + "Ready" for idle & awaitingNext
+├── Popover/                    SwiftUI content (native, N3)
+│   ├── PopoverView.swift        root: switches on state, renders only the valid controls (AC-04)
+│   ├── ControlsView.swift       state-valid command buttons → SessionController commands
+│   └── FocusPickerView.swift    ephemeral quick-picks + custom-minutes field; blocks empty/zero/
+│                              negative/non-numeric, accepts positive fractional minutes (AC-03)
+└── System/
+    └── SystemClock.swift        Clock port adapter over the wall-clock (supplies `Instant` = now)
+```
+
+**C4 Container (L2):**
+
+```mermaid
+C4Container
+    title menu-bar-mvp — Containers
+
+    Person(engineer, "Engineer", "Runs deep-work sessions from the menu bar")
+
+    System_Ext(macos, "macOS menu-bar host", "Status bar, run loop, wall-clock")
+
+    Container_Boundary(app, "FocusBar — menu-bar app") {
+        Container(menubar, "MenuBarController", "AppKit / NSStatusItem + NSPopover", "Always-visible attributed title; hosts the popover (ADR-0003)")
+        Container(popover, "Popover UI", "SwiftUI", "State-valid controls + ephemeral focus-duration picker")
+        Container(controller, "SessionController", "Swift / @Observable @MainActor", "Owns TimerEngine; async tick loop gated on counting states (ADR-0001/0002)")
+        Container(clock, "SystemClock", "Swift / Clock adapter", "Wall-clock Instant; injected into the engine")
+        Container(engine, "TimerEngine", "Swift / FocusCore (reused SDK)", "Frozen value-struct reducer; state + commands")
+    }
+
+    Rel(engineer, menubar, "Reads title; clicks to open popover")
+    Rel(menubar, popover, "Hosts via NSHostingController")
+    Rel(menubar, controller, "Observes state for the title")
+    Rel(popover, controller, "Issues commands; reads valid actions + state")
+    Rel(controller, engine, "Mutating commands; re-reads state")
+    Rel(controller, clock, "Injects into engine")
+    Rel(engine, clock, "Reads now", "port")
+    Rel(menubar, macos, "Renders title; receives clicks", "AppKit")
+```
+
+The one **FocusBar** container (the declared `desktop-app` surface) decomposes into: the
+**MenuBarController** (AppKit status item + popover host), the SwiftUI **Popover UI** (state-valid
+controls + focus picker), the **SessionController** (the `@Observable @MainActor` seam that owns the
+engine and drives the tick loop), a **SystemClock** adapter, and the reused **TimerEngine** value struct.
+The Engineer only ever touches the MenuBarController; every command flows Popover → SessionController →
+TimerEngine, and every title update flows TimerEngine → SessionController → MenuBarController. The engine's
+only time dependency is the injected `SystemClock`; the app's only external dependency is the macOS
+menu-bar host.
+
 ## 6. Runtime view
 
 ## 7. Deployment view
