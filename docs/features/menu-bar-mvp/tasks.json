@@ -1,0 +1,106 @@
+{
+  "slug": "menu-bar-mvp",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Scaffold the FocusBar app target + composition root",
+      "layer": "wiring",
+      "deps": [],
+      "acs": [],
+      "dod": "xcodegen generate + xcodebuild -scheme FocusBar builds and the app launches as a menu-bar-only agent (bare status item, no Dock icon)",
+      "files_hint": [
+        "project.yml",
+        "App/FocusBar/FocusBarApp.swift",
+        "App/FocusBar/Info.plist",
+        "App/FocusBar/System/SystemClock.swift"
+      ]
+    },
+    {
+      "id": "T2",
+      "title": "SessionController: host the engine, expose state, build AppSettings",
+      "layer": "app",
+      "deps": ["T1"],
+      "acs": ["AC-01"],
+      "dod": "start(duration,title) with a positive duration transitions the owned TimerEngine to .focus and re-reads state; a unit test with an injected fake Clock asserts state == .focus(remaining:) after start",
+      "files_hint": ["App/FocusBar/Session/SessionController.swift"]
+    },
+    {
+      "id": "T3",
+      "title": "Tick loop gated on counting states",
+      "layer": "app",
+      "deps": ["T2"],
+      "acs": ["AC-06", "AC-05"],
+      "dod": "entering focus/overtime/breakRunning starts an async tick Task; any transition to idle/paused/awaitingNext cancels it; a unit test asserts no tick() fires (time stays frozen) in non-counting states and one fires ~1s in counting states",
+      "files_hint": ["App/FocusBar/Session/SessionController.swift"]
+    },
+    {
+      "id": "T4",
+      "title": "State-valid action set derivation",
+      "layer": "app",
+      "deps": ["T2"],
+      "acs": ["AC-04"],
+      "dod": "SessionController exposes the exact valid command set per TimerState (start@idle; pause+endEarly@focus; finish+convert@overtime; pause@break; resume@paused; startNext@awaitingNext; stop everywhere running) with end-early mapping focus->endFocus and break->cancel; a unit test covers every state's action set",
+      "files_hint": ["App/FocusBar/Session/SessionController.swift"]
+    },
+    {
+      "id": "T5",
+      "title": "TitleFormatter: state -> attributed menu-bar title",
+      "layer": "ui",
+      "deps": ["T2"],
+      "acs": ["AC-02", "AC-05"],
+      "dod": "formatter renders glyph + fixed mm:ss (unbounded minutes), overtime as distinct signed +mm:ss, and idle/awaitingNext as glyph + \"Ready\"; a unit test asserts each state's string incl. 200:00 and +615:23 with no rollover",
+      "files_hint": ["App/FocusBar/MenuBar/TitleFormatter.swift"]
+    },
+    {
+      "id": "T6",
+      "title": "MenuBarController: NSStatusItem + NSPopover host",
+      "layer": "ui",
+      "deps": ["T1", "T5"],
+      "acs": ["AC-05"],
+      "dod": "an NSStatusItem shows the formatter's monospaced attributed title bound to the controller; its button toggles an NSPopover hosting a SwiftUI view via NSHostingController; the title updates when observed state changes",
+      "files_hint": ["App/FocusBar/MenuBar/MenuBarController.swift"]
+    },
+    {
+      "id": "T7",
+      "title": "FocusPickerView: ephemeral duration picker + input guard",
+      "layer": "ui",
+      "deps": ["T2"],
+      "acs": ["AC-03"],
+      "dod": "picker offers quick-picks + a custom-minutes field; empty/zero/negative/non-numeric is blocked with the \"a positive focus length is required\" message and no start is issued; positive fractional (0.1) is accepted; a component test covers accept + each reject case",
+      "files_hint": ["App/FocusBar/Popover/FocusPickerView.swift"]
+    },
+    {
+      "id": "T8",
+      "title": "PopoverView + ControlsView: render only valid controls, wire commands",
+      "layer": "ui",
+      "deps": ["T4", "T7"],
+      "acs": ["AC-01", "AC-04", "AC-07"],
+      "dod": "PopoverView switches on state and renders only the T4 action set (embedding FocusPickerView when idle); each button calls the matching SessionController command; a component test asserts an invalid-for-state control is never presented",
+      "files_hint": [
+        "App/FocusBar/Popover/PopoverView.swift",
+        "App/FocusBar/Popover/ControlsView.swift"
+      ]
+    },
+    {
+      "id": "T9",
+      "title": "Wire menu bar + popover into the composition root",
+      "layer": "wiring",
+      "deps": ["T3", "T6", "T8"],
+      "acs": ["AC-01", "AC-07"],
+      "dod": "FocusBarApp owns one SessionController + MenuBarController; the popover hosts PopoverView bound to that controller; the full focus -> overtime -> break -> next loop is drivable by hand end-to-end in a running build",
+      "files_hint": [
+        "App/FocusBar/FocusBarApp.swift",
+        "App/FocusBar/MenuBar/MenuBarController.swift"
+      ]
+    },
+    {
+      "id": "T10",
+      "title": "Host-drive integration tests with an injected Clock",
+      "layer": "tests",
+      "deps": ["T3", "T4", "T5"],
+      "acs": ["AC-02", "AC-04", "AC-05", "AC-06"],
+      "dod": "Swift Testing suite drives SessionController with a controllable Clock: title reflects a state change within <=1s, overtime shows the signed indicator, tick Task is cancelled (no advance) in every non-counting state, reported time stays within <=1s over a full session, and paused stays frozen",
+      "files_hint": ["App/FocusBarTests/SessionControllerTests.swift"]
+    }
+  ]
+}

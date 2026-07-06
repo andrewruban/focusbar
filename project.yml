@@ -1,0 +1,56 @@
+name: FocusBar
+options:
+  bundleIdPrefix: com.focusbar
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+packages:
+  FocusCore:
+    path: Packages/FocusCore
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGNING_ALLOWED: "NO"
+targets:
+  FocusBar:
+    type: application
+    platform: macOS
+    sources:
+      - path: App/FocusBar
+    dependencies:
+      - package: FocusCore
+        product: FocusCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.focusbar.app
+        PRODUCT_NAME: FocusBar
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        GENERATE_INFOPLIST_FILE: "NO"
+        INFOPLIST_FILE: App/FocusBar/Info.plist
+        SWIFT_EMIT_LOC_STRINGS: "NO"
+  FocusBarTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: App/FocusBarTests
+    dependencies:
+      - target: FocusBar
+      - package: FocusCore
+        product: FocusCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.focusbar.app.tests
+        GENERATE_INFOPLIST_FILE: "YES"
+schemes:
+  FocusBar:
+    build:
+      targets:
+        FocusBar: all
+        FocusBarTests: [test]
+    test:
+      targets:
+        - FocusBarTests
