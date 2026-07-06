@@ -37,10 +37,58 @@ final class SessionController {
     func startNext() { try? engine.startNext(); state = engine.state }
     func cancel() { engine.cancel(); state = engine.state }
 
+    /// End the current segment early (AC-04 reconciled edge, sad §11): a running **focus** records a
+    /// partial session (`endFocus`), a running **break** is discarded to idle (`cancel`, the engine
+    /// has no end-break-record command). A no-op in any other state.
+    func endEarly() {
+        switch state {
+        case .focus: endFocus()
+        case .breakRunning: cancel()
+        default: break
+        }
+    }
+
+    /// Dispatch a state-valid action to its engine command. `start` is excluded — it needs the
+    /// picked duration + title and is issued via `start(focusDuration:title:)` from the picker (T7).
+    func perform(_ action: SessionAction) {
+        switch action {
+        case .start: break
+        case .pause: pause()
+        case .resume: resume()
+        case .endEarly: endEarly()
+        case .stop: cancel()
+        case .finishOvertime: finishOvertime()
+        case .convertToBreak: convertToBreak()
+        case .startNext: startNext()
+        }
+    }
+
+    /// The commands valid in the current state — the popover (T8) renders only these (AC-04).
+    var validActions: Set<SessionAction> { SessionAction.validActions(for: state) }
+
     @discardableResult func tick() -> FocusSession? { defer { state = engine.state }; return engine.tick() }
     @discardableResult func endFocus() -> FocusSession? { defer { state = engine.state }; return engine.endFocus() }
     @discardableResult func finishOvertime() -> FocusSession? { defer { state = engine.state }; return engine.finishOvertime() }
     @discardableResult func convertToBreak() -> FocusSession? { defer { state = engine.state }; return engine.convertToBreak() }
+}
+
+/// The user-facing commands, decoupled from the engine's method names so the popover (T8) can
+/// derive its controls from a state and dispatch back through `SessionController.perform`. The
+/// valid set per state is the AC-04 table; the engine independently backstops any stray command as
+/// a silent no-op (contract §2.1) — this map removes the *offering*, not the safety net.
+enum SessionAction: Hashable, CaseIterable {
+    case start, pause, resume, endEarly, stop, finishOvertime, convertToBreak, startNext
+
+    static func validActions(for state: TimerState) -> Set<SessionAction> {
+        switch state {
+        case .idle:          return [.start]
+        case .focus:         return [.pause, .endEarly, .stop]
+        case .overtime:      return [.finishOvertime, .convertToBreak, .stop]
+        case .breakRunning:  return [.pause, .stop]
+        case .paused:        return [.resume, .stop]
+        case .awaitingNext:  return [.startNext, .stop]
+        }
+    }
 }
 
 extension AppSettings {
