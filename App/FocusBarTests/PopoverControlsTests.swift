@@ -41,4 +41,24 @@ import FocusCore
         #expect(ControlsView.orderedActions(for: .overtime(elapsed: .seconds(3))).contains(.convertToBreak))
         #expect(ControlsView.orderedActions(for: .awaitingNext(next: .shortBreak)).contains(.startNext))
     }
+
+    @Test("a control the popover renders is a live command — the rendered action drives the engine (F4)")
+    func renderedControlDispatchesToEngine() {
+        // Drive the real controller to overtime, where the richest control set is offered.
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        controller.start(focusDuration: .seconds(1), title: nil)
+        clock.advance(by: .seconds(2))
+        _ = controller.tick()
+        guard case .overtime = controller.state else { Issue.record("expected overtime, got \(controller.state)"); return }
+
+        // The exact list ControlsView.body renders and binds each Button to `controller.perform`.
+        let rendered = ControlsView.orderedActions(for: controller.state)
+        #expect(rendered == [.finishOvertime, .convertToBreak, .stop])
+
+        // Performing the first rendered control moves the engine off overtime — proving the
+        // rendered-list → perform wiring is live, not merely that the offered set is correct.
+        controller.perform(rendered[0])                      // .finishOvertime
+        #expect(controller.state == .awaitingNext(next: .shortBreak))
+    }
 }

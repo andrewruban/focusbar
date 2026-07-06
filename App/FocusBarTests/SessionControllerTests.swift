@@ -142,4 +142,118 @@ import FocusCore
         _ = sut.convertToBreak()
         #expect(sut.validActions == [.pause, .stop])
     }
+
+    // MARK: Loop closure (AC-07) — the focus → overtime → break → next traversal, driven end-to-end.
+
+    @Test("finish overtime records the focus and rests in awaitingNext before the next break (AC-07)")
+    func finishOvertimeRestsBeforeNextBreak() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        sut.start(focusDuration: .seconds(1), title: "deep-work")
+        clock.advance(by: .seconds(2))
+        _ = sut.tick()                                       // → overtime
+        guard case .overtime = sut.state else { Issue.record("expected overtime, got \(sut.state)"); return }
+
+        let recorded = sut.finishOvertime()
+
+        #expect(sut.state == .awaitingNext(next: .shortBreak))   // rests before the break, auto-start off
+        #expect(recorded?.title == "deep-work")                  // the completed focus is emitted
+    }
+
+    @Test("start-next from awaitingNext opens the cycle's next segment — the short break (AC-07)")
+    func startNextOpensNextSegment() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        sut.start(focusDuration: .seconds(1), title: nil)
+        clock.advance(by: .seconds(2))
+        _ = sut.tick()
+        _ = sut.finishOvertime()                             // → awaitingNext(next: .shortBreak)
+        guard case .awaitingNext = sut.state else { Issue.record("expected awaitingNext, got \(sut.state)"); return }
+
+        sut.startNext()
+
+        #expect(sut.state == .breakRunning(.shortBreak, remaining: .seconds(300)))
+    }
+}
+
+/// F2 — the `perform(_:)` dispatch seam. Every popover control (except start) reaches an engine
+/// command through this single switch, so a mis-wired case (e.g. `.finishOvertime` → `convertToBreak`)
+/// would pass the action-*set* tests untouched. Assert each action's real transition, and that an
+/// action invalid for the current state has no effect (AC-04 / AC-07).
+@MainActor
+@Suite struct ActionDispatchTests {
+
+    private func runningFocus(_ clock: TestClock) -> SessionController {
+        let sut = SessionController(clock: clock)
+        sut.start(focusDuration: .seconds(60), title: nil)
+        return sut
+    }
+
+    private func overtime(_ clock: TestClock) -> SessionController {
+        let sut = SessionController(clock: clock)
+        sut.start(focusDuration: .seconds(1), title: nil)
+        clock.advance(by: .seconds(2))
+        _ = sut.tick()
+        return sut
+    }
+
+    @Test("perform(.pause) then perform(.resume) round-trips focus ↔ paused")
+    func pauseThenResume() {
+        let sut = runningFocus(TestClock())
+        sut.perform(.pause)
+        guard case .paused = sut.state else { Issue.record("expected paused, got \(sut.state)"); return }
+        sut.perform(.resume)
+        guard case .focus = sut.state else { Issue.record("expected focus, got \(sut.state)"); return }
+    }
+
+    @Test("perform(.endEarly) from a running focus rests in awaitingNext")
+    func endEarlyRests() {
+        let sut = runningFocus(TestClock())
+        sut.perform(.endEarly)
+        guard case .awaitingNext = sut.state else { Issue.record("expected awaitingNext, got \(sut.state)"); return }
+    }
+
+    @Test("perform(.stop) from a running focus discards to idle")
+    func stopDiscards() {
+        let sut = runningFocus(TestClock())
+        sut.perform(.stop)
+        #expect(sut.state == .idle)
+    }
+
+    @Test("perform(.finishOvertime) rests; perform(.convertToBreak) opens the break immediately")
+    func overtimeCommandsRouteCorrectly() {
+        let finish = overtime(TestClock())
+        finish.perform(.finishOvertime)
+        #expect(finish.state == .awaitingNext(next: .shortBreak))
+
+        let convert = overtime(TestClock())
+        convert.perform(.convertToBreak)
+        guard case .breakRunning = convert.state else { Issue.record("expected breakRunning, got \(convert.state)"); return }
+    }
+
+    @Test("perform(.startNext) from awaitingNext opens the next segment")
+    func startNextRoutes() {
+        let sut = overtime(TestClock())
+        sut.perform(.finishOvertime)                         // → awaitingNext(next: .shortBreak)
+        sut.perform(.startNext)
+        guard case .breakRunning = sut.state else { Issue.record("expected breakRunning, got \(sut.state)"); return }
+    }
+
+    @Test("an action invalid for the current state is a no-op (AC-04)")
+    func invalidActionIsNoOp() {
+        let sut = runningFocus(TestClock())                  // .focus — start/resume/startNext/finishOvertime all invalid
+        let before = sut.state
+        sut.perform(.resume)
+        sut.perform(.startNext)
+        sut.perform(.finishOvertime)
+        sut.perform(.convertToBreak)
+        #expect(sut.state == before)
+    }
+
+    @Test("perform(.start) is a no-op — a focus start needs the picked duration, issued via start(focusDuration:)")
+    func startActionIsNoOp() {
+        let sut = SessionController(clock: TestClock())      // idle
+        sut.perform(.start)
+        #expect(sut.state == .idle)
+    }
 }
