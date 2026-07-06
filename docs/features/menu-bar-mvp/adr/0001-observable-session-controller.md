@@ -15,8 +15,9 @@ ticket: "menu-bar-mvp (Month 1 / v0.1.0)"
 
 ## Context
 
-`timer-core` exposes `TimerEngine` as a value `struct` with `mutating` commands and a
-`public internal(set) var state`; the contract (§4) requires the host to confine all
+`timer-core` exposes `TimerEngine` as a value `struct` with `mutating` commands and a `public`
+read-only `var state` (module-internal write inside `FocusCore`; read-only from the app); the
+contract (§4) requires the host to confine all
 `start`/`tick`/command/`reconcile`/`snapshot` calls to **one actor** (no internal locking). The menu-bar
 surface needs a single owner that mutates the engine, re-reads `state`, and republishes it to both the
 AppKit status item and the SwiftUI popover. This is the central observation seam of the whole feature.
