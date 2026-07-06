@@ -329,7 +329,32 @@ feature-specific patterns are the **state-validity guard** and **title formattin
 
 ## 9. Architecture decisions
 
+| # | Title | Status | Section |
+|---|---|---|---|
+| 0001 | Hold the engine in an @Observable @MainActor session controller | Accepted | §4 |
+| 0002 | Drive the tick with an async Task loop gated on counting states | Accepted | §4 |
+| 0003 | Build the menu bar with NSStatusItem and an NSPopover-hosted SwiftUI view | Accepted | §4 |
+
+ADR files live under `docs/features/menu-bar-mvp/adr/NNNN-<title>.md`.
+
 ## 10. Quality requirements
+
+Each top-3 goal from §1 expanded into a full scenario; numbers are quoted verbatim from spec §6 NFR.
+
+**QG-1. Truthful, timely display**
+- **When:** the engine's state advances or changes (counting down, crossing into overtime, pausing), or the Engineer clicks the status item.
+- **Then:** the menu-bar title and popover reflect the engine's actual state **within ≤ 1 s** (N2); overtime always shows the **distinct signed `+mm:ss`** indicator (never an ordinary countdown); a paused session shows a **frozen** time; and the popover appears **within ≤ 150 ms** of a status-item click.
+- **How verify:** injected-`Clock` host-drive test asserting the rendered title per state within ≤ 1 s; a drive-accuracy test that reported time stays within ≤ 1 s of true wall-clock over a full session; manual / Instruments spot-check for the ≤ 150 ms popover.
+
+**QG-2. Zero idle cost**
+- **When:** the session is idle, paused, or awaiting the next segment (not counting).
+- **Then:** **0** scheduled host advances (no wakeups) and **≤ 1 % CPU**.
+- **How verify:** a unit test asserts the tick `Task` is cancelled (no `tick()` fires) in every non-counting state; an Activity Monitor spot-check confirms ≤ 1 % CPU when not counting.
+
+**QG-3. Shippable stability**
+- **When:** an Engineer drives a full manual `focus → overtime → break → next` loop, then installs the build on a clean macOS user account.
+- **Then:** **0 crashes** across the loop; a **dev-signed `v0.1.0`** DMG launches and runs.
+- **How verify:** a manual smoke run of the full loop + the CI build/test pipeline (`swift test` core + `xcodebuild … test` app); a clean-account DMG launch check for the MVP-ship KPI (§7 §metrics).
 
 ## 11. Risks and technical debt
 
