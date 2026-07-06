@@ -4,7 +4,7 @@ owner: "Tech Lead"
 reviewers: ["Tech Lead", "PM"]
 updated_at: "2026-07-06"
 feature_size: "S"
-target_surfaces: []  # filled in §4 — subset of: backend-service | web-frontend | mobile-app | desktop-app | cli | worker | library-sdk. Read (never re-derived) by api/sequences/tasks/plan-tests/review → _shared/surfaces.md
+target_surfaces: [desktop-app]  # §4 decision — a single native macOS menu-bar app. Read (never re-derived) by api/sequences/tasks/plan-tests/review → _shared/surfaces.md
 ---
 
 # Software Architecture Document — menu-bar-mvp
@@ -109,6 +109,55 @@ process. The `FocusCore` engine is not a separate context system: it is a value-
 into FocusBar (an internal container, shown in §5), not an out-of-process dependency.
 
 ## 4. Solution strategy
+
+**Target surface: `desktop-app`** (single). Derived from spec §1 "for whom" (the Engineer, on a macOS
+menu bar) + the architecture map — one native macOS app, no other surface. Single surface, so
+downstream stages gate to: `api` → this app *consumes* the frozen `timer-core` `public-api.md` (it
+authors no new contract); `sequences` → UI-driven flows; `tasks` → `ui` layer; `plan-tests` →
+component + e2e-through-UI tiers on top of the host-loop unit tests.
+
+**UI architecture (desktop-app): native SwiftUI + AppKit — constrained, not an open choice.** N3 forbids
+web views and the architecture map fixes native SwiftUI + AppKit with no third-party UI kit, so
+cross-platform / web delivery is ruled out by an existing constraint (no ADR — a strategy an existing
+constraint already excludes is not a legitimate alternative). The popover content is SwiftUI; AppKit is
+used only for the menu-bar plumbing (§5). This reuses the repo's existing UI foundation (system
+materials, SF Symbols, `@Observable` view models — `architecture-map.md` §Frontend); it introduces no
+new design system.
+
+**Top strategic choices (the ADR seeds):**
+
+1. **Host the engine in an `@Observable @MainActor` session controller (ADR-0001).** A `final class
+   SessionController` (marked `@Observable`, `@MainActor`) owns the value-type `TimerEngine`, calls its
+   `mutating` commands, and re-reads `state` after each — the single seam the status item and the SwiftUI
+   popover both observe. This satisfies the contract's "host confines all calls to one actor" (§4) and the
+   map's "`@Observable` view models" convention; the rejected alternatives are Combine's `ObservableObject`
+   (the older pattern the map moved off) and a controller-less value-state (which has no home for the tick
+   loop or the AppKit status item).
+2. **Drive the tick with an async `Task` loop gated on counting states (ADR-0002).** On entering a counting
+   state (`focus` / `overtime` / `breakRunning`) the controller starts a `Task` that sleeps ~1 s and calls
+   `engine.tick()`; on any transition to a non-counting state (`idle` / `paused` / `awaitingNext`) it
+   cancels the `Task`. No timer is retained when not counting, so the host schedules **0 wakeups** while
+   idle/paused/awaiting-next — the top-3 "zero idle cost" NFR falls out structurally. The rejected
+   alternatives are a Foundation `Timer` (retains a RunLoop source; leaks wakeups if a transition forgets to
+   invalidate) and a `DispatchSourceTimer` (heavier, no MainActor affinity — overkill for a 1 Hz UI tick).
+3. **Build the menu bar with `NSStatusItem` + an `NSPopover`-hosted SwiftUI view (ADR-0003).** An AppKit
+   `NSStatusItem` renders the always-visible attributed monospaced-digit title; its button toggles an
+   `NSPopover` whose content is a SwiftUI view via `NSHostingController`. This gives full control over live
+   title formatting (`mm:ss`, signed `+mm:ss`, per-state glyph, no width jitter) and popover open/close, and
+   matches the map's named `MenuBarController` (AppKit / `NSStatusItem`). The rejected alternative is SwiftUI
+   `MenuBarExtra` (less code, but weaker control over popover behaviour and precise attributed-title
+   rendering; the map did not pick it).
+
+**State-held-in-memory-only (spec §3, N1).** The `SessionController` holds the engine in memory; there is
+no `snapshot()`/`reconcile()` persistence wiring this feature — quitting loses the session (accepted debt,
+§11). The five non-focus `AppSettings` are **fixed MVP defaults** (overtime on, auto-start off, 5-min
+short / 15-min long break, long break every 4 focuses); only the focus duration is Engineer-chosen via the
+ephemeral picker. The controller constructs one `AppSettings` per `start` from those fixed defaults + the
+picked focus duration; `updateSettings` is not exercised in the MVP (finding-F5 territory upstream — noted
+in §11).
+
+Each tactical decision in later sections traces to one of these seeds; any that contradicts one is
+surfaced in §11.
 
 ## 5. Building block view
 
