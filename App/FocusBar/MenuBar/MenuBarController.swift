@@ -1,0 +1,73 @@
+import AppKit
+import SwiftUI
+import Observation
+import FocusCore
+
+/// The AppKit menu-bar plumbing (ADR-0003): owns an `NSStatusItem` whose button renders the
+/// `TitleFormatter` attributed title bound to the observed `SessionController` state (AC-05), and an
+/// `NSPopover` that hosts the SwiftUI popover via `NSHostingController`. The concrete popover content
+/// is injected in T9. Confined to `@MainActor` — all engine + UI access on one actor (contract §4).
+@MainActor
+final class MenuBarController {
+
+    let statusItem: NSStatusItem
+
+    private let controller: SessionController
+    private let popover: NSPopover
+
+    init(controller: SessionController, statusBar: NSStatusBar = .system) {
+        self.controller = controller
+        self.statusItem = statusBar.statusItem(withLength: NSStatusItem.variableLength)
+        self.popover = NSPopover()
+        popover.behavior = .transient
+
+        configureButton()
+        syncTitle()
+        observeState()
+    }
+
+    /// Host a SwiftUI view as the popover's content (type-erased so the popover isn't generic).
+    func setPopoverContent(_ view: some View) {
+        popover.contentViewController = NSHostingController(rootView: AnyView(view))
+    }
+
+    /// True once `setPopoverContent` has hosted a SwiftUI view via `NSHostingController`.
+    var isPopoverHosted: Bool { popover.contentViewController is NSHostingController<AnyView> }
+
+    /// Push the current state's monospaced attributed title (T5) onto the status-item button, plus a
+    /// basic VoiceOver label/value so the timer is accessible (sad §8).
+    func syncTitle() {
+        guard let button = statusItem.button else { return }
+        button.attributedTitle = TitleFormatter.attributedTitle(for: controller.state)
+        button.setAccessibilityLabel("FocusBar timer")
+        button.setAccessibilityValue(TitleFormatter.timeText(for: controller.state))
+    }
+
+    private func configureButton() {
+        guard let button = statusItem.button else { return }
+        button.target = self
+        button.action = #selector(togglePopover)
+    }
+
+    /// Re-arm an Observation tracking so the title refreshes imperatively whenever `state` changes
+    /// (ADR-0003 neutral consequence). Each fire re-registers, since tracking is single-shot.
+    private func observeState() {
+        withObservationTracking {
+            _ = controller.state
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.syncTitle()
+                self?.observeState()
+            }
+        }
+    }
+
+    @objc private func togglePopover() {
+        guard let button = statusItem.button else { return }
+        if popover.isShown {
+            popover.performClose(nil)
+        } else {
+            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        }
+    }
+}
