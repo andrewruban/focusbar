@@ -358,4 +358,31 @@ Each top-3 goal from §1 expanded into a full scenario; numbers are quoted verba
 
 ## 11. Risks and technical debt
 
+| Risk / debt | Severity | Mitigation | Owner |
+|---|---|---|---|
+| Open architectural decision: right-click status-item quick actions (v1 plan R8) in M1? | Open question | Resolve before `tasks`; MVP default is **left-click popover only** (spec §8) | Tech Lead |
+| First app packaging is new end-to-end — `project.yml` (XcodeGen), code-signing, the `.accessory`/`LSUIElement` plist, and a launchable DMG have never been exercised | Medium | Stand up `project.yml` + a dev-signed DMG early; the "`v0.1.0` launches on a clean macOS account" KPI (§7) is the gate | Tech Lead |
+| Title could jitter or overflow for very large focus/overtime values | Low | Monospaced-digit fixed `mm:ss` / signed `+mm:ss` formatter with unbounded minutes, no `h:mm:ss` rollover (§6.1, §8) | Tech Lead |
+| A UI need could expose an engine gap (e.g. no end-break command) | Low | Already reconciled: ending a **break** early maps to `cancel` (discard to idle); ending a **focus** early is `endFocus` (records a partial) — spec §1 ¶4 / AC-04. No engine change (spec §3) | Tech Lead |
+
+**Accepted debt (acceptable in v1, plan to fix later):**
+- **In-memory only** — quitting mid-session loses it; no `snapshot()`/`reconcile()` wiring this feature (documented non-goal N1; durability lands Month 2).
+- **Fixed MVP `AppSettings` defaults** (overtime on, auto-start off, 5-min short / 15-min long break, long break every 4 focuses); `updateSettings` is not exercised (upstream finding F5). Full settings management is Month 3.
+- **Ephemeral focus-duration picker** — the chosen length is not persisted; presets/persistence are Month 3.
+
 ## 12. Glossary
+
+Domain terms are inherited from `../timer-core/CONTEXT.md` `## Glossary` (timer, session, overtime,
+segment, cycle position, `awaitingNext`, snapshot). This section adds only the **surface/architecture**
+terms this SAD introduces.
+
+| Term | Meaning |
+|---|---|
+| `SessionController` | The `@Observable @MainActor` host that owns the `TimerEngine` value struct, calls its commands, drives the tick loop, and exposes `state` + the state-valid action set to the UI (ADR-0001). |
+| `MenuBarController` | The AppKit controller owning the `NSStatusItem` + `NSPopover`; renders the always-visible title and hosts the SwiftUI popover (ADR-0003). |
+| tick loop | The async `Task` that calls `engine.tick()` ~every second **while counting**, cancelled on any transition to a non-counting state — the mechanism behind the 0-wakeup NFR (ADR-0002). |
+| counting state | A `TimerState` that advances with wall-clock time: `focus`, `overtime`, `breakRunning`. The complement (`idle`, `paused`, `awaitingNext`) is non-counting and drives no tick. |
+| menu-bar-only agent | An `LSUIElement` / `.accessory` app: a status-item presence with no Dock icon and no main window (§3). |
+| ephemeral focus-duration picker | The popover's quick-picks + custom-minutes field; the chosen length starts the next focus and is **not persisted** (spec §3). Accepts positive fractional minutes; blocks empty/zero/negative/non-numeric (AC-03). |
+| state-valid action set | The subset of engine commands the popover offers for the current `TimerState` — the app-side half of the AC-04 guard, backed by the engine's silent no-op contract. |
+| "Ready" title | The title shown for the two time-less states (`idle`, `awaitingNext`): a per-state glyph + "Ready", with no timer. |
