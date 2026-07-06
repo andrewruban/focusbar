@@ -10,7 +10,7 @@ enum FocusDurationValidator {
 
     static func validate(_ text: String) -> ValidatedDuration {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
-        guard let minutes = Double(trimmed), minutes > 0 else {
+        guard let minutes = Double(trimmed), minutes > 0, minutes.isFinite else {
             return .invalid(errorMessage)
         }
         return .valid(.seconds(minutes * 60))
@@ -40,6 +40,14 @@ final class FocusPickerModel {
             errorMessage = message
         }
     }
+
+    /// A quick-pick starts a known-good preset immediately (no validation — a preset is always
+    /// positive), but must still clear any stale AC-03 message left by a prior invalid custom entry
+    /// so the running-focus popover never shows a lingering error.
+    func startQuickPick(_ duration: Duration, onStart: (Duration) -> Void) {
+        errorMessage = nil
+        onStart(duration)
+    }
 }
 
 /// The ephemeral focus-duration picker (spec §1¶3 / T7): quick-pick buttons + a custom-minutes
@@ -62,8 +70,10 @@ struct FocusPickerView: View {
 
             HStack {
                 ForEach(quickPicks, id: \.self) { minutes in
-                    Button("\(minutes)m") { onStart(.seconds(Double(minutes) * 60), titleOrNil) }
-                        .buttonStyle(.bordered)
+                    Button("\(minutes)m") {
+                        model.startQuickPick(.seconds(Double(minutes) * 60)) { onStart($0, titleOrNil) }
+                    }
+                    .buttonStyle(.bordered)
                 }
             }
 

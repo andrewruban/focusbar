@@ -41,4 +41,21 @@ import FocusCore
         #expect(started == [.seconds(6)])
         #expect(model.errorMessage == nil)
     }
+
+    @Test("non-finite input (inf / 1e400) is rejected — no Duration trap (§6.1, F3)")
+    func rejectsNonFinite() {
+        for bad in ["inf", "-inf", "1e400", "Infinity"] {
+            #expect(FocusDurationValidator.validate(bad) == .invalid(FocusDurationValidator.errorMessage))
+        }
+    }
+
+    @Test("a quick-pick start clears any stale validation error (F5)")
+    func quickPickClearsStaleError() {
+        let model = FocusPickerModel()
+        model.errorMessage = FocusDurationValidator.errorMessage   // left over from a prior invalid custom entry
+        var started: [Duration] = []
+        model.startQuickPick(.seconds(1500)) { started.append($0) }
+        #expect(started == [.seconds(1500)])
+        #expect(model.errorMessage == nil)
+    }
 }
