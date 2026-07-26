@@ -1,0 +1,63 @@
+# CI — build + test on every PR and push to main (ROADMAP.md Month 1 DevOps).
+#
+# Two jobs mirror the two local gates:
+#   core — `make test`: FocusCore package suite via SwiftPM (Swift Testing).
+#          The Makefile's CLT-only search-path flags are no-ops on the runner's full Xcode.
+#   app  — XcodeGen → `xcodebuild test`: FocusBar target build + 45 app tests.
+#          Code signing is disabled in project.yml, so no certificates are needed.
+#
+# The app job uploads the .xcresult bundle so monthly reports can collect it
+# into reports/YYYY-MM/test-results/ (see scripts/reports/collect-evidence.sh).
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: FocusCore tests (SwiftPM)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift version
+        run: swift --version
+      - name: Run FocusCore test suite
+        run: make test
+
+  app:
+    name: FocusBar app build + tests (xcodebuild)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Build and test
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project FocusBar.xcodeproj \
+            -scheme FocusBar \
+            -destination 'platform=macOS' \
+            -resultBundlePath TestResults.xcresult \
+            | tee xcodebuild-test.log
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-test-results
+          path: |
+            TestResults.xcresult
+            xcodebuild-test.log
+          if-no-files-found: ignore
+          retention-days: 30

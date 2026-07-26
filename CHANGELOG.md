@@ -7,7 +7,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 - Next: `v0.2.0` — persistence & restore (trust gate, N1). Spec forthcoming under `docs/features/`.
 
-## [v0.1.0] — 2026-07-06 — "Menu-bar MVP" (pending tag)
+## [v0.1.0] — 2026-07-06 — "Menu-bar MVP"
 
 The first runnable, clickable FocusBar: a menu-bar surface over the frozen `timer-core` engine, drivable by hand through a full `focus → overtime → break → next` loop. Spec at `docs/features/menu-bar-mvp/`.
 
