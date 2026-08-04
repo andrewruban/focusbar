@@ -262,23 +262,63 @@ C4Container
      📌 e.g. «author → web: composes draft → web → content API: save». Seed the primary flow(s) here;
      the `sequences` stage then covers every §5 AC (no cap). Never N/A for M+; XS/S keeps ≥1 happy-path flow. -->
 
-**Critical flow 1: <flow name>**
+Two seed flows are recorded here — the launch restore and the completion write. They are the two
+places the month's guarantees are actually won or lost. The `sequences` stage expands coverage to
+every §5 acceptance criterion (wake realignment, cancellation, corrupt-history start, persistent
+write failure).
+
+**Critical flow 1: restore on launch** (spec AC-01, AC-04, AC-05, AC-09)
 
 ```mermaid
 sequenceDiagram
-    actor Actor
-    participant Web
-    participant Service
-    participant Store
-    Actor->>Web: <action>
-    Web->>Service: <call>
-    Service->>Store: <write>
-    Store-->>Service: ok
-    Service-->>Web: result
-    Web-->>Actor: confirmation
+    actor Engineer
+    participant App as FocusBar app
+    participant Store as SessionStore (FocusData)
+    participant Engine as TimerEngine (FocusCore)
+
+    Engineer->>App: Launches FocusBar
+    App->>Store: Load the retained live snapshot
+    alt A readable snapshot exists
+        Store-->>App: The retained live snapshot
+        App->>Engine: Reconcile it against the current wall clock
+        Engine-->>App: The restored state, plus any focus that completed while closed
+        opt A focus completed while the app was closed
+            App->>Store: Record that focus and advance the snapshot, in one transaction
+        end
+        App->>App: Queue the restore banner for the next popover open
+    else Nothing retained, or it cannot be read
+        Store-->>App: Nothing usable
+        App->>Engine: Start idle
+        App->>App: Queue the "could not restore" notice
+    end
+    App-->>Engineer: The menu bar shows the correct current state
 ```
 
-**Critical flow 2: <e.g. async event propagation>** — <if applicable, otherwise N/A>.
+**Critical flow 2: a focus completes while the app is running** (spec AC-06, AC-06b, §6 write budget)
+
+```mermaid
+sequenceDiagram
+    actor Engineer
+    participant App as FocusBar app
+    participant Coord as Persistence coordinator
+    participant Engine as TimerEngine (FocusCore)
+    participant Store as SessionStore (FocusData)
+
+    loop Every second while a segment is counting
+        App->>Engine: Tick
+        Engine-->>App: Same state case, less time remaining
+        App->>Coord: State changed
+        Note over Coord: Same case and no emitted record, so nothing is owed — 0 writes per tick
+    end
+
+    App->>Engine: The tick that crosses the planned length
+    Engine-->>App: A completed focus, and the next resting state
+    App->>Coord: State changed, carrying the emitted record
+    Coord->>Store: Append the record and advance the live snapshot
+    Store-->>Coord: Committed as a single transaction
+    Note over Coord,Store: A crash anywhere here leaves both or neither — never a duplicate, never a loss
+    App-->>Engineer: The menu bar shows the resting state
+```
 
 ## 7. Deployment view
 
