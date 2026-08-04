@@ -359,13 +359,18 @@ which is a *user-facing* signal, not an operational one.
 
 | Concept | Convention | Where defined |
 |---|---|---|
-| Logging | <e.g. structured, fields `module=<name>`> | <convention file §X or here> |
-| Authentication | <e.g. token-based via middleware> | <convention file §X> |
-| Error handling | <e.g. domain sentinel → ports error mapping → JSON> | <convention file §X> |
-| ID strategy | <e.g. sortable time-based ID in the app layer> | <convention file §X> |
-| Internationalisation | <e.g. N/A, single language> | — |
-| Observability | <e.g. tracing on the request boundary> | — |
-| Events | <module-specific patterns, if any> | <here> |
+| Write trigger | Writes are owed on a **state-case transition** or an emitted `FocusSession`, never on a tick. Owned by `SessionPersistenceCoordinator`. | ADR-0004, §5 |
+| Transactionality | The completed-record append and the live-snapshot advance are **one** `save()` — one SQLite transaction. Never two writes. | ADR-0002, §4 |
+| Concurrency | `SessionController` stays `@MainActor` (engine contract: one actor). The store owns its **own** model context and runs **off** the main actor to meet the ≤ 50 ms budget; results hop back to the main actor to update observable state. | §5, spec §6 |
+| Error handling | Typed `throws` from the store port; the coordinator catches, counts **consecutive** failures, and raises the AC-10 notice at 2. A failed write never propagates into the engine and never stops the timer. | spec AC-10, §6.1 |
+| Notice delivery | All three notices (restore banner, unrestorable-state, write-failure) are **queued, not timed**: persisted as pending, rendered on the next popover open, cleared when seen or dismissed. A menu-bar agent has no window at launch, so a timed banner could expire unseen. | ADR-0005, spec AC-01/05/10 |
+| Authentication / authorization | N/A — single local user, no accounts, no login. The only access control is process isolation via App Sandbox. | ADR-0001, spec §6.1 |
+| ID strategy | `UUID` for `FocusSession.id`, minted by the engine. The app **never** re-mints or re-maps an id; because the record and snapshot commit atomically, no cross-path id reconciliation is needed. | ADR-0002, repo convention |
+| Migrations | SwiftData `VersionedSchema` + `SchemaMigrationPlan`; this feature establishes `SchemaV1`. Every later schema change adds `SchemaVN` plus a migration stage — never an in-place edit of `SchemaV1`. | `docs/adr/0003`, §2 |
+| Title handling | Focus titles are stored and rendered as **opaque plain text**, capped at 200 characters at input and never truncated at save (so a stored record is always exact). | spec §6, §6.1 |
+| Observability | None at runtime, by constraint (spec N4 — no network, no telemetry, no crash reporting). Verification is the test suites plus the dogfood log. | §7 |
+| Internationalisation | N/A this month — single language, matching the shipped app. | — |
+| Events | N/A — no event bus; all communication is direct in-process calls through ports. | §5 |
 
 ## 9. Architecture decisions
 
