@@ -403,22 +403,28 @@ ADR files live under `docs/features/<slug>/adr/NNNN-<title>.md`.
      round ≤250ms to ≤300ms — that's a critic F6 hit).
      📌 e.g. «p95 ≤ 500 ms on a block update, verified by a 100 req/s load test». -->
 
-Each top-3 goal from §1 expanded into a full scenario:
+Each top-3 goal from §1 expanded into a full scenario. All numbers are quoted **verbatim** from
+spec §6 — none are invented or rounded here.
 
-**QG-1. <quality attribute>**
-- **When:** <trigger condition>
-- **Then:** <expected behaviour with numbers from spec §6 NFR>
-- **How verify:** <test / chaos drill / load test / metric>
+**QG-1. Durability** (spec N1 — no session is ever silently lost)
+- **When:** FocusBar is quit, killed, or crashes in any `TimerState` (idle / focus / overtime / paused / breakRunning / awaitingNext), with the planned length either expired or not, and with the clock moved forward, moved backward, or advanced by a long sleep.
+- **Then:** on the next launch the session is restored to exactly the state `reconcile` returns, within **≤ 1 s of true elapsed (one tick cadence)**; **0 lost completed sessions across kill/relaunch**; and after a *graceful* quit **the final snapshot is durable before the process exits**.
+- **How verify:** the restore-matrix suite (every state × expired/not × clock-forward / clock-backward / long-sleep) driven by an injected controllable `Clock`; a quit-then-relaunch integration test asserting the last transition survived; the crash-injection suite for the kill path.
 
-**QG-2. <quality attribute>**
-- **When:** <trigger>
-- **Then:** <expected>
-- **How verify:** <how>
+**QG-2. Record integrity** (spec AC-06 / AC-06b / AC-07 — exactly once, no ghosts)
+- **When:** a focus completes and the process dies at the worst moment — during the write, between the record and the snapshot advance, or immediately after.
+- **Then:** the completed focus appears in the history **exactly once**: **0 duplicates and 0 losses across the crash-injection test set** (crash before snapshot update, crash before record write). A cancelled or idle session never resurrects on relaunch.
+- **How verify:** the crash-injection suite covering both windows; because ADR-0002 commits both changes in one transaction, the assertion is that no partial state is observable at all — the test proves the window's absence rather than the correctness of a dedupe rule.
 
-**QG-3. <quality attribute>**
-- **When:** <trigger>
-- **Then:** <expected>
-- **How verify:** <how>
+**QG-3. Invisibility** (spec §6 — durability costs nothing perceptible)
+- **When:** a session counts down for a long stretch, and separately when the Engineer launches the app with a long history already stored.
+- **Then:** **0 writes per tick and ≤ 1 write per state transition** while counting; each snapshot write completes in **≤ 50 ms, off the UI thread**; launch reaches the correct visible state in **≤ 500 ms with ≥ 1000 completed sessions stored**; each stored record costs **≤ 2 KB at a title of ≤ 200 characters**.
+- **How verify:** a write-count assertion in the tick-loop test (the direct guard on ADR-0004's rule); a unit timing assertion on the store write; a launch-to-first-render timing test seeded with 1000 records; a record-size assertion at the 200-character title bound.
+
+**Verification note (ADR-0001).** CI builds with `CODE_SIGNING_ALLOWED: NO`, so entitlements are not
+active there and CI **cannot** prove container confinement. AC-08 is therefore verified by a locally
+signed build, confirming the store resolves inside the app's container — a manual step, recorded as
+evidence in the monthly report rather than claimed as automated.
 
 ## 11. Risks and technical debt
 
