@@ -438,12 +438,23 @@ evidence in the monthly report rather than claimed as automated.
 
 | Risk / debt | Severity | Mitigation | Owner |
 |---|---|---|---|
-| <e.g. Worker lag may reach hours during a downstream outage> | Medium | <alert >10 min, on-call playbook, retry backoff> | <DevOps> |
-| <e.g. No event-schema versioning in v1> | Medium | <ADR-NNNN planned for v2, tolerate unknown fields> | <Backend> |
-| Open architectural decision: <decision-headline> | Open question | Resolve before <stage trigger or YYYY-MM-DD>; <inline rationale from the Save-as-OQ> | <owner> |
+| The ≤ 50 ms per-transition write budget is **unproven** against SwiftData — it was chosen for transactionality (ADR-0002), not for speed | High | Measure it in the first implementation task, not the last. If it misses, the documented fallback is the split store rejected in ADR-0002 — which reopens the identity question, so the measurement must happen early enough to change course | Tech Lead |
+| Corruption of the database **file** takes the live snapshot and the history down together; AC-05's "history remains intact" holds at row granularity, not file granularity | Medium | Accept for v1 and state the limit honestly (ADR-0002). AC-05b's guarantee is scoped to record-level damage; a store-level integrity check is deferred | Tech Lead |
+| Enabling App Sandbox may surface unrelated entitlement needs in the already-shipped app | Medium | Enable it in the **first** week of the month, not the last, so breakage surfaces with time to react (ADR-0001) | Tech Lead |
+| CI cannot verify real sandbox confinement (`CODE_SIGNING_ALLOWED: NO`) — AC-08 has no automated proof | Medium | A locally signed build is the verification step, with its output captured as report evidence (§10) | Tech Lead |
+| `docs/architecture-map.md` is **stale** — its `reflects_commit` is absent from history and it describes a `FocusData` package and four ports that do not exist | Medium | Re-run `survey` after this feature lands; until then the code is authoritative and this SAD says so (§2, §3) | Tech Lead |
+| A pending notice cannot be persisted if creating the store itself fails | Low | Degrade to in-memory for that session; in that state the AC-10 write-failure notice is the louder and more relevant signal (ADR-0005) | Tech Lead |
+| The dogfood window is 7 days, not the month originally specified — weaker evidence for rare restore bugs | Low | Treat the restore matrix and crash-injection suites as the primary evidence; the dogfood log is corroboration, not proof (spec §7) | PM |
 
-**Accepted debt (acceptable in v1, plan to fix later):**
-- <e.g. the entity is immutable / unversioned — OK for v1, may need audit versioning in v2>
+No open architectural decisions remain: the spec's single §8 open question — the durable identity a
+restore uses to recognise an already-recorded focus — was **closed** by ADR-0002, which removes the
+window that made identity matching necessary at all.
+
+**Accepted debt (acceptable in v0.2.0, plan to fix later):**
+- **No retention or deletion path** — records are kept indefinitely by design (spec §1). A "reset local data" control is already scheduled for Month 6; until then the Engineer cannot remove stored history from within the app.
+- **No store integrity check or repair tool** — the app detects unreadable data and degrades gracefully (AC-05/05b), but cannot diagnose or repair a damaged store.
+- **Settings are still not persisted** — an explicit spec non-goal this month; `AppSettings` remains the fixed MVP defaults until Month 3.
+- **A small amount of UI state lives in the domain schema** — the pending-notice record (ADR-0005). Accepted deliberately in exchange for a single durable-state mechanism.
 
 ## 12. Glossary
 
