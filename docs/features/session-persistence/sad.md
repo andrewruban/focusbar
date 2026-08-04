@@ -132,13 +132,42 @@ C4Context
      📋 Write: 3–4 choices; each a heading + 2–3 sentences of rationale.
      📌 «Store content as a table of typed blocks» is a pillar — ADR-0001 grows from it. -->
 
+**Target surface: `desktop-app` (single).** Derived from spec §1 — the Engineer drives sessions from
+the macOS menu bar — and from the shipped reality: FocusBar is already a menu-bar agent
+(`LSUIElement: true`). No second surface is introduced; there is no server, no companion app, no CLI.
+The choice was **not** ADR-gated because no legitimate alternative exists — an existing constraint
+(the app that ships today) rules the others out, which the blast-radius gate explicitly excludes.
+
+**UI architecture for that surface:** unchanged and inherited, not re-decided here. The menu-bar
+surface is fixed by `menu-bar-mvp` ADR-0003 (`NSStatusItem` + `NSPopover` hosting SwiftUI content)
+and the observation seam by its ADR-0001 (`@Observable @MainActor SessionController`). This feature
+adds **no new UI surface** — the restore banner and the two error notices render inside the existing
+popover, which is precisely why their delivery had to be re-specified as *queued* rather than timed
+(spec AC-01/05/10): a menu-bar agent has no window at launch.
+
 **Top strategic choices (the seeds for ADRs):**
 
-1. **<e.g. Module isolation through events>** — <2–3 sentences citing quality goals + constraints>.
-2. **<e.g. Single-store persistence>** — <2–3 sentences>.
-3. **<e.g. Server-rendered read side>** — <2–3 sentences>.
+1. **One transactional store holds both the live snapshot and the history** — a single SwiftData
+   store persists the one-row live snapshot and the append-only `FocusSession` history, so
+   "record the finished focus" and "advance the live snapshot past it" commit in **one** transaction.
+   This is what makes the exactly-once guarantee (spec AC-06, quality goal QG-2) structural rather
+   than something dedupe logic has to earn — the ambiguous window simply does not exist. → **ADR-0002**.
+2. **Persistence is an adapter behind a core-owned port** — `SessionStoring` is declared as a protocol
+   in `FocusCore/Ports/`, exactly mirroring the `Clock` precedent, and implemented in a **new
+   `Packages/FocusData`** package. The core keeps its no-AppKit/no-SwiftData purity by compiler
+   enforcement rather than discipline, and the store stays testable under fast `swift test`. → **ADR-0003**.
+3. **Writes are driven by state transitions, never by ticks** — a dedicated coordinator observes the
+   session and compares the *case* of `TimerState` (not its payload, which changes every second)
+   to decide whether a write is owed. This is what keeps quality goal QG-3 (invisibility) and spec
+   §6's "0 writes per tick" true by construction. → **ADR-0004** (§5).
+4. **The engine stays the sole authority on restored state** — the app feeds the stored snapshot to
+   `reconcile` and applies the result verbatim, including recording whatever `FocusSession` it emits
+   (spec AC-09). This feature adds storage, never semantics: no clamping, no capping, no
+   second-guessing of restored overtime.
+5. **The sandbox boundary exists before the first byte** — the store is born inside the App Sandbox
+   container so AC-08 is true at ship time rather than a promise deferred to Month 6. → **ADR-0001** (§2).
 
-Each tactical decision in later sections should trace to one of these seeds. Tactical decisions that *contradict* a strategic choice are red flags — surface them in §11.
+Each tactical decision in later sections traces to one of these seeds. Tactical decisions that *contradict* a strategic choice are red flags — surfaced in §11.
 
 ## 5. Building block view
 
