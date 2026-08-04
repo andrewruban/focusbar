@@ -88,30 +88,40 @@ behaviour; `timer-core` stays frozen and is consumed through its public API only
      Trust boundary — the line past which you don't trust data without checking it.
      Never N/A — greenfield still draws the planned actors + external systems. -->
 
-<Business context in 2–3 sentences. What the system does for whom.>
+FocusBar is a single-user, offline macOS menu-bar timer. This feature gives it durable memory: the
+one in-progress session survives quit, crash and sleep, and every completed focus is kept
+indefinitely. The system boundary is unusually tight — there is exactly **one human actor** (the
+Engineer) and **no external service of any kind**. That absence is a deliberate decision, not an
+omission: spec N4 forbids network, accounts and sync, which is why the store is on-device only and
+why the §6.1 threat model reduces to local process isolation.
 
-<!-- brownfield: <one-line scan summary> (or «N/A — greenfield repo» if no source existed) -->
+The only party across the boundary is **macOS itself**, in two distinct roles: it provides the
+private sandbox container the store lives in (ADR-0001), and it emits the sleep/wake notifications
+that trigger silent realignment (spec AC-02).
+
+<!-- brownfield: existing repo — thin SwiftUI/AppKit app target over a frozen FocusCore SPM package; one port (`Clock`) with constructor injection at `App/FocusBar/FocusBarApp.swift:43`; no persistence, no SwiftData, no lifecycle hooks beyond `applicationDidFinishLaunching`, no sandbox entitlements. `docs/architecture-map.md` is stale (its `reflects_commit` is absent from history) and describes a planned `Packages/FocusData` + four ports that do not exist; the code is authoritative here. -->
 
 **External systems (in / out):**
 
 | Actor or system | Type | Interaction |
 |---|---|---|
-| <author role> | Person | <what they do> |
-| <external service> | System (internal/external) | <interaction> |
-| <identity provider> | System (external) | <provides auth tokens> |
+| Engineer | Person | Starts, pauses, finishes and cancels sessions from the menu bar; sees the restored session and any pending notice |
+| macOS | System (external, host platform) | Provides the App Sandbox container the store lives in; emits sleep/wake notifications |
+| — | — | **No third-party or network system, by constraint (spec N4).** No sync, no telemetry, no crash reporting, no accounts |
 
-**C4 Context (L1):** <!-- syntax → references/c4-mermaid-syntax.md. Real names, no <placeholder> stubs. -->
+**C4 Context (L1):**
 
 ```mermaid
 C4Context
-    title <feature> — System Context
+    title session-persistence — System Context
 
-    Person(actor, "<Actor role>", "<intent>")
-    System(app, "<Our system>", "<one-sentence description>")
-    System_Ext(ext, "<External system>", "<one-sentence description>")
+    Person(engineer, "Engineer", "The single local user; runs focus sessions from the menu bar")
+    System(focusbar, "FocusBar", "macOS menu-bar focus timer. Owns the live session and the completed-focus history")
+    System_Ext(macos, "macOS", "Host platform. Provides the private App Sandbox container on local disk and emits sleep/wake notifications")
 
-    Rel(actor, app, "<interaction>", "<protocol>")
-    Rel(app, ext, "<interaction>", "<protocol>")
+    Rel(engineer, focusbar, "Starts, pauses and finishes sessions; sees restored state and notices", "Menu bar + popover")
+    Rel(focusbar, macos, "Reads and writes the live snapshot and completed records", "File I/O inside the sandbox container")
+    Rel(macos, focusbar, "Signals sleep and wake", "NSWorkspace notifications")
 ```
 
 ## 4. Solution strategy
