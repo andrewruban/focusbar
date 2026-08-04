@@ -9,17 +9,7 @@ target_surfaces: [desktop-app]  # decided in §4. Read (never re-derived) by api
 
 # Software Architecture Document — session-persistence
 
-<!-- 12 Arc42 sections. Empty section → <!-- N/A: <one-line reason> -->. -->
-<!-- C4 Context (L1) lives inline in §3. C4 Container (L2) lives inline in §5. -->
-<!-- Numbers in §10 come VERBATIM from spec.md §6 NFR — no inventing, no rounding. -->
-
 ## 1. Introduction and goals
-
-<!-- 🎯 Why: durable memory of «what + the three dominant qualities + who cares». A year from
-     now nobody recalls which three qualities were critical for this system.
-     📋 Write: 1 ¶ intent + 3 lines of top-3 quality goals + a stakeholders table.
-     ¶4 is the override slot — critic `Override` resolutions emit «Decision override: <headline>
-     — rationale: <reason>» bullets here so downstream skills see the deliberate choice. -->
 
 **Intent.** Give FocusBar a durable memory. Today the app runs a full focus → overtime → break loop
 entirely in RAM: quitting, crashing, or sleeping loses the running session and every focus the
@@ -46,12 +36,6 @@ behaviour; `timer-core` stays frozen and is consumed through its public API only
 <!-- Decision overrides (¶4) — populated by the critic resolution loop, empty otherwise. -->
 
 ## 2. Constraints
-
-<!-- 🎯 Why: §4 strategy only works when §2 has fixed WHAT IS ALREADY FIXED — stack, versions,
-     deadline, regulatory. This is an input, not an output.
-     📋 Write: four blocks — Technical / Organisational / Conventions / Regulatory.
-     📌 Pin versions («<datastore> 18», not «<datastore>»); «Q3 deadline — hard», not «ideally».
-     Never N/A — every feature inherits at least Conventions + Technical. -->
 
 **Technical.**
 - **Swift 6.0**, strict concurrency (`project.yml` `SWIFT_VERSION: "6.0"`).
@@ -80,13 +64,6 @@ behaviour; `timer-core` stays frozen and is consumed through its public API only
 - Retention: completed-session records are kept **indefinitely** by design (spec §1); no deletion path ships this month.
 
 ## 3. Context and scope
-
-<!-- 🎯 Why: draws the SYSTEM BOUNDARY — who talks to it from outside, where the trust zone ends.
-     Without §3, §5 and §8 (authorization) blur — unclear what's «inside» vs «outside».
-     📋 Write: 2–3 sentences of business context + an external-systems table + a C4Context block.
-     📌 «External: none (deliberate, no third-party in v1)» is itself a decision worth stating.
-     Trust boundary — the line past which you don't trust data without checking it.
-     Never N/A — greenfield still draws the planned actors + external systems. -->
 
 FocusBar is a single-user, offline macOS menu-bar timer. This feature gives it durable memory: the
 one in-progress session survives quit, crash and sleep, and every completed focus is kept
@@ -126,12 +103,6 @@ C4Context
 
 ## 4. Solution strategy
 
-<!-- 🎯 Why: the 3–4 STRATEGIC PILLARS every ADR grows from. Without §4 each ADR looks random —
-     there's no umbrella. ⭐ The densest section — the blast-radius gate fires almost always here
-     (decisions are irreversible + multi-module).
-     📋 Write: 3–4 choices; each a heading + 2–3 sentences of rationale.
-     📌 «Store content as a table of typed blocks» is a pillar — ADR-0001 grows from it. -->
-
 **Target surface: `desktop-app` (single).** Derived from spec §1 — the Engineer drives sessions from
 the macOS menu bar — and from the shipped reality: FocusBar is already a menu-bar agent
 (`LSUIElement: true`). No second surface is introduced; there is no server, no companion app, no CLI.
@@ -170,16 +141,6 @@ popover, which is precisely why their delivery had to be re-specified as *queued
 Each tactical decision in later sections traces to one of these seeds. Tactical decisions that *contradict* a strategic choice are red flags — surfaced in §11.
 
 ## 5. Building block view
-
-<!-- 🎯 Why: INTERNAL DECOMPOSITION — modules, containers, datastores. The static topology: who
-     may talk to whom. Without §5, §6 (the flows) has no vocabulary of participants.
-     📋 Write: 1 ¶ on the style (layered / hexagonal / clean / event-driven) + a folder tree + a
-     C4Container block.
-     📌 Draw ONE Container per declared `target_surface` (frontmatter): a fullstack
-     [backend-service, web-frontend] = a backend-API container + a web/SPA container; a
-     [backend-service, mobile-app] = the API + the mobile app. The Container(web, …) line below is
-     just one surface's container — swap/add per what was declared in §4. → _shared/surfaces.md
-     📌 e.g. «web app, content API, media worker, datastore, object store, CDN». -->
 
 **Ports and adapters (hexagonal), one direction only.** The frozen `FocusCore` owns the domain and
 declares ports as protocols; adapters live outside it and are constructor-injected at the composition
@@ -254,14 +215,6 @@ C4Container
 
 ## 6. Runtime view
 
-<!-- 🎯 Why: the RUNTIME FLOW of 1–2 critical scenarios — who talks to whom, when, in what order.
-     Without §6, §5 is just boxes with no life.
-     📋 Write: a Mermaid sequenceDiagram. Participants are names from §5 (don't invent new ones).
-     Messages are semantic («saves a draft»), NO HTTP verbs / paths / status codes — endpoint-level
-     sequences arrive at the `api` stage.
-     📌 e.g. «author → web: composes draft → web → content API: save». Seed the primary flow(s) here;
-     the `sequences` stage then covers every §5 AC (no cap). Never N/A for M+; XS/S keeps ≥1 happy-path flow. -->
-
 Two seed flows are recorded here — the launch restore and the completion write. They are the two
 places the month's guarantees are actually won or lost. The `sequences` stage expands coverage to
 every §5 acceptance criterion (wake realignment, cancellation, corrupt-history start, persistent
@@ -322,13 +275,6 @@ sequenceDiagram
 
 ## 7. Deployment view
 
-<!-- 🎯 Why: the TOPOLOGY DevOps must know without reading the deploy charts — how many replicas,
-     where the background worker lives, AT WHAT NUMBERS we scale.
-     📋 Write: 2–3 sentences on topology + monitoring + concrete threshold numbers.
-     📌 e.g. «500 authors → partition by quarter» (not «we'll think about scale later»).
-     🎯 N/A allowed for XS/S that reuses an existing deployment unit with no change.
-     Deployment-diagram scaffold → templates/deployment.md. -->
-
 There is no server topology to describe: FocusBar is a single-process macOS menu-bar agent running on
 the Engineer's own Mac, one instance per login session (spec §3 explicitly puts concurrent instances
 out of scope). "Deployment" for this feature means two things only: the app now ships with an
@@ -351,12 +297,6 @@ which is a *user-facing* signal, not an operational one.
 
 ## 8. Crosscutting concepts
 
-<!-- 🎯 Why: CROSS-CUTTING PATTERNS spanning several modules: logging, errors, authorization, ID
-     strategy, events, caching. ⭐ The second-densest section. A pattern inside one module is NOT
-     here; a project-wide convention belongs in the convention file.
-     📋 Write: a table — concept / convention / where defined. One row per concept.
-     📌 e.g. «sortable time-based IDs generated in the app layer» as a default from the convention file. -->
-
 | Concept | Convention | Where defined |
 |---|---|---|
 | Write trigger | Writes are owed on a **state-case transition** or an emitted `FocusSession`, never on a tick. Owned by `SessionPersistenceCoordinator`. | ADR-0004, §5 |
@@ -374,11 +314,6 @@ which is a *user-facing* signal, not an operational one.
 
 ## 9. Architecture decisions
 
-<!-- 🎯 Why: the REVERSE INDEX onto the adr/ folder. `ls adr/` gives the files; §9 gives the
-     semantics — why they exist, which SAD section they attach to, what status.
-     📋 Write: a 4-column table, one row per ADR. Mixed status is fine.
-     📌 e.g. «0001 | Store content as a table of typed blocks | Accepted | §4». -->
-
 | # | Title | Status | Section |
 |---|---|---|---|
 | 0001 | Enable App Sandbox before the first persisted write | Accepted | §2 |
@@ -392,16 +327,9 @@ recorded inline instead: the **target surface** (`desktop-app` — no legitimate
 §4) and the **UI architecture** for it (inherited unchanged from `menu-bar-mvp` ADR-0001/0003 — this
 feature introduces no new UI surface; §4).
 
-ADR files live under `docs/features/<slug>/adr/NNNN-<title>.md`.
+ADR files live under [`docs/features/session-persistence/adr/`](./adr/).
 
 ## 10. Quality requirements
-
-<!-- 🎯 Why: the QUALITY TREE — take a goal from §1 and break it into concrete leaves: tests,
-     metrics, configs, drills. ⭐ Without §10, §1 is a manifesto. With §10 each declaration maps
-     to something PROVABLE.
-     📋 Write: per §1 goal — When / Then / How-verify. Numbers from spec §6 NFR VERBATIM (don't
-     round ≤250ms to ≤300ms — that's a critic F6 hit).
-     📌 e.g. «p95 ≤ 500 ms on a block update, verified by a 100 req/s load test». -->
 
 Each top-3 goal from §1 expanded into a full scenario. All numbers are quoted **verbatim** from
 spec §6 — none are invented or rounded here.
@@ -428,14 +356,6 @@ evidence in the monthly report rather than claimed as automated.
 
 ## 11. Risks and technical debt
 
-<!-- 🎯 Why: ⭐ collects EVERYTHING that can break — not only the technical. Without §11 risks get
-     discussed at standups and lost; debt lives only in the head of whoever accepted it.
-     📋 Write: a risk/debt table — severity — mitigation — owner. Accepted debt in its own block.
-     📌 The first risk is often a product risk, not a technical one. That's normal. -->
-
-<!-- Severity literals: Low / Medium / High for regular risks; "Open question" for rows created by
-     a Save-as-OQ resolution during the Socratic walk (see references/socratic.md). -->
-
 | Risk / debt | Severity | Mitigation | Owner |
 |---|---|---|---|
 | The ≤ 50 ms per-transition write budget is **unproven** against SwiftData — it was chosen for transactionality (ADR-0002), not for speed | High | Measure it in the first implementation task, not the last. If it misses, the documented fallback is the split store rejected in ADR-0002 — which reopens the identity question, so the measurement must happen early enough to change course | Tech Lead |
@@ -457,11 +377,6 @@ window that made identity matching necessary at all.
 - **A small amount of UI state lives in the domain schema** — the pending-notice record (ADR-0005). Accepted deliberately in exchange for a single durable-state mechanism.
 
 ## 12. Glossary
-
-<!-- 🎯 Why: ⭐ the DOMAIN GLOSSARY that ends arguments a year later («checkpoint — weekly or
-     biweekly? quarter — calendar or fiscal?»).
-     📋 Write: a term / meaning table. Business + technical terms mixed.
-     📌 e.g. «Lesson | a unit inside a course made of blocks (text, video)». -->
 
 Domain terms are canonical in [`CONTEXT.md`](./CONTEXT.md) (feature-scoped) and in the frozen engine's
 [public-API contract](../timer-core/contracts/public-api.md). Repeated here only as far as this SAD
