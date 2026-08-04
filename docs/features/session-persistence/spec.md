@@ -2,7 +2,7 @@
 status: Draft
 owner: "PM + Tech Lead"
 reviewers: ["Tech Lead", "Security Lead"]
-updated_at: "2026-08-02"
+updated_at: "2026-08-04"
 feature_size: "M"
 ---
 
@@ -32,12 +32,17 @@ history exists. Building those on an amnesiac core would mean reworking them lat
 to land first.
 
 The committed approach: persist two things, each on write, atomically. (1) The **live session** is
-serialized to a single **live snapshot** on every state change; on launch or wake the app restores
-it by feeding it through the frozen engine's `reconcile`, rebuilding the correct state from
-wall-clock elapsed, and shows a brief confirmation. (2) Every **completed focus** is appended to a
-durable, indefinitely-retained history as a **completed-session record**. The engine's restore
-contract already exists and is frozen; this feature is the durable storage and the app-lifecycle
-wiring around it — it adds no engine behavior.
+serialized to a single **live snapshot** on every state *transition* (start / pause / resume /
+completion / cancellation — never on a tick); on launch the app restores it by feeding it through
+the frozen engine's `reconcile`, rebuilding the correct state from wall-clock elapsed, and shows a
+brief confirmation. On wake the app performs the same alignment **silently**, with no confirmation.
+(2) Every **completed focus** is appended to a durable, indefinitely-retained history as a
+**completed-session record**. The engine's restore contract already exists and is frozen; this
+feature is the durable storage and the app-lifecycle wiring around it — it adds no engine behavior.
+
+Restored overtime is **never capped**: if the Mac slept for days with a focus in overtime, the app
+shows exactly the accrued overtime the engine reports. Any cap would mean the app second-guessing
+`reconcile`, which AC-09 forbids outright.
 
 Traceability context: the restore semantics are the engine's, not this feature's — `reconcile` is a
 pure total function of `(snapshot, now)` already specified and tested in
@@ -66,6 +71,9 @@ This spec governs *what the Engineer observes* around durability and restore; th
   on-device only, with no network, account, or export this month.
 - **A history browser / worklog UI** — reading and presenting the stored history is Month 5's Today
   view; Month 2 only guarantees the records exist and are correct.
+- **Defending against two FocusBar instances running at once** — the app assumes exactly one
+  instance, the norm for a menu-bar agent; two copies writing the same store is out of scope and
+  undefined this month (keeps the trust gate scoped to durability, not process lifecycle).
 
 ## 4. User stories
 
@@ -113,8 +121,9 @@ This spec governs *what the Engineer observes* around durability and restore; th
 segments) and FocusBar is then quit or terminated
 **When** the Engineer relaunches FocusBar
 **Then** the menu bar shows the session at its correct current time — a focus advanced by the elapsed
-time, or already in overtime if its planned length passed — and a dismissable banner confirms the
-session was resumed.
+time, or already in overtime if its planned length passed — and a dismissable confirmation that the
+session was resumed is shown the next time the Engineer opens the popover, waiting there until it is
+seen or dismissed (it is never discarded unseen, and survives a further relaunch if it was not).
 
 ### AC-02 (US-03) — happy path
 
@@ -122,7 +131,10 @@ session was resumed.
 still open
 **When** the Engineer next looks at the menu bar
 **Then** the timer reflects the real elapsed time across the sleep — counting down if time remains,
-or already in overtime if the planned length passed while asleep — with no desync.
+or already in overtime if the planned length passed while asleep — with no desync, and **no
+confirmation is shown**: waking aligns the session silently, however many times the Mac wakes. If a
+focus finished while the Mac was asleep, it is recorded exactly as a launch-time restore would
+record it.
 
 ### AC-03 (US-02) — happy path
 
@@ -145,17 +157,36 @@ the state that follows a finished focus (resting, ready to start the next segmen
 **Given** the retained live snapshot is unreadable — its stored data is corrupt or was written by an
 incompatible version of the app
 **When** the Engineer launches FocusBar
-**Then** the app starts cleanly with no running timer and shows a single, non-alarming notice that
-the previous session couldn't be restored and was reset — and the completed-focus history remains
-intact and unaffected.
+**Then** the app starts cleanly with no running timer and, the next time the Engineer opens the
+popover, shows exactly one non-alarming notice that the previous session couldn't be restored and was
+reset — the notice waits until it is seen or dismissed rather than expiring unseen, and appears once
+per unrestorable snapshot, not once per launch. The completed-focus history remains intact and
+unaffected.
+
+### AC-05b (US-05) — error path (history store damaged)
+
+**Given** part of the stored completed-focus history is unreadable — damaged on disk, or truncated
+by an interrupted write
+**When** the Engineer launches FocusBar
+**Then** only the damaged records are lost: every other completed focus in the history is still
+readable and still counted, the app starts normally, and the Engineer is told plainly that some
+records could not be read — a single damaged record never costs the Engineer the whole history.
 
 ### AC-06 (US-05) — domain invariant (exactly-once)
 
 **Given** an Engineer's focus finished and was recorded, but FocusBar crashed before it could re-save
 the live snapshot, so the snapshot still describes that focus as finishing
 **When** the Engineer relaunches and the session is restored
-**Then** the completed focus appears in the history exactly once — the restore reconciles the same
-finished focus to its stored record by its stable identifier rather than creating a duplicate.
+**Then** the completed focus appears in the history exactly once — the restore recognises that this
+finished focus is already recorded and does not add a second copy of it.
+
+### AC-06b (US-02) — domain invariant (a crash costs at most a duplicate, never a record)
+
+**Given** a focus finishes and FocusBar crashes at the worst possible moment while saving the result
+**When** the Engineer relaunches
+**Then** that completed focus is present in the history — the record of a finished focus is made
+durable **before** the live session is advanced past it, so an interruption between the two can only
+ever produce a duplicate (which AC-06 removes), never a missing completed focus.
 
 ### AC-07 (US-05) — domain invariant (single live session, no ghosts)
 
@@ -168,8 +199,11 @@ and a cancelled or idle state is itself persisted so a stale earlier session can
 
 **Given** an Engineer has stored sessions and completed-focus history on their Mac
 **When** any other app or process on the same Mac attempts to read FocusBar's session data
-**Then** it cannot — the data is confined to FocusBar's private sandbox container and is never placed
-in a location other apps can read, and it never leaves the device.
+**Then** it cannot reach the data through FocusBar — the session data lives only inside FocusBar's
+private sandbox container, is never written to a shared or user-visible location, and is never
+transmitted off the device by the app. Two limits are accepted and stated openly: a process running
+as the same Engineer outside the sandbox (a terminal script) can read the container, and the
+container is included in the Engineer's own system backups and Mac-to-Mac migration.
 
 ### AC-09 (US-01) — cross-context (engine is the authority on restored state)
 
@@ -188,16 +222,27 @@ clock moved backward, such as an automatic time correction)
 and the Engineer keeps their running session (a backward clock is never treated as a reason to lose
 the session).
 
+### AC-10 (US-04) — error path (the store cannot be written)
+
+**Given** FocusBar repeatedly cannot save the live session — the disk is full, or the volume is
+read-only
+**When** the Engineer next opens the popover
+**Then** the timer keeps running correctly in memory, and after two consecutive failed saves the
+Engineer is told plainly that this session currently cannot be saved — FocusBar never silently
+presents an unsaved session as a protected one.
+
 ## 6. Non-functional requirements
 
 | Aspect | Target | Measurement |
 |---|---|---|
-| Restore latency (launch → correct state visible) | ≤ 500 ms | launch-to-first-render timing test |
+| Restore latency (launch → correct state visible) | ≤ 500 ms with ≥ 1000 completed sessions stored | launch-to-first-render timing test, seeded with 1000 records |
 | Snapshot write latency (per transition) | ≤ 50 ms, off the UI thread | unit timing assertion |
 | Write frequency while counting | 0 writes per tick; ≤ 1 write per state transition | write-count assertion in the tick-loop test |
+| Durability at graceful quit | the final snapshot is durable before the process exits | quit-then-relaunch integration test asserting the last transition survived |
 | Completed-session durability | 0 lost completed sessions across kill/relaunch | restore-matrix + crash-injection test suite |
-| Live-session accuracy after restore | within ≤ 1 s of true elapsed (one tick cadence) | `reconcile` determinism tests |
-| Per-record storage growth | ≤ ~1 KB per completed session | record-size assertion |
+| Live-session accuracy after restore | within ≤ 1 s of true elapsed (one tick cadence) | app-level restore test with an injected controllable `Clock` (not the engine's own suite) |
+| Per-record storage growth | ≤ 2 KB per completed session, at a title of ≤ 200 characters | record-size assertion at the 200-character title bound |
+| Focus-title length | ≤ 200 characters, enforced at input; never truncated at save | input-guard test + round-trip test on a 200-character title |
 
 ## 6.1 Security / privacy
 
@@ -207,8 +252,13 @@ the session).
   and planned/actual/overtime durations. All new-to-persistence, all stored on-device only, none
   transmitted (N4 — no network).
 - **AuthZ/AuthN impact:** none in the identity sense — the app is single-user with no login. The only
-  access control is **process isolation**: the store lives inside FocusBar's App Sandbox container so
-  no other app or process can read it; nothing is written to a shared or user-visible path.
+  access control is **process isolation**: the store lives inside FocusBar's App Sandbox container, so
+  no other *sandboxed* app can read it, and nothing is written to a shared or user-visible path. Two
+  boundaries of that control are accepted rather than claimed away (AC-08): a non-sandboxed process
+  running as the same Engineer can read the container, and the container is captured by the
+  Engineer's own Time Machine backups and Mac-to-Mac migration. Both are the Engineer's own data
+  under the Engineer's own control, and excluding the store from backup was rejected — it would break
+  the reasonable expectation that a work history survives replacing a Mac.
 - **Abuse cases:**
   - Another local app tries to read the history → denied by App Sandbox container isolation; data is
     never placed in a shared location.
@@ -216,8 +266,8 @@ the session).
     resets the live session to idle and the app shows the "couldn't restore" notice; no crash, no
     corrupt restore (AC-05).
   - A snapshot write fails mid-way (disk full, power loss) → atomic write means only a complete old
-    or complete new file is ever read; a torn file is never applied (see §8 OQ for the write-failure
-    policy).
+    or complete new file is ever read; a torn file is never applied. A *persistently* failing write
+    surfaces to the Engineer after two consecutive failures rather than failing silently (AC-10).
   - A focus title contains markup-like or control characters → stored and later displayed as opaque
     plain text; it is never interpreted or executed.
 - **Security review:** Required — this feature introduces the app's first persisted personal data and
@@ -235,16 +285,16 @@ the session).
   losses across the crash-injection test set (crash before snapshot update, crash before record
   write), by the `v0.2.0` tag.
 - **Dogfood data-loss incidents** — baseline: n/a, target: 0 self-reported lost or duplicated
-  sessions during the pre-tag dogfood month, before `v0.2.0` ships.
+  sessions across **≥ 7 consecutive days of daily use** immediately before the `v0.2.0` tag, logged
+  as they happen in `reports/2026-08/work-log.md` (a full dogfood month does not fit inside the month
+  the feature is built in — the honest window is the last week).
 
 ## 8. Open questions
 
-- [ ] Should restored overtime be capped after an extreme sleep (e.g. the Mac was asleep for days,
-      producing many hours of overtime)? Default now: no cap — mirror the engine's deterministic
-      behavior (overtime keeps counting up from the zero-crossing). — owner: PM, due: before sdd:tasks
-- [ ] What is the exact policy when a snapshot write itself fails (disk full)? Default now:
-      best-effort — log it, keep the in-memory session running, surface no user-facing error (a full
-      disk is rare and self-evident). — owner: Tech Lead, due: before sdd:design
-- [ ] Do we need to defend against two FocusBar instances writing the same store at once? Default
-      now: assume a single instance (standard for a menu-bar agent); treat concurrent instances as
-      out of scope. — owner: Tech Lead, due: before sdd:design
+- [ ] By what durable identity does a restore recognise an already-recorded completed focus (AC-06)?
+      The frozen engine mints the two ids by different rules — a live completion uses a random
+      `UUID()`, while a `reconcile`-emitted completion uses `deterministicSessionID(capturedAt:planned:)`
+      — so the two can never be compared directly, and `Snapshot` carries no session id to bridge
+      them. Default now: make the completed-record write and the live-snapshot advance a single
+      atomic unit, so the ambiguous window cannot occur; the fallback is an app-side identity stored
+      alongside the record. Engine changes are excluded (§3). — owner: Tech Lead, due: before sdd:design

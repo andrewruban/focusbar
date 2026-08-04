@@ -17,17 +17,22 @@
 - **Live snapshot** — a serialized `Snapshot` of the live session, written to durable storage so
   the live session survives quit / crash / sleep. Exactly one is retained (the latest). NOT the
   history of finished sessions.
-- **Restore** — on launch or wake, reading the retained live snapshot and passing it through
+- **Restore** — on launch, reading the retained live snapshot and passing it through
   `engine.reconcile(snapshot)` to rebuild the correct current `TimerState` from wall-clock
-  elapsed. Confused-with: `reconcile` — restore is the app-level act (read → reconcile → apply →
-  record any emitted record → show the banner); `reconcile` is the engine's pure function restore
-  calls.
+  elapsed. The app-level act is: read → reconcile → apply → record any emitted record → queue the
+  restore banner. Confused-with: `reconcile` — the engine's pure function that restore calls.
+  Confused-with: **wake alignment** — the same read → reconcile → apply → record sequence run on
+  sleep/wake, but **silent** (no banner), however often the Mac wakes (AC-02).
 - **Completed-session record** — a durably stored `FocusSession` (planned / actual / overtime /
   optional title) emitted when a focus finishes. Append-only history; kept indefinitely. NOT the
   live snapshot. Break completions emit nothing, so they are never recorded.
-- **Restore banner** — a brief, dismissable in-popover confirmation shown after a successful
-  restore of an in-progress session ("Resumed your focus session"). NOT an alert/modal; it does
-  not block interaction and auto-clears.
+- **Restore banner** — a dismissable in-popover confirmation shown after a successful restore of an
+  in-progress session ("Resumed your focus session"). Because a menu-bar agent has no window at
+  launch, it is **queued, not timed**: it waits for the Engineer's next popover open, clears once
+  seen or dismissed, and survives a further relaunch if it was never shown — it is never discarded
+  unseen. NOT an alert/modal; it does not block interaction and never force-opens the popover. The
+  same delivery rule governs the unrestorable-state notice (AC-05) and the write-failure notice
+  (AC-10).
 - **Unrestorable state** — a retained live snapshot that fails the engine's validity gate
   (corrupt, or an incompatible schema version). Restore resets the live session to idle and shows
   a one-time notice. Completed-session history is a separate store and is unaffected.
