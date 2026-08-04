@@ -4,7 +4,7 @@ owner: "Architect / Tech Lead"
 reviewers: ["Tech Lead", "Security Lead"]
 updated_at: "2026-08-04"
 feature_size: "M"
-target_surfaces: []  # filled in §4 — subset of: backend-service | web-frontend | mobile-app | desktop-app | cli | worker | library-sdk. Read (never re-derived) by api/sequences/tasks/plan-tests/review → _shared/surfaces.md
+target_surfaces: [desktop-app]  # decided in §4. Read (never re-derived) by api/sequences/tasks/plan-tests/review → _shared/surfaces.md
 ---
 
 # Software Architecture Document — session-persistence
@@ -181,39 +181,75 @@ Each tactical decision in later sections traces to one of these seeds. Tactical 
      just one surface's container — swap/add per what was declared in §4. → _shared/surfaces.md
      📌 e.g. «web app, content API, media worker, datastore, object store, CDN». -->
 
-<One paragraph: layered / hexagonal / clean / event-driven, and why.>
+**Ports and adapters (hexagonal), one direction only.** The frozen `FocusCore` owns the domain and
+declares ports as protocols; adapters live outside it and are constructor-injected at the composition
+root. The dependency arrow never reverses: `FocusData` depends on `FocusCore`, the app depends on
+both, and `FocusCore` depends on nothing. That is what keeps the engine testable in ~0.015 s and free
+of AppKit and SwiftData, and it is the same shape the existing `Clock` → `SystemClock` pair already
+demonstrates.
+
+This feature adds exactly one new port (`SessionStoring`), one new package implementing it
+(`FocusData`, ADR-0003), and one new app-layer type that decides *when* to call it
+(`SessionPersistenceCoordinator`, ADR-0004).
 
 **Internal decomposition:**
 
 ```
-<e.g. modules/<feature>/>
-├── domain/       <entities + sentinel errors>
-├── app/          <use cases / services>
-├── infra/        <repository + integration impl>
-├── ports/        <handlers, DTOs, error mapping>
-└── wiring        <self-wiring entry point>
+Packages/FocusCore/Sources/FocusCore/      # frozen — no behaviour added by this feature
+├── Model/                                  Snapshot, FocusSession, TimerState, …  (already Codable)
+├── Engine/                                 TimerEngine.snapshot() / reconcile(_:)
+└── Ports/
+    ├── Clock.swift                         existing precedent
+    └── SessionStoring.swift                NEW — load/save the live snapshot, append + query records
+
+Packages/FocusData/Sources/FocusData/      # NEW package (ADR-0003)
+├── Schema/
+│   ├── SchemaV1.swift                      VersionedSchema; the @Model types
+│   ├── StoredSnapshot.swift                @Model — exactly one row (the live snapshot)
+│   └── StoredFocusSession.swift            @Model — append-only history
+├── SessionStore.swift                      SessionStoring impl; owns its own ModelContext (off-main)
+└── StoreContainer.swift                    ModelContainer construction + migration plan
+
+App/FocusBar/
+├── FocusBarApp.swift                       composition root — builds the store, restores, wires
+├── Session/
+│   ├── SessionController.swift             existing @Observable owner (unchanged in role)
+│   └── SessionPersistenceCoordinator.swift NEW — transition detection + write scheduling (ADR-0004)
+└── System/
+    ├── SystemClock.swift                   existing Clock adapter
+    └── SleepWakeObserver.swift             NEW — NSWorkspace sleep/wake → silent realignment
 ```
 
-**C4 Container (L2):** <!-- syntax → references/c4-mermaid-syntax.md. Real names, no <placeholder> stubs. ONE Container per declared target_surface (frontmatter); the web container below is one example surface. -->
+**C4 Container (L2):**
+
+> **Notation note (deliberate deviation):** strict C4 reserves *container* for a separately runnable
+> or deployable thing. `FocusCore` and `FocusData` are **static libraries linked into the single
+> FocusBar process**, not separate deployments — they are drawn here because the package boundary is
+> the load-bearing architectural decision of this feature (ADR-0003) and hiding it would make the SAD's
+> only structural diagram uninformative. There is exactly one runnable container: the FocusBar app.
 
 ```mermaid
 C4Container
-    title <feature> — Containers
+    title session-persistence — Containers
 
-    Person(actor, "<Actor>")
+    Person(engineer, "Engineer", "Runs focus sessions from the menu bar")
 
-    Container_Boundary(app, "<Our system>") {
-        Container(web, "<Web/UI>", "<technology>", "<purpose>")
-        Container(api, "<API/handler>", "<technology>", "<purpose>")
-        ContainerDb(db, "<Datastore>", "<technology>", "<purpose>")
+    Container_Boundary(focusbar, "FocusBar") {
+        Container(app, "FocusBar app", "Swift 6, SwiftUI + AppKit", "Menu bar, popover, SessionController, persistence coordinator, lifecycle hooks")
+        Container(core, "FocusCore", "Swift package (frozen)", "Timer engine, domain model, ports (Clock, SessionStoring)")
+        Container(data, "FocusData", "Swift package, SwiftData", "SessionStoring implementation, SchemaV1 models, migration plan")
+        ContainerDb(store, "Session store", "SwiftData, SQLite-backed", "One live-snapshot row plus the append-only completed-focus history")
     }
 
-    System_Ext(ext, "<External>", "<purpose>")
+    System_Ext(macos, "macOS", "Sandbox container on local disk; sleep and wake notifications")
 
-    Rel(actor, web, "<interaction>", "<protocol>")
-    Rel(web, api, "<calls>")
-    Rel(api, db, "<reads/writes>", "<driver>")
-    Rel(api, ext, "<emits>", "<protocol>")
+    Rel(engineer, app, "Drives the session; reads state and notices", "Menu bar + popover")
+    Rel(app, core, "Issues commands; takes snapshots; applies reconcile", "In-process calls")
+    Rel(app, data, "Saves and loads through the SessionStoring port", "In-process calls")
+    Rel(data, core, "Maps to and from the domain types", "In-process calls")
+    Rel(data, store, "Reads and writes in one transaction", "SwiftData ModelContext")
+    Rel(store, macos, "Persists inside the app's private container", "File I/O")
+    Rel(macos, app, "Signals sleep and wake", "NSWorkspace notifications")
 ```
 
 ## 6. Runtime view
