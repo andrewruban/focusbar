@@ -463,8 +463,20 @@ window that made identity matching necessary at all.
      📋 Write: a term / meaning table. Business + technical terms mixed.
      📌 e.g. «Lesson | a unit inside a course made of blocks (text, video)». -->
 
+Domain terms are canonical in [`CONTEXT.md`](./CONTEXT.md) (feature-scoped) and in the frozen engine's
+[public-API contract](../timer-core/contracts/public-api.md). Repeated here only as far as this SAD
+uses them, plus the structural terms this document introduces.
+
 | Term | Meaning |
 |---|---|
-| <e.g. domain object A> | <its meaning in this domain> |
-| <e.g. domain object B> | <its meaning> |
-| <e.g. domain invariant name> | <the rule, in plain language> |
+| Engineer | The single local human user of FocusBar. Not an authenticated account — there is no login and no second role. |
+| Live session | The one in-progress timer at any moment (running or paused focus, overtime, break, or awaiting-next rest). At most one exists. |
+| Live snapshot | The serialized `Snapshot` of the live session, held as exactly one durable row and rewritten on every state **transition**. Not the history. |
+| Completed-session record | A durably stored `FocusSession` (planned / actual / overtime / optional title) emitted when a **focus** finishes. Append-only, kept indefinitely. Break completions emit nothing, so they are never recorded. |
+| Restore | The app-level act performed **on launch**: read the live snapshot → `reconcile` → apply → record anything it emits → queue the restore banner. |
+| Wake alignment | The same read → reconcile → apply → record sequence run on sleep/wake, but **silent** — no banner, however often the Mac wakes. |
+| State transition | A change in the *case* of `TimerState` (focus / overtime / paused / breakRunning / awaitingNext / idle), or the emission of a completed focus. **Not** the per-second change of the value inside `.focus(remaining:)` — that is a tick, and it owes no write. |
+| Pending notice | A durably recorded, not-yet-seen message (restore banner, unrestorable-state notice, or write-failure warning). Rendered at the next popover open; survives relaunch until seen or dismissed. |
+| Unrestorable state | A retained live snapshot that fails the engine's validity gate (corrupt, or an incompatible schema version). The live session resets to idle; the history is a separate concern and is unaffected. |
+| Durable / durability | A write that survives process termination and OS sleep. Achieved here by committing inside a single transaction — never by a half-written file being read back. |
+| Exactly once | The AC-06 invariant: a completed focus appears in the history one time. Guaranteed structurally by ADR-0002 (one transaction), not by comparing identifiers. |
