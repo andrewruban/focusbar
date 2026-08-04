@@ -21,21 +21,27 @@ target_surfaces: []  # filled in §4 — subset of: backend-service | web-fronte
      ¶4 is the override slot — critic `Override` resolutions emit «Decision override: <headline>
      — rationale: <reason>» bullets here so downstream skills see the deliberate choice. -->
 
-**Intent.** <One paragraph from spec §2 Goals — what we're building and for whom.>
+**Intent.** Give FocusBar a durable memory. Today the app runs a full focus → overtime → break loop
+entirely in RAM: quitting, crashing, or sleeping loses the running session and every focus the
+Engineer has completed. This feature stores two things on-device — the **live snapshot** (the one
+in-progress session, rewritten on every state transition) and the **completed-session record** history
+(append-only, kept indefinitely) — and wires the app-lifecycle plumbing that restores the live session
+through the frozen engine's `reconcile` on launch and realigns it silently on wake. It adds no engine
+behaviour; `timer-core` stays frozen and is consumed through its public API only.
 
 **Top-3 quality goals (1-liners; full scenarios in §10):**
 
-1. <e.g. "Availability under partial failure of a downstream module">
-2. <e.g. "Read performance for the dashboard under data-scale growth">
-3. <e.g. "Recoverability with <30 min RTO">
+1. **Durability** — an interrupted session and every completed focus survive quit, crash, and sleep (spec N1).
+2. **Record integrity** — a completed focus is recorded exactly once: no duplicates, no losses, no resurrected ghosts.
+3. **Invisibility** — durability costs the Engineer nothing perceptible: no work while merely counting, no launch delay.
 
 **Stakeholders.**
 
 | Role | Interest | Sign-off owner? |
 |---|---|---|
-| <author role from glossary> | <feature usage> | No |
-| <consumer role from glossary> | <read usage> | No |
-| Tech Lead | SAD approval | Yes |
+| Engineer | Runs the sessions; the sole consumer of the restored state and the stored history | No |
+| Tech Lead | SAD approval; owns the durability protocol and the open identity question (§11) | Yes |
+| Security Lead | Reviews the app's first persisted personal data + its first on-disk boundary (spec §6.1 — review mandatory) | Yes |
 
 <!-- Decision overrides (¶4) — populated by the critic resolution loop, empty otherwise. -->
 
@@ -48,23 +54,30 @@ target_surfaces: []  # filled in §4 — subset of: backend-service | web-fronte
      Never N/A — every feature inherits at least Conventions + Technical. -->
 
 **Technical.**
-- <Language + version>
-- <Framework(s) + version>
-- <Datastore(s) + version>
-- <Architecture convention — e.g. the layering style from the project convention file>
+- **Swift 6.0**, strict concurrency (`project.yml` `SWIFT_VERSION: "6.0"`).
+- **macOS 14.0** minimum (`project.yml` `deploymentTarget.macOS`) — the floor SwiftData, Observation and Swift Testing all require.
+- **SwiftUI + AppKit**; the app is a menu-bar agent with no Dock icon and **no window at launch** (`Info.plist` `LSUIElement: true`) — this is a hard constraint on how any notice reaches the Engineer.
+- **`timer-core` is frozen** (spec §3): consumed only through `TimerEngine.snapshot() -> Snapshot`, `mutating reconcile(Snapshot) -> FocusSession?`, and the emitting commands. `Snapshot` and `FocusSession` are already `Sendable + Equatable + Codable` and JSON round-trip is covered by an existing test.
+- **No network** (spec N4) — no sync, no telemetry, no remote backup.
+- **App Sandbox is enabled by this feature** — see ADR-0001. It is *not* on today (no `.entitlements`, no plist keys); AC-08 requires it, so it becomes a fixed constraint before the first byte is written.
 
 **Organisational.**
-- <Effort budget — e.g. 3 person-weeks>
-- <Deadline — e.g. 2026-Q3 hard>
-- <Team composition>
+- Solo developer; one calendar month (2026-08), `v0.2.0` tagged at month end (`ROADMAP.md` Month 2).
+- A ≥15-page technical report is a co-deliverable — evidence (diffs, test output, migration files) is produced as a by-product of the work, not retrofitted.
+- Dogfooding by the developer is the only field signal (spec §7): ≥7 consecutive days before the tag.
 
-**Conventions.**
-- <Link to the project's convention file>
-- <Naming, ID strategy, error-handling pattern>
+**Conventions** (as actually implemented — see `docs/architecture-map.md`, but note it is stale; the code is authoritative):
+- **Ports are protocols in `Packages/FocusCore/Sources/FocusCore/Ports/`**; adapters live outside the core and are constructor-injected at the composition root. The precedent is `Clock` → `SystemClock` → `AppComposition.makeMenuBar(clock:)` (`App/FocusBar/FocusBarApp.swift:43`). A storage port follows exactly this shape.
+- **The core never imports AppKit, SwiftUI, or SwiftData** and never calls `Date()` — time comes through the `Clock` port.
+- `UUID` for `FocusSession.id` (repo ID convention).
+- **SwiftData `VersionedSchema` + `SchemaMigrationPlan`** is the migration convention (`docs/adr/0003-persistence-swiftdata.md`); the initial schema is `SchemaV1`.
+- **Swift Testing** (`@Test`/`#expect`) both for the package and the app target; app-level suites live in `App/FocusBarTests/` and drive the real engine with an injected `TestClock`.
+- The `.xcodeproj` is **generated by XcodeGen** from `project.yml` and git-ignored — never hand-edited (`docs/adr/0004`).
 
 **Regulatory / external.**
-- <e.g. data-retention / deletion behaviour per ADR-NNNN>
-- <e.g. applicable compliance controls, or N/A with a reason>
+- No external compliance regime applies: single-user, on-device, offline, no accounts, no third-party processors.
+- Data is classified **confidential** (spec §6.1) — session timing plus optional free-text titles reveal what and when the Engineer worked. The only access control is process isolation (ADR-0001); the accepted limits of that control are stated in spec AC-08 and are **not** claimed away here.
+- Retention: completed-session records are kept **indefinitely** by design (spec §1); no deletion path ships this month.
 
 ## 3. Context and scope
 
