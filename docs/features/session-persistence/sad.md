@@ -329,18 +329,25 @@ sequenceDiagram
      🎯 N/A allowed for XS/S that reuses an existing deployment unit with no change.
      Deployment-diagram scaffold → templates/deployment.md. -->
 
-<Topology in 2–3 sentences. Where it runs, replicas, scaling thresholds.>
+There is no server topology to describe: FocusBar is a single-process macOS menu-bar agent running on
+the Engineer's own Mac, one instance per login session (spec §3 explicitly puts concurrent instances
+out of scope). "Deployment" for this feature means two things only: the app now ships with an
+**entitlements file enabling App Sandbox** (ADR-0001), so the store is created inside
+`~/Library/Containers/com.focusbar.app/Data/…`; and the app now links a **second local SPM package**,
+`FocusData`, which `project.yml` must declare and CI must cover.
 
-**Monitoring:**
-- <Metrics — e.g. `<metric_name>`>
-- <Alerts — e.g. «worker lag > 10 min → page on-call»>
-- <Tracing — e.g. spans on the request boundary>
+**Monitoring.** Deliberately none at runtime. Spec N4 forbids network, so there is no telemetry, no
+crash reporting and no remote metric — and inventing one here would contradict the constraint. The
+substitutes are honest and stated in the spec: the automated suites (restore matrix, crash injection,
+write-count assertions) and the ≥7-day dogfood log in `reports/2026-08/work-log.md` (spec §7).
+The only runtime signal that reaches a human is the AC-10 notice after two consecutive failed writes —
+which is a *user-facing* signal, not an operational one.
 
-**Scaling thresholds:**
-- <e.g. comfortable in one table up to N rows/year>
-- <e.g. partition by quarter above N rows/year>
-
-<!-- For XS/S with no deployment change: <!-- N/A: reuses existing deployment unit, no infra change --> -->
+**Scaling thresholds.**
+- Sized for a single Engineer: ~6–12 completed focuses a day, so ~2 000–4 500 records a year, at ≤ 2 KB each — single-digit MB a year.
+- The ≤ 500 ms restore budget is measured at **≥ 1 000 stored records** (spec §6); launch reads only the single live-snapshot row, so restore cost is designed to be independent of history size. If that ever stops holding, it is a defect against §6, not a scaling event.
+- SQLite is comfortable well past this feature's lifetime volumes; no partitioning, archival, or retention policy ships this month (records are kept indefinitely by design).
+- CI: two SwiftPM package suites (`FocusCore`, `FocusData`) plus the `xcodebuild` app suite; the app job must regenerate the project after `project.yml` changes.
 
 ## 8. Crosscutting concepts
 
