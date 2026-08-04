@@ -381,8 +381,16 @@ which is a *user-facing* signal, not an operational one.
 
 | # | Title | Status | Section |
 |---|---|---|---|
-| <NNNN> | <imperative — e.g. "Use a sliding-window counter for rate limiting"> | Accepted | §<N> |
-| <NNNN> | <imperative — e.g. "Co-locate the worker in the API process"> | Accepted | §<N> |
+| 0001 | Enable App Sandbox before the first persisted write | Accepted | §2 |
+| 0002 | Hold the live snapshot and the completed-focus history in one transactional store | Accepted | §4 |
+| 0003 | Put the SwiftData adapter in a new FocusData package | Accepted | §4 |
+| 0004 | Detect writes in a coordinator that compares the state case | Accepted | §5 |
+| 0005 | Persist pending notices in the session store | Accepted | §8 |
+
+Two decisions were made **without** an ADR because the blast-radius gate did not fire, and are
+recorded inline instead: the **target surface** (`desktop-app` — no legitimate alternative exists;
+§4) and the **UI architecture** for it (inherited unchanged from `menu-bar-mvp` ADR-0001/0003 — this
+feature introduces no new UI surface; §4).
 
 ADR files live under `docs/features/<slug>/adr/NNNN-<title>.md`.
 
