@@ -32,6 +32,7 @@ behaviour; `timer-core` stays frozen and is consumed through its public API only
 | Engineer | Runs the sessions; the sole consumer of the restored state and the stored history | No |
 | Tech Lead | SAD approval; owns the durability protocol and the open identity question (§11) | Yes |
 | Security Lead | Reviews the app's first persisted personal data + its first on-disk boundary (spec §6.1 — review mandatory) | Yes |
+| PM | Owns the spec's KPI evidence, including the pre-tag dogfood window (spec §7) | No |
 
 <!-- Decision overrides (¶4) — populated by the critic resolution loop, empty otherwise. -->
 
@@ -150,8 +151,15 @@ of AppKit and SwiftData, and it is the same shape the existing `Clock` → `Syst
 demonstrates.
 
 This feature adds exactly one new port (`SessionStoring`), one new package implementing it
-(`FocusData`, ADR-0003), and one new app-layer type that decides *when* to call it
-(`SessionPersistenceCoordinator`, ADR-0004).
+(`FocusData`, ADR-0003), and two new app-layer types: `SessionPersistenceCoordinator`, which decides
+*when* to call the store (ADR-0004), and `AppLifecycleObserver`, which turns the four macOS lifecycle
+moments (launch, terminate, sleep, wake) into calls on it.
+
+**The coordinator is the only path to the store.** Every write — the transition write, the record
+emitted at launch by `reconcile`, the wake realignment, and the final flush before exit — goes
+through it. That is not tidiness: §8 makes the coordinator the component that counts *consecutive*
+write failures for AC-10, so a write that bypassed it would be a failure nothing counts, on exactly
+the paths (launch, wake) that AC-02 and AC-04 exercise.
 
 **Internal decomposition:**
 
@@ -172,13 +180,14 @@ Packages/FocusData/Sources/FocusData/      # NEW package (ADR-0003)
 └── StoreContainer.swift                    ModelContainer construction + migration plan
 
 App/FocusBar/
-├── FocusBarApp.swift                       composition root — builds the store, restores, wires
+├── FocusBarApp.swift                       composition root — builds the store, wires the coordinator
 ├── Session/
 │   ├── SessionController.swift             existing @Observable owner (unchanged in role)
-│   └── SessionPersistenceCoordinator.swift NEW — transition detection + write scheduling (ADR-0004)
+│   └── SessionPersistenceCoordinator.swift NEW — the ONLY path to the store: transition detection,
+│                                           restore, wake realignment, exit flush, failure counting
 └── System/
     ├── SystemClock.swift                   existing Clock adapter
-    └── SleepWakeObserver.swift             NEW — NSWorkspace sleep/wake → silent realignment
+    └── AppLifecycleObserver.swift          NEW — launch / terminate / sleep / wake → coordinator calls
 ```
 
 **C4 Container (L2):**
@@ -235,14 +244,11 @@ sequenceDiagram
         Store-->>App: The retained live snapshot
         App->>Engine: Reconcile it against the current wall clock
         Engine-->>App: The restored state, plus any focus that completed while closed
-        opt A focus completed while the app was closed
-            App->>Store: Record that focus and advance the snapshot, in one transaction
-        end
-        App->>App: Queue the restore banner for the next popover open
+        App->>Store: Record any completed focus, advance the snapshot, and mark the restore banner pending — one transaction
     else Nothing retained, or it cannot be read
         Store-->>App: Nothing usable
         App->>Engine: Start idle
-        App->>App: Queue the "could not restore" notice
+        App->>Store: Mark the "could not restore" notice pending
     end
     App-->>Engineer: The menu bar shows the correct current state
 ```
@@ -302,8 +308,9 @@ which is a *user-facing* signal, not an operational one.
 | Write trigger | Writes are owed on a **state-case transition** or an emitted `FocusSession`, never on a tick. Owned by `SessionPersistenceCoordinator`. | ADR-0004, §5 |
 | Transactionality | The completed-record append and the live-snapshot advance are **one** `save()` — one SQLite transaction. Never two writes. | ADR-0002, §4 |
 | Concurrency | `SessionController` stays `@MainActor` (engine contract: one actor). The store owns its **own** model context and runs **off** the main actor to meet the ≤ 50 ms budget; results hop back to the main actor to update observable state. | §5, spec §6 |
-| Error handling | Typed `throws` from the store port; the coordinator catches, counts **consecutive** failures, and raises the AC-10 notice at 2. A failed write never propagates into the engine and never stops the timer. | spec AC-10, §6.1 |
-| Notice delivery | All three notices (restore banner, unrestorable-state, write-failure) are **queued, not timed**: persisted as pending, rendered on the next popover open, cleared when seen or dismissed. A menu-bar agent has no window at launch, so a timed banner could expire unseen. | ADR-0005, spec AC-01/05/10 |
+| Error handling | Typed `throws` from the store port; the coordinator catches, counts **consecutive** failures across **every** write path (transition, restore, wake, exit), and raises the AC-10 notice at 2. A failed write never propagates into the engine and never stops the timer. | spec AC-10, §6.1 |
+| Durability at exit | On `applicationWillTerminate` the coordinator writes the final snapshot and **awaits** its completion before the process exits — the one place the off-actor write is deliberately awaited. `AppLifecycleObserver` owns the hook. | spec §6, §5 |
+| Notice delivery | All **four** notices (restore banner, unrestorable-state, damaged-history, write-failure) are **queued, not timed**: persisted as pending in the same transaction as the event they describe, rendered on the next popover open, cleared when seen or dismissed. A menu-bar agent has no window at launch, so a timed banner could expire unseen. | ADR-0005, spec AC-01/05/05b/10 |
 | Authentication / authorization | N/A — single local user, no accounts, no login. The only access control is process isolation via App Sandbox. | ADR-0001, spec §6.1 |
 | ID strategy | `UUID` for `FocusSession.id`, minted by the engine. The app **never** re-mints or re-maps an id; because the record and snapshot commit atomically, no cross-path id reconciliation is needed. | ADR-0002, repo convention |
 | Migrations | SwiftData `VersionedSchema` + `SchemaMigrationPlan`; this feature establishes `SchemaV1`. Every later schema change adds `SchemaVN` plus a migration stage — never an in-place edit of `SchemaV1`. | `docs/adr/0003`, §2 |
@@ -356,15 +363,15 @@ evidence in the monthly report rather than claimed as automated.
 
 ## 11. Risks and technical debt
 
-| Risk / debt | Severity | Mitigation | Owner |
-|---|---|---|---|
-| The ≤ 50 ms per-transition write budget is **unproven** against SwiftData — it was chosen for transactionality (ADR-0002), not for speed | High | Measure it in the first implementation task, not the last. If it misses, the documented fallback is the split store rejected in ADR-0002 — which reopens the identity question, so the measurement must happen early enough to change course | Tech Lead |
-| Corruption of the database **file** takes the live snapshot and the history down together; AC-05's "history remains intact" holds at row granularity, not file granularity | Medium | Accept for v1 and state the limit honestly (ADR-0002). AC-05b's guarantee is scoped to record-level damage; a store-level integrity check is deferred | Tech Lead |
-| Enabling App Sandbox may surface unrelated entitlement needs in the already-shipped app | Medium | Enable it in the **first** week of the month, not the last, so breakage surfaces with time to react (ADR-0001) | Tech Lead |
-| CI cannot verify real sandbox confinement (`CODE_SIGNING_ALLOWED: NO`) — AC-08 has no automated proof | Medium | A locally signed build is the verification step, with its output captured as report evidence (§10) | Tech Lead |
-| `docs/architecture-map.md` is **stale** — its `reflects_commit` is absent from history and it describes a `FocusData` package and four ports that do not exist | Medium | Re-run `survey` after this feature lands; until then the code is authoritative and this SAD says so (§2, §3) | Tech Lead |
-| A pending notice cannot be persisted if creating the store itself fails | Low | Degrade to in-memory for that session; in that state the AC-10 write-failure notice is the louder and more relevant signal (ADR-0005) | Tech Lead |
-| The dogfood window is 7 days, not the month originally specified — weaker evidence for rare restore bugs | Low | Treat the restore matrix and crash-injection suites as the primary evidence; the dogfood log is corroboration, not proof (spec §7) | PM |
+| Risk / debt | Severity | Mitigation | Owner | Due |
+|---|---|---|---|---|
+| The ≤ 50 ms per-transition write budget is **unproven** against SwiftData — it was chosen for transactionality (ADR-0002), not for speed | High | Measure it on a spike **before** the store's API is built on top of it. If it misses, the fallback is the split store rejected in ADR-0002 — which reopens the identity question, so the measurement must land early enough to change course | Tech Lead | Before the first store implementation task (`sdd:tasks` T-order must put it first) |
+| Corruption of the database **file** takes the live snapshot and the history down together; AC-05's "history remains intact" holds at row granularity, not file granularity | Medium | Accept for v0.2.0 and state the limit honestly (ADR-0002). AC-05b's guarantee is scoped to record-level damage; a store-level integrity check is deferred | Tech Lead | Revisit at Month 5 (Today view reads the history) |
+| Enabling App Sandbox may surface unrelated entitlement needs in the already-shipped app | Medium | Enable it in the **first** week of the month, not the last, so breakage surfaces with time to react (ADR-0001) | Tech Lead | Week 1 of 2026-08 |
+| CI cannot verify real sandbox confinement (`CODE_SIGNING_ALLOWED: NO`) — AC-08 has no automated proof | Medium | A locally signed build is the verification step, with its output captured as report evidence (§10) | Tech Lead | Before the `v0.2.0` tag |
+| `docs/architecture-map.md` is **stale** — its `reflects_commit` is absent from history and it describes a `FocusData` package and four ports that do not exist | Medium | Re-run `survey` after this feature lands; until then the code is authoritative and this SAD says so (§2, §3) | Tech Lead | After merge, before Month 3 planning |
+| A pending notice cannot be persisted if creating the store itself fails | Low | Degrade to in-memory for that session; in that state the AC-10 write-failure notice is the louder and more relevant signal (ADR-0005) | Tech Lead | Accepted for v0.2.0 |
+| The dogfood window is 7 days, not the month originally specified — weaker evidence for rare restore bugs | Low | Treat the restore matrix and crash-injection suites as the primary evidence; the dogfood log is corroboration, not proof (spec §7) | PM | ≥7 days before the `v0.2.0` tag |
 
 No open architectural decisions remain: the spec's single §8 open question — the durable identity a
 restore uses to recognise an already-recorded focus — was **closed** by ADR-0002, which removes the
@@ -391,7 +398,7 @@ uses them, plus the structural terms this document introduces.
 | Restore | The app-level act performed **on launch**: read the live snapshot → `reconcile` → apply → record anything it emits → queue the restore banner. |
 | Wake alignment | The same read → reconcile → apply → record sequence run on sleep/wake, but **silent** — no banner, however often the Mac wakes. |
 | State transition | A change in the *case* of `TimerState` (focus / overtime / paused / breakRunning / awaitingNext / idle), or the emission of a completed focus. **Not** the per-second change of the value inside `.focus(remaining:)` — that is a tick, and it owes no write. |
-| Pending notice | A durably recorded, not-yet-seen message (restore banner, unrestorable-state notice, or write-failure warning). Rendered at the next popover open; survives relaunch until seen or dismissed. |
-| Unrestorable state | A retained live snapshot that fails the engine's validity gate (corrupt, or an incompatible schema version). The live session resets to idle; the history is a separate concern and is unaffected. |
+| Pending notice | A durably recorded, not-yet-seen message — one of four: restore banner (AC-01), unrestorable-state notice (AC-05), damaged-history notice (AC-05b), write-failure warning (AC-10). Rendered at the next popover open; survives relaunch until seen or dismissed. |
+| Unrestorable state | A retained live snapshot that fails the engine's validity gate (corrupt, or an incompatible schema version). The live session resets to idle; completed-session records are independent rows and are unaffected — the isolation is at record level, not at file level (§11). |
 | Durable / durability | A write that survives process termination and OS sleep. Achieved here by committing inside a single transaction — never by a half-written file being read back. |
 | Exactly once | The AC-06 invariant: a completed focus appears in the history one time. Guaranteed structurally by ADR-0002 (one transaction), not by comparing identifiers. |

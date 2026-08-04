@@ -43,7 +43,7 @@ carried into design (spec §8).
 
 1. **One SwiftData store for both** — the history as many `FocusSession` rows, the live snapshot as a single row, committed together by one `save()` (one SQLite transaction).
 2. **Split store: SwiftData history + an atomically-renamed JSON file for the live snapshot** — fast, small snapshot writes and physical isolation between snapshot corruption and the history.
-3. **No SwiftData: a JSONL history file + a JSON snapshot file** — simplest to build and test, and `Snapshot` is already `Codable`.
+3. **No SwiftData: a JSONL history file + a JSON snapshot file** — simplest to build and test, and `Snapshot` is already `Codable`. Selecting this would require **superseding the standing `docs/adr/0003`**, whose only sanctioned escape hatch is "drop to a direct SQLite store behind the same ports" — flat files are not on that path. Weighed as a deliberate reversal, not a free option.
 
 ## Decision outcome
 

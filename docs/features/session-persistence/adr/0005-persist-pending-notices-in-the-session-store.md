@@ -16,10 +16,10 @@ ticket: "ROADMAP Month 2 — v0.2.0 persistence & restore (trust gate, N1)"
 ## Context
 
 FocusBar is a menu-bar agent with no window at launch (`LSUIElement: true`). The clarify pass
-therefore redefined all three of this feature's user-facing notices — the restore banner (AC-01), the
-"could not restore" notice (AC-05) and the write-failure warning (AC-10) — as **queued rather than
-timed**: each waits for the Engineer's next popover open, clears when seen or dismissed, and
-**survives a further relaunch** if it was never shown.
+therefore redefined this feature's user-facing notices — the restore banner (AC-01), the "could not
+restore" notice (AC-05), the damaged-history notice (AC-05b) and the write-failure warning (AC-10) —
+as **queued rather than timed**: each waits for the Engineer's next popover open, clears when seen or
+dismissed, and **survives a further relaunch** if it was never shown.
 
 That last clause is the architectural part. It means the "there is an unshown notice" flag is itself
 durable state — and it is the only durable state in the feature that is neither the live snapshot nor
@@ -27,7 +27,7 @@ a completed focus.
 
 ## Decision drivers
 
-- Spec **AC-01 / AC-05 / AC-10** — a notice is never discarded unseen, and survives relaunch.
+- Spec **AC-01 / AC-05 / AC-05b / AC-10** — a notice is never discarded unseen, and survives relaunch.
 - Spec **US-04** — the Engineer is told plainly when a session could not be restored; a lost notice silently defeats the user story.
 - **§2 Conventions** — one storage mechanism, one migration history, one sandbox boundary.
 - **ADR-0002** — the store already exists and already commits atomically.
@@ -60,6 +60,6 @@ kill (`UserDefaults` writes are coalesced and asynchronous, so that window is re
 
 ## Links
 
-- Spec: [[../spec.md]] — AC-01, AC-05, AC-10, US-04
+- Spec: [[../spec.md]] — AC-01, AC-05, AC-05b, AC-10, US-04
 - SAD: [[../sad.md]] §8
 - Related: [[0002-hold-the-live-snapshot-and-the-history-in-one-transactional-store]]

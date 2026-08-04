@@ -35,6 +35,10 @@
   (AC-10).
 - **Unrestorable state** — a retained live snapshot that fails the engine's validity gate
   (corrupt, or an incompatible schema version). Restore resets the live session to idle and shows
-  a one-time notice. Completed-session history is a separate store and is unaffected.
+  a one-time notice. Completed-session records are **independent records** and are unaffected. NOTE:
+  they are independent *records*, not a separate file — since `sad.md` ADR-0002 they share one
+  transactional store so a completed focus and the snapshot advance commit together. The "unaffected"
+  guarantee therefore holds at record level; damage to the store file itself is a known limit
+  (`sad.md` §11).
 - **Durable / durability** — a write survives process termination and OS sleep; achieved with
   atomic writes (no half-written file is ever read back). NOT crash-proof against disk failure.

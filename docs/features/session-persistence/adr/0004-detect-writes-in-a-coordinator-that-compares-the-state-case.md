@@ -66,7 +66,7 @@ double to thread through.
 
 **Neutral**
 - The coordinator, not the store, decides *when* to write; the store decides *how*. If write scheduling later needs debouncing or coalescing, this is where it goes.
-- Restore-on-launch does not go through the coordinator — it is a composition-root concern (read → `reconcile` → apply), which keeps the coordinator purely about outbound writes.
+- **Every** write path goes through the coordinator — the transition write, the record `reconcile` emits at launch, the wake realignment, and the final flush at termination. An earlier draft of this ADR routed restore around it as a "composition-root concern"; that was wrong, because §8 makes the coordinator the component that counts consecutive write failures for AC-10, and a bypassing write would be a failure nothing counts on exactly the launch and wake paths AC-02/AC-04 exercise. `AppLifecycleObserver` translates the four macOS lifecycle moments into coordinator calls.
 
 ## Links
 
