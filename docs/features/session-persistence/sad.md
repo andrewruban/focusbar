@@ -235,23 +235,30 @@ write failure).
 sequenceDiagram
     actor Engineer
     participant App as FocusBar app
+    participant Coord as Persistence coordinator
     participant Store as SessionStore (FocusData)
     participant Engine as TimerEngine (FocusCore)
 
     Engineer->>App: Launches FocusBar
-    App->>Store: Load the retained live snapshot
+    App->>Coord: Restore the session
+    Coord->>Store: Load the retained live snapshot
     alt A readable snapshot exists
-        Store-->>App: The retained live snapshot
-        App->>Engine: Reconcile it against the current wall clock
-        Engine-->>App: The restored state, plus any focus that completed while closed
-        App->>Store: Record any completed focus, advance the snapshot, and mark the restore banner pending — one transaction
+        Store-->>Coord: The retained live snapshot
+        Coord->>Engine: Reconcile it against the current wall clock
+        Engine-->>Coord: The restored state, plus any focus that completed while closed
+        Coord->>Store: Record any completed focus, advance the snapshot, and mark the restore banner pending — one transaction
     else Nothing retained, or it cannot be read
-        Store-->>App: Nothing usable
-        App->>Engine: Start idle
-        App->>Store: Mark the "could not restore" notice pending
+        Store-->>Coord: Nothing usable
+        Coord->>Engine: Start idle
+        Coord->>Store: Mark the "could not restore" notice pending
     end
+    Coord-->>App: The restored (or idle) state
     App-->>Engineer: The menu bar shows the correct current state
 ```
+
+*(Edited 2026-08-05 — `sequences` stage: routed through `Coord`, matching §5's finalized "the*
+*coordinator is the only path to the store." The original draft predated that decision and was never*
+*redrawn; this is a deliberate manual fix, not a rewrite by the normal per-flow loop.)*
 
 **Critical flow 2: a focus completes while the app is running** (spec AC-06, AC-06b, §6 write budget)
 
