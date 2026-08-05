@@ -229,4 +229,50 @@ struct SessionStoreTests {
         #expect(try await store.pendingNotices() == [.damagedHistory],
                 "a plain transition write must neither set nor clear a notice")
     }
+
+    // MARK: A notice-only row is not a corrupt snapshot (review F05)
+
+    @Test("a notice written to a store that has no snapshot does not poison the next load")
+    func noticeOnFreshStoreDoesNotFakeCorruption() async throws {
+        let container = try makeTestStoreContainer()
+        let store = SessionStore(container: container)
+
+        // Reachable whenever the first durable event on a fresh store is a notice — e.g. a
+        // damaged-history notice at launch, or a write-failure notice after a transient failure.
+        try await store.setNoticePending(.damagedHistory, true)
+
+        // "No session was ever stored" must stay distinguishable from "a stored session is
+        // corrupt": the latter makes the app tell the Engineer their session couldn't be restored.
+        #expect(try await store.loadLiveSnapshot() == nil,
+                "a notice-only row must read as 'nothing stored', not as an unreadable snapshot")
+        #expect(try await store.pendingNotices() == [.damagedHistory])
+    }
+
+    @Test("a real snapshot written after a notice-only row still round-trips")
+    func snapshotAfterNoticeOnlyRow() async throws {
+        let container = try makeTestStoreContainer()
+        let store = SessionStore(container: container)
+
+        try await store.setNoticePending(.writeFailure, true)
+        try await store.saveLiveSnapshot(makeSnapshot(state: .focus(remaining: .seconds(600))))
+
+        let restored = try await store.loadLiveSnapshot()
+        if case .focus = restored?.state {} else {
+            Issue.record("expected the later snapshot to be readable, got \(String(describing: restored?.state))")
+        }
+        #expect(try await store.pendingNotices() == [.writeFailure], "the earlier notice must survive")
+    }
+
+    @Test("a genuinely corrupt snapshot still throws — the F05 fix must not swallow real corruption")
+    func realCorruptionStillThrows() async throws {
+        let container = try makeTestStoreContainer()
+        let context = ModelContext(container)
+        context.insert(StoredLiveSnapshot(schemaVersion: 1, snapshotData: makeCorruptSnapshotData()))
+        try context.save()
+
+        let store = SessionStore(container: container)
+        await #expect(throws: SessionStoreError.self) {
+            _ = try await store.loadLiveSnapshot()
+        }
+    }
 }

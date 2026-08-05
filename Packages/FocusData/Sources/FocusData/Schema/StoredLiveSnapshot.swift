@@ -43,4 +43,16 @@ public final class StoredLiveSnapshot {
         self.damagedHistoryPending = damagedHistoryPending
         self.writeFailurePending = writeFailurePending
     }
+
+    /// The notice flags and the snapshot share one row, so a notice can be pending before any
+    /// session has ever been stored. That case is represented by an **empty payload** — it means
+    /// "this row exists to carry notice flags", NOT "the stored snapshot is corrupt". Conflating
+    /// the two made a fresh store tell the Engineer their previous session couldn't be restored
+    /// (review 2026-08-05, F05).
+    public var carriesSnapshot: Bool { !snapshotData.isEmpty }
+
+    /// A row that holds notice flags only — no session stored yet.
+    static func noticeOnly() -> StoredLiveSnapshot {
+        StoredLiveSnapshot(schemaVersion: 0, snapshotData: Data())
+    }
 }

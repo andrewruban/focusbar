@@ -23,6 +23,9 @@ public actor SessionStore: SessionStoring {
     public func loadLiveSnapshot() throws -> Snapshot? {
         let context = ModelContext(container)
         guard let row = try fetchSnapshotRow(in: context) else { return nil }
+        // A notice-only row means no session was ever stored — the same "fresh install" outcome as
+        // no row at all, and emphatically NOT the AC-05 corruption signal (review F05).
+        guard row.carriesSnapshot else { return nil }
         do {
             return try JSONDecoder().decode(Snapshot.self, from: row.snapshotData)
         } catch {
@@ -78,7 +81,9 @@ public actor SessionStore: SessionStoring {
     public func setNoticePending(_ notice: PendingNotice, _ isPending: Bool) throws {
         let context = ModelContext(container)
         let row = try fetchSnapshotRow(in: context) ?? {
-            let fresh = StoredLiveSnapshot(schemaVersion: 0, snapshotData: Data())
+            // No session stored yet — carry the flag on a notice-only row (empty payload), which
+            // `loadLiveSnapshot` reads as "nothing stored" rather than "corrupt" (F05).
+            let fresh = StoredLiveSnapshot.noticeOnly()
             context.insert(fresh)
             return fresh
         }()
