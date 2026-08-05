@@ -1,6 +1,5 @@
 import Testing
 import Foundation
-import SwiftData
 import FocusCore
 import FocusData
 @testable import FocusBar
@@ -17,7 +16,7 @@ struct RestoreLatencyTests {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("focusbar-latency-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                let container = try makeTestContainer(at: dir.appendingPathComponent("store.sqlite"))
+        let container = try makeTestContainer(at: dir.appendingPathComponent("store.sqlite"))
         let store = SessionStore(container: container)
 
         // Seed 1000 completed sessions plus a live snapshot to restore.

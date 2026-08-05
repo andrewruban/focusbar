@@ -102,8 +102,13 @@ actor DelayedSessionStoring: SessionStoring {
     func pendingNotices() async throws -> Set<PendingNotice> { [] }
 }
 
+/// `.timeLimit` because two cases here block on a continuation the store double resumes. The
+/// handshake is correct today — `restore()` always reads, so `loadLiveSnapshot` always fires it —
+/// but if a future early-out skipped the read, the awaiting test would suspend forever and Swift
+/// Testing applies no default limit, so the gate would hang instead of reporting a failure
+/// (review 2026-08-05 round 3, F44). A minute is far beyond the ~200 ms these need.
 @MainActor
-@Suite("Launch and exit lifecycle races (F16, F17)")
+@Suite("Launch and exit lifecycle races (F16, F17)", .timeLimit(.minutes(1)))
 struct SessionPersistenceLifecycleRaceTests {
 
     /// F16 — the status item and popover are live while restore() awaits the disk read. A focus

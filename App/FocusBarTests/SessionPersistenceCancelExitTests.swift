@@ -40,7 +40,7 @@ struct SessionPersistenceCancelExitTests {
 
     @Test("cancelling overwrites the single live-snapshot row to idle; a real relaunch reads it back with no resurrected timer (AC-07)")
     func cancelThenRelaunchReadsIdleBack() async throws {
-                let container = try makeTestContainer()
+        let container = try makeTestContainer()
         let store = SessionStore(container: container)
 
         // "Session 1": start a focus, then cancel it.

@@ -55,3 +55,16 @@ R-commits introduced three new stage-1 defects (F22, F23, F24).
 | R16 | F22, F23, F24, F30 — restore/wake truthfulness + dead code | done |
 | R17 | F25, F26 — the unfinished halves of F13 and F14, both mutation-verified | done |
 | R18 | F27, F28, F31, F32, F33 — AC-08 container leak, sound evidence, test-quality | done |
+
+## Review round 3 — 2026-08-05 (findings F34–F44)
+
+Follow-up tasks from `_review/review-2026-08-05-round3.md`. All 11 findings fixed; none deferred.
+Round 2's twelve findings all closed genuinely, but three of its fixes introduced new defects (F34,
+F35) or shipped on a false premise (F37 — a file reported deleted that was not), and two comments
+contradicted the code.
+
+| Task | Finding | Status |
+|---|---|---|
+| R19 | F34, F41, F37, F38, F42 — launch wiring extracted + mutation-tested; test-probe narrowed; stress test really deleted; contradictory comments and stray files removed | done |
+| R20 | F39, F35, F36 — restore/wake join the exit-drain chain; dismissal render assertion made real; relaunch tests reopen a real on-disk store | done |
+| R21 | F40, F43, F44 — AC-08 guard covers `-wal`/`-shm`; script damage cleaned; race suite time-limited | done |

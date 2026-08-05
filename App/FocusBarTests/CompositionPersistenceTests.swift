@@ -2,7 +2,6 @@ import Testing
 import Foundation
 import AppKit
 import SwiftUI
-import SwiftData
 import FocusCore
 import FocusData
 @testable import FocusBar

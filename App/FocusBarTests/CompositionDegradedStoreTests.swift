@@ -1,6 +1,5 @@
 import Testing
 import Foundation
-import SwiftData
 import FocusCore
 import FocusData
 @testable import FocusBar
@@ -46,23 +45,31 @@ struct CompositionDegradedStoreTests {
         let appSupport = try FileManager.default.url(
             for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false
         )
-        let stray = appSupport.appendingPathComponent("default.store")
-        guard FileManager.default.fileExists(atPath: stray.path) else { return }
 
-        // A store file is a SQLite db; the entity tables are named Z<ENTITY>. Reading the bytes
-        // avoids depending on sqlite3 being present.
-        let bytes = try Data(contentsOf: stray)
-        let holdsOurEntities = bytes.range(of: Data("ZSTOREDFOCUSSESSION".utf8)) != nil
-            || bytes.range(of: Data("ZSTOREDLIVESNAPSHOT".utf8)) != nil
-        #expect(holdsOurEntities == false, """
-            \(stray.path) holds FocusBar's entities, so something resolved SwiftData's default \
-            location instead of the sandbox container (AC-08). Delete the file and find the caller.
-            """)
+        // All three companions, not just `default.store`. A freshly created SwiftData store keeps
+        // its schema in the -wal until a checkpoint (normally at process close), so a leak created
+        // by *this* run leaves the main file effectively empty — checking it alone deferred
+        // detection to the next run, and test ordering could put this case before the leaking one
+        // (review 2026-08-05 round 3, F40).
+        let candidates = ["default.store", "default.store-wal", "default.store-shm"]
+            .map(appSupport.appendingPathComponent)
+
+        for stray in candidates where FileManager.default.fileExists(atPath: stray.path) {
+            // A store file is a SQLite db; the entity tables are named Z<ENTITY>. Reading the bytes
+            // avoids depending on sqlite3 being present.
+            let bytes = try Data(contentsOf: stray)
+            let holdsOurEntities = bytes.range(of: Data("ZSTOREDFOCUSSESSION".utf8)) != nil
+                || bytes.range(of: Data("ZSTOREDLIVESNAPSHOT".utf8)) != nil
+            #expect(holdsOurEntities == false, """
+                \(stray.path) holds FocusBar's entities, so something resolved SwiftData's default \
+                location instead of the sandbox container (AC-08). Delete the file and find the caller.
+                """)
+        }
     }
 
     @Test("a coordinator told its store is not durable warns at the next popover open")
     func degradedStoreQueuesWriteFailureNotice() async throws {
-                let container = try makeTestContainer()
+        let container = try makeTestContainer()
         let controller = SessionController(clock: TestClock())
         let coordinator = AppComposition.makePersistence(
             controller: controller,
@@ -84,7 +91,7 @@ struct CompositionDegradedStoreTests {
 
     @Test("a durable store raises no such warning")
     func durableStoreIsSilent() async throws {
-                let container = try makeTestContainer()
+        let container = try makeTestContainer()
         let controller = SessionController(clock: TestClock())
         let coordinator = AppComposition.makePersistence(
             controller: controller,

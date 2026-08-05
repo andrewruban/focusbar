@@ -82,10 +82,14 @@ The store is identified by the entity tables it holds (`ZSTOREDFOCUSSESSION` /
 $ while IFS= read -r f; do
     grep -q -a -e 'ZSTOREDFOCUSSESSION' -e 'ZSTOREDLIVESNAPSHOT' "$f" \
       && echo "LEAK: $f" || echo "not ours: $f"
-  done < <(find ~/Library/Application\ Support -maxdepth 2 -name '*.store')
+  done < <(find ~/Library/Application\ Support -maxdepth 2 -name '*.store*')
 
 no .store file at all under ~/Library/Application Support (maxdepth 2)
 ```
+
+The glob is `*.store*`, not `*.store`: a freshly created SwiftData store keeps its schema in the
+`-wal` companion until a checkpoint, so a leak created by the run being checked would leave the main
+file effectively empty and the narrower pattern would report clean (round 3, F40).
 
 For comparison, the superseded check on the same clean system:
 
