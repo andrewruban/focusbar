@@ -61,6 +61,48 @@ struct SessionPersistenceHistoryRoundTripTests {
         withExtendedLifetime((controller, relaunchedController)) {}
     }
 
+    /// spec §6, "Durability at graceful quit": *the final snapshot is durable before the process
+    /// exits*, measured by "a quit-then-relaunch integration test asserting the last transition
+    /// survived". The exit-flush tests only asserted that `flushBeforeExit()` **awaits** — nothing
+    /// read its payload back, so replacing `controller.snapshot()` at the write site with any other
+    /// value (an idle snapshot, say) left every test green (review 2026-08-05 round 2, F26).
+    @Test("the snapshot flushed at ⌘Q is the one a relaunch reads back (spec §6)")
+    func exitFlushPayloadSurvivesRelaunch() async throws {
+        let container = try makeContainer()
+        let store = SessionStore(container: container)
+        let clock = TestClock()
+
+        // --- session 1: a focus is running, then the Engineer quits ---
+        let controller = SessionController(clock: clock)
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        controller.start(focusDuration: .seconds(1500), title: "ship the release")
+        try await Task.sleep(for: .milliseconds(20))
+        clock.advance(by: .seconds(900))        // 600 s left on the clock
+        controller.tick()
+        try await Task.sleep(for: .milliseconds(20))
+        await coordinator.flushBeforeExit()     // ⌘Q
+
+        // --- session 2: relaunch reads back what the flush wrote ---
+        let relaunchedController = SessionController(clock: clock)
+        let relaunched = SessionPersistenceCoordinator(store: store)
+        relaunched.attach(to: relaunchedController)
+        await relaunched.restore()
+
+        // No time passes between quit and relaunch, so the restored state must be the flushed one
+        // exactly — this is what pins the *payload*, not merely the fact that a write happened.
+        guard case .focus(let remaining) = relaunchedController.state else {
+            Issue.record("the flushed focus must come back as a focus, got \(relaunchedController.state)")
+            return
+        }
+        #expect(remaining.asTestSeconds == 600,
+                "the relaunch must see the focus the quit flushed, at its true remaining time")
+        #expect(relaunchedController.snapshot().title == "ship the release",
+                "the flushed snapshot carries the focus title")
+        withExtendedLifetime((controller, relaunchedController)) {}
+    }
+
     @Test("a focus ended early round-trips with actual < planned and no overtime")
     func earlyEndRoundTrips() async throws {
         let container = try makeContainer()
