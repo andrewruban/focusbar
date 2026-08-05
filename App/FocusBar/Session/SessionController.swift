@@ -23,6 +23,11 @@ final class SessionController {
     /// released the instant the state stops counting, so no wakeup is retained (the 0-idle-cost NFR).
     @ObservationIgnored private var tickTask: Task<Void, Never>?
 
+    /// The persistence observation seam (session-persistence, T6): called after every `refresh()`
+    /// with the new state and any record the triggering command emitted. `nil` by default so
+    /// existing call sites/tests need no change; `SessionPersistenceCoordinator.attach(to:)` sets it.
+    @ObservationIgnored var onStateChange: ((TimerState, FocusSession?) -> Void)?
+
     init(clock: any Clock, tickInterval: Duration = .seconds(1)) {
         let engine = TimerEngine(clock: clock)
         self.engine = engine
@@ -76,18 +81,35 @@ final class SessionController {
     /// The commands valid in the current state — the popover (T8) renders only these (AC-04).
     var validActions: Set<SessionAction> { SessionAction.validActions(for: state) }
 
-    @discardableResult func tick() -> FocusSession? { defer { refresh() }; return engine.tick() }
-    @discardableResult func endFocus() -> FocusSession? { defer { refresh() }; return engine.endFocus() }
-    @discardableResult func finishOvertime() -> FocusSession? { defer { refresh() }; return engine.finishOvertime() }
-    @discardableResult func convertToBreak() -> FocusSession? { defer { refresh() }; return engine.convertToBreak() }
+    @discardableResult func tick() -> FocusSession? { let e = engine.tick(); refresh(emitting: e); return e }
+    @discardableResult func endFocus() -> FocusSession? { let e = engine.endFocus(); refresh(emitting: e); return e }
+    @discardableResult func finishOvertime() -> FocusSession? { let e = engine.finishOvertime(); refresh(emitting: e); return e }
+    @discardableResult func convertToBreak() -> FocusSession? { let e = engine.convertToBreak(); refresh(emitting: e); return e }
+
+    // MARK: Persistence seam (session-persistence)
+
+    /// A serializable snapshot of the current engine state — the persistence coordinator's write
+    /// payload. Read-only passthrough; the controller never persists anything itself.
+    func snapshot() -> Snapshot { engine.snapshot() }
+
+    /// Apply a retained snapshot through the engine's `reconcile` — the sole restore/wake-alignment
+    /// entry point (AC-09: the engine is the authority; the app never recomputes or overrides).
+    @discardableResult func reconcile(_ snapshot: Snapshot) -> FocusSession? {
+        let emitted = engine.reconcile(snapshot)
+        refresh(emitting: emitted)
+        return emitted
+    }
 
     // MARK: Tick-loop gating
 
     /// Re-read the engine's state and re-gate the tick loop. Every command funnels through here, so
     /// the loop is (re)started or cancelled exactly when the state crosses the counting boundary.
-    private func refresh() {
+    /// `emitting` carries any record the triggering command produced, forwarded to the persistence
+    /// observer alongside the new state.
+    private func refresh(emitting session: FocusSession? = nil) {
         state = engine.state
         syncTickLoop()
+        onStateChange?(state, session)
     }
 
     private var isCounting: Bool {
