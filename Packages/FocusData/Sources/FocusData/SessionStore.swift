@@ -139,8 +139,10 @@ extension StoredFocusSession {
         if onOvertimePath {
             guard abs(actualSeconds - (plannedSeconds + overtimeSeconds)) < 0.001 else { return nil }
         }
-        // A title beyond the spec §6 200-char bound indicates a tampered/corrupt row.
-        if let title, title.count > 200 { return nil }
+        // NOTE: title length is deliberately NOT checked here. Spec §6 puts the 200-char bound at
+        // *input* ("enforced at input; never truncated at save"), and FocusPickerModel enforces it.
+        // Treating an over-long title as corruption turned an input-validation miss into the loss
+        // of a completed focus — the exact silent loss N1 forbids (review 2026-08-05, F01).
         return FocusSession(
             id: id,
             planned: .seconds(plannedSeconds),

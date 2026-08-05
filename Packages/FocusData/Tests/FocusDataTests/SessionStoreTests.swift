@@ -143,4 +143,44 @@ struct SessionStoreTests {
         try await store.setNoticePending(.restoreBanner, false)
         #expect(try await store.pendingNotices() == [.writeFailure])
     }
+
+    // MARK: Title length is an INPUT bound, never a corruption signal (review 2026-08-05, F01)
+
+    @Test("a title longer than the 200-char input bound is still a readable record, not a damaged one")
+    func overlongTitleIsNotCorruption() async throws {
+        let container = try makeTestStoreContainer()
+        let context = ModelContext(container)
+        let overlong = String(repeating: "a", count: 250)
+        let id = UUID()
+        context.insert(StoredFocusSession(
+            id: id, plannedSeconds: 1500, actualSeconds: 1500, overtimeSeconds: 0,
+            title: overlong, completedAt: Date(timeIntervalSince1970: 1_700_000_000)
+        ))
+        try context.save()
+
+        let store = SessionStore(container: container)
+        let result = try await store.loadHistory()
+
+        // spec §6 puts the 200-char bound at INPUT. A row that somehow exceeds it is an
+        // input-validation miss, and must never be upgraded into the loss of a completed focus.
+        #expect(result.sessions.map(\.id) == [id])
+        #expect(result.hadDamagedRecords == false)
+        #expect(result.sessions.first?.title == overlong, "the title must never be truncated at save or load")
+    }
+
+    @Test("a 200-character title round-trips through the store unchanged (spec §6)")
+    func maxLengthTitleRoundTrips() async throws {
+        let container = try makeTestStoreContainer()
+        let store = SessionStore(container: container)
+        let title = String(repeating: "x", count: 200)
+        let session = makeFocusSession(title: title)
+
+        try await store.recordCompletedFocus(session, advancingTo: makeSnapshot())
+        let loaded = try await store.loadHistory()
+
+        #expect(loaded.sessions.count == 1)
+        #expect(loaded.sessions.first?.title == title)
+        #expect(loaded.sessions.first?.title?.count == 200)
+        #expect(loaded.hadDamagedRecords == false)
+    }
 }
