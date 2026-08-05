@@ -20,3 +20,25 @@
 | T13 | Restore-matrix + crash-injection suite | tests | Tech Lead | L | T11 | done |
 
 **Total:** 13 tasks, ~7–8 person-days.
+
+## Review round — 2026-08-05 (findings F01–F17)
+
+Follow-up tasks from `_review/review-2026-08-05.md`. All 15 done; F18–F21 deferred to spec §8.
+
+| Task | Finding | Status |
+|---|---|---|
+| R0 | gate hole — `make test` skipped the app suite | done |
+| R1 | F01 — title bound enforced at input, not by dropping records | done |
+| R2 | F07 — notice rides in the write it announces (ADR-0005) | done |
+| R3 | F05 — a notice-only row is not a corrupt snapshot | done |
+| R4 | F04 — unreadable snapshot reset; notice once per snapshot | done |
+| R5 | F06 — wake never rolls a live session backwards | done |
+| R6 | F03, F08 — AC-10 notice deliverable; read ≠ write failure | done |
+| R7 | F02 — a non-durable store announces itself | done |
+| R8 | F16, F17 — launch/exit lifecycle races closed | done |
+| R9 | F09 — AC-03 pinned to a real relaunch round-trip | done |
+| R10 | F10 — real crash injection, not SwiftData semantics | done |
+| R11 | F11, F12 — AC-05 history clause, AC-02 sleep clause | done |
+| R12 | F13 — popover notice delivery seam | done |
+| R13 | F14 — the three unmeasured §6 budgets | done |
+| R14 | F15 — AC-08 sandbox-container evidence | done |

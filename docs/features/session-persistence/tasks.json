@@ -235,7 +235,8 @@
         "Makefile"
       ],
       "finding": "gate hole found during review 2026-08-05",
-      "round": "review-2026-08-05"
+      "round": "review-2026-08-05",
+      "status": "done"
     },
     {
       "id": "R1",
@@ -254,7 +255,8 @@
         "App/FocusBarTests/"
       ],
       "finding": "F01, part of F14",
-      "round": "review-2026-08-05"
+      "round": "review-2026-08-05",
+      "status": "done"
     },
     {
       "id": "R2",
@@ -271,7 +273,8 @@
         "App/FocusBar/Session/SessionPersistenceCoordinator.swift"
       ],
       "finding": "F07 (ADR-0005) — compile-coupled lane: port + store + coordinator + test spies",
-      "round": "review-2026-08-05"
+      "round": "review-2026-08-05",
+      "status": "done"
     },
     {
       "id": "R3",
@@ -288,7 +291,8 @@
         "Packages/FocusData/Sources/FocusData/SessionStore.swift"
       ],
       "finding": "F05",
-      "round": "review-2026-08-05"
+      "round": "review-2026-08-05",
+      "status": "done"
     },
     {
       "id": "R4",
@@ -306,7 +310,8 @@
         "App/FocusBar/Session/SessionPersistenceCoordinator.swift"
       ],
       "finding": "F04",
-      "round": "review-2026-08-05"
+      "round": "review-2026-08-05",
+      "status": "done"
     },
     {
       "id": "R5",
@@ -324,7 +329,8 @@
         "App/FocusBar/Session/SessionPersistenceCoordinator.swift"
       ],
       "finding": "F06",
-      "round": "review-2026-08-05"
+      "round": "review-2026-08-05",
+      "status": "done"
     },
     {
       "id": "R6",
@@ -342,7 +348,8 @@
         "App/FocusBar/Session/SessionPersistenceCoordinator.swift"
       ],
       "finding": "F03, F08",
-      "round": "review-2026-08-05"
+      "round": "review-2026-08-05",
+      "status": "done"
     },
     {
       "id": "R7",
@@ -359,7 +366,8 @@
         "App/FocusBar/FocusBarApp.swift"
       ],
       "finding": "F02",
-      "round": "review-2026-08-05"
+      "round": "review-2026-08-05",
+      "status": "done"
     },
     {
       "id": "R8",
@@ -378,7 +386,8 @@
         "App/FocusBar/Session/SessionPersistenceCoordinator.swift"
       ],
       "finding": "F16, F17",
-      "round": "review-2026-08-05"
+      "round": "review-2026-08-05",
+      "status": "done"
     },
     {
       "id": "R9",
@@ -396,7 +405,8 @@
         "App/FocusBarTests/"
       ],
       "finding": "F09",
-      "round": "review-2026-08-05"
+      "round": "review-2026-08-05",
+      "status": "done"
     },
     {
       "id": "R10",
@@ -415,7 +425,8 @@
         "Packages/FocusData/Tests/FocusDataTests/"
       ],
       "finding": "F10",
-      "round": "review-2026-08-05"
+      "round": "review-2026-08-05",
+      "status": "done"
     },
     {
       "id": "R11",
@@ -434,7 +445,8 @@
         "App/FocusBarTests/"
       ],
       "finding": "F11, F12",
-      "round": "review-2026-08-05"
+      "round": "review-2026-08-05",
+      "status": "done"
     },
     {
       "id": "R12",
@@ -454,7 +466,8 @@
         "App/FocusBarTests/"
       ],
       "finding": "F13",
-      "round": "review-2026-08-05"
+      "round": "review-2026-08-05",
+      "status": "done"
     },
     {
       "id": "R13",
@@ -470,7 +483,8 @@
         "App/FocusBarTests/"
       ],
       "finding": "F14",
-      "round": "review-2026-08-05"
+      "round": "review-2026-08-05",
+      "status": "done"
     },
     {
       "id": "R14",
@@ -487,7 +501,8 @@
         "reports/2026-08/"
       ],
       "finding": "F15",
-      "round": "review-2026-08-05"
+      "round": "review-2026-08-05",
+      "status": "done"
     }
   ]
 }
