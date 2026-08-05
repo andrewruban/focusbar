@@ -147,6 +147,21 @@ final class SessionPersistenceCoordinator {
         }
     }
 
+    /// Durability at exit (flow 4, spec §6 / sad.md §5): the one write this coordinator
+    /// deliberately **awaits** rather than fire-and-forgets. `AppLifecycleObserver`'s
+    /// `applicationShouldTerminate` hook (wired in T11's composition root, where the real
+    /// `NSApplicationDelegate` lives) calls this and does not let the process exit until it
+    /// returns, so the final transition is durable before the process ends.
+    func flushBeforeExit() async {
+        guard let controller else { return }
+        do {
+            try await store.saveLiveSnapshot(controller.snapshot())
+            consecutiveFailures = 0
+        } catch {
+            await recordWriteFailure()
+        }
+    }
+
     /// AC-05b: a damaged history row is excluded, never all-or-nothing — this only queues the
     /// notice; it never blocks or alters the snapshot's own restore outcome above.
     private func checkHistoryForDamage() async {

@@ -46,6 +46,8 @@ targets:
       - target: FocusBar
       - package: FocusCore
         product: FocusCore
+      - package: FocusData
+        product: FocusData
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.focusbar.app.tests
