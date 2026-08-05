@@ -172,58 +172,67 @@ struct SessionPersistenceCrashInjectionTests {
 
     /// Both of spec §7's named windows ("crash before snapshot update", "crash before record
     /// write") collapse into the SAME atomic boundary under ADR-0002 — a single
-    /// `ModelContext.save()` covers both the record and the snapshot advance. Named as two tests
-    /// for traceability against the spec's own wording, both exercising that one guarantee.
+    /// `ModelContext.save()` covers both the record and the snapshot advance.
+    ///
+    /// These used to stage rows on a throwaway ModelContext and never save it, then assert the
+    /// rows were invisible. That asserts SwiftData's transaction semantics, not this feature's
+    /// code, and stayed green even if recordCompletedFocus were split into two commits. The
+    /// failure is now injected INSIDE the write — between the record insert and the commit — via
+    /// a snapshot that cannot be JSON-encoded (review 2026-08-05, F10).
 
-    @Test("crash before the snapshot update lands — the record's own commit never partially applies")
-    func crashBeforeSnapshotUpdate() async throws {
+    private func makeStore() throws -> (SessionStore, ModelContainer) {
         let container = try ModelContainer(
             for: Schema(versionedSchema: SchemaV1.self), migrationPlan: SessionSchemaMigrationPlan.self,
             configurations: ModelConfiguration(schema: Schema(versionedSchema: SchemaV1.self), isStoredInMemoryOnly: true)
         )
-        let store = SessionStore(container: container)
-        let session = makeFocusSession()
-        let advancedSnapshot = makeSnapshot(state: .awaitingNext(next: .shortBreak))
-
-        // Stage both halves of the write on a throwaway context and abandon it without saving —
-        // the closest a unit test can get to "the process died mid-transaction".
-        let staging = ModelContext(container)
-        staging.insert(StoredFocusSession(
-            id: session.id, plannedSeconds: 1500, actualSeconds: 1500, overtimeSeconds: 0,
-            title: session.title, completedAt: Date()
-        ))
-        // No staging.save() — simulates the crash.
-
-        let historyAfterCrash = try await store.loadHistory()
-        let snapshotAfterCrash = try await store.loadLiveSnapshot()
-        #expect(historyAfterCrash.sessions.isEmpty, "an uncommitted record must not be visible — 0 duplicates from a half-applied crash")
-        #expect(snapshotAfterCrash == nil, "the snapshot advance must not be visible either — the two halves rise and fall together")
-
-        // The real (committed) path recovers cleanly afterward.
-        try await store.recordCompletedFocus(session, advancingTo: advancedSnapshot)
-        let historyAfterRecovery = try await store.loadHistory()
-        #expect(historyAfterRecovery.sessions.map(\.id) == [session.id], "0 losses — the record lands exactly once once the write actually commits")
+        return (SessionStore(container: container), container)
     }
 
-    @Test("crash before the record write lands — the snapshot's own commit never partially applies")
-    func crashBeforeRecordWrite() async throws {
-        let container = try ModelContainer(
-            for: Schema(versionedSchema: SchemaV1.self), migrationPlan: SessionSchemaMigrationPlan.self,
-            configurations: ModelConfiguration(schema: Schema(versionedSchema: SchemaV1.self), isStoredInMemoryOnly: true)
-        )
-        let store = SessionStore(container: container)
+    /// Non-finite capturedAt -> JSONEncoder throws inside the store's snapshot upsert, after the
+    /// completed-focus record has already been inserted into the context.
+    private func unencodableSnapshot() -> Snapshot {
+        makeSnapshot(capturedAt: Date(timeIntervalSince1970: .infinity))
+    }
+
+    @Test("a crash mid-write leaves neither the record nor the snapshot advance visible")
+    func crashMidWriteAppliesNeitherHalf() async throws {
+        let (store, _) = try makeStore()
         let session = makeFocusSession()
 
-        let staging = ModelContext(container)
-        let row = StoredLiveSnapshot(schemaVersion: 1, snapshotData: try JSONEncoder().encode(makeSnapshot(state: .awaitingNext(next: .shortBreak))))
-        staging.insert(row)
-        // No staging.save() — the snapshot advance alone "crashes" before landing.
+        await #expect(throws: (any Error).self) {
+            try await store.recordCompletedFocus(session, advancingTo: unencodableSnapshot())
+        }
 
-        #expect(try await store.loadLiveSnapshot() == nil, "the snapshot half must not be visible without the record half — no losses masquerading as a silent success")
+        #expect(try await store.loadHistory().sessions.isEmpty,
+                "0 duplicates — a half-applied crash must leave no record behind")
+        #expect(try await store.loadLiveSnapshot() == nil,
+                "the two halves rise and fall together")
+    }
 
-        // Recovery: the real atomic write lands both halves together.
-        try await store.recordCompletedFocus(session, advancingTo: makeSnapshot(state: .awaitingNext(next: .shortBreak)))
-        let history = try await store.loadHistory()
-        #expect(history.sessions.count == 1, "exactly one record — 0 duplicates, 0 losses after the real commit")
+    @Test("after the crash the real write still lands both halves — 0 losses")
+    func recoveryAfterCrashLandsBothHalves() async throws {
+        let (store, _) = try makeStore()
+        let session = makeFocusSession()
+        let advanced = makeSnapshot(state: .awaitingNext(next: .shortBreak))
+
+        _ = try? await store.recordCompletedFocus(session, advancingTo: unencodableSnapshot())
+        try await store.recordCompletedFocus(session, advancingTo: advanced)
+
+        #expect(try await store.loadHistory().sessions.map(\.id) == [session.id],
+                "0 losses — exactly one record once the write actually commits")
+        #expect(try await store.loadLiveSnapshot() != nil)
+    }
+
+    /// AC-06: the restore recognises an already-recorded completed focus and does not add a copy.
+    @Test("replaying the same restore twice over one store yields exactly one history row")
+    func restoringTwiceDoesNotDuplicate() async throws {
+        let (store, _) = try makeStore()
+        let session = makeFocusSession()
+
+        try await store.recordCompletedFocus(session, advancingTo: makeSnapshot())
+        try await store.recordCompletedFocus(session, advancingTo: makeSnapshot())
+
+        #expect(try await store.loadHistory().sessions.count == 1,
+                "a completed focus appears exactly once, however often a restore replays it")
     }
 }

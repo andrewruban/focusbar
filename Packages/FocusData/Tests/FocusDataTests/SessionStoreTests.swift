@@ -45,20 +45,12 @@ struct SessionStoreTests {
         let session = makeFocusSession()
         let snapshot = makeSnapshot(state: .idle)
 
-        // Simulate "crashed before commit": stage both changes on a throwaway context, never save.
-        let staging = ModelContext(container)
-        staging.insert(StoredFocusSession(
-            id: session.id, plannedSeconds: 1500, actualSeconds: 1500, overtimeSeconds: 0,
-            title: session.title, completedAt: Date()
-        ))
-        // Deliberately no staging.save() — nothing here is a real crash-injection framework, but
-        // an un-saved context's inserts are exactly what "crashed before the transaction landed"
-        // looks like at the SwiftData layer.
-
-        let freshRead = try await store.loadHistory()
-        #expect(freshRead.sessions.isEmpty, "an uncommitted insert must not be visible from a fresh context")
-
-        // Now the real (committed) path — both the record and the snapshot land together.
+        // NOTE: this test covers the committed path only. It used to open by staging inserts on a
+        // throwaway, never-saved ModelContext and asserting they were invisible — which asserts
+        // SwiftData's own transaction semantics rather than anything this store does, and stayed
+        // green even when recordCompletedFocus was split into two save() calls. The genuine
+        // mid-write failure injection lives in crashBetweenInsertAndCommitLosesNeither below
+        // (review 2026-08-05, F10).
         try await store.recordCompletedFocus(session, advancingTo: snapshot)
         let afterCommit = try await store.loadHistory()
         let restoredSnapshot = try await store.loadLiveSnapshot()
@@ -274,5 +266,66 @@ struct SessionStoreTests {
         await #expect(throws: SessionStoreError.self) {
             _ = try await store.loadLiveSnapshot()
         }
+    }
+
+    // MARK: Real crash injection (AC-06 / AC-06b, review F10)
+    //
+    // The previous "crash" tests staged inserts on a throwaway ModelContext and never saved it,
+    // then asserted the rows were invisible — that asserts SwiftData's transaction semantics, not
+    // this store's, and stayed green even if recordCompletedFocus were split into two save() calls
+    // (the precise regression ADR-0002 exists to prevent). These inject a failure INSIDE the write,
+    // after the record has been inserted but before the commit, by handing it a snapshot that
+    // cannot be encoded — so a split implementation leaves the record visible and fails.
+
+    /// A snapshot whose non-finite capturedAt makes JSONEncoder throw inside upsertSnapshotRow.
+    private func makeUnencodableSnapshot() -> Snapshot {
+        makeSnapshot(capturedAt: Date(timeIntervalSince1970: .infinity))
+    }
+
+    @Test("a failure between the record insert and the commit leaves NEITHER half visible")
+    func crashBetweenInsertAndCommitLosesNeither() async throws {
+        let container = try makeTestStoreContainer()
+        let store = SessionStore(container: container)
+        let session = makeFocusSession()
+
+        await #expect(throws: (any Error).self) {
+            try await store.recordCompletedFocus(session, advancingTo: makeUnencodableSnapshot())
+        }
+
+        // AC-06b: an interruption may cost a duplicate, never a record — and it must never leave
+        // a half-written transaction behind either.
+        #expect(try await store.loadHistory().sessions.isEmpty,
+                "the record must not be visible when the write it rode in never committed")
+        #expect(try await store.loadLiveSnapshot() == nil,
+                "the snapshot advance must not be visible either")
+    }
+
+    @Test("the store still works normally after an injected mid-write failure")
+    func storeRecoversAfterInjectedFailure() async throws {
+        let container = try makeTestStoreContainer()
+        let store = SessionStore(container: container)
+
+        _ = try? await store.recordCompletedFocus(makeFocusSession(), advancingTo: makeUnencodableSnapshot())
+
+        let good = makeFocusSession()
+        try await store.recordCompletedFocus(good, advancingTo: makeSnapshot())
+        #expect(try await store.loadHistory().sessions.map(\.id) == [good.id],
+                "exactly the one committed record — the failed write left nothing behind")
+    }
+
+    @Test("recording the same completed focus twice keeps exactly one row (AC-06)")
+    func recordingSameFocusTwiceKeepsOne() async throws {
+        let container = try makeTestStoreContainer()
+        let store = SessionStore(container: container)
+        let session = makeFocusSession()
+
+        // The AC-06 window: the focus was recorded, the app died before the snapshot advance was
+        // durable, and the restore re-emits the same completed focus. Its id is deterministic for
+        // a reconcile-emitted completion, so the second write must not add a second copy.
+        try await store.recordCompletedFocus(session, advancingTo: makeSnapshot())
+        try await store.recordCompletedFocus(session, advancingTo: makeSnapshot())
+
+        #expect(try await store.loadHistory().sessions.count == 1,
+                "a completed focus appears exactly once, however often the restore replays it")
     }
 }
