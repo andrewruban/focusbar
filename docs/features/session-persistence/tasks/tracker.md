@@ -42,3 +42,16 @@ Follow-up tasks from `_review/review-2026-08-05.md`. All 15 done; F18–F21 defe
 | R12 | F13 — popover notice delivery seam | done |
 | R13 | F14 — the three unmeasured §6 budgets | done |
 | R14 | F15 — AC-08 sandbox-container evidence | done |
+
+## Review round 2 — 2026-08-05 (findings F22–F33)
+
+Follow-up tasks from `_review/review-2026-08-05-round2.md`. All 12 findings fixed; none deferred.
+Round 1 closed 15 of its 17 findings genuinely — F13 and F14 were half-done (→ F25, F26), and the
+R-commits introduced three new stage-1 defects (F22, F23, F24).
+
+| Task | Finding | Status |
+|---|---|---|
+| R15 | F29 — package gate made deterministic (`--no-parallel`; the lock alone did not work) | done |
+| R16 | F22, F23, F24, F30 — restore/wake truthfulness + dead code | done |
+| R17 | F25, F26 — the unfinished halves of F13 and F14, both mutation-verified | done |
+| R18 | F27, F28, F31, F32, F33 — AC-08 container leak, sound evidence, test-quality | done |

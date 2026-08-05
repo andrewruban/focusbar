@@ -203,6 +203,26 @@ with no network or file-access keys. The §8-deferred F18–F20 are unchanged an
 
 All 12 findings → **fix now** (Tech Lead, 2026-08-05). None deferred, none dismissed.
 
+## Corrections found while fixing (added 2026-08-05, post-`implement`)
+
+Two findings were right about the symptom but wrong about the cause. Recorded here so the next
+reader trusts the fix, not the original diagnosis:
+
+- **F27's cause was mostly elsewhere.** The record blamed `CompositionDegradedStoreTests.swift:20`
+  calling `makeStoreContainer()` bare. That was real and is fixed — but it was the smaller half.
+  `App/FocusBarTests` is a **hosted** bundle, so `xcodebuild test` launches the app itself and runs
+  `applicationDidFinishLaunching`, which built the production container while unsandboxed. Fixing
+  only the test still left the store being recreated on every run; the delegate now skips
+  persistence setup under the test harness. Consequence for the verdict: the shipped, signed,
+  sandboxed app never resolved to that path, so this was a **test-harness artifact, not a defect in
+  shipped behaviour** — AC-08's stated property held in production throughout. It was still session
+  data written where AC-08 says none goes, so the fix stands.
+- **F29's suggested fix does not work.** The record proposed serializing container creation behind a
+  lock. Implemented and measured: **2 crashes / 25 runs**, because SwiftData performs the store load
+  *outside* `ModelContainer.init`, where such a lock cannot reach. `--no-parallel` measured **0 / 25**
+  and is what shipped. A stress test written against the lock hypothesis never went red and was
+  deleted rather than kept as false assurance.
+
 ## Gate
 
 **CHANGES REQUESTED** — F22–F33 return to `implement`. Ship is blocked until F22–F26 (stage 1) and
