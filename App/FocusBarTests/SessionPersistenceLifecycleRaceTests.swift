@@ -25,7 +25,26 @@ actor DelayedSessionStoring: SessionStoring {
 
     func setStubbedSnapshot(_ snapshot: Snapshot?) { stubbedSnapshot = snapshot }
 
+    /// Signalling that the read has STARTED, so a test can act inside the window rather than
+    /// guessing at it with a wall-clock sleep short enough to land there (review 2026-08-05
+    /// round 2, F31). Without this, a stalled host let `restore()` finish first and the race test
+    /// passed without ever entering the race.
+    private var loadHasBegun = false
+    private var loadBegunWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func waitUntilLoadBegins() async {
+        if loadHasBegun { return }
+        await withCheckedContinuation { loadBegunWaiters.append($0) }
+    }
+
+    private func signalLoadBegan() {
+        loadHasBegun = true
+        for waiter in loadBegunWaiters { waiter.resume() }
+        loadBegunWaiters.removeAll()
+    }
+
     func loadLiveSnapshot() async throws -> Snapshot? {
+        signalLoadBegan()
         if loadDelay != .zero { try? await Task.sleep(for: loadDelay) }
         return stubbedSnapshot
     }
@@ -67,16 +86,29 @@ struct SessionPersistenceLifecycleRaceTests {
         coordinator.attach(to: controller)
 
         let restoring = Task { @MainActor in await coordinator.restore() }
-        try await Task.sleep(for: .milliseconds(30))   // restore is now awaiting the read
+
+        // Wait for the store to report the read has STARTED, rather than sleeping and hoping the
+        // window is still open. The previous version raced a 30 ms sleep against a 120 ms load: on
+        // a stalled host restore() finished first and the assertion below passed vacuously,
+        // without the guard under test ever being reached (review 2026-08-05 round 2, F31).
+        await store.waitUntilLoadBegins()
 
         // The Engineer clicks through and starts a focus before the read lands.
         controller.start(focusDuration: .seconds(1500), title: "started during launch")
         await restoring.value
         try await Task.sleep(for: .milliseconds(40))
 
-        if case .focus = controller.state {} else {
+        guard case .focus(let remaining) = controller.state else {
             Issue.record("a focus started during restore was clobbered; state = \(controller.state)")
+            return
         }
+        // The stored snapshot was idle, so a reconcile would have reset the session outright.
+        // Asserting the live focus is intact — not merely that SOME focus exists — is what
+        // distinguishes "the guard held" from "the timing happened to work out".
+        #expect(remaining == .seconds(1500),
+                "the live focus must be untouched by the snapshot that arrived mid-launch")
+        #expect(controller.snapshot().title == "started during launch",
+                "the Engineer's own input wins over the stored idle snapshot")
         withExtendedLifetime(controller) {}
     }
 

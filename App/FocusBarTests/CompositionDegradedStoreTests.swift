@@ -15,11 +15,49 @@ import FocusData
 @Suite("A non-durable store announces itself (AC-10, F02)")
 struct CompositionDegradedStoreTests {
 
+    /// Exercises the production resolution path, but at an injected temp URL.
+    ///
+    /// Calling `makeStoreContainer()` bare used SwiftData's DEFAULT location, which on the
+    /// unsandboxed test host is `~/Library/Application Support/default.store` — so `make test`
+    /// wrote a real FocusBar session store outside any sandbox container, to a user-visible path
+    /// shared with every other SwiftData app that takes the default. AC-08 says the data "lives
+    /// only inside FocusBar's private sandbox container [and] is never written to a shared or
+    /// user-visible location" (review 2026-08-05 round 2, F27).
     @Test("the composition reports whether the store it built is durable")
     func containerReportsDurability() throws {
-        let resolved = try AppComposition.makeStoreContainer()
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("focusbar-composition-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("store.sqlite")
+
+        let resolved = try AppComposition.makeStoreContainer(url: url)
+
         // On a healthy test host the on-disk container builds fine.
         #expect(resolved.isDurable)
+        #expect(FileManager.default.fileExists(atPath: url.path),
+                "the resolution must honour the injected URL — otherwise this test is writing somewhere else")
+    }
+
+    /// The guard that keeps F27 from coming back: no test may leave a store at SwiftData's default
+    /// location. Scoped to a store carrying THIS feature's entities, so an unrelated app's
+    /// `default.store` cannot fail the suite.
+    @Test("the test run leaves no FocusBar store outside a sandbox container")
+    func testRunWritesNoStoreToTheDefaultLocation() throws {
+        let appSupport = try FileManager.default.url(
+            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false
+        )
+        let stray = appSupport.appendingPathComponent("default.store")
+        guard FileManager.default.fileExists(atPath: stray.path) else { return }
+
+        // A store file is a SQLite db; the entity tables are named Z<ENTITY>. Reading the bytes
+        // avoids depending on sqlite3 being present.
+        let bytes = try Data(contentsOf: stray)
+        let holdsOurEntities = bytes.range(of: Data("ZSTOREDFOCUSSESSION".utf8)) != nil
+            || bytes.range(of: Data("ZSTOREDLIVESNAPSHOT".utf8)) != nil
+        #expect(holdsOurEntities == false, """
+            \(stray.path) holds FocusBar's entities, so something resolved SwiftData's default \
+            location instead of the sandbox container (AC-08). Delete the file and find the caller.
+            """)
     }
 
     @Test("a coordinator told its store is not durable warns at the next popover open")

@@ -60,10 +60,26 @@ enum AppComposition {
     /// so nothing downstream could otherwise tell that the Engineer's sessions are being discarded.
     /// Throws only if even the in-memory container cannot be built, which the caller handles —
     /// architecture-map §Conventions forbids `fatalError` on a recoverable path.
-    static func makeStoreContainer() throws -> ResolvedStore {
+    ///
+    /// `url` exists so tests can exercise this resolution without writing where the app would.
+    /// Production passes `nil` and keeps SwiftData's default, sandbox-relative location — the
+    /// AC-08 property that there is no explicit path is unchanged. A test that let the default
+    /// apply wrote a real session store to `~/Library/Application Support/default.store` on the
+    /// unsandboxed test host, i.e. outside any container and in a user-visible, shared-by-default
+    /// location — the exact thing AC-08 forbids (review 2026-08-05 round 2, F27).
+    static func makeStoreContainer(url: URL? = nil) throws -> ResolvedStore {
         let schema = Schema(versionedSchema: SchemaV1.self)
-        if let container = try? ModelContainer(for: schema, migrationPlan: SessionSchemaMigrationPlan.self) {
-            return ResolvedStore(container: container, isDurable: true)
+        let onDisk: ModelContainer? = if let url {
+            try? ModelContainer(
+                for: schema,
+                migrationPlan: SessionSchemaMigrationPlan.self,
+                configurations: ModelConfiguration(schema: schema, url: url)
+            )
+        } else {
+            try? ModelContainer(for: schema, migrationPlan: SessionSchemaMigrationPlan.self)
+        }
+        if let onDisk {
+            return ResolvedStore(container: onDisk, isDurable: true)
         }
         let inMemory = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
         let fallback = try ModelContainer(
@@ -93,10 +109,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         app.run()
     }
 
+    /// True when this process is hosting the unit-test bundle rather than serving an Engineer.
+    ///
+    /// `App/FocusBarTests` is a hosted bundle, so `xcodebuild test` launches this app and runs
+    /// this delegate. Unsandboxed under the test harness, the production store then resolved to
+    /// SwiftData's default location and `make test` wrote a real session store to
+    /// `~/Library/Application Support/default.store` — outside any container, in a user-visible
+    /// path shared with every other app that takes the default (review 2026-08-05 round 2, F27).
+    /// The shipped app is signed and sandboxed, so it never resolved there; this is a
+    /// test-harness artifact, but it is still session data written where AC-08 says none goes.
+    private static var isRunningUnitTests: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            || NSClassFromString("XCTestCase") != nil
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: SystemClock())
         self.controller = controller
         self.menuBar = menuBar
+
+        // The tests construct their own controllers, coordinators and stores; the host app's
+        // instance would only race them for the store while writing where it should not.
+        guard !Self.isRunningUnitTests else { return }
 
         // If even the in-memory fallback cannot be built the process cannot persist anything at
         // all; the timer still runs, so launch the menu bar without persistence rather than crash.

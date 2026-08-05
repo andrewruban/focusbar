@@ -1,7 +1,19 @@
 # AC-08 verification evidence — session data lives only in the App Sandbox container
 
-**Date:** 2026-08-05 · **Feature:** `session-persistence` · **AC:** AC-08 (US-06)
+**Date:** 2026-08-05 (re-run after review round 2) · **Feature:** `session-persistence` · **AC:** AC-08 (US-06)
 **Raised by:** review 2026-08-05, finding F15 (entitlement wired, but no verification evidence recorded)
+**Re-run for:** review 2026-08-05 round 2, findings F27 + F28 — §3's check could not detect the
+failure mode it claimed to exclude, and a real leak was present at the time it reported clean.
+
+> **Why this document was re-issued.** The first version's §3 searched for `*focusbar*`. SwiftData's
+> default store file is named `default.store`, so that pattern could never match it — and a real
+> FocusBar store *was* sitting at `~/Library/Application Support/default.store` when the check
+> reported "(no results)". The leak came from the app host: `App/FocusBarTests` is a hosted bundle,
+> so `xcodebuild test` launched the unsandboxed app, whose delegate built the production container
+> at SwiftData's default location. The shipped app is signed and sandboxed and never resolved there,
+> so this was a test-harness artifact rather than a defect in shipped behaviour — but it was still
+> session data written where AC-08 says none goes. Fixed by skipping persistence setup under the
+> test harness; §3 below is now a **content**-based check that would have caught it.
 
 ## Why this needs a signed build
 
@@ -38,11 +50,16 @@ user-visible location".
 
 ## 2. The store resolves inside the container
 
-The container was deleted first, then the signed app was launched:
+The store file was absent before launch and created by the signed app's own first run:
 
 ```
-container before: absent
-container after:  EXISTS
+store mtime before launch:
+(no such file)
+
+$ open FocusBar.app        # signed, ad-hoc, sandboxed
+
+store mtime after launch:
+Aug  5 17:43:25 2026 ~/Library/Containers/com.focusbar.app/Data/Library/Application Support/default.store
 
 $ find ~/Library/Containers/com.focusbar.app -name '*.store*'
 ~/Library/Containers/com.focusbar.app/Data/Library/Application Support/default.store
@@ -50,15 +67,38 @@ $ find ~/Library/Containers/com.focusbar.app -name '*.store*'
 ~/Library/Containers/com.focusbar.app/Data/Library/Application Support/default.store-shm
 ```
 
-The SwiftData store resolves at the sandbox-container default path (ADR-0001), with no explicit URL
-in `AppComposition.makeStoreContainer` — the container is what places it there.
+The store did not exist before the launch and does after, so this run — not a leftover — is what
+created it, inside the container. The SwiftData store resolves at the sandbox-container default
+path (ADR-0001), with no explicit URL in `AppComposition.makeStoreContainer` for production; the
+container is what places it there. (`makeStoreContainer` gained an optional `url:` parameter for
+tests only — production still passes `nil` and keeps the default, so this property is unchanged.)
 
-## 3. Nothing is written outside the container
+## 3. Nothing is written outside the container — checked by CONTENT
+
+The store is identified by the entity tables it holds (`ZSTOREDFOCUSSESSION` /
+`ZSTOREDLIVESNAPSHOT`), never by its filename — that is the whole point of the re-run:
+
+```
+$ while IFS= read -r f; do
+    grep -q -a -e 'ZSTOREDFOCUSSESSION' -e 'ZSTOREDLIVESNAPSHOT' "$f" \
+      && echo "LEAK: $f" || echo "not ours: $f"
+  done < <(find ~/Library/Application\ Support -maxdepth 2 -name '*.store')
+
+no .store file at all under ~/Library/Application Support (maxdepth 2)
+```
+
+For comparison, the superseded check on the same clean system:
 
 ```
 $ find ~/Library/Application\ Support -iname '*focusbar*' -maxdepth 2
 (no results)
 ```
+
+Both report clean here — but only the first would have said anything different when the leak was
+present, which is why it replaces the second. The same content check is now automated as a
+regression guard in `App/FocusBarTests/CompositionDegradedStoreTests.swift`
+("the test run leaves no FocusBar store outside a sandbox container"), so it runs on every `make
+test` rather than only when someone remembers to look.
 
 ## Verdict
 

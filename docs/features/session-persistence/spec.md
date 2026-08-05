@@ -312,7 +312,9 @@ presents an unsaved session as a protected one.
       terminate, sleep and wake; launch/terminate shipped inline in `AppDelegate`. Decide whether
       the type absorbs them or the SAD is amended to match the shipped split. Deferred from review
       2026-08-05 (F20). — owner: Tech Lead, due: before `v0.2.0`
-- [ ] The coordinator allocates one unstructured `Task` per tick even when the transition check
-      owes no write (the early-out is decided asynchronously). Spec §6's "0 writes per tick" still
-      holds; this is allocation churn, not writes. Deferred from review 2026-08-05 (F21).
-      — owner: Tech Lead, due: before `v0.2.0`
+- [x] ~~The coordinator allocates one unstructured `Task` per tick even when the transition check
+      owes no write (the early-out is decided asynchronously).~~ Deferred from review 2026-08-05
+      (F21), but **already resolved** by the same round's R8: the `onStateChange` closure now
+      decides `isTransition || session != nil` synchronously and allocates nothing on a no-op tick,
+      so only a real transition creates a `Task` — which is by design. Closed at review round 2
+      (F33), 2026-08-05; no work outstanding.

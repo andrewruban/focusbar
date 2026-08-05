@@ -70,11 +70,15 @@ struct SessionPersistenceUnrestorableResetTests {
 
         // "was reset" must be true of the store, not just of the in-memory engine: loading again
         // must not throw, and must describe an idle session.
-        let reloaded = try await store.loadLiveSnapshot()
-        if let reloaded {
-            if case .idle = reloaded.state {} else {
-                Issue.record("expected the replaced snapshot to be idle, got \(reloaded.state)")
-            }
+        //
+        // `#require`, not `if let`: a nil reload is exactly what happens if the reset ever degrades
+        // to a notice-only row (`StoredLiveSnapshot.carriesSnapshot`), which is the outcome this
+        // test exists to rule out — under `if let` it passed silently (review 2026-08-05 round 2,
+        // F32).
+        let reloaded = try #require(await store.loadLiveSnapshot(),
+                                    "the corrupt row must be REPLACED by a real idle snapshot, not just cleared")
+        if case .idle = reloaded.state {} else {
+            Issue.record("expected the replaced snapshot to be idle, got \(reloaded.state)")
         }
         withExtendedLifetime(controller) {}
     }
