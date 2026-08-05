@@ -8,6 +8,8 @@ options:
 packages:
   FocusCore:
     path: Packages/FocusCore
+  FocusData:
+    path: Packages/FocusData
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -23,6 +25,8 @@ targets:
     dependencies:
       - package: FocusCore
         product: FocusCore
+      - package: FocusData
+        product: FocusData
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.focusbar.app

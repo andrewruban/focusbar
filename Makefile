@@ -9,7 +9,7 @@
 DEVDIR   := $(shell xcode-select -p)
 FW       := $(DEVDIR)/Library/Developer/Frameworks
 INTEROP  := $(DEVDIR)/Library/Developer/usr/lib
-PKG      := Packages/FocusCore
+PKGS     := Packages/FocusCore Packages/FocusData
 
 TESTING_FLAGS := -Xswiftc -F -Xswiftc $(FW) \
                  -Xlinker -F -Xlinker $(FW) \
@@ -19,9 +19,9 @@ TESTING_FLAGS := -Xswiftc -F -Xswiftc $(FW) \
 .PHONY: test vet build
 
 test:
-	swift test --package-path $(PKG) $(TESTING_FLAGS)
+	$(foreach pkg,$(PKGS),swift test --package-path $(pkg) $(TESTING_FLAGS) &&) true
 
 vet:
-	swift build --package-path $(PKG)
+	$(foreach pkg,$(PKGS),swift build --package-path $(pkg) &&) true
 
 build: vet
