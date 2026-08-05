@@ -75,6 +75,19 @@ final class SessionPersistenceCoordinator {
         if let error = box.error { throw error }
     }
 
+    /// True once `restore()` has returned — by any path, including the early "fresh install" and
+    /// "live input already won" returns. Until then the engine's `.idle` is merely its
+    /// construction-time default, not a fact about what is actually retained on disk.
+    ///
+    /// `pendingWrite` is `nil` for the whole of `restore()`'s disk read — it is only assigned once
+    /// `chainedThrowing` runs, which happens AFTER the read completes. So `flushBeforeExit()`
+    /// awaiting `pendingWrite` alone does not protect a ⌘Q that lands during the read itself: it
+    /// would find nothing to drain and write the engine's still-idle state straight over the
+    /// session actually retained on disk — the silent total loss spec N1 forbids (review
+    /// 2026-08-05 round 4, F45). `defer` guarantees this flips only once `restore()` genuinely
+    /// exits, which is exactly the boundary of the unsafe window.
+    private var hasCompletedRestore = false
+
     /// True while `restore()`/`realignAfterWake()` is driving `controller.reconcile(_:)` itself.
     /// `reconcile` triggers the same `onStateChange` hook the ordinary transition-write path
     /// (T6) listens on, and without this guard that path would fire a **second**, redundant
@@ -153,6 +166,7 @@ final class SessionPersistenceCoordinator {
     /// same launch entrypoint. Call once, before the menu bar renders.
     func restore() async {
         guard let controller else { return }
+        defer { hasCompletedRestore = true }
         do {
             guard let snapshot = try await store.loadLiveSnapshot() else {
                 // Fresh install — nothing retained. Already idle by construction; unremarkable.
@@ -322,6 +336,12 @@ final class SessionPersistenceCoordinator {
         // Drain any in-flight transition write first — a focus completed seconds before ⌘Q is
         // still being recorded, and the process must not be allowed to exit without it (F17).
         await pendingWrite?.value
+        // Guard 2 of F45's fix (the composition root supplies guard 1: awaiting the launch
+        // restore's own Task before ever calling this). Even so, defend here: a flush landing
+        // before `restore()` has completed AND before any real transition has happened has no
+        // grounds to believe `.idle` is true — `restore()` may still be mid-read, about to apply
+        // something else entirely. Writing here would race ahead of that and silently discard it.
+        guard hasCompletedRestore || lastAttemptedSnapshot != nil else { return }
         do {
             let snapshot = controller.snapshot()
             lastAttemptedSnapshot = snapshot

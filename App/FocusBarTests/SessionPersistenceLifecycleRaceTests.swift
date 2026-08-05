@@ -187,6 +187,46 @@ struct SessionPersistenceLifecycleRaceTests {
         withExtendedLifetime(controller) {}
     }
 
+    /// F45 — `flushBeforeExit()` awaits `pendingWrite`, but `pendingWrite` is `nil` for the whole of
+    /// `restore()`'s disk read: it is only assigned once `chainedThrowing` runs, which happens
+    /// AFTER the read completes and `reconcile` has been applied. So a ⌘Q that lands while the read
+    /// is still in flight sees no pending write to drain, and `flushBeforeExit` — finding the
+    /// engine at its construction-time `.idle` — writes idle straight over the retained session on
+    /// disk. The Engineer's next launch opens empty: the silent total loss spec N1 forbids
+    /// (review 2026-08-05 round 4, F45).
+    @Test("flushBeforeExit landing during the restore READ does not overwrite the retained session")
+    func flushDuringRestoreReadPreservesTheRetainedSession() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        let store = DelayedSessionStoring(loadDelay: .milliseconds(150))
+        await store.setStubbedSnapshot(
+            makeAppSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now)
+        )
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        let restoring = Task { @MainActor in await coordinator.restore() }
+        // Act once the read is genuinely in flight — the exact window where pendingWrite is nil
+        // and the engine is still idle-by-construction.
+        await store.waitUntilLoadBegins()
+
+        // The Engineer hits ⌘Q while the disk read is still outstanding.
+        await coordinator.flushBeforeExit()
+        await restoring.value
+
+        let idleWrites = await store.savedSnapshots.filter {
+            if case .idle = $0.state { return true }
+            return false
+        }
+        #expect(idleWrites.isEmpty,
+                "a flush that lands mid-restore must never persist idle over a session on disk")
+
+        if case .focus = controller.state {} else {
+            Issue.record("the retained focus must survive a flush that lands mid-restore, got \(controller.state)")
+        }
+        withExtendedLifetime(controller) {}
+    }
+
     /// F17 — transition writes are fire-and-forget Tasks; flushBeforeExit only issued its own
     /// snapshot write and never awaited an outstanding recordCompletedFocus, so the durability of a
     /// focus completed seconds before ⌘Q rested on unspecified task ordering.

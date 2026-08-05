@@ -111,6 +111,64 @@ struct CompositionPersistenceTests {
         #expect(wiring.coordinator.pendingNotice == nil)
     }
 
+    /// F47 — `applicationShouldTerminate` was executed by no test, so replacing `.terminateLater`
+    /// with `.terminateNow` (dropping the final snapshot) or deleting the reply call (hanging every
+    /// quit) both left the app-bundle gate green. `AppComposition.terminate` is the extracted,
+    /// testable seam. It also carries F45's guard 1: awaiting the launch restore's own `Task`
+    /// before ever flushing, so a ⌘Q landing during the restore's disk read cannot race ahead of it.
+    @Test("terminate awaits the launch restore, then the flush, before replying — exactly once")
+    func terminateAwaitsRestoreThenFlushesBeforeReplyingOnce() async throws {
+        let clock = TestClock()
+        // Only the FIRST snapshot write (the restore's own) is slow; a later flush write, if one
+        // happens, would otherwise mask whether ordering was actually enforced.
+        let store = DelayedSessionStoring(
+            loadDelay: .milliseconds(100), writeDelay: .milliseconds(100), slowWrites: 1
+        )
+        await store.setStubbedSnapshot(
+            makeSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now)
+        )
+
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
+        let wiring = AppComposition.wirePersistence(
+            controller: controller, menuBar: menuBar, store: store, storeIsDurable: true
+        )
+
+        var replyCount = 0
+        var repliedWith: Bool?
+        let outcome = AppComposition.terminate(coordinator: wiring.coordinator, awaiting: wiring.restored) { success in
+            replyCount += 1
+            repliedWith = success
+        }
+        #expect(outcome == .terminateLater)
+
+        // ⌘Q landed immediately — the restore's disk read is still in flight, well before either
+        // its reconcile or its write. Nothing must have been reported back yet.
+        #expect(replyCount == 0, "must not reply before the launch restore's own write has landed")
+
+        // The restore's read (100 ms) + its write (100 ms) + margin for the flush's own instant write.
+        try await Task.sleep(for: .milliseconds(280))
+
+        #expect(replyCount == 1, "reply must fire exactly once")
+        #expect(repliedWith == true)
+
+        // And the retained session's real state — never idle — is what ended up durable.
+        let idleWrites = await store.savedSnapshots.filter {
+            if case .idle = $0.state { return true }
+            return false
+        }
+        #expect(idleWrites.isEmpty, "terminate must never let idle land over the restored session")
+        withExtendedLifetime(controller) {}
+    }
+
+    @Test("terminate returns .terminateNow and never replies when there is no persistence coordinator")
+    func terminateWithNoCoordinatorReturnsTerminateNow() async throws {
+        var replyCount = 0
+        let outcome = AppComposition.terminate(coordinator: nil, awaiting: nil) { _ in replyCount += 1 }
+        #expect(outcome == .terminateNow)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(replyCount == 0, "terminateNow must never be paired with a reply call")
+    }
+
     @Test("makePersistence wires the coordinator to observe the given controller")
     func makePersistenceWiresObservation() async throws {
         let container = try makeTestContainer()

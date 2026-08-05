@@ -88,6 +88,35 @@ enum AppComposition {
         )
     }
 
+    /// Durability at exit (sad.md §5/§8, spec §6): block termination until the final snapshot is
+    /// durable, and never let a ⌘Q race ahead of an in-flight launch restore.
+    ///
+    /// Extracted from `AppDelegate.applicationShouldTerminate` because nothing could reach it
+    /// there — no test constructs `AppDelegate`, so replacing `.terminateLater` with
+    /// `.terminateNow`, or deleting the reply call, left the whole gate green while silently
+    /// dropping the final snapshot or hanging every quit forever (review 2026-08-05 round 4, F47).
+    ///
+    /// `restored` is `wirePersistence`'s launch-restore handle, awaited FIRST: `flushBeforeExit()`
+    /// alone only drains `pendingWrite`, which is `nil` for the whole of `restore()`'s disk read —
+    /// so a ⌘Q landing during that read found nothing to wait for and flushed the engine's still-
+    /// idle state over whatever `restore()` was about to apply (F45's guard 1; the coordinator's
+    /// own `hasCompletedRestore` check is guard 2, defence in depth for callers that reach
+    /// `flushBeforeExit()` without going through this seam).
+    @MainActor
+    static func terminate(
+        coordinator: SessionPersistenceCoordinator?,
+        awaiting restored: Task<Void, Never>?,
+        reply: @escaping @MainActor (Bool) -> Void
+    ) -> NSApplication.TerminateReply {
+        guard let coordinator else { return .terminateNow }
+        Task { @MainActor in
+            await restored?.value
+            await coordinator.flushBeforeExit()
+            reply(true)
+        }
+        return .terminateLater
+    }
+
     /// A `ModelContainer` plus whether it is the real on-disk one.
     struct ResolvedStore {
         let container: ModelContainer
@@ -146,6 +175,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBar: MenuBarController?
     private var persistenceCoordinator: SessionPersistenceCoordinator?
     private var lifecycleObserver: AppLifecycleObserver?
+    /// The launch restore's own handle, retained so `applicationShouldTerminate` can await it
+    /// before ever flushing (F45's guard 1) — discarding it, as before, left a ⌘Q free to race the
+    /// restore's disk read.
+    private var launchRestoreTask: Task<Void, Never>?
 
     static func main() {
         let app = NSApplication.shared
@@ -194,16 +227,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         self.persistenceCoordinator = wiring.coordinator
         self.lifecycleObserver = wiring.lifecycleObserver
+        self.launchRestoreTask = wiring.restored
     }
 
-    /// Durability at exit (sad.md §5/§8, spec §6): block termination until the final snapshot is
-    /// durable. `flushBeforeExit()` is the one write the coordinator deliberately awaits.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let persistenceCoordinator else { return .terminateNow }
-        Task { @MainActor in
-            await persistenceCoordinator.flushBeforeExit()
-            NSApp.reply(toApplicationShouldTerminate: true)
+        AppComposition.terminate(coordinator: persistenceCoordinator, awaiting: launchRestoreTask) { success in
+            NSApp.reply(toApplicationShouldTerminate: success)
         }
-        return .terminateLater
     }
 }
