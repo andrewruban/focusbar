@@ -15,12 +15,26 @@ actor DelayedSessionStoring: SessionStoring {
     let recordDelay: Duration
     private(set) var recordedSessions: [FocusSession] = []
     private(set) var savedSnapshots: [Snapshot] = []
+    private(set) var noticesOnWrites: [PendingNotice] = []
     private(set) var completedWrites = 0
 
-    init(loadDelay: Duration = .zero, writeDelay: Duration = .zero, recordDelay: Duration = .zero) {
+    /// How many of the first snapshot writes are slow. Lets a test make *one specific* write
+    /// (the launch restore's) linger while every later write — notably the exit flush's own — is
+    /// instant. Without that asymmetry a slow flush write outlives the write it is supposed to be
+    /// waiting for, and the test passes whether or not the flush actually waits.
+    let slowWrites: Int
+    private var snapshotWriteCount = 0
+
+    init(
+        loadDelay: Duration = .zero,
+        writeDelay: Duration = .zero,
+        recordDelay: Duration = .zero,
+        slowWrites: Int = .max
+    ) {
         self.loadDelay = loadDelay
         self.writeDelay = writeDelay
         self.recordDelay = recordDelay
+        self.slowWrites = slowWrites
     }
 
     func setStubbedSnapshot(_ snapshot: Snapshot?) { stubbedSnapshot = snapshot }
@@ -43,14 +57,34 @@ actor DelayedSessionStoring: SessionStoring {
         loadBegunWaiters.removeAll()
     }
 
+    /// The same handshake for writes, so a test can act once a write is genuinely in flight
+    /// rather than guessing when it started.
+    private var writeHasBegun = false
+    private var writeBegunWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func waitUntilWriteBegins() async {
+        if writeHasBegun { return }
+        await withCheckedContinuation { writeBegunWaiters.append($0) }
+    }
+
+    private func signalWriteBegan() {
+        writeHasBegun = true
+        for waiter in writeBegunWaiters { waiter.resume() }
+        writeBegunWaiters.removeAll()
+    }
+
     func loadLiveSnapshot() async throws -> Snapshot? {
         signalLoadBegan()
         if loadDelay != .zero { try? await Task.sleep(for: loadDelay) }
         return stubbedSnapshot
     }
     func saveLiveSnapshot(_ snapshot: Snapshot, markingPending notice: PendingNotice?) async throws {
-        if writeDelay != .zero { try? await Task.sleep(for: writeDelay) }
+        signalWriteBegan()
+        snapshotWriteCount += 1
+        let isSlow = snapshotWriteCount <= slowWrites
+        if writeDelay != .zero, isSlow { try? await Task.sleep(for: writeDelay) }
         savedSnapshots.append(snapshot)
+        if let notice { noticesOnWrites.append(notice) }
         completedWrites += 1
     }
     func recordCompletedFocus(
@@ -109,6 +143,42 @@ struct SessionPersistenceLifecycleRaceTests {
                 "the live focus must be untouched by the snapshot that arrived mid-launch")
         #expect(controller.snapshot().title == "started during launch",
                 "the Engineer's own input wins over the stored idle snapshot")
+        withExtendedLifetime(controller) {}
+    }
+
+    /// F39 — `pendingWrite` was documented as the chain "every owed write links onto … so the exit
+    /// flush has one handle to await", but only *transition* writes ever linked onto it. The
+    /// restore and wake writes ran off-chain, so ⌘Q during a launch restore returned without
+    /// awaiting the write carrying the AC-01/AC-05 notice — the very anomaly ADR-0005 made the
+    /// notice atomic to prevent, reappearing at exit (review 2026-08-05 round 3).
+    @Test("the exit flush waits for an in-flight RESTORE write, not only transition writes")
+    func exitFlushAwaitsInFlightRestoreWrite() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        // Only the restore's own write lingers; the flush's write is instant, so the flush cannot
+        // pass this test simply by being slow itself.
+        let store = DelayedSessionStoring(writeDelay: .milliseconds(200), slowWrites: 1)
+        // A retained focus: restore will reconcile it and write, carrying the restore banner.
+        await store.setStubbedSnapshot(
+            makeAppSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now)
+        )
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        let restoring = Task { @MainActor in await coordinator.restore() }
+        // Act only once the restore write is genuinely in flight — no sleep-and-hope.
+        await store.waitUntilWriteBegins()
+
+        // The Engineer hits ⌘Q. Termination is gated on this call alone.
+        await coordinator.flushBeforeExit()
+
+        #expect(await store.completedWrites >= 2, """
+            the flush returned while the restore write was still in flight — the process would be \
+            allowed to exit with the restored snapshot and its banner unsaved
+            """)
+        #expect(await store.noticesOnWrites.contains(.restoreBanner),
+                "the notice-carrying restore write must have landed before exit")
+        await restoring.value
         withExtendedLifetime(controller) {}
     }
 

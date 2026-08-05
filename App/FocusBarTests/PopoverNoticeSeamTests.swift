@@ -42,11 +42,19 @@ struct PopoverNoticeSeamTests {
         coordinator.attach(to: controller)
         await coordinator.refreshPendingNotice()
 
-        let host = NSHostingView(rootView: PopoverView(controller: controller, persistence: coordinator))
-        host.layout()
-        let height = host.fittingSize.height
+        let height = Self.height(of: controller, coordinator)
         withExtendedLifetime(controller) {}
         return height
+    }
+
+    /// Renders a popover over the GIVEN controller + coordinator, so a test can measure the same
+    /// pair before and after an action rather than two independently-built ones.
+    private static func height(
+        of controller: SessionController, _ coordinator: SessionPersistenceCoordinator
+    ) -> CGFloat {
+        let host = NSHostingView(rootView: PopoverView(controller: controller, persistence: coordinator))
+        host.layout()
+        return host.fittingSize.height
     }
 
     /// Every notice kind must actually reach the popover's rendered body, and dismissing must
@@ -58,7 +66,9 @@ struct PopoverNoticeSeamTests {
         #expect(coordinator.pendingNotice == notice, "the notice must be the one shown")
 
         let baseline = await renderedHeight(notice: nil)
-        let withBanner = await renderedHeight(notice: notice)
+        // Measured on THIS coordinator, so the later post-dismissal measurement is a
+        // before/after of the same object rather than two independent constructions.
+        let withBanner = Self.height(of: controller, coordinator)
 
         // The banner is a padded HStack (10pt inner + 12pt outer) around at least one line of
         // callout text, so the delta is tens of points — well clear of a rounding difference.
@@ -78,9 +88,14 @@ struct PopoverNoticeSeamTests {
         #expect(try await store.pendingNotices().contains(notice) == false,
                 "dismissal is durable, so the notice does not return next launch")
 
-        // Dismissal must also remove the banner from the render, not just from the coordinator.
-        let afterDismiss = await renderedHeight(notice: nil)
+        // Dismissal must also remove the banner from the render, not just from the coordinator —
+        // measured by re-rendering THE DISMISSED coordinator. The previous version called
+        // `renderedHeight(notice: nil)` again, which builds a brand-new coordinator that never had
+        // a notice: `f(nil) == f(nil)`, green even if dismissal left the banner on screen (review
+        // 2026-08-05 round 3, F35).
+        let afterDismiss = Self.height(of: controller, coordinator)
         #expect(afterDismiss == baseline, "a dismissed notice leaves no banner behind")
+        #expect(afterDismiss < withBanner, "the popover must shrink back once the banner is gone")
         withExtendedLifetime(controller) {}
     }
 
@@ -93,9 +108,11 @@ struct PopoverNoticeSeamTests {
 
         #expect(coordinator.pendingNotice == nil)
 
-        // Asserted against the banner-bearing render rather than against zero, so this case can
-        // fail if the "no notice" branch ever starts drawing one.
-        let baseline = await renderedHeight(notice: nil)
+        // Measured on THIS coordinator — the one just asserted to have nothing pending — and
+        // compared against a banner-bearing render, so the case fails if the "no notice" path ever
+        // starts drawing one. Re-deriving both heights from fresh coordinators (as this did) made
+        // the assertion independent of the coordinator under test (F35).
+        let baseline = Self.height(of: controller, coordinator)
         let withBanner = await renderedHeight(notice: .restoreBanner)
         #expect(baseline > 0, "the popover still renders its picker/controls")
         #expect(baseline < withBanner, "no notice pending means no banner in the rendered body")

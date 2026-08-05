@@ -44,9 +44,36 @@ final class SessionPersistenceCoordinator {
     /// store cannot also silence the warning about itself (ADR-0005; review F03).
     private var undurableNotices: Set<PendingNotice> = []
 
-    /// The tail of the serialized transition-write chain. Every owed write links onto it, so the
-    /// writes stay ordered and the exit flush has one handle to await (F17).
+    /// The tail of the serialized write chain. **Every** owed write links onto it — transition,
+    /// restore and wake alike — so the writes stay ordered and `flushBeforeExit()` has a single
+    /// handle to await (F17).
+    ///
+    /// Restore and wake used to write off-chain, which made that promise false for them: ⌘Q during
+    /// a launch restore returned without awaiting the write carrying the AC-01/AC-05 notice, so a
+    /// notice ADR-0005 had deliberately made atomic could still be lost at exit (review 2026-08-05
+    /// round 3, F39).
     private var pendingWrite: Task<Void, Never>?
+
+    /// Runs `operation` as the next link in the write chain, awaits it, and rethrows whatever it
+    /// threw — so callers keep their existing `do`/`catch` behaviour unchanged.
+    ///
+    /// The caller still waits for its own write exactly as before; the difference is that
+    /// `pendingWrite` refers to it for the duration, so a concurrent `flushBeforeExit()` drains it
+    /// instead of racing past. Assigning `pendingWrite` before the first `await` is what makes it
+    /// visible to a flush arriving immediately afterwards. The chain task itself never throws —
+    /// the error travels in a box — because `flushBeforeExit` awaits it and must not inherit a
+    /// failure that belongs to another caller.
+    private func chainedThrowing(_ operation: @escaping @MainActor () async throws -> Void) async throws {
+        let previous = pendingWrite
+        let box = ThrownError()
+        let task = Task { @MainActor in
+            await previous?.value
+            do { try await operation() } catch { box.error = error }
+        }
+        pendingWrite = task
+        await task.value
+        if let error = box.error { throw error }
+    }
 
     /// True while `restore()`/`realignAfterWake()` is driving `controller.reconcile(_:)` itself.
     /// `reconcile` triggers the same `onStateChange` hook the ordinary transition-write path
@@ -191,12 +218,15 @@ final class SessionPersistenceCoordinator {
             let advanced = controller.snapshot()
             lastAttemptedSnapshot = advanced
             do {
-                if let emitted {
-                    try await store.recordCompletedFocus(
-                        emitted, advancingTo: advanced, markingPending: noticeOwed
-                    )
-                } else {
-                    try await store.saveLiveSnapshot(advanced, markingPending: noticeOwed)
+                // On the chain (F39), so ⌘Q mid-restore drains this write instead of racing it.
+                try await chainedThrowing {
+                    if let emitted {
+                        try await self.store.recordCompletedFocus(
+                            emitted, advancingTo: advanced, markingPending: noticeOwed
+                        )
+                    } else {
+                        try await self.store.saveLiveSnapshot(advanced, markingPending: noticeOwed)
+                    }
                 }
                 consecutiveFailures = 0
             } catch {
@@ -265,10 +295,14 @@ final class SessionPersistenceCoordinator {
 
             let advanced = controller.snapshot()
             lastAttemptedSnapshot = advanced
-            if let emitted {
-                try await store.recordCompletedFocus(emitted, advancingTo: advanced)
-            } else {
-                try await store.saveLiveSnapshot(advanced)
+            // On the chain (F39) for the same reason restore is: a wake write must not be racing
+            // an exit flush or a transition write the Engineer started right after waking.
+            try await chainedThrowing {
+                if let emitted {
+                    try await self.store.recordCompletedFocus(emitted, advancingTo: advanced)
+                } else {
+                    try await self.store.saveLiveSnapshot(advanced)
+                }
             }
             consecutiveFailures = 0
         } catch {
@@ -378,6 +412,13 @@ final class SessionPersistenceCoordinator {
     private static func rank(_ notice: PendingNotice) -> Int {
         noticePriority.firstIndex(of: notice) ?? noticePriority.count
     }
+}
+
+/// Carries an error out of the write chain's non-throwing `Task` back to the caller that owned it.
+/// `@MainActor` throughout, so a plain reference type is sufficient.
+@MainActor
+private final class ThrownError {
+    var error: Error?
 }
 
 /// The case-only view of `TimerState` — the transition-detection comparator. Deliberately

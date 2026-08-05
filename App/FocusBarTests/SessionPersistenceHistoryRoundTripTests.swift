@@ -17,19 +17,29 @@ import FocusData
 @Suite("AC-03 — a completed focus survives a relaunch intact")
 struct SessionPersistenceHistoryRoundTripTests {
 
-    private func makeContainer() throws -> ModelContainer {
-        return try makeTestContainer()
+    /// A fresh temp directory for a REAL on-disk store, plus the URL to reopen it at.
+    ///
+    /// The relaunch tests used to build one in-memory container and hand a second controller the
+    /// same live `ModelContainer` — which proves the object graph works, but never that a byte
+    /// reached disk. Nothing in the feature reopened a store file, so the property spec §6's
+    /// "durability at graceful quit" row and AC-03 actually claim was untested (review 2026-08-05
+    /// round 3, F36). These build a real sqlite store and open it a second time.
+    private func makeStoreURL() throws -> URL {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("focusbar-relaunch-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("store.sqlite")
     }
 
     @Test("a focus finished live is read back after relaunch with every field intact")
     func completedFocusSurvivesRelaunchFieldForField() async throws {
-        let container = try makeContainer()
-        let store = SessionStore(container: container)
+        let url = try makeStoreURL()
+        var store: SessionStore? = SessionStore(container: try makeTestContainer(at: url))
         let clock = TestClock()
 
         // --- session 1: run a focus to completion through the real store ---
         let controller = SessionController(clock: clock)
-        let coordinator = SessionPersistenceCoordinator(store: store)
+        let coordinator = SessionPersistenceCoordinator(store: try #require(store))
         coordinator.attach(to: controller)
 
         controller.start(focusDuration: .seconds(1500), title: "write the parser")
@@ -40,13 +50,17 @@ struct SessionPersistenceHistoryRoundTripTests {
         controller.finishOvertime()
         await coordinator.flushBeforeExit()     // drains the in-flight record write
 
-        // --- session 2: a fresh controller + coordinator over the same store ---
+        // --- quit: drop the first container entirely, then REOPEN the file on disk ---
+        store = nil
+        let reopened = SessionStore(container: try makeTestContainer(at: url))
+
+        // --- session 2: a fresh controller + coordinator over the reopened store ---
         let relaunchedController = SessionController(clock: clock)
-        let relaunched = SessionPersistenceCoordinator(store: store)
+        let relaunched = SessionPersistenceCoordinator(store: reopened)
         relaunched.attach(to: relaunchedController)
         await relaunched.restore()
 
-        let history = try await store.loadHistory()
+        let history = try await reopened.loadHistory()
         #expect(history.hadDamagedRecords == false)
         #expect(history.sessions.count == 1, "exactly one completed focus, surviving the relaunch")
 
@@ -68,13 +82,13 @@ struct SessionPersistenceHistoryRoundTripTests {
     /// value (an idle snapshot, say) left every test green (review 2026-08-05 round 2, F26).
     @Test("the snapshot flushed at ⌘Q is the one a relaunch reads back (spec §6)")
     func exitFlushPayloadSurvivesRelaunch() async throws {
-        let container = try makeContainer()
-        let store = SessionStore(container: container)
+        let url = try makeStoreURL()
+        var store: SessionStore? = SessionStore(container: try makeTestContainer(at: url))
         let clock = TestClock()
 
         // --- session 1: a focus is running, then the Engineer quits ---
         let controller = SessionController(clock: clock)
-        let coordinator = SessionPersistenceCoordinator(store: store)
+        let coordinator = SessionPersistenceCoordinator(store: try #require(store))
         coordinator.attach(to: controller)
 
         controller.start(focusDuration: .seconds(1500), title: "ship the release")
@@ -84,9 +98,12 @@ struct SessionPersistenceHistoryRoundTripTests {
         try await Task.sleep(for: .milliseconds(20))
         await coordinator.flushBeforeExit()     // ⌘Q
 
-        // --- session 2: relaunch reads back what the flush wrote ---
+        // --- session 2: drop the container and REOPEN the file, so the assertion below is about
+        //     what survived to disk rather than what is still in a live container ---
+        store = nil
+        let reopened = SessionStore(container: try makeTestContainer(at: url))
         let relaunchedController = SessionController(clock: clock)
-        let relaunched = SessionPersistenceCoordinator(store: store)
+        let relaunched = SessionPersistenceCoordinator(store: reopened)
         relaunched.attach(to: relaunchedController)
         await relaunched.restore()
 
@@ -105,8 +122,7 @@ struct SessionPersistenceHistoryRoundTripTests {
 
     @Test("a focus ended early round-trips with actual < planned and no overtime")
     func earlyEndRoundTrips() async throws {
-        let container = try makeContainer()
-        let store = SessionStore(container: container)
+        let store = SessionStore(container: try makeTestContainer())
         let clock = TestClock()
         let controller = SessionController(clock: clock)
         let coordinator = SessionPersistenceCoordinator(store: store)
