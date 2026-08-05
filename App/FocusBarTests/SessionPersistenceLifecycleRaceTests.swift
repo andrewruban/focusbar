@@ -233,6 +233,41 @@ struct SessionPersistenceLifecycleRaceTests {
         withExtendedLifetime(controller) {}
     }
 
+    /// F54 — the F16 guard's proxy for "no live input yet" is `if case .idle = controller.state`.
+    /// A start-THEN-cancel inside the read window (spec §6 budgets it at up to 500 ms) leaves the
+    /// engine back at `.idle`, so the guard does not fire: `restore()` goes on to reconcile the
+    /// snapshot it read BEFORE the cancel and applies it — reversing the Engineer's own
+    /// cancellation and resurrecting exactly the ghost AC-07 forbids ("a cancelled or idle state
+    /// is itself persisted so a stale earlier session cannot come back"). Missed by all five
+    /// rounds; same window and class as F16/F45 (review 2026-08-05 round 5, F54).
+    @Test("a start-then-cancel during the restore READ does not resurrect the stale snapshot (AC-07)")
+    func startThenCancelDuringRestoreReadStaysIdle() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        let store = DelayedSessionStoring(loadDelay: .milliseconds(150))
+        // A retained non-idle session on disk — resurrecting it is exactly the ghost under test.
+        await store.setStubbedSnapshot(
+            makeAppSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now)
+        )
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        let restoring = Task { @MainActor in await coordinator.restore() }
+        await store.waitUntilLoadBegins()
+
+        // The Engineer starts AND cancels before the read lands — a deliberate act, not "nothing
+        // has happened yet", even though the engine is back at .idle by the time restore checks.
+        controller.start(focusDuration: .seconds(1500), title: "started during launch")
+        controller.cancel()
+
+        await restoring.value
+
+        if case .idle = controller.state {} else {
+            Issue.record("the cancelled session must not be resurrected by the pending restore, got \(controller.state)")
+        }
+        withExtendedLifetime(controller) {}
+    }
+
     /// F46 — F39 chained the restore SUCCESS path and the wake write, but the AC-05
     /// unrestorable-reset write (the catch branch that replaces an unreadable snapshot with idle,
     /// carrying `.unrestorableState` in the same write) was still off-chain. ⌘Q while that write

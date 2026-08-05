@@ -97,6 +97,17 @@ final class SessionPersistenceCoordinator {
     /// exits, which is exactly the boundary of the unsafe window.
     private var hasCompletedRestore = false
 
+    /// True once the Engineer (or the tick loop, which cannot run before they start something) has
+    /// driven any real state change — set the moment `attach`'s `onStateChange` closure fires from
+    /// genuine input, never from a controlled `reconcile`.
+    ///
+    /// `restore()`'s F16 guard used to ask only "is the engine idle right now?" — but a
+    /// start-THEN-cancel inside the read window leaves the engine back at `.idle` without this
+    /// having been "nothing happened yet". Judging by current state alone let `restore()` reconcile
+    /// the stale snapshot it read before the cancel and resurrect a session the Engineer had just
+    /// retired — the ghost AC-07 forbids (review 2026-08-05 round 5, F54).
+    private var hasSeenLiveInput = false
+
     /// True while `restore()`/`realignAfterWake()` is driving `controller.reconcile(_:)` itself.
     /// `reconcile` triggers the same `onStateChange` hook the ordinary transition-write path
     /// (T6) listens on, and without this guard that path would fire a **second**, redundant
@@ -118,6 +129,10 @@ final class SessionPersistenceCoordinator {
         self.lastCase = TimerStateCase(controller.state)
         controller.onStateChange = { [weak self] state, session in
             guard let self, !self.isApplyingControlledReconcile else { return }
+            // Any call reaching here is genuine live input, never a controlled reconcile — set
+            // unconditionally, before the same-case-tick early-out below, so even a same-case tick
+            // counts (it could only fire because a real transition started the loop). F54.
+            self.hasSeenLiveInput = true
             // Decide synchronously whether anything is owed. A same-case tick with no emitted
             // record owes nothing (spec §6: 0 writes per tick), and settling that here keeps the
             // serialized chain below made of real writes only.
@@ -189,7 +204,15 @@ final class SessionPersistenceCoordinator {
             // would clobber it, and its own transition write is suppressed while this reconcile
             // runs — losing it from memory AND disk (review F16). The engine is only "idle by
             // construction" until the first user action; once it is not, live input wins.
-            if case .idle = controller.state {} else {
+            //
+            // Judged by `hasSeenLiveInput`, not by current state alone: a start-then-cancel inside
+            // the read window leaves the engine back at `.idle`, indistinguishable by state from
+            // "nothing has happened yet" — reconciling the stale snapshot in that case resurrects
+            // a session the Engineer had just retired, the ghost AC-07 forbids (review round 5,
+            // F54). Whenever `hasSeenLiveInput` is false the engine cannot have left `.idle` at
+            // all (every transition sets it before changing state), so this single check subsumes
+            // the plain state check it replaces.
+            if hasSeenLiveInput {
                 lastCase = TimerStateCase(controller.state)
                 await checkHistoryForDamage()
                 return
