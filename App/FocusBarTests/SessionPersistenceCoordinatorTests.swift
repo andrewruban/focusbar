@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import AppKit
 import FocusCore
 @testable import FocusBar
 
@@ -271,5 +272,79 @@ struct SessionPersistenceCoordinatorRestoreTests {
 extension Duration {
     var asTestSeconds: Double {
         Double(components.seconds) + Double(components.attoseconds) / 1e18
+    }
+}
+
+@MainActor
+@Suite("SessionPersistenceCoordinator — wake realignment (flow 3)")
+struct SessionPersistenceCoordinatorWakeTests {
+
+    @Test("wake realigns silently — no notice is queued, unlike restore's banner")
+    func wakeIsSilent() async throws {
+        let clock = TestClock(now: Date(timeIntervalSince1970: 1_700_001_000))
+        let controller = SessionController(clock: clock)
+        let store = SpySessionStoring()
+        await store.setStubbedSnapshot(makeSnapshot(
+            state: .focus(remaining: .seconds(1500)),
+            capturedAt: Date(timeIntervalSince1970: 1_700_000_500)
+        ))
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        await coordinator.realignAfterWake()
+
+        if case .focus(let remaining) = controller.state {
+            #expect(remaining.asTestSeconds == 1000)
+        } else {
+            Issue.record("expected .focus, got \(controller.state)")
+        }
+        let notices = await store.noticeChanges
+        #expect(!notices.contains { $0.1 == true }, "wake must queue no notice at all")
+    }
+
+    @Test("a snapshot captured later than now (clock moved backward) preserves the session rather than resetting it (AC-09b)")
+    func backwardClockPreservesSession() async throws {
+        let clock = TestClock(now: Date(timeIntervalSince1970: 1_700_000_000))
+        let controller = SessionController(clock: clock)
+        let store = SpySessionStoring()
+        // capturedAt is LATER than the clock's now — the system clock moved backward.
+        await store.setStubbedSnapshot(makeSnapshot(
+            state: .focus(remaining: .seconds(900)),
+            capturedAt: Date(timeIntervalSince1970: 1_700_000_100)
+        ))
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        await coordinator.realignAfterWake()
+
+        if case .focus(let remaining) = controller.state {
+            #expect(remaining.asTestSeconds == 900, "elapsed must clamp to zero, not go negative or reset")
+        } else {
+            Issue.record("expected the session preserved as .focus, got \(controller.state)")
+        }
+    }
+
+    @Test("AppLifecycleObserver calls realignAfterWake on a wake notification")
+    func observerCallsCoordinatorOnWake() async throws {
+        let clock = TestClock(now: Date(timeIntervalSince1970: 1_700_001_000))
+        let controller = SessionController(clock: clock)
+        let store = SpySessionStoring()
+        await store.setStubbedSnapshot(makeSnapshot(
+            state: .focus(remaining: .seconds(1500)),
+            capturedAt: Date(timeIntervalSince1970: 1_700_000_500)
+        ))
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+        let observer = AppLifecycleObserver(coordinator: coordinator)
+        _ = observer // keep alive for the duration of the test
+
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        try await Task.sleep(for: .milliseconds(50))
+
+        if case .focus(let remaining) = controller.state {
+            #expect(remaining.asTestSeconds == 1000)
+        } else {
+            Issue.record("expected the observer to have triggered realignment, got \(controller.state)")
+        }
     }
 }

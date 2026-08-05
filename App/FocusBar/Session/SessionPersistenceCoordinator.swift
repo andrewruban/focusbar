@@ -119,6 +119,34 @@ final class SessionPersistenceCoordinator {
         await checkHistoryForDamage()
     }
 
+    /// Wake realignment (flow 3, spec AC-02/AC-09b) — identical read → reconcile → apply
+    /// sequence to `restore()`, but deliberately silent: no notice is ever queued, however many
+    /// times the Mac wakes (CONTEXT.md's Restore-vs-wake-alignment distinction). A backward clock
+    /// (AC-09b) needs no special handling here — the engine's own elapsed-clamp already preserves
+    /// the session; this simply doesn't get in its way.
+    func realignAfterWake() async {
+        guard let controller else { return }
+        do {
+            guard let snapshot = try await store.loadLiveSnapshot() else { return }
+
+            isApplyingControlledReconcile = true
+            let emitted = controller.reconcile(snapshot)
+            isApplyingControlledReconcile = false
+            lastCase = TimerStateCase(controller.state)
+
+            if let emitted {
+                try await store.recordCompletedFocus(emitted, advancingTo: controller.snapshot())
+            } else {
+                try await store.saveLiveSnapshot(controller.snapshot())
+            }
+            consecutiveFailures = 0
+        } catch {
+            // No AC covers a load failure specifically at wake (as opposed to launch); treated as
+            // an ordinary write-path failure feeding the AC-10 counter.
+            await recordWriteFailure()
+        }
+    }
+
     /// AC-05b: a damaged history row is excluded, never all-or-nothing — this only queues the
     /// notice; it never blocks or alters the snapshot's own restore outcome above.
     private func checkHistoryForDamage() async {
