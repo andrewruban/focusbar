@@ -29,6 +29,17 @@ final class SessionPersistenceCoordinator {
     /// the AC-10 counter. Reset to zero on any success.
     private(set) var consecutiveFailures = 0
 
+    /// The most recent snapshot handed to the store, **whether or not that write landed**.
+    ///
+    /// Wake realignment must reconcile a snapshot whose `capturedAt` predates the sleep — that
+    /// anchor is what turns wall-clock elapsed into the advanced state (AC-02), and it is why wake
+    /// cannot simply reconcile `controller.snapshot()`, which stamps `capturedAt = now` and would
+    /// compute zero elapsed. Normally the stored row *is* that anchor. But writes are best-effort,
+    /// so while they are failing the stored row lags the engine, and reconciling it would revert
+    /// the Engineer's running session (review 2026-08-05, F06). This keeps the anchor the engine
+    /// actually reached, so a lagging store can never roll the session backwards.
+    private var lastAttemptedSnapshot: Snapshot?
+
     /// True while `restore()`/`realignAfterWake()` is driving `controller.reconcile(_:)` itself.
     /// `reconcile` triggers the same `onStateChange` hook the ordinary transition-write path
     /// (T6) listens on, and without this guard that path would fire a **second**, redundant
@@ -64,16 +75,32 @@ final class SessionPersistenceCoordinator {
         guard isTransition || session != nil else { return }
         guard let controller else { return }
 
+        // Stamped once and reused for both the write and the wake anchor, so the anchor records
+        // exactly what we tried to persist (F06).
+        let snapshot = controller.snapshot()
+        lastAttemptedSnapshot = snapshot
         do {
             if let session {
-                try await store.recordCompletedFocus(session, advancingTo: controller.snapshot())
+                try await store.recordCompletedFocus(session, advancingTo: snapshot)
             } else {
-                try await store.saveLiveSnapshot(controller.snapshot())
+                try await store.saveLiveSnapshot(snapshot)
             }
             consecutiveFailures = 0
         } catch {
             await recordWriteFailure()
         }
+    }
+
+    /// Which snapshot wake should reconcile. The stored row is the normal answer — its `capturedAt`
+    /// predates the sleep, which is what makes the elapsed math right. But when writes have been
+    /// failing the store is known to be behind the engine, and applying it would silently revert a
+    /// running session (F06); in that case the last snapshot we *attempted* is the freshest
+    /// truthful anchor we hold.
+    private func freshestSnapshotForWake() async throws -> Snapshot? {
+        if consecutiveFailures > 0, let pending = lastAttemptedSnapshot {
+            return pending
+        }
+        return try await store.loadLiveSnapshot()
     }
 
     /// Restore on launch (flow 1) plus the damaged-history check (flow 5) — both triggered by the
@@ -114,13 +141,15 @@ final class SessionPersistenceCoordinator {
             isApplyingControlledReconcile = false
             lastCase = TimerStateCase(controller.state)
 
+            let advanced = controller.snapshot()
+            lastAttemptedSnapshot = advanced
             do {
                 if let emitted {
                     try await store.recordCompletedFocus(
-                        emitted, advancingTo: controller.snapshot(), markingPending: noticeOwed
+                        emitted, advancingTo: advanced, markingPending: noticeOwed
                     )
                 } else {
-                    try await store.saveLiveSnapshot(controller.snapshot(), markingPending: noticeOwed)
+                    try await store.saveLiveSnapshot(advanced, markingPending: noticeOwed)
                 }
                 consecutiveFailures = 0
             } catch {
@@ -159,17 +188,19 @@ final class SessionPersistenceCoordinator {
     func realignAfterWake() async {
         guard let controller else { return }
         do {
-            guard let snapshot = try await store.loadLiveSnapshot() else { return }
+            guard let snapshot = try await freshestSnapshotForWake() else { return }
 
             isApplyingControlledReconcile = true
             let emitted = controller.reconcile(snapshot)
             isApplyingControlledReconcile = false
             lastCase = TimerStateCase(controller.state)
 
+            let advanced = controller.snapshot()
+            lastAttemptedSnapshot = advanced
             if let emitted {
-                try await store.recordCompletedFocus(emitted, advancingTo: controller.snapshot())
+                try await store.recordCompletedFocus(emitted, advancingTo: advanced)
             } else {
-                try await store.saveLiveSnapshot(controller.snapshot())
+                try await store.saveLiveSnapshot(advanced)
             }
             consecutiveFailures = 0
         } catch {
@@ -187,7 +218,9 @@ final class SessionPersistenceCoordinator {
     func flushBeforeExit() async {
         guard let controller else { return }
         do {
-            try await store.saveLiveSnapshot(controller.snapshot())
+            let snapshot = controller.snapshot()
+            lastAttemptedSnapshot = snapshot
+            try await store.saveLiveSnapshot(snapshot)
             consecutiveFailures = 0
         } catch {
             await recordWriteFailure()
