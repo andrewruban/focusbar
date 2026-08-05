@@ -11,10 +11,7 @@ import FocusData
 struct SessionPersistenceHistoryAndSleepTests {
 
     private func makeStore() throws -> (SessionStore, ModelContainer) {
-        let container = try ModelContainer(
-            for: Schema(versionedSchema: SchemaV1.self), migrationPlan: SessionSchemaMigrationPlan.self,
-            configurations: ModelConfiguration(schema: Schema(versionedSchema: SchemaV1.self), isStoredInMemoryOnly: true)
-        )
+        let container = try makeTestContainer()
         return (SessionStore(container: container), container)
     }
 

@@ -15,11 +15,7 @@ struct CompositionPersistenceTests {
 
     @Test("restoring a non-idle session updates both the controller and the menu-bar title, via the real store")
     func restoreFlowsThroughToTheMenuBarTitle() async throws {
-        let container = try ModelContainer(
-            for: Schema(versionedSchema: SchemaV1.self),
-            migrationPlan: SessionSchemaMigrationPlan.self,
-            configurations: ModelConfiguration(schema: Schema(versionedSchema: SchemaV1.self), isStoredInMemoryOnly: true)
-        )
+        let container = try makeTestContainer()
         let store = SessionStore(container: container)
         // Seed a retained live session, as if a previous run quit mid-focus.
         try await store.saveLiveSnapshot(makeSnapshot(
@@ -45,11 +41,7 @@ struct CompositionPersistenceTests {
 
     @Test("makePersistence wires the coordinator to observe the given controller")
     func makePersistenceWiresObservation() async throws {
-        let container = try ModelContainer(
-            for: Schema(versionedSchema: SchemaV1.self),
-            migrationPlan: SessionSchemaMigrationPlan.self,
-            configurations: ModelConfiguration(schema: Schema(versionedSchema: SchemaV1.self), isStoredInMemoryOnly: true)
-        )
+        let container = try makeTestContainer()
         let store = SessionStore(container: container)
         let (controller, _) = AppComposition.makeMenuBar(clock: TestClock())
         // Held for the duration of the test — the coordinator's onStateChange closure captures

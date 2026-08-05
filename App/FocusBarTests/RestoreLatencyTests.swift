@@ -17,15 +17,7 @@ struct RestoreLatencyTests {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("focusbar-latency-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let config = ModelConfiguration(
-            schema: Schema(versionedSchema: SchemaV1.self),
-            url: dir.appendingPathComponent("store.sqlite")
-        )
-        let container = try ModelContainer(
-            for: Schema(versionedSchema: SchemaV1.self),
-            migrationPlan: SessionSchemaMigrationPlan.self,
-            configurations: config
-        )
+                let container = try makeTestContainer(at: dir.appendingPathComponent("store.sqlite"))
         let store = SessionStore(container: container)
 
         // Seed 1000 completed sessions plus a live snapshot to restore.

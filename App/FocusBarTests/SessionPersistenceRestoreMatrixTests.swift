@@ -17,11 +17,7 @@ struct SessionPersistenceRestoreMatrixTests {
     /// Builds a fresh in-memory store, restores `snapshot` against a clock reading `now`, and
     /// returns the resulting controller for assertions.
     private func restored(_ snapshot: Snapshot, now: Instant) async throws -> SessionController {
-        let container = try ModelContainer(
-            for: Schema(versionedSchema: SchemaV1.self),
-            migrationPlan: SessionSchemaMigrationPlan.self,
-            configurations: ModelConfiguration(schema: Schema(versionedSchema: SchemaV1.self), isStoredInMemoryOnly: true)
-        )
+        let container = try makeTestContainer()
         let store = SessionStore(container: container)
         try await store.saveLiveSnapshot(snapshot)
         let controller = SessionController(clock: TestClock(now: now))
@@ -92,10 +88,7 @@ struct SessionPersistenceRestoreMatrixTests {
 
     @Test("focus expired, overtime off / clock forward — completes, records, rests") func focusExpiredForwardOvertimeOff() async throws {
         let s = Snapshot(schemaVersion: 1, state: .focus(remaining: .seconds(100)), latched: Self.latchedOvertimeOff, cycle: Self.cycle, capturedAt: Self.capturedAt, title: "deep-work block")
-        let container = try ModelContainer(
-            for: Schema(versionedSchema: SchemaV1.self), migrationPlan: SessionSchemaMigrationPlan.self,
-            configurations: ModelConfiguration(schema: Schema(versionedSchema: SchemaV1.self), isStoredInMemoryOnly: true)
-        )
+        let container = try makeTestContainer()
         let store = SessionStore(container: container)
         try await store.saveLiveSnapshot(s)
         let controller = SessionController(clock: TestClock(now: Self.capturedAt.addingTimeInterval(150)))
@@ -181,10 +174,7 @@ struct SessionPersistenceCrashInjectionTests {
     /// a snapshot that cannot be JSON-encoded (review 2026-08-05, F10).
 
     private func makeStore() throws -> (SessionStore, ModelContainer) {
-        let container = try ModelContainer(
-            for: Schema(versionedSchema: SchemaV1.self), migrationPlan: SessionSchemaMigrationPlan.self,
-            configurations: ModelConfiguration(schema: Schema(versionedSchema: SchemaV1.self), isStoredInMemoryOnly: true)
-        )
+        let container = try makeTestContainer()
         return (SessionStore(container: container), container)
     }
 

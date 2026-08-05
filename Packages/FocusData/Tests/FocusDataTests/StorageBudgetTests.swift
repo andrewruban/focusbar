@@ -6,8 +6,10 @@ import FocusCore
 
 /// spec §6 budgets that had no measurement at all before review 2026-08-05 (F14):
 /// per-record storage growth, and the write-latency budget measured through the actual port.
-/// `.serialized` — each case builds a real on-disk SwiftData container, and running several of
-/// those concurrently in one process is what produced intermittent SIGSEGVs.
+/// `.serialized` because both cases write thousands of records to a real sqlite file — running
+/// them against each other measures disk contention rather than the budget. (Container *creation*
+/// is serialized process-wide in `Builders.swift`; that, not this attribute, is what fixed the
+/// intermittent SIGSEGV — see F29.)
 @Suite("Storage budgets (spec §6)", .serialized)
 struct StorageBudgetTests {
 
@@ -16,19 +18,15 @@ struct StorageBudgetTests {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("focusbar-budget-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let url = dir.appendingPathComponent("store.sqlite")
-        let config = ModelConfiguration(schema: Schema(versionedSchema: SchemaV1.self), url: url)
-        let container = try ModelContainer(
-            for: Schema(versionedSchema: SchemaV1.self),
-            migrationPlan: SessionSchemaMigrationPlan.self,
-            configurations: config
-        )
+        let container = try makeStoreContainer(at: dir.appendingPathComponent("store.sqlite"))
         return (SessionStore(container: container), dir)
     }
 
-    // NOTE: the temp directory is deliberately NOT deleted. SwiftData keeps writing through a
-    // background queue after the last await returns, and removing the store file out from under a
-    // live ModelContainer segfaults the test process. The OS reclaims NSTemporaryDirectory.
+    // The temp directory is still not deleted, but for a narrower reason than the note this
+    // replaces claimed: SwiftData keeps writing through a background queue after the last `await`
+    // returns, so tearing the store file out from under a live `ModelContainer` is its own hazard —
+    // unrelated to F29's crash, and not worth reintroducing to reclaim ~1 MB that
+    // `NSTemporaryDirectory()` reclaims anyway.
 
     /// Size of the durable store file only. The -wal / -shm companions are transient journal
     /// state that SQLite checkpoints away; charging retained per-record cost for them would

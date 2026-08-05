@@ -24,12 +24,7 @@ struct CompositionDegradedStoreTests {
 
     @Test("a coordinator told its store is not durable warns at the next popover open")
     func degradedStoreQueuesWriteFailureNotice() async throws {
-        let config = ModelConfiguration(schema: Schema(versionedSchema: SchemaV1.self), isStoredInMemoryOnly: true)
-        let container = try ModelContainer(
-            for: Schema(versionedSchema: SchemaV1.self),
-            migrationPlan: SessionSchemaMigrationPlan.self,
-            configurations: config
-        )
+                let container = try makeTestContainer()
         let controller = SessionController(clock: TestClock())
         let coordinator = AppComposition.makePersistence(
             controller: controller,
@@ -51,12 +46,7 @@ struct CompositionDegradedStoreTests {
 
     @Test("a durable store raises no such warning")
     func durableStoreIsSilent() async throws {
-        let config = ModelConfiguration(schema: Schema(versionedSchema: SchemaV1.self), isStoredInMemoryOnly: true)
-        let container = try ModelContainer(
-            for: Schema(versionedSchema: SchemaV1.self),
-            migrationPlan: SessionSchemaMigrationPlan.self,
-            configurations: config
-        )
+                let container = try makeTestContainer()
         let controller = SessionController(clock: TestClock())
         let coordinator = AppComposition.makePersistence(
             controller: controller,

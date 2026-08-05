@@ -18,12 +18,7 @@ import FocusData
 struct SessionPersistenceHistoryRoundTripTests {
 
     private func makeContainer() throws -> ModelContainer {
-        let config = ModelConfiguration(schema: Schema(versionedSchema: SchemaV1.self), isStoredInMemoryOnly: true)
-        return try ModelContainer(
-            for: Schema(versionedSchema: SchemaV1.self),
-            migrationPlan: SessionSchemaMigrationPlan.self,
-            configurations: config
-        )
+        return try makeTestContainer()
     }
 
     @Test("a focus finished live is read back after relaunch with every field intact")

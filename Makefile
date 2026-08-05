@@ -24,8 +24,18 @@ TESTING_FLAGS := -Xswiftc -F -Xswiftc $(FW) \
 # of them.
 test: test-packages test-app
 
+# `--no-parallel` is load-bearing, not caution. SwiftData/Core Data cannot load persistent
+# stores concurrently from a cold model: with parallel cases the FocusData bundle died with
+# EXC_BAD_ACCESS in `addPersistentStoreWithType: → createTablesForEntities: →
+# createTriggersForEntities: → _generateTriggerSQL → -[__NSDictionaryM setObject:forKey:]`,
+# making the gate fail spuriously (review 2026-08-05 round 2, F29).
+#
+# Measured on this repo: parallel 1 crash / 12 runs; parallel + a lock around ModelContainer
+# construction still 2 / 25 (the fault is in the store load, which SwiftData does outside the
+# initializer, so serializing construction does not reach it); `--no-parallel` 0 / 25.
+# The whole package suite runs in ~1 s serially, so there is nothing to buy back here.
 test-packages:
-	$(foreach pkg,$(PKGS),swift test --package-path $(pkg) $(TESTING_FLAGS) &&) true
+	$(foreach pkg,$(PKGS),swift test --package-path $(pkg) --no-parallel $(TESTING_FLAGS) &&) true
 
 # The app target is an Xcode bundle.unit-test (project.yml), so it runs through xcodebuild,
 # not SwiftPM. The project is generated from project.yml, so regenerate before testing to
