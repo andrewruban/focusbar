@@ -15,12 +15,16 @@ actor SlowSessionStoring: SessionStoring {
     init(delay: Duration = .milliseconds(80)) { self.delay = delay }
 
     func loadLiveSnapshot() async throws -> Snapshot? { snapshot }
-    func saveLiveSnapshot(_ snapshot: Snapshot) async throws {
+    func saveLiveSnapshot(_ snapshot: Snapshot, markingPending notice: PendingNotice?) async throws {
         try await Task.sleep(for: delay)
         self.snapshot = snapshot
         writeCompleted = true
     }
-    func recordCompletedFocus(_ session: FocusSession, advancingTo snapshot: Snapshot) async throws {
+    func recordCompletedFocus(
+        _ session: FocusSession,
+        advancingTo snapshot: Snapshot,
+        markingPending notice: PendingNotice?
+    ) async throws {
         try await Task.sleep(for: delay)
         self.snapshot = snapshot
         writeCompleted = true

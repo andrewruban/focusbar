@@ -30,13 +30,18 @@ public actor SessionStore: SessionStoring {
         }
     }
 
-    public func saveLiveSnapshot(_ snapshot: Snapshot) throws {
+    public func saveLiveSnapshot(_ snapshot: Snapshot, markingPending notice: PendingNotice?) throws {
         let context = ModelContext(container)
-        try upsertSnapshotRow(snapshot, in: context)
+        let row = try upsertSnapshotRow(snapshot, in: context)
+        if let notice { Self.apply(notice, true, to: row) }
         try context.save()
     }
 
-    public func recordCompletedFocus(_ session: FocusSession, advancingTo snapshot: Snapshot) throws {
+    public func recordCompletedFocus(
+        _ session: FocusSession,
+        advancingTo snapshot: Snapshot,
+        markingPending notice: PendingNotice?
+    ) throws {
         let context = ModelContext(container)
         let record = StoredFocusSession(
             id: session.id,
@@ -47,9 +52,11 @@ public actor SessionStore: SessionStoring {
             completedAt: Date()
         )
         context.insert(record)
-        try upsertSnapshotRow(snapshot, in: context)
+        let row = try upsertSnapshotRow(snapshot, in: context)
+        if let notice { Self.apply(notice, true, to: row) }
         // One save() — the atomic unit ADR-0002 relies on. Either both the record and the
-        // snapshot advance land, or (if this throws / the process dies first) neither does.
+        // snapshot advance land (together with any notice ADR-0005 wants announced alongside
+        // them), or (if this throws / the process dies first) none of it does.
         try context.save()
     }
 
@@ -75,12 +82,7 @@ public actor SessionStore: SessionStoring {
             context.insert(fresh)
             return fresh
         }()
-        switch notice {
-        case .restoreBanner: row.restoreBannerPending = isPending
-        case .unrestorableState: row.unrestorableStatePending = isPending
-        case .damagedHistory: row.damagedHistoryPending = isPending
-        case .writeFailure: row.writeFailurePending = isPending
-        }
+        Self.apply(notice, isPending, to: row)
         try context.save()
     }
 
@@ -105,13 +107,27 @@ public actor SessionStore: SessionStoring {
 
     /// Upsert onto the fixed singleton id — never inserts a second row (AC-07). The notice flags
     /// on an existing row are preserved; only the snapshot payload fields are overwritten.
-    private func upsertSnapshotRow(_ snapshot: Snapshot, in context: ModelContext) throws {
+    /// Returns the row so a caller can set a notice flag on it *within the same transaction*.
+    @discardableResult
+    private func upsertSnapshotRow(_ snapshot: Snapshot, in context: ModelContext) throws -> StoredLiveSnapshot {
         let data = try JSONEncoder().encode(snapshot)
         if let existing = try fetchSnapshotRow(in: context) {
             existing.schemaVersion = snapshot.schemaVersion
             existing.snapshotData = data
-        } else {
-            context.insert(StoredLiveSnapshot(schemaVersion: snapshot.schemaVersion, snapshotData: data))
+            return existing
+        }
+        let fresh = StoredLiveSnapshot(schemaVersion: snapshot.schemaVersion, snapshotData: data)
+        context.insert(fresh)
+        return fresh
+    }
+
+    /// The one place a notice kind maps to its column.
+    private static func apply(_ notice: PendingNotice, _ isPending: Bool, to row: StoredLiveSnapshot) {
+        switch notice {
+        case .restoreBanner: row.restoreBannerPending = isPending
+        case .unrestorableState: row.unrestorableStatePending = isPending
+        case .damagedHistory: row.damagedHistoryPending = isPending
+        case .writeFailure: row.writeFailurePending = isPending
         }
     }
 }

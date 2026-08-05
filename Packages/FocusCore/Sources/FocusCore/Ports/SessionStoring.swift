@@ -13,12 +13,22 @@ public protocol SessionStoring: Sendable {
     func loadLiveSnapshot() async throws -> Snapshot?
 
     /// Upsert the live snapshot — a plain state-transition write. Never inserts a second row.
-    func saveLiveSnapshot(_ snapshot: Snapshot) async throws
+    ///
+    /// `markingPending` sets one notice flag **in the same commit** as the snapshot. That is
+    /// ADR-0005's reason for keeping notices in the store rather than `UserDefaults`: a restore
+    /// that advanced the snapshot and then wrote the banner separately could lose the banner to a
+    /// hard kill landing between the two writes, leaving the session restored but unannounced
+    /// (AC-01: the confirmation "is never discarded unseen"). Pass `nil` for a plain write.
+    func saveLiveSnapshot(_ snapshot: Snapshot, markingPending notice: PendingNotice?) async throws
 
     /// Append a completed focus and advance the live snapshot past it, atomically — the one
     /// operation ADR-0002 relies on to make "exactly once" structural rather than earned by
-    /// dedupe logic.
-    func recordCompletedFocus(_ session: FocusSession, advancingTo snapshot: Snapshot) async throws
+    /// dedupe logic. `markingPending` joins that same commit, per `saveLiveSnapshot`.
+    func recordCompletedFocus(
+        _ session: FocusSession,
+        advancingTo snapshot: Snapshot,
+        markingPending notice: PendingNotice?
+    ) async throws
 
     /// The completed-focus history, plus whether any row failed to decode (AC-05b) — a damaged
     /// row is excluded from `sessions`, never surfaced as a thrown error that would abort restore.
@@ -29,6 +39,18 @@ public protocol SessionStoring: Sendable {
 
     /// The currently pending notices.
     func pendingNotices() async throws -> Set<PendingNotice>
+}
+
+public extension SessionStoring {
+    /// The plain-write spelling — the common case, where no notice is owed.
+    func saveLiveSnapshot(_ snapshot: Snapshot) async throws {
+        try await saveLiveSnapshot(snapshot, markingPending: nil)
+    }
+
+    /// The plain-record spelling — the common case, where no notice is owed.
+    func recordCompletedFocus(_ session: FocusSession, advancingTo snapshot: Snapshot) async throws {
+        try await recordCompletedFocus(session, advancingTo: snapshot, markingPending: nil)
+    }
 }
 
 /// The four notice kinds a `SessionPersistenceCoordinator` can queue (ADR-0005, spec

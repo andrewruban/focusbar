@@ -98,6 +98,17 @@ final class SessionPersistenceCoordinator {
             // (e.g. a negative cycle tally) are not replicated here — an accepted, narrower limit.
             let versionCompatible = snapshot.schemaVersion == TimerEngine.currentSchemaVersion
 
+            // Decided BEFORE the write, so the notice can ride inside it. sad.md §6 flow 1:
+            // "Record any completed focus, advance the snapshot, and mark the restore banner
+            // pending — one transaction." Announcing the restore in a second write would let a
+            // hard kill land between the two and lose the banner (ADR-0005; review F07).
+            let noticeOwed: PendingNotice?
+            if !versionCompatible {
+                noticeOwed = .unrestorableState
+            } else {
+                noticeOwed = wasIdle ? nil : .restoreBanner
+            }
+
             isApplyingControlledReconcile = true
             let emitted = controller.reconcile(snapshot)
             isApplyingControlledReconcile = false
@@ -105,19 +116,19 @@ final class SessionPersistenceCoordinator {
 
             do {
                 if let emitted {
-                    try await store.recordCompletedFocus(emitted, advancingTo: controller.snapshot())
+                    try await store.recordCompletedFocus(
+                        emitted, advancingTo: controller.snapshot(), markingPending: noticeOwed
+                    )
                 } else {
-                    try await store.saveLiveSnapshot(controller.snapshot())
+                    try await store.saveLiveSnapshot(controller.snapshot(), markingPending: noticeOwed)
                 }
                 consecutiveFailures = 0
             } catch {
                 await recordWriteFailure()
-            }
-
-            if !versionCompatible {
-                try? await store.setNoticePending(.unrestorableState, true)
-            } else if !wasIdle {
-                try? await store.setNoticePending(.restoreBanner, true)
+                // The write that was carrying the notice never landed. The atomicity guarantee is
+                // about the *success* path, so a best-effort standalone attempt here loses nothing
+                // and may still get the notice in front of the Engineer.
+                if let noticeOwed { try? await store.setNoticePending(noticeOwed, true) }
             }
         } catch {
             // An unreadable snapshot (SessionStoreError from FocusData, or any other load

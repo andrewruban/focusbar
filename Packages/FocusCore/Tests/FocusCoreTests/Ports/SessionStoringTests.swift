@@ -14,10 +14,18 @@ struct SessionStoringTests {
         private var damaged = false
 
         func loadLiveSnapshot() throws -> Snapshot? { snapshot }
-        func saveLiveSnapshot(_ snapshot: Snapshot) throws { self.snapshot = snapshot }
-        func recordCompletedFocus(_ session: FocusSession, advancingTo snapshot: Snapshot) throws {
+        func saveLiveSnapshot(_ snapshot: Snapshot, markingPending notice: PendingNotice?) throws {
+            self.snapshot = snapshot
+            if let notice { pending.insert(notice) }
+        }
+        func recordCompletedFocus(
+            _ session: FocusSession,
+            advancingTo snapshot: Snapshot,
+            markingPending notice: PendingNotice?
+        ) throws {
             history.append(session)
             self.snapshot = snapshot
+            if let notice { pending.insert(notice) }
         }
         func loadHistory() throws -> HistoryLoadResult { HistoryLoadResult(sessions: history, hadDamagedRecords: damaged) }
         func setNoticePending(_ notice: PendingNotice, _ isPending: Bool) throws {
@@ -53,5 +61,17 @@ struct SessionStoringTests {
         try await store.setNoticePending(.writeFailure, true)
         let pending = try await store.pendingNotices()
         #expect(pending == [.restoreBanner, .writeFailure])
+    }
+
+    @Test("a notice passed to a write is set by that same write (ADR-0005)")
+    func writeCarriesNotice() async throws {
+        let store = InMemorySessionStoring()
+        try await store.saveLiveSnapshot(makeSnapshot(), markingPending: .restoreBanner)
+        #expect(try await store.pendingNotices() == [.restoreBanner])
+
+        let store2 = InMemorySessionStoring()
+        try await store2.recordCompletedFocus(makeFocusSession(), advancingTo: makeSnapshot(),
+                                              markingPending: .restoreBanner)
+        #expect(try await store2.pendingNotices() == [.restoreBanner])
     }
 }

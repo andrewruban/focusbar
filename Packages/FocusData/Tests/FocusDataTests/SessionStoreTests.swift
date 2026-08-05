@@ -183,4 +183,50 @@ struct SessionStoreTests {
         #expect(loaded.sessions.first?.title?.count == 200)
         #expect(loaded.hadDamagedRecords == false)
     }
+
+    // MARK: One transaction — snapshot advance + pending notice (ADR-0005, review F07)
+
+    @Test("saveLiveSnapshot can mark a notice pending in the SAME commit")
+    func snapshotAndNoticeLandTogether() async throws {
+        let container = try makeTestStoreContainer()
+        let store = SessionStore(container: container)
+
+        try await store.saveLiveSnapshot(makeSnapshot(state: .focus(remaining: .seconds(900))),
+                                         markingPending: .restoreBanner)
+
+        // Both halves must be visible from a fresh read — the banner is not a second write that a
+        // hard kill could land between (ADR-0005: "a session restored while the banner is lost").
+        #expect(try await store.pendingNotices() == [.restoreBanner])
+        let restored = try await store.loadLiveSnapshot()
+        if case .focus = restored?.state {} else {
+            Issue.record("the snapshot advance must have landed with the notice")
+        }
+    }
+
+    @Test("recordCompletedFocus can mark a notice pending in the SAME commit")
+    func recordAndNoticeLandTogether() async throws {
+        let container = try makeTestStoreContainer()
+        let store = SessionStore(container: container)
+        let session = makeFocusSession()
+
+        try await store.recordCompletedFocus(session, advancingTo: makeSnapshot(state: .idle),
+                                             markingPending: .restoreBanner)
+
+        #expect(try await store.pendingNotices() == [.restoreBanner])
+        #expect(try await store.loadHistory().sessions.map(\.id) == [session.id])
+        #expect(try await store.loadLiveSnapshot() != nil)
+    }
+
+    @Test("passing no notice leaves the pending flags untouched")
+    func noNoticeLeavesFlagsAlone() async throws {
+        let container = try makeTestStoreContainer()
+        let store = SessionStore(container: container)
+
+        try await store.saveLiveSnapshot(makeSnapshot(), markingPending: .damagedHistory)
+        try await store.saveLiveSnapshot(makeSnapshot(state: .focus(remaining: .seconds(60))),
+                                         markingPending: nil)
+
+        #expect(try await store.pendingNotices() == [.damagedHistory],
+                "a plain transition write must neither set nor clear a notice")
+    }
 }

@@ -10,6 +10,11 @@ actor SpySessionStoring: SessionStoring {
     private(set) var savedSnapshots: [Snapshot] = []
     private(set) var recordedSessions: [(FocusSession, Snapshot)] = []
     private(set) var noticeChanges: [(PendingNotice, Bool)] = []
+    /// Notices that rode along *inside* a write call (ADR-0005's one-transaction contract), as
+    /// opposed to `noticeChanges`, which records standalone setNoticePending calls.
+    private(set) var noticesOnWrites: [PendingNotice] = []
+    /// Every store mutation in order, so a test can assert how MANY writes a path issued.
+    private(set) var writeLog: [String] = []
     var stubbedSnapshot: Snapshot?
     var stubbedHistory = HistoryLoadResult(sessions: [], hadDamagedRecords: false)
     var shouldThrowOnWrite = false
@@ -23,24 +28,34 @@ actor SpySessionStoring: SessionStoring {
         return stubbedSnapshot
     }
 
-    func saveLiveSnapshot(_ snapshot: Snapshot) async throws {
+    func saveLiveSnapshot(_ snapshot: Snapshot, markingPending notice: PendingNotice?) async throws {
         if shouldThrowOnWrite { throw Failure() }
         savedSnapshots.append(snapshot)
+        if let notice { noticesOnWrites.append(notice) }
+        writeLog.append("saveLiveSnapshot(notice: \(notice.map(String.init(describing:)) ?? "nil"))")
     }
 
-    func recordCompletedFocus(_ session: FocusSession, advancingTo snapshot: Snapshot) async throws {
+    func recordCompletedFocus(
+        _ session: FocusSession,
+        advancingTo snapshot: Snapshot,
+        markingPending notice: PendingNotice?
+    ) async throws {
         if shouldThrowOnWrite { throw Failure() }
         recordedSessions.append((session, snapshot))
+        if let notice { noticesOnWrites.append(notice) }
+        writeLog.append("recordCompletedFocus(notice: \(notice.map(String.init(describing:)) ?? "nil"))")
     }
 
     func loadHistory() async throws -> HistoryLoadResult { stubbedHistory }
 
     func setNoticePending(_ notice: PendingNotice, _ isPending: Bool) async throws {
         noticeChanges.append((notice, isPending))
+        writeLog.append("setNoticePending(\(notice), \(isPending))")
     }
 
     func pendingNotices() async throws -> Set<PendingNotice> {
         var latest: [PendingNotice: Bool] = [:]
+        for notice in noticesOnWrites { latest[notice] = true }
         for (notice, isPending) in noticeChanges { latest[notice] = isPending }
         return Set(latest.filter(\.value).map(\.key))
     }
@@ -177,9 +192,11 @@ struct SessionPersistenceCoordinatorRestoreTests {
         } else {
             Issue.record("expected .focus, got \(controller.state)")
         }
-        let notices = await store.noticeChanges
-        #expect(notices.contains { $0.0 == .restoreBanner && $0.1 == true })
-        #expect(!notices.contains { $0.0 == .unrestorableState && $0.1 == true })
+        // Asserted as the *outcome* (which notices are pending), not as "a setNoticePending call
+        // happened" — since F07 the banner rides inside the restore write itself (ADR-0005).
+        let pending = try await store.pendingNotices()
+        #expect(pending.contains(.restoreBanner))
+        #expect(!pending.contains(.unrestorableState))
     }
 
     @Test("a retained idle snapshot restores silently — no banner (AC-07)")
@@ -250,9 +267,9 @@ struct SessionPersistenceCoordinatorRestoreTests {
 
         await coordinator.restore()
 
-        let notices = await store.noticeChanges
-        #expect(notices.contains { $0.0 == .unrestorableState && $0.1 == true })
-        #expect(!notices.contains { $0.0 == .restoreBanner && $0.1 == true })
+        let pending = try await store.pendingNotices()
+        #expect(pending.contains(.unrestorableState))
+        #expect(!pending.contains(.restoreBanner))
     }
 
     @Test("a history with damaged records queues the damaged-history notice, independent of the snapshot's own outcome (AC-05b)")
