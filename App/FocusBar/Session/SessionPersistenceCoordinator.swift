@@ -134,7 +134,19 @@ final class SessionPersistenceCoordinator {
             // An unreadable snapshot (SessionStoreError from FocusData, or any other load
             // failure) — the engine is already idle by construction; nothing to reconcile.
             lastCase = TimerStateCase(controller.state)
-            try? await store.setNoticePending(.unrestorableState, true)
+            // Replace the unreadable row with the engine's (idle) state, carrying the notice in
+            // that same write. Two reasons, both AC-05: the notice must appear "once per
+            // unrestorable snapshot, not once per launch" — leaving the bad bytes in place
+            // re-queued it on every later launch after the Engineer dismissed it — and the
+            // notice's own copy ("was reset") has to be true of the store, not just of the
+            // in-memory engine (review 2026-08-05, F04).
+            do {
+                try await store.saveLiveSnapshot(controller.snapshot(), markingPending: .unrestorableState)
+                consecutiveFailures = 0
+            } catch {
+                await recordWriteFailure()
+                try? await store.setNoticePending(.unrestorableState, true)
+            }
         }
         await checkHistoryForDamage()
     }

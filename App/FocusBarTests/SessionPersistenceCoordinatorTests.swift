@@ -252,8 +252,9 @@ struct SessionPersistenceCoordinatorRestoreTests {
         await coordinator.restore()
 
         if case .idle = controller.state {} else { Issue.record("expected idle after an unreadable snapshot") }
-        let notices = await store.noticeChanges
-        #expect(notices.contains { $0.0 == .unrestorableState && $0.1 == true })
+        // Outcome, not mechanism: since F04 the notice rides in the write that RESETS the
+        // unreadable row, so there is no standalone setNoticePending call to look for.
+        #expect(try await store.pendingNotices().contains(.unrestorableState))
         #expect(await store.recordedSessions.isEmpty)
     }
 
