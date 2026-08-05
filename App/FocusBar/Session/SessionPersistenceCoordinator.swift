@@ -90,17 +90,6 @@ final class SessionPersistenceCoordinator {
         }
     }
 
-    /// The transition-write path (flow 2). A same-case tick with no emitted record owes nothing —
-    /// 0 writes per tick (spec §6). A case change, an emitted record, or both owe exactly one
-    /// store call.
-    func handleStateChange(_ state: TimerState, emitting session: FocusSession?) async {
-        let currentCase = TimerStateCase(state)
-        let isTransition = currentCase != lastCase
-        lastCase = currentCase
-        guard isTransition || session != nil else { return }
-        await performTransitionWrite(emitting: session)
-    }
-
     /// The write half of the transition path, once something is known to be owed.
     private func performTransitionWrite(emitting session: FocusSession?) async {
         guard let controller else { return }
@@ -162,25 +151,42 @@ final class SessionPersistenceCoordinator {
             // under one outcome. Corrupt bytes throw before we get here (SessionStore); a version
             // mismatch is checked here so the right NOTICE is chosen — this inspects the input's
             // version tag, not the state reconcile computes, so it does not violate AC-09's "never
-            // second-guess the engine's result". Internal validity checks the engine also applies
-            // (e.g. a negative cycle tally) are not replicated here — an accepted, narrower limit.
+            // second-guess the engine's result".
             let versionCompatible = snapshot.schemaVersion == TimerEngine.currentSchemaVersion
+
+            isApplyingControlledReconcile = true
+            let emitted = controller.reconcile(snapshot)
+            isApplyingControlledReconcile = false
+            lastCase = TimerStateCase(controller.state)
+
+            // The version tag is not the only way a snapshot can be unrestorable. The engine's
+            // validity gate also rejects a negative cycle tally or any negative duration
+            // (`Transitions.isValid`), and resets to idle when it does — CONTEXT.md's definition of
+            // an unrestorable snapshot is precisely "fails the engine's validity gate". Judging by
+            // the version tag alone announced "Resumed your focus session." for a session the
+            // engine had just discarded (review 2026-08-05 round 2, F22).
+            //
+            // This reads the engine's *result* rather than re-deriving validity, so AC-09 still
+            // holds — the app never second-guesses reconcile, it only reports what reconcile did. A
+            // valid snapshot never lands on `.idle` unless it was already idle, so this detects the
+            // reset exactly, without firing on any legitimate restore.
+            let engineDiscardedTheSession: Bool
+            if case .idle = controller.state, !wasIdle, emitted == nil {
+                engineDiscardedTheSession = true
+            } else {
+                engineDiscardedTheSession = false
+            }
 
             // Decided BEFORE the write, so the notice can ride inside it. sad.md §6 flow 1:
             // "Record any completed focus, advance the snapshot, and mark the restore banner
             // pending — one transaction." Announcing the restore in a second write would let a
             // hard kill land between the two and lose the banner (ADR-0005; review F07).
             let noticeOwed: PendingNotice?
-            if !versionCompatible {
+            if !versionCompatible || engineDiscardedTheSession {
                 noticeOwed = .unrestorableState
             } else {
                 noticeOwed = wasIdle ? nil : .restoreBanner
             }
-
-            isApplyingControlledReconcile = true
-            let emitted = controller.reconcile(snapshot)
-            isApplyingControlledReconcile = false
-            lastCase = TimerStateCase(controller.state)
 
             let advanced = controller.snapshot()
             lastAttemptedSnapshot = advanced
@@ -196,9 +202,12 @@ final class SessionPersistenceCoordinator {
             } catch {
                 await recordWriteFailure()
                 // The write that was carrying the notice never landed. The atomicity guarantee is
-                // about the *success* path, so a best-effort standalone attempt here loses nothing
-                // and may still get the notice in front of the Engineer.
-                if let noticeOwed { try? await store.setNoticePending(noticeOwed, true) }
+                // about the *success* path, so falling back here loses nothing — but it has to go
+                // through `queueNotice`, which degrades to memory when the store refuses. A bare
+                // `try? setNoticePending` wrote the notice nowhere and remembered it nowhere, so on
+                // an unwritable volume the Engineer was told nothing at all, breaking AC-01's
+                // "never discarded unseen" (review 2026-08-05 round 2, F23).
+                if let noticeOwed { await queueNotice(noticeOwed) }
             }
         } catch {
             // An unreadable snapshot (SessionStoreError from FocusData, or any other load
@@ -215,7 +224,10 @@ final class SessionPersistenceCoordinator {
                 consecutiveFailures = 0
             } catch {
                 await recordWriteFailure()
-                try? await store.setNoticePending(.unrestorableState, true)
+                // Same reasoning as the branch above (F23): the notice must survive a store that
+                // cannot record it, since that store is exactly the one the Engineer needs warning
+                // about. AC-05's notice is owed whether or not the reset write landed.
+                await queueNotice(.unrestorableState)
             }
         }
         await checkHistoryForDamage()
@@ -228,9 +240,24 @@ final class SessionPersistenceCoordinator {
     /// the session; this simply doesn't get in its way.
     func realignAfterWake() async {
         guard let controller else { return }
-        do {
-            guard let snapshot = try await freshestSnapshotForWake() else { return }
 
+        // The READ is deliberately outside the write's `do`. Folding it in fed a failed
+        // `loadLiveSnapshot()` to `recordWriteFailure()`, so an unreadable snapshot at wake told the
+        // Engineer "this session currently can't be saved" while writes were perfectly healthy —
+        // the same conflation F08 fixed for the history read. It also compounded: the counter it
+        // wrongly incremented is what `freshestSnapshotForWake` branches on, so a read-only failure
+        // permanently switched wake to the in-memory anchor and ignored a healthy stored row from
+        // then on (review 2026-08-05 round 2, F24). A read that fails at wake simply means there is
+        // nothing to realign against; no AC covers it and no counter should move.
+        let snapshot: Snapshot?
+        do {
+            snapshot = try await freshestSnapshotForWake()
+        } catch {
+            return
+        }
+        guard let snapshot else { return }
+
+        do {
             isApplyingControlledReconcile = true
             let emitted = controller.reconcile(snapshot)
             isApplyingControlledReconcile = false

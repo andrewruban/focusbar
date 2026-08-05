@@ -15,12 +15,7 @@ import FocusData
 struct SessionPersistenceUnrestorableResetTests {
 
     private func makeStore() throws -> (SessionStore, ModelContainer) {
-        let config = ModelConfiguration(schema: Schema(versionedSchema: SchemaV1.self), isStoredInMemoryOnly: true)
-        let container = try ModelContainer(
-            for: Schema(versionedSchema: SchemaV1.self),
-            migrationPlan: SessionSchemaMigrationPlan.self,
-            configurations: config
-        )
+        let container = try makeTestContainer()
         return (SessionStore(container: container), container)
     }
 
@@ -81,6 +76,82 @@ struct SessionPersistenceUnrestorableResetTests {
                 Issue.record("expected the replaced snapshot to be idle, got \(reloaded.state)")
             }
         }
+        withExtendedLifetime(controller) {}
+    }
+
+    /// AC-05 covers a snapshot that "is corrupt **or was written by an incompatible version**",
+    /// and CONTEXT.md defines an unrestorable snapshot as one that fails **the engine's validity
+    /// gate**. That gate (`Transitions.isValid`) rejects more than a version mismatch: a negative
+    /// `longBreakTally` or any negative duration also resets the session to idle. Such a snapshot
+    /// decodes cleanly and passes a version check, so restore used to hand the Engineer the
+    /// *restore banner* — "Resumed your focus session." — for a session the engine had just
+    /// discarded (review 2026-08-05 round 2, F22).
+    ///
+    /// A valid snapshot never reconciles to `.idle` unless it was already idle, so "was non-idle,
+    /// landed idle, emitted nothing" detects the reset exactly, with no false positives.
+    @Test("a snapshot the ENGINE rejects reports 'couldn't restore', not 'resumed'")
+    func engineRejectedSnapshotIsNotAnnouncedAsResumed() async throws {
+        let (store, _) = try makeStore()
+
+        // Version-compatible and perfectly decodable — but the negative tally fails the engine's
+        // validity gate, so reconcile resets to idle.
+        let invalid = Snapshot(
+            schemaVersion: TimerEngine.currentSchemaVersion,
+            state: .focus(remaining: .seconds(600)),
+            latched: LatchedSettings(
+                focusDuration: .seconds(1500),
+                shortBreakDuration: .seconds(300),
+                longBreakDuration: .seconds(900),
+                focusesBeforeLongBreak: 4,
+                overtimeEnabled: true
+            ),
+            cycle: Cycle(currentSegment: .focus, longBreakTally: -1, position: .focusPhase),
+            capturedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            title: "deep-work block"
+        )
+        try await store.saveLiveSnapshot(invalid)
+
+        let (controller, coordinator) = relaunch(over: store)
+        await coordinator.restore()
+        await coordinator.refreshPendingNotice()
+
+        #expect(coordinator.pendingNotice == .unrestorableState,
+                "the engine reset the session, so AC-05's 'couldn't be restored' notice is owed — not the restore banner")
+        #expect(try await store.pendingNotices().contains(.restoreBanner) == false,
+                "announcing a resumed session the engine discarded is the F22 defect")
+        withExtendedLifetime(controller) {}
+    }
+
+    /// The other side of the same rule: a snapshot the engine *accepts* must still get the restore
+    /// banner. A fix that simply stopped trusting non-idle snapshots would pass the test above and
+    /// break AC-01 outright.
+    @Test("a snapshot the engine accepts still gets the restore banner")
+    func validSnapshotStillAnnouncesTheResume() async throws {
+        let (store, _) = try makeStore()
+        let valid = Snapshot(
+            schemaVersion: TimerEngine.currentSchemaVersion,
+            state: .focus(remaining: .seconds(600)),
+            latched: LatchedSettings(
+                focusDuration: .seconds(1500),
+                shortBreakDuration: .seconds(300),
+                longBreakDuration: .seconds(900),
+                focusesBeforeLongBreak: 4,
+                overtimeEnabled: true
+            ),
+            cycle: Cycle(currentSegment: .focus, longBreakTally: 0, position: .focusPhase),
+            capturedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            title: "deep-work block"
+        )
+        try await store.saveLiveSnapshot(valid)
+
+        let controller = SessionController(clock: TestClock(now: Date(timeIntervalSince1970: 1_700_000_060)))
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+        await coordinator.restore()
+        await coordinator.refreshPendingNotice()
+
+        #expect(coordinator.pendingNotice == .restoreBanner,
+                "AC-01: a genuinely resumed session is still announced")
         withExtendedLifetime(controller) {}
     }
 
