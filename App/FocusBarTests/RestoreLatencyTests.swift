@@ -24,7 +24,7 @@ struct RestoreLatencyTests {
         for _ in 0..<1000 {
             try await store.recordCompletedFocus(
                 makeFocusSession(id: UUID(), title: title),
-                advancingTo: makeAppSnapshot(state: .focus(remaining: .seconds(1500)))
+                advancingTo: makeSnapshot(state: .focus(remaining: .seconds(1500)))
             )
         }
 

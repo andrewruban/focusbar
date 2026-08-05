@@ -44,11 +44,9 @@ final class SessionPersistenceCoordinator {
     /// store cannot also silence the warning about itself (ADR-0005; review F03).
     private var undurableNotices: Set<PendingNotice> = []
 
-    /// The tail of the serialized write chain. Every write that advances the live snapshot links
-    /// onto it — the transition path, restore's success path, restore's unrestorable-reset path,
-    /// and wake — so those writes stay ordered and `flushBeforeExit()` has a single handle to
-    /// await (F17). (Round-3's comment here claimed "every owed write" without qualification;
-    /// that overstated it — see the exception below — round-4, F46.)
+    /// The tail of the serialized write chain: the transition path, restore's success path,
+    /// restore's unrestorable-reset path, and wake all link onto it, so those four writes stay
+    /// ordered and `flushBeforeExit()` has a single handle to await (F17).
     ///
     /// Restore and wake used to write off-chain, which made the ordering promise false for them:
     /// ⌘Q during a launch restore returned without awaiting the write carrying the AC-01/AC-05
@@ -56,11 +54,17 @@ final class SessionPersistenceCoordinator {
     /// (review 2026-08-05 round 3, F39; the unrestorable-reset write was missed in that same pass
     /// and closed separately, round 4, F46).
     ///
-    /// **Exception, by design:** the four bare `setNoticePending` calls (`dismissNotice`,
-    /// `checkHistoryForDamage`, `queueNotice`'s durable attempt) stay off-chain. They are not
-    /// snapshot-advancing, so a lost one degrades to `undurableNotices` (ADR-0005) rather than
-    /// losing the session — worth the durability of the notice surviving a relaunch, not the
-    /// notice's delivery this session, which `queueNotice`'s in-memory fallback already covers.
+    /// **Two things stay off-chain, by design — this list has been miscounted twice, so it is
+    /// exhaustive and cross-checked against the source (round 5, F57):**
+    /// - The three bare `setNoticePending` calls — `dismissNotice` (`:405`), `checkHistoryForDamage`
+    ///   (`:415`), and `queueNotice`'s durable attempt (`:445`). None is snapshot-advancing. A lost
+    ///   `queueNotice` write degrades to `undurableNotices` and is still shown this session
+    ///   (ADR-0005); a lost `dismissNotice` clear is NOT covered by that fallback — it re-shows the
+    ///   dismissed banner next `refreshPendingNotice()`, which is F19's still-open gap (spec §8),
+    ///   not something this chain fixes.
+    /// - `flushBeforeExit`'s own write (`:364`). It cannot link onto this chain because it IS the
+    ///   drain: it runs only after `await pendingWrite?.value` has already emptied the chain, so
+    ///   there is nothing left to append to.
     private var pendingWrite: Task<Void, Never>?
 
     /// Runs `operation` as the next link in the write chain, awaits it, and rethrows whatever it
@@ -84,9 +88,14 @@ final class SessionPersistenceCoordinator {
         if let error = box.error { throw error }
     }
 
-    /// True once `restore()` has returned — by any path, including the early "fresh install" and
-    /// "live input already won" returns. Until then the engine's `.idle` is merely its
-    /// construction-time default, not a fact about what is actually retained on disk.
+    /// True once `restore()` has returned — including the early "fresh install" and "live input
+    /// already won" returns, since `defer` fires on every exit path that reaches it. The one path
+    /// that does NOT reach it is `guard let controller else { return }`, which returns first: a
+    /// coordinator whose weak `controller` is already gone leaves this `false` forever, but that is
+    /// harmless, because `flushBeforeExit()` guards on that same weak reference and bails before
+    /// ever consulting this flag (round 5, F60 — a prior version of this comment said "by any
+    /// path" without qualifying that one exception). Until the flag flips, the engine's `.idle` is
+    /// merely its construction-time default, not a fact about what is actually retained on disk.
     ///
     /// `pendingWrite` is `nil` for the whole of `restore()`'s disk read — it is only assigned once
     /// `chainedThrowing` runs, which happens AFTER the read completes. So `flushBeforeExit()`

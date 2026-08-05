@@ -58,7 +58,7 @@ struct SessionPersistenceHistoryAndSleepTests {
         let store = SpySessionStoring()
         // Overtime OFF and the planned length already passed while asleep -> the engine emits a
         // completed focus on reconcile.
-        await store.setStubbedSnapshot(makeAppSnapshot(
+        await store.setStubbedSnapshot(makeSnapshot(
             state: .focus(remaining: .seconds(1500)),
             capturedAt: Date(timeIntervalSince1970: 1_699_998_000),   // 2000s ago > 1500s planned
             overtimeEnabled: false
@@ -85,7 +85,7 @@ struct SessionPersistenceHistoryAndSleepTests {
         let clock = TestClock(now: Date(timeIntervalSince1970: 1_700_000_000))
 
         // Seed the store with a pre-sleep focus whose planned length passes during the sleep.
-        try await store.saveLiveSnapshot(makeAppSnapshot(
+        try await store.saveLiveSnapshot(makeSnapshot(
             state: .focus(remaining: .seconds(1500)),
             capturedAt: Date(timeIntervalSince1970: 1_699_998_000),
             overtimeEnabled: false

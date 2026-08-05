@@ -19,7 +19,7 @@ struct SessionPersistenceWakeSafetyTests {
         let controller = SessionController(clock: clock)
         let store = SpySessionStoring()
         // The store still holds the pre-session idle state — the lagging row.
-        await store.setStubbedSnapshot(makeAppSnapshot(state: .idle, capturedAt: clock.now))
+        await store.setStubbedSnapshot(makeSnapshot(state: .idle, capturedAt: clock.now))
 
         let coordinator = SessionPersistenceCoordinator(store: store)
         coordinator.attach(to: controller)
@@ -46,7 +46,7 @@ struct SessionPersistenceWakeSafetyTests {
         let controller = SessionController(clock: clock)
         let store = SpySessionStoring()
         // A focus captured 500s ago with 1500s remaining -> 1000s remaining now.
-        await store.setStubbedSnapshot(makeAppSnapshot(
+        await store.setStubbedSnapshot(makeSnapshot(
             state: .focus(remaining: .seconds(1500)),
             capturedAt: Date(timeIntervalSince1970: 1_699_999_500)
         ))
@@ -83,25 +83,3 @@ struct SessionPersistenceWakeSafetyTests {
     }
 }
 
-/// App-layer snapshot builder (the FocusData one lives in the package's own test target).
-func makeAppSnapshot(
-    schemaVersion: Int = TimerEngine.currentSchemaVersion,
-    state: TimerState = .idle,
-    capturedAt: Instant = Date(timeIntervalSince1970: 1_700_000_000),
-    overtimeEnabled: Bool = true
-) -> Snapshot {
-    Snapshot(
-        schemaVersion: schemaVersion,
-        state: state,
-        latched: LatchedSettings(
-            focusDuration: .seconds(1500),
-            shortBreakDuration: .seconds(300),
-            longBreakDuration: .seconds(900),
-            focusesBeforeLongBreak: 4,
-            overtimeEnabled: overtimeEnabled
-        ),
-        cycle: Cycle(currentSegment: .focus, longBreakTally: 0, position: .focusPhase),
-        capturedAt: capturedAt,
-        title: nil
-    )
-}

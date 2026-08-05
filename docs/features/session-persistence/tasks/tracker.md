@@ -81,3 +81,16 @@ after launch — found for the first time this round.
 | R22 | F45, F47 — exit-during-restore data loss closed (two guards); `applicationShouldTerminate` extracted and tested | done |
 | R23 | F46 — the AC-05 reset write joins the exit-drain chain too; `pendingWrite` comment corrected | done |
 | R24 | F48–F53 — deterministic container release, AC-08 guard robustness, three comment/test-quality fixes | done |
+
+## Review round 5 — 2026-08-05 (findings F54–F63)
+
+Follow-up tasks from `_review/review-2026-08-05-round5.md`. All 10 findings fixed; none deferred.
+Round 4's nine findings all closed genuinely; R22–R24 introduced four regressions (F55, F56, F58,
+F59) — the first round since round 1 to introduce any. F54 was pre-existing, missed by all five
+rounds: a second ghost-session path in the same launch-read window as F16 and F45.
+
+| Task | Finding | Status |
+|---|---|---|
+| R25 | F54 — a cancel during restore's read no longer resurrects the cancelled session (AC-07) | done |
+| R26 | F55, F56, F58, F59 — guard 1 made genuinely provable, the quit bounded against a stuck restore, sleep-and-hope removed, notification channel isolated | done |
+| R27 | F57, F60–F63 — comment truthfulness (2 sites), test-double symmetry, one unified snapshot builder, stale spec §8 premise corrected | done |

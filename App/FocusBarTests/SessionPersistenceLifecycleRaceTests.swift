@@ -98,9 +98,18 @@ actor DelayedSessionStoring: SessionStoring {
         advancingTo snapshot: Snapshot,
         markingPending notice: PendingNotice?
     ) async throws {
+        // Symmetric with saveLiveSnapshot (round 5, F61): the two used to diverge — this path
+        // never signalled write-begin, so waitUntilWriteBegins() would suspend forever if the
+        // FIRST write under test were a record write, burning the suite's 1-minute time limit and
+        // reporting a timeout instead of the real failure; and it discarded advancingTo:/
+        // markingPending:, so an assertion about a notice riding a completed-focus write failed
+        // for the wrong reason.
+        signalWriteBegan()
         let delay = recordDelay != .zero ? recordDelay : writeDelay
         if delay != .zero { try? await Task.sleep(for: delay) }
         recordedSessions.append(session)
+        savedSnapshots.append(snapshot)
+        if let notice { noticesOnWrites.append(notice) }
         completedWrites += 1
     }
     func loadHistory() async throws -> HistoryLoadResult { HistoryLoadResult(sessions: [], hadDamagedRecords: false) }
@@ -125,7 +134,7 @@ struct SessionPersistenceLifecycleRaceTests {
         let clock = TestClock()
         let controller = SessionController(clock: clock)
         let store = DelayedSessionStoring(loadDelay: .milliseconds(120))
-        await store.setStubbedSnapshot(makeAppSnapshot(state: .idle, capturedAt: clock.now))
+        await store.setStubbedSnapshot(makeSnapshot(state: .idle, capturedAt: clock.now))
 
         let coordinator = SessionPersistenceCoordinator(store: store)
         coordinator.attach(to: controller)
@@ -171,7 +180,7 @@ struct SessionPersistenceLifecycleRaceTests {
         let store = DelayedSessionStoring(writeDelay: .milliseconds(200), slowWrites: 1)
         // A retained focus: restore will reconcile it and write, carrying the restore banner.
         await store.setStubbedSnapshot(
-            makeAppSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now)
+            makeSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now)
         )
         let coordinator = SessionPersistenceCoordinator(store: store)
         coordinator.attach(to: controller)
@@ -206,7 +215,7 @@ struct SessionPersistenceLifecycleRaceTests {
         let controller = SessionController(clock: clock)
         let store = DelayedSessionStoring(loadDelay: .milliseconds(150))
         await store.setStubbedSnapshot(
-            makeAppSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now)
+            makeSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now)
         )
         let coordinator = SessionPersistenceCoordinator(store: store)
         coordinator.attach(to: controller)
@@ -247,7 +256,7 @@ struct SessionPersistenceLifecycleRaceTests {
         let store = DelayedSessionStoring(loadDelay: .milliseconds(150))
         // A retained non-idle session on disk — resurrecting it is exactly the ghost under test.
         await store.setStubbedSnapshot(
-            makeAppSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now)
+            makeSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now)
         )
         let coordinator = SessionPersistenceCoordinator(store: store)
         coordinator.attach(to: controller)

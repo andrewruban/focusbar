@@ -309,9 +309,12 @@ presents an unsaved session as a protected one.
       dismissal is at worst not durable rather than not functional. — owner: Tech Lead, due: before
       `v0.2.0`
 - [ ] `AppLifecycleObserver` owns only the wake hook, while `sad.md` §5 assigns it launch,
-      terminate, sleep and wake; launch/terminate shipped inline in `AppDelegate`. Decide whether
-      the type absorbs them or the SAD is amended to match the shipped split. Deferred from review
-      2026-08-05 (F20). — owner: Tech Lead, due: before `v0.2.0`
+      terminate, sleep and wake. Deferred from review 2026-08-05 (F20) — owner: Tech Lead, due:
+      before `v0.2.0`. Restated round 5 (F63): launch and terminate no longer ship inline in
+      `AppDelegate` as this item originally said — both moved to `AppComposition.wirePersistence`
+      / `AppComposition.terminate` (round 4, R22). The open question is unchanged (decide whether
+      `AppLifecycleObserver` absorbs them, or `sad.md` §5 is amended to match the shipped split
+      across `AppComposition` + `AppLifecycleObserver`), only its premise needed correcting.
 - [x] ~~The coordinator allocates one unstructured `Task` per tick even when the transition check
       owes no write (the early-out is decided asynchronously).~~ Deferred from review 2026-08-05
       (F21), but **already resolved** by the same round's R8: the `onStateChange` closure now
