@@ -44,6 +44,10 @@ final class SessionPersistenceCoordinator {
     /// store cannot also silence the warning about itself (ADR-0005; review F03).
     private var undurableNotices: Set<PendingNotice> = []
 
+    /// The tail of the serialized transition-write chain. Every owed write links onto it, so the
+    /// writes stay ordered and the exit flush has one handle to await (F17).
+    private var pendingWrite: Task<Void, Never>?
+
     /// True while `restore()`/`realignAfterWake()` is driving `controller.reconcile(_:)` itself.
     /// `reconcile` triggers the same `onStateChange` hook the ordinary transition-write path
     /// (T6) listens on, and without this guard that path would fire a **second**, redundant
@@ -65,7 +69,24 @@ final class SessionPersistenceCoordinator {
         self.lastCase = TimerStateCase(controller.state)
         controller.onStateChange = { [weak self] state, session in
             guard let self, !self.isApplyingControlledReconcile else { return }
-            Task { await self.handleStateChange(state, emitting: session) }
+            // Decide synchronously whether anything is owed. A same-case tick with no emitted
+            // record owes nothing (spec §6: 0 writes per tick), and settling that here keeps the
+            // serialized chain below made of real writes only.
+            let currentCase = TimerStateCase(state)
+            let isTransition = currentCase != self.lastCase
+            self.lastCase = currentCase
+            guard isTransition || session != nil else { return }
+
+            // Writes are chained rather than fired independently, so they land in the order the
+            // transitions happened and so `flushBeforeExit()` has a single handle to await
+            // (review F17). Without this, the durability of a focus completed moments before ⌘Q
+            // rested on unspecified task ordering.
+            let previous = self.pendingWrite
+            self.pendingWrite = Task { @MainActor [weak self] in
+                await previous?.value
+                guard let self else { return }
+                await self.performTransitionWrite(emitting: session)
+            }
         }
     }
 
@@ -77,6 +98,11 @@ final class SessionPersistenceCoordinator {
         let isTransition = currentCase != lastCase
         lastCase = currentCase
         guard isTransition || session != nil else { return }
+        await performTransitionWrite(emitting: session)
+    }
+
+    /// The write half of the transition path, once something is known to be owed.
+    private func performTransitionWrite(emitting session: FocusSession?) async {
         guard let controller else { return }
 
         // Stamped once and reused for both the write and the wake anchor, so the anchor records
@@ -114,6 +140,17 @@ final class SessionPersistenceCoordinator {
         do {
             guard let snapshot = try await store.loadLiveSnapshot() else {
                 // Fresh install — nothing retained. Already idle by construction; unremarkable.
+                lastCase = TimerStateCase(controller.state)
+                await checkHistoryForDamage()
+                return
+            }
+
+            // The status item and popover are live while the read above was in flight, so the
+            // Engineer may have started a focus in that window. Applying the stored snapshot now
+            // would clobber it, and its own transition write is suppressed while this reconcile
+            // runs — losing it from memory AND disk (review F16). The engine is only "idle by
+            // construction" until the first user action; once it is not, live input wins.
+            if case .idle = controller.state {} else {
                 lastCase = TimerStateCase(controller.state)
                 await checkHistoryForDamage()
                 return
@@ -221,6 +258,9 @@ final class SessionPersistenceCoordinator {
     /// returns, so the final transition is durable before the process ends.
     func flushBeforeExit() async {
         guard let controller else { return }
+        // Drain any in-flight transition write first — a focus completed seconds before ⌘Q is
+        // still being recorded, and the process must not be allowed to exit without it (F17).
+        await pendingWrite?.value
         do {
             let snapshot = controller.snapshot()
             lastAttemptedSnapshot = snapshot
