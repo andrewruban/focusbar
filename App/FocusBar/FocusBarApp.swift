@@ -1,5 +1,7 @@
 import AppKit
+import SwiftData
 import FocusCore
+import FocusData
 
 /// App-wide launch configuration. The MVP is a **menu-bar-only agent** (spec §8): `.accessory`
 /// activation policy + `LSUIElement` in `Info.plist` ⇒ a status-item presence with no Dock icon
@@ -20,16 +22,45 @@ enum AppComposition {
         menuBar.setPopoverContent(PopoverView(controller: controller))
         return (controller, menuBar)
     }
+
+    /// Wires the persistence coordinator (session-persistence) to observe `controller`. Split
+    /// from `makeMenuBar` so tests can inject any `SessionStoring` — a real `SessionStore` or a
+    /// double — without needing a real on-disk container.
+    @MainActor
+    static func makePersistence(controller: SessionController, store: any SessionStoring) -> SessionPersistenceCoordinator {
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+        return coordinator
+    }
+
+    /// The production `ModelContainer` — resolves inside the App Sandbox container (ADR-0001),
+    /// no explicit URL needed. If store creation itself fails (a corrupt container directory,
+    /// disk full at first launch), degrade to an in-memory container so the app still launches
+    /// rather than crashing at startup — the ADR-0005 "degrade to in-memory for this session"
+    /// fallback, applied at its widest point.
+    static func makeStoreContainer() -> ModelContainer {
+        let schema = Schema(versionedSchema: SchemaV1.self)
+        if let container = try? ModelContainer(for: schema, migrationPlan: SessionSchemaMigrationPlan.self) {
+            return container
+        }
+        let inMemory = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        // An in-memory container has no realistic failure mode SwiftData itself would reject; if
+        // this ever throws, the process cannot run at all regardless.
+        return try! ModelContainer(for: schema, migrationPlan: SessionSchemaMigrationPlan.self, configurations: inMemory)
+    }
 }
 
 /// Composition root and app lifecycle owner. Holds the single `SessionController` +
 /// `MenuBarController` for the app's lifetime; the popover hosts `PopoverView` bound to that same
-/// controller, closing the focus → overtime → break → next loop end-to-end.
+/// controller, closing the focus → overtime → break → next loop end-to-end. session-persistence
+/// adds the store, the coordinator, and the sleep/wake/terminate lifecycle hooks.
 @main
 final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var controller: SessionController?
     private var menuBar: MenuBarController?
+    private var persistenceCoordinator: SessionPersistenceCoordinator?
+    private var lifecycleObserver: AppLifecycleObserver?
 
     static func main() {
         let app = NSApplication.shared
@@ -43,5 +74,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: SystemClock())
         self.controller = controller
         self.menuBar = menuBar
+
+        let store = SessionStore(container: AppComposition.makeStoreContainer())
+        let coordinator = AppComposition.makePersistence(controller: controller, store: store)
+        self.persistenceCoordinator = coordinator
+        self.lifecycleObserver = AppLifecycleObserver(coordinator: coordinator)
+
+        // Restore before the Engineer can interact with the popover. MenuBarController's existing
+        // Observation hook (menu-bar-mvp ADR-0003) re-syncs the title automatically once
+        // `reconcile` changes `controller.state` inside `restore()` — no extra glue needed here.
+        Task { @MainActor in
+            await coordinator.restore()
+        }
+    }
+
+    /// Durability at exit (sad.md §5/§8, spec §6): block termination until the final snapshot is
+    /// durable. `flushBeforeExit()` is the one write the coordinator deliberately awaits.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let persistenceCoordinator else { return .terminateNow }
+        Task { @MainActor in
+            await persistenceCoordinator.flushBeforeExit()
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 }
