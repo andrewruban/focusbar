@@ -367,10 +367,13 @@ struct SessionPersistenceCoordinatorWakeTests {
         ))
         let coordinator = SessionPersistenceCoordinator(store: store)
         coordinator.attach(to: controller)
-        let observer = AppLifecycleObserver(coordinator: coordinator)
-        _ = observer // keep alive for the duration of the test
+        // A private center: NSWorkspace.shared.notificationCenter is process-global, and this
+        // suite's post would otherwise be visible to any other suite's live observer too (review
+        // 2026-08-05 round 4, F51).
+        let notificationCenter = NotificationCenter()
+        let observer = AppLifecycleObserver(coordinator: coordinator, notificationCenter: notificationCenter)
 
-        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
         try await Task.sleep(for: .milliseconds(50))
 
         if case .focus(let remaining) = controller.state {
@@ -378,5 +381,10 @@ struct SessionPersistenceCoordinatorWakeTests {
         } else {
             Issue.record("expected the observer to have triggered realignment, got \(controller.state)")
         }
+        // `_ = observer` was not a lifetime guarantee: NotificationCenter retains only the
+        // closure, which captures `observer` weakly, so ARC releasing `observer` at its last
+        // syntactic use (the `init` call) could unregister it — via `deinit` — before the post
+        // above ever lands (review 2026-08-05 round 4, F52).
+        withExtendedLifetime(observer) {}
     }
 }

@@ -390,10 +390,17 @@ final class SessionPersistenceCoordinator {
     }
 
     /// Durably clears the currently shown notice, then re-checks for another pending one.
+    ///
+    /// `undurableNotices.remove(notice)` only clears the in-memory **degradation** flag — the one
+    /// `queueNotice` sets when the store itself refused to persist the notice. For a notice that
+    /// WAS durably stored, `try?` here silently drops a failed clear-write, and
+    /// `refreshPendingNotice()` then re-reads the store, finds the flag still set, and re-shows the
+    /// same banner: dismissal is non-functional in exactly that case, not merely non-durable. A
+    /// comment here once claimed the opposite — that dismissal always survives in memory even when
+    /// the durable clear fails — which is F19's *proposed* resolution, still open in spec §8, not
+    /// what this code does (review 2026-08-05 round 4, F50).
     func dismissNotice() async {
         guard let notice = pendingNotice else { return }
-        // Cleared in memory regardless of whether the durable clear lands, so that a store which
-        // cannot accept the clear leaves dismissal merely non-durable, never non-functional.
         undurableNotices.remove(notice)
         try? await store.setNoticePending(notice, false)
         await refreshPendingNotice()

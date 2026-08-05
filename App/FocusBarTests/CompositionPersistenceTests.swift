@@ -60,8 +60,13 @@ struct CompositionPersistenceTests {
         )
 
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
+        // A private center, not NSWorkspace.shared.notificationCenter: that channel is
+        // process-global, and another suite posting a wake notification to simulate one would
+        // otherwise fire this test's coordinator too (review 2026-08-05 round 4, F51).
+        let notificationCenter = NotificationCenter()
         let wiring = AppComposition.wirePersistence(
-            controller: controller, menuBar: menuBar, store: store, storeIsDurable: true
+            controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
+            notificationCenter: notificationCenter
         )
         await wiring.restored.value
 
@@ -77,7 +82,7 @@ struct CompositionPersistenceTests {
         //    a "still .focus" check would pass even with no observer at all, since restore already
         //    left it in .focus.
         clock.advance(by: .seconds(300))
-        NSWorkspace.shared.notificationCenter.post(
+        notificationCenter.post(
             name: NSWorkspace.didWakeNotification, object: nil
         )
         try await Task.sleep(for: .milliseconds(80))

@@ -68,3 +68,16 @@ contradicted the code.
 | R19 | F34, F41, F37, F38, F42 — launch wiring extracted + mutation-tested; test-probe narrowed; stress test really deleted; contradictory comments and stray files removed | done |
 | R20 | F39, F35, F36 — restore/wake join the exit-drain chain; dismissal render assertion made real; relaunch tests reopen a real on-disk store | done |
 | R21 | F40, F43, F44 — AC-08 guard covers `-wal`/`-shm`; script damage cleaned; race suite time-limited | done |
+
+## Review round 4 — 2026-08-05 (findings F45–F53)
+
+Follow-up tasks from `_review/review-2026-08-05-round4.md`. All 9 findings fixed; none deferred.
+Round 3's eleven findings all closed genuinely; R19–R21 introduced no new functional defect. F45
+was pre-existing across all four rounds — a silent total-loss path reachable by quitting shortly
+after launch — found for the first time this round.
+
+| Task | Finding | Status |
+|---|---|---|
+| R22 | F45, F47 — exit-during-restore data loss closed (two guards); `applicationShouldTerminate` extracted and tested | done |
+| R23 | F46 — the AC-05 reset write joins the exit-drain chain too; `pendingWrite` comment corrected | done |
+| R24 | F48–F53 — deterministic container release, AC-08 guard robustness, three comment/test-quality fixes | done |

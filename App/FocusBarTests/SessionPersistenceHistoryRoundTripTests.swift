@@ -34,24 +34,34 @@ struct SessionPersistenceHistoryRoundTripTests {
     @Test("a focus finished live is read back after relaunch with every field intact")
     func completedFocusSurvivesRelaunchFieldForField() async throws {
         let url = try makeStoreURL()
-        var store: SessionStore? = SessionStore(container: try makeTestContainer(at: url))
         let clock = TestClock()
 
         // --- session 1: run a focus to completion through the real store ---
-        let controller = SessionController(clock: clock)
-        let coordinator = SessionPersistenceCoordinator(store: try #require(store))
-        coordinator.attach(to: controller)
+        //
+        // Scoped in its own `do` block so `controller`, `coordinator` and `store` all end their
+        // lifetime at the closing brace, deterministically, rather than at ARC's discretion. The
+        // container is what actually needs releasing before the reopen below — `coordinator` holds
+        // `store` strongly, so the container cannot close while `coordinator` is still reachable,
+        // and reaching it only through this block's variables (never captured elsewhere) is what
+        // makes the release provable rather than assumed (review 2026-08-05 round 4, F48).
+        do {
+            let controller = SessionController(clock: clock)
+            let coordinator = SessionPersistenceCoordinator(
+                store: SessionStore(container: try makeTestContainer(at: url))
+            )
+            coordinator.attach(to: controller)
 
-        controller.start(focusDuration: .seconds(1500), title: "write the parser")
-        try await Task.sleep(for: .milliseconds(20))
-        clock.advance(by: .seconds(1800))       // 1500 planned + 300 overtime
-        controller.tick()
-        try await Task.sleep(for: .milliseconds(20))
-        controller.finishOvertime()
-        await coordinator.flushBeforeExit()     // drains the in-flight record write
+            controller.start(focusDuration: .seconds(1500), title: "write the parser")
+            try await Task.sleep(for: .milliseconds(20))
+            clock.advance(by: .seconds(1800))       // 1500 planned + 300 overtime
+            controller.tick()
+            try await Task.sleep(for: .milliseconds(20))
+            controller.finishOvertime()
+            await coordinator.flushBeforeExit()     // drains the in-flight record write
+            withExtendedLifetime((controller, coordinator)) {}
+        }
 
-        // --- quit: drop the first container entirely, then REOPEN the file on disk ---
-        store = nil
+        // --- quit: session 1 is out of scope; reopen the file on disk ---
         let reopened = SessionStore(container: try makeTestContainer(at: url))
 
         // --- session 2: a fresh controller + coordinator over the reopened store ---
@@ -72,7 +82,7 @@ struct SessionPersistenceHistoryRoundTripTests {
         // The three are distinct values on purpose: a test using equal durations cannot detect
         // two of the columns being swapped at the write site.
         #expect(record.planned != record.actual)
-        withExtendedLifetime((controller, relaunchedController)) {}
+        withExtendedLifetime(relaunchedController) {}
     }
 
     /// spec §6, "Durability at graceful quit": *the final snapshot is durable before the process
@@ -83,24 +93,29 @@ struct SessionPersistenceHistoryRoundTripTests {
     @Test("the snapshot flushed at ⌘Q is the one a relaunch reads back (spec §6)")
     func exitFlushPayloadSurvivesRelaunch() async throws {
         let url = try makeStoreURL()
-        var store: SessionStore? = SessionStore(container: try makeTestContainer(at: url))
         let clock = TestClock()
 
         // --- session 1: a focus is running, then the Engineer quits ---
-        let controller = SessionController(clock: clock)
-        let coordinator = SessionPersistenceCoordinator(store: try #require(store))
-        coordinator.attach(to: controller)
+        // Scoped so the container is provably released before the reopen (F48; see the comment on
+        // the twin test above).
+        do {
+            let controller = SessionController(clock: clock)
+            let coordinator = SessionPersistenceCoordinator(
+                store: SessionStore(container: try makeTestContainer(at: url))
+            )
+            coordinator.attach(to: controller)
 
-        controller.start(focusDuration: .seconds(1500), title: "ship the release")
-        try await Task.sleep(for: .milliseconds(20))
-        clock.advance(by: .seconds(900))        // 600 s left on the clock
-        controller.tick()
-        try await Task.sleep(for: .milliseconds(20))
-        await coordinator.flushBeforeExit()     // ⌘Q
+            controller.start(focusDuration: .seconds(1500), title: "ship the release")
+            try await Task.sleep(for: .milliseconds(20))
+            clock.advance(by: .seconds(900))        // 600 s left on the clock
+            controller.tick()
+            try await Task.sleep(for: .milliseconds(20))
+            await coordinator.flushBeforeExit()     // ⌘Q
+            withExtendedLifetime((controller, coordinator)) {}
+        }
 
-        // --- session 2: drop the container and REOPEN the file, so the assertion below is about
-        //     what survived to disk rather than what is still in a live container ---
-        store = nil
+        // --- session 2: reopen the file, so the assertion below is about what survived to disk
+        //     rather than what is still in a live container ---
         let reopened = SessionStore(container: try makeTestContainer(at: url))
         let relaunchedController = SessionController(clock: clock)
         let relaunched = SessionPersistenceCoordinator(store: reopened)
@@ -117,7 +132,7 @@ struct SessionPersistenceHistoryRoundTripTests {
                 "the relaunch must see the focus the quit flushed, at its true remaining time")
         #expect(relaunchedController.snapshot().title == "ship the release",
                 "the flushed snapshot carries the focus title")
-        withExtendedLifetime((controller, relaunchedController)) {}
+        withExtendedLifetime(relaunchedController) {}
     }
 
     @Test("a focus ended early round-trips with actual < planned and no overtime")

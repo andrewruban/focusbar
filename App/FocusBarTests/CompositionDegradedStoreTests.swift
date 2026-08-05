@@ -55,9 +55,14 @@ struct CompositionDegradedStoreTests {
             .map(appSupport.appendingPathComponent)
 
         for stray in candidates where FileManager.default.fileExists(atPath: stray.path) {
-            // A store file is a SQLite db; the entity tables are named Z<ENTITY>. Reading the bytes
-            // avoids depending on sqlite3 being present.
-            let bytes = try Data(contentsOf: stray)
+            // `.mappedIfSafe` rather than a full read: an unrelated app's `default.store` is
+            // routinely hundreds of MB, and this guard has no business loading all of it into
+            // memory. `try?` rather than `try`: if the file is unreadable for a reason that has
+            // nothing to do with FocusBar (another process holds an exclusive lock, a permissions
+            // quirk), that must not redden this gate — it isn't evidence of a leak, just of a file
+            // this guard cannot inspect (review 2026-08-05 round 4, F49).
+            guard let bytes = try? Data(contentsOf: stray, options: .mappedIfSafe) else { continue }
+            // A store file is a SQLite db; the entity tables are named Z<ENTITY>.
             let holdsOurEntities = bytes.range(of: Data("ZSTOREDFOCUSSESSION".utf8)) != nil
                 || bytes.range(of: Data("ZSTOREDLIVESNAPSHOT".utf8)) != nil
             #expect(holdsOurEntities == false, """

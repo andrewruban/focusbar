@@ -5,13 +5,23 @@ import AppKit
 @MainActor
 final class AppLifecycleObserver {
     private let coordinator: SessionPersistenceCoordinator
-    /// Safe to touch from `deinit` (nonisolated by Swift's rules): the token is only ever removed
-    /// there, at teardown, never read/written concurrently with the `@MainActor` init path.
+    /// Safe to touch from `deinit` (nonisolated by Swift's rules): both are only ever read there,
+    /// at teardown, never written concurrently with the `@MainActor` init path.
+    nonisolated(unsafe) private let notificationCenter: NotificationCenter
     nonisolated(unsafe) private var wakeObserver: NSObjectProtocol?
 
-    init(coordinator: SessionPersistenceCoordinator) {
+    /// `notificationCenter` defaults to the real system channel wake notifications arrive on in
+    /// production. It exists as a parameter so a test can inject a private `NotificationCenter()`
+    /// instead: `NSWorkspace.shared.notificationCenter` is process-global, and two suites posting a
+    /// wake notification to simulate one meant one suite's post could fire `realignAfterWake()` on
+    /// another suite's live coordinator (review 2026-08-05 round 4, F51).
+    init(
+        coordinator: SessionPersistenceCoordinator,
+        notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter
+    ) {
         self.coordinator = coordinator
-        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+        self.notificationCenter = notificationCenter
+        wakeObserver = notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification,
             object: nil,
             queue: .main
@@ -23,7 +33,7 @@ final class AppLifecycleObserver {
 
     deinit {
         if let wakeObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+            notificationCenter.removeObserver(wakeObserver)
         }
     }
 }

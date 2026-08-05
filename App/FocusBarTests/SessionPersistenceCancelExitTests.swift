@@ -5,35 +5,6 @@ import FocusCore
 import FocusData
 @testable import FocusBar
 
-/// A store double that delays every write by a fixed amount, so a test can prove a caller truly
-/// awaited it rather than firing-and-forgetting.
-actor SlowSessionStoring: SessionStoring {
-    private var snapshot: Snapshot?
-    private(set) var writeCompleted = false
-    let delay: Duration
-
-    init(delay: Duration = .milliseconds(80)) { self.delay = delay }
-
-    func loadLiveSnapshot() async throws -> Snapshot? { snapshot }
-    func saveLiveSnapshot(_ snapshot: Snapshot, markingPending notice: PendingNotice?) async throws {
-        try await Task.sleep(for: delay)
-        self.snapshot = snapshot
-        writeCompleted = true
-    }
-    func recordCompletedFocus(
-        _ session: FocusSession,
-        advancingTo snapshot: Snapshot,
-        markingPending notice: PendingNotice?
-    ) async throws {
-        try await Task.sleep(for: delay)
-        self.snapshot = snapshot
-        writeCompleted = true
-    }
-    func loadHistory() async throws -> HistoryLoadResult { HistoryLoadResult(sessions: [], hadDamagedRecords: false) }
-    func setNoticePending(_ notice: PendingNotice, _ isPending: Bool) async throws {}
-    func pendingNotices() async throws -> Set<PendingNotice> { [] }
-}
-
 @MainActor
 @Suite("SessionPersistenceCoordinator — cancellation and exit flush (flow 4)")
 struct SessionPersistenceCancelExitTests {
@@ -70,19 +41,34 @@ struct SessionPersistenceCancelExitTests {
         }
     }
 
+    /// `DelayedSessionStoring` (`SessionPersistenceLifecycleRaceTests.swift`) replaces the
+    /// dedicated `SlowSessionStoring` this used to build — a strict subset of it. The write-began
+    /// handshake also replaces a 20 ms sleep that raced an 80 ms write: on a stalled host the
+    /// write could complete first regardless of whether the flush actually awaited it, the same
+    /// shape round-2's F31 fixed elsewhere (review 2026-08-05 round 4, F53).
     @Test("flushBeforeExit awaits the write's completion before returning")
     func flushBeforeExitAwaitsCompletion() async throws {
         let clock = TestClock()
         let controller = SessionController(clock: clock)
-        let store = SlowSessionStoring()
+        // Only the transition write lingers; a possible follow-up write from the flush itself is
+        // instant, so the flush cannot pass this test simply by being slow itself.
+        let store = DelayedSessionStoring(writeDelay: .milliseconds(80), slowWrites: 1)
         let coordinator = SessionPersistenceCoordinator(store: store)
         coordinator.attach(to: controller)
         controller.start(focusDuration: .seconds(1500), title: nil)
-        try await Task.sleep(for: .milliseconds(20))
+
+        // Act once the transition write is genuinely in flight — no sleep-and-hope.
+        await store.waitUntilWriteBegins()
 
         await coordinator.flushBeforeExit()
 
-        let completed = await store.writeCompleted
-        #expect(completed, "flushBeforeExit must not return until the underlying write has actually landed")
+        // Two, not one: flush always issues its own follow-up write once the transition write's
+        // `lastAttemptedSnapshot` clears its guard, and that second write is fast regardless of
+        // whether the FIRST (the one this test is actually about) was awaited — so "at least one
+        // write landed" is satisfied by flush's own write alone and proves nothing about ordering.
+        // Requiring both is what a dropped `await pendingWrite?.value` fails.
+        let completedWrites = await store.completedWrites
+        #expect(completedWrites >= 2,
+                "flushBeforeExit must not return until the PRIOR outstanding write has actually landed")
     }
 }

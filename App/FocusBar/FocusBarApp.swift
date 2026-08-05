@@ -63,12 +63,13 @@ enum AppComposition {
         controller: SessionController,
         menuBar: MenuBarController,
         store: any SessionStoring,
-        storeIsDurable: Bool
+        storeIsDurable: Bool,
+        notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter
     ) -> PersistenceWiring {
         let coordinator = makePersistence(
             controller: controller, store: store, storeIsDurable: storeIsDurable
         )
-        let observer = AppLifecycleObserver(coordinator: coordinator)
+        let observer = AppLifecycleObserver(coordinator: coordinator, notificationCenter: notificationCenter)
 
         // Swap in the notice-aware popover content now that the coordinator exists (makeMenuBar
         // built the plain, persistence-unaware content first — it has no coordinator to give it).
