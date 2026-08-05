@@ -19,6 +19,11 @@ actor SpySessionStoring: SessionStoring {
     var stubbedHistory = HistoryLoadResult(sessions: [], hadDamagedRecords: false)
     var shouldThrowOnWrite = false
     var stubbedLoadError: Error?
+    /// An unwritable volume fails the notice write too — the state AC-10 exists for.
+    var shouldThrowOnNoticeWrite = false
+    /// A history READ failure, which must not be mistaken for a write failure (F08).
+    var stubbedHistoryError: Error?
+    private(set) var noticeWriteAttempts = 0
 
     struct Failure: Error {}
     struct UnreadableSnapshot: Error {}
@@ -46,9 +51,14 @@ actor SpySessionStoring: SessionStoring {
         writeLog.append("recordCompletedFocus(notice: \(notice.map(String.init(describing:)) ?? "nil"))")
     }
 
-    func loadHistory() async throws -> HistoryLoadResult { stubbedHistory }
+    func loadHistory() async throws -> HistoryLoadResult {
+        if let stubbedHistoryError { throw stubbedHistoryError }
+        return stubbedHistory
+    }
 
     func setNoticePending(_ notice: PendingNotice, _ isPending: Bool) async throws {
+        noticeWriteAttempts += 1
+        if shouldThrowOnNoticeWrite { throw Failure() }
         noticeChanges.append((notice, isPending))
         writeLog.append("setNoticePending(\(notice), \(isPending))")
     }
@@ -64,6 +74,8 @@ actor SpySessionStoring: SessionStoring {
     func setStubbedHistory(_ history: HistoryLoadResult) { stubbedHistory = history }
     func setStubbedLoadError(_ error: Error?) { stubbedLoadError = error }
     func setShouldThrowOnWrite(_ value: Bool) { shouldThrowOnWrite = value }
+    func setShouldThrowOnNoticeWrite(_ value: Bool) { shouldThrowOnNoticeWrite = value }
+    func setStubbedHistoryError(_ error: Error?) { stubbedHistoryError = error }
 }
 
 @MainActor

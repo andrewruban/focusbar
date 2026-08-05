@@ -40,6 +40,10 @@ final class SessionPersistenceCoordinator {
     /// actually reached, so a lagging store can never roll the session backwards.
     private var lastAttemptedSnapshot: Snapshot?
 
+    /// Notices the store refused to persist. Shown for the remainder of this session so a broken
+    /// store cannot also silence the warning about itself (ADR-0005; review F03).
+    private var undurableNotices: Set<PendingNotice> = []
+
     /// True while `restore()`/`realignAfterWake()` is driving `controller.reconcile(_:)` itself.
     /// `reconcile` triggers the same `onStateChange` hook the ordinary transition-write path
     /// (T6) listens on, and without this guard that path would fire a **second**, redundant
@@ -229,14 +233,23 @@ final class SessionPersistenceCoordinator {
 
     /// Re-reads which notices are pending and picks the one to show, by priority. Called when the
     /// popover is about to open (spec AC-01/05/05b/10: "the next popover open").
+    ///
+    /// Merges the durable flags with `undurableNotices` — notices the store refused to accept. A
+    /// store too broken to record the write-failure notice is exactly the store the Engineer most
+    /// needs warning about, so those are still shown, just not across a relaunch (ADR-0005's
+    /// "degrade to in-memory for this session").
     func refreshPendingNotice() async {
-        let pending = (try? await store.pendingNotices()) ?? []
+        let durable = (try? await store.pendingNotices()) ?? []
+        let pending = durable.union(undurableNotices)
         pendingNotice = Self.noticePriority.first { pending.contains($0) }
     }
 
     /// Durably clears the currently shown notice, then re-checks for another pending one.
     func dismissNotice() async {
         guard let notice = pendingNotice else { return }
+        // Cleared in memory regardless of whether the durable clear lands, so that a store which
+        // cannot accept the clear leaves dismissal merely non-durable, never non-functional.
+        undurableNotices.remove(notice)
         try? await store.setNoticePending(notice, false)
         await refreshPendingNotice()
     }
@@ -250,18 +263,45 @@ final class SessionPersistenceCoordinator {
                 try await store.setNoticePending(.damagedHistory, true)
             }
         } catch {
-            await recordWriteFailure()
+            // A history READ failure is not a write failure. Feeding it to the AC-10 counter told
+            // the Engineer "this session currently can't be saved" while writes were perfectly
+            // healthy — false, and it masks the real damaged-history story (review F08). The AC-10
+            // counter stays confined to the four write paths sad.md §8 names.
+            await noteHistoryUnreadable()
         }
     }
 
-    /// AC-10: at exactly 2 consecutive failures, best-effort mark the write-failure notice
-    /// pending (ADR-0005) — if that write also fails, the notice simply doesn't persist this
-    /// session; the engine and the timer are never affected either way.
+    /// AC-10: from the second consecutive failure onward, tell the Engineer the session cannot be
+    /// saved. Two things this must survive (review F03): the notice write can itself fail on the
+    /// very store that is failing, so it degrades to memory (ADR-0005); and it is re-attempted on
+    /// every later failure, not only the second, so a store that recovers still ends up durable.
     private func recordWriteFailure() async {
         consecutiveFailures += 1
-        if consecutiveFailures == 2 {
-            try? await store.setNoticePending(.writeFailure, true)
+        guard consecutiveFailures >= 2 else { return }
+        await queueNotice(.writeFailure)
+    }
+
+    /// A history that cannot be read is reported as damaged history — the honest message — and
+    /// never as a write failure.
+    private func noteHistoryUnreadable() async {
+        await queueNotice(.damagedHistory)
+    }
+
+    /// Mark a notice pending durably if the store will take it, in memory if it will not.
+    private func queueNotice(_ notice: PendingNotice) async {
+        do {
+            try await store.setNoticePending(notice, true)
+            undurableNotices.remove(notice)
+        } catch {
+            undurableNotices.insert(notice)
         }
+        if pendingNotice == nil || Self.rank(notice) < Self.rank(pendingNotice!) {
+            pendingNotice = notice
+        }
+    }
+
+    private static func rank(_ notice: PendingNotice) -> Int {
+        noticePriority.firstIndex(of: notice) ?? noticePriority.count
     }
 }
 
