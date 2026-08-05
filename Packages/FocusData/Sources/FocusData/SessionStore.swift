@@ -1,0 +1,152 @@
+import Foundation
+import SwiftData
+import FocusCore
+
+/// Thrown by `SessionStore` when the retained live snapshot's bytes cannot be decoded as a
+/// `Snapshot` — the AC-05 corruption signal. A schema-version mismatch in an otherwise-decodable
+/// snapshot is NOT thrown here; that is the engine's own validity gate, applied inside
+/// `reconcile` once the coordinator hands it the decoded value.
+public enum SessionStoreError: Error, Equatable {
+    case unreadableSnapshot
+}
+
+/// The `SessionStoring` implementation (ADR-0002/0003). Owns its own `ModelContext` per
+/// operation and is not `@MainActor` — callers (`SessionPersistenceCoordinator`) already run off
+/// the main actor when awaiting these calls, meeting the ≤ 50 ms budget T3 measured.
+public actor SessionStore: SessionStoring {
+    private let container: ModelContainer
+
+    public init(container: ModelContainer) {
+        self.container = container
+    }
+
+    public func loadLiveSnapshot() throws -> Snapshot? {
+        let context = ModelContext(container)
+        guard let row = try fetchSnapshotRow(in: context) else { return nil }
+        do {
+            return try JSONDecoder().decode(Snapshot.self, from: row.snapshotData)
+        } catch {
+            throw SessionStoreError.unreadableSnapshot
+        }
+    }
+
+    public func saveLiveSnapshot(_ snapshot: Snapshot) throws {
+        let context = ModelContext(container)
+        try upsertSnapshotRow(snapshot, in: context)
+        try context.save()
+    }
+
+    public func recordCompletedFocus(_ session: FocusSession, advancingTo snapshot: Snapshot) throws {
+        let context = ModelContext(container)
+        let record = StoredFocusSession(
+            id: session.id,
+            plannedSeconds: session.planned.asSeconds,
+            actualSeconds: session.actual.asSeconds,
+            overtimeSeconds: session.overtime.asSeconds,
+            title: session.title,
+            completedAt: Date()
+        )
+        context.insert(record)
+        try upsertSnapshotRow(snapshot, in: context)
+        // One save() — the atomic unit ADR-0002 relies on. Either both the record and the
+        // snapshot advance land, or (if this throws / the process dies first) neither does.
+        try context.save()
+    }
+
+    public func loadHistory() throws -> HistoryLoadResult {
+        let context = ModelContext(container)
+        let rows = try context.fetch(FetchDescriptor<StoredFocusSession>())
+        var sessions: [FocusSession] = []
+        var damaged = false
+        for row in rows {
+            if let session = row.asDomainRecord() {
+                sessions.append(session)
+            } else {
+                damaged = true
+            }
+        }
+        return HistoryLoadResult(sessions: sessions, hadDamagedRecords: damaged)
+    }
+
+    public func setNoticePending(_ notice: PendingNotice, _ isPending: Bool) throws {
+        let context = ModelContext(container)
+        let row = try fetchSnapshotRow(in: context) ?? {
+            let fresh = StoredLiveSnapshot(schemaVersion: 0, snapshotData: Data())
+            context.insert(fresh)
+            return fresh
+        }()
+        switch notice {
+        case .restoreBanner: row.restoreBannerPending = isPending
+        case .unrestorableState: row.unrestorableStatePending = isPending
+        case .damagedHistory: row.damagedHistoryPending = isPending
+        case .writeFailure: row.writeFailurePending = isPending
+        }
+        try context.save()
+    }
+
+    public func pendingNotices() throws -> Set<PendingNotice> {
+        let context = ModelContext(container)
+        guard let row = try fetchSnapshotRow(in: context) else { return [] }
+        var notices: Set<PendingNotice> = []
+        if row.restoreBannerPending { notices.insert(.restoreBanner) }
+        if row.unrestorableStatePending { notices.insert(.unrestorableState) }
+        if row.damagedHistoryPending { notices.insert(.damagedHistory) }
+        if row.writeFailurePending { notices.insert(.writeFailure) }
+        return notices
+    }
+
+    // MARK: Private
+
+    private func fetchSnapshotRow(in context: ModelContext) throws -> StoredLiveSnapshot? {
+        let id = SessionStoreIdentifiers.liveSnapshot
+        let descriptor = FetchDescriptor<StoredLiveSnapshot>(predicate: #Predicate { $0.id == id })
+        return try context.fetch(descriptor).first
+    }
+
+    /// Upsert onto the fixed singleton id — never inserts a second row (AC-07). The notice flags
+    /// on an existing row are preserved; only the snapshot payload fields are overwritten.
+    private func upsertSnapshotRow(_ snapshot: Snapshot, in context: ModelContext) throws {
+        let data = try JSONEncoder().encode(snapshot)
+        if let existing = try fetchSnapshotRow(in: context) {
+            existing.schemaVersion = snapshot.schemaVersion
+            existing.snapshotData = data
+        } else {
+            context.insert(StoredLiveSnapshot(schemaVersion: snapshot.schemaVersion, snapshotData: data))
+        }
+    }
+}
+
+extension Duration {
+    /// Seconds as a `Double`, for the flat `StoredFocusSession` columns (data-model.md). Not
+    /// public — an internal mapping detail of this adapter, not part of the domain.
+    var asSeconds: Double {
+        Double(components.seconds) + Double(components.attoseconds) / 1e18
+    }
+}
+
+extension StoredFocusSession {
+    /// Maps a stored row back to the domain `FocusSession` — or `nil` if the row violates a
+    /// domain invariant the engine guarantees can never happen (AC-05b's damaged-row case: three
+    /// non-negative durations; `actual == planned + overtime` on the overtime path, or
+    /// `actual < planned && overtime == 0` on an early end). A row failing this check is treated
+    /// as corrupted and excluded, never surfaced as a fetch-aborting error.
+    func asDomainRecord() -> FocusSession? {
+        guard plannedSeconds >= 0, actualSeconds >= 0, overtimeSeconds >= 0 else { return nil }
+        let onOvertimePath = overtimeSeconds > 0
+        let onEarlyEndPath = actualSeconds < plannedSeconds && overtimeSeconds == 0
+        let onExactCompletion = actualSeconds == plannedSeconds && overtimeSeconds == 0
+        guard onOvertimePath || onEarlyEndPath || onExactCompletion else { return nil }
+        if onOvertimePath {
+            guard abs(actualSeconds - (plannedSeconds + overtimeSeconds)) < 0.001 else { return nil }
+        }
+        // A title beyond the spec §6 200-char bound indicates a tampered/corrupt row.
+        if let title, title.count > 200 { return nil }
+        return FocusSession(
+            id: id,
+            planned: .seconds(plannedSeconds),
+            actual: .seconds(actualSeconds),
+            overtime: .seconds(overtimeSeconds),
+            title: title
+        )
+    }
+}
