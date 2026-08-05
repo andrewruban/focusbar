@@ -6,9 +6,14 @@
       "title": "Enable App Sandbox entitlement",
       "layer": "wiring",
       "deps": [],
-      "acs": ["AC-08"],
+      "acs": [
+        "AC-08"
+      ],
       "dod": "A locally signed build resolves its data directory inside ~/Library/Containers/com.focusbar.app/, and CI still builds green with CODE_SIGNING_ALLOWED: NO.",
-      "files_hint": ["App/FocusBar/FocusBar.entitlements", "project.yml"]
+      "files_hint": [
+        "App/FocusBar/FocusBar.entitlements",
+        "project.yml"
+      ]
     },
     {
       "id": "T2",
@@ -17,16 +22,25 @@
       "deps": [],
       "acs": [],
       "dod": "Packages/FocusData builds via swift build; SchemaV1 (StoredLiveSnapshot, StoredFocusSession, SessionSchemaMigrationPlan) matches data-model.md field-for-field; project.yml links the new package to the FocusBar target.",
-      "files_hint": ["Packages/FocusData/Package.swift", "Packages/FocusData/Sources/FocusData/Schema/", "docs/features/session-persistence/migrations/01_create_schemav1.up.swift", "project.yml"]
+      "files_hint": [
+        "Packages/FocusData/Package.swift",
+        "Packages/FocusData/Sources/FocusData/Schema/",
+        "docs/features/session-persistence/migrations/01_create_schemav1.up.swift",
+        "project.yml"
+      ]
     },
     {
       "id": "T3",
       "title": "Spike: measure SwiftData single-transaction write latency",
       "layer": "infra",
-      "deps": ["T2"],
+      "deps": [
+        "T2"
+      ],
       "acs": [],
       "dod": "A benchmark test records p50/p95 commit time for the two-write-in-one-transaction shape (record append + snapshot advance) against the spec §6 ≤ 50 ms budget; the result is written back into sad.md §11's top risk row (measured, not estimated) before T5 starts.",
-      "files_hint": ["Packages/FocusData/Tests/FocusDataTests/WriteLatencyBenchmarkTests.swift"]
+      "files_hint": [
+        "Packages/FocusData/Tests/FocusDataTests/WriteLatencyBenchmarkTests.swift"
+      ]
     },
     {
       "id": "T4",
@@ -35,88 +49,445 @@
       "deps": [],
       "acs": [],
       "dod": "SessionStoring compiles in FocusCore with no AppKit/SwiftData import, mirroring the Clock port's shape (protocol only, no implementation).",
-      "files_hint": ["Packages/FocusCore/Sources/FocusCore/Ports/SessionStoring.swift"]
+      "files_hint": [
+        "Packages/FocusCore/Sources/FocusCore/Ports/SessionStoring.swift"
+      ]
     },
     {
       "id": "T5",
       "title": "SessionStore: SwiftData implementation of SessionStoring",
       "layer": "infra",
-      "deps": ["T2", "T3", "T4"],
-      "acs": ["AC-05", "AC-05b", "AC-06", "AC-06b", "AC-07"],
+      "deps": [
+        "T2",
+        "T3",
+        "T4"
+      ],
+      "acs": [
+        "AC-05",
+        "AC-05b",
+        "AC-06",
+        "AC-06b",
+        "AC-07"
+      ],
       "dod": "Unit tests (in-memory ModelContainer) prove: a corrupt/undecodable snapshot row surfaces as unrestorable (AC-05); a damaged history row is skipped without affecting other rows (AC-05b); one save() call both appends the record and advances the snapshot, so no intermediate state is ever observable (AC-06/AC-06b); writing twice never creates a second live-snapshot row (AC-07); the store runs off the main actor and meets T3's measured write budget.",
-      "files_hint": ["Packages/FocusData/Sources/FocusData/SessionStore.swift", "Packages/FocusData/Sources/FocusData/StoreContainer.swift", "Packages/FocusData/Tests/FocusDataTests/SessionStoreTests.swift"]
+      "files_hint": [
+        "Packages/FocusData/Sources/FocusData/SessionStore.swift",
+        "Packages/FocusData/Sources/FocusData/StoreContainer.swift",
+        "Packages/FocusData/Tests/FocusDataTests/SessionStoreTests.swift"
+      ]
     },
     {
       "id": "T6",
       "title": "Coordinator: transition-write path (flow 2)",
       "layer": "app",
-      "deps": ["T4"],
-      "acs": ["AC-03", "AC-06b"],
+      "deps": [
+        "T4"
+      ],
+      "acs": [
+        "AC-03",
+        "AC-06b"
+      ],
       "dod": "Unit tests against a mock SessionStoring prove: a tick that keeps the same TimerState case triggers 0 writes; a state-case transition or an emitted FocusSession triggers exactly 1 write; a completed focus survives quit-then-relaunch in an in-process integration test (AC-03).",
-      "files_hint": ["App/FocusBar/Session/SessionPersistenceCoordinator.swift", "App/FocusBarTests/SessionPersistenceCoordinatorTests.swift"]
+      "files_hint": [
+        "App/FocusBar/Session/SessionPersistenceCoordinator.swift",
+        "App/FocusBarTests/SessionPersistenceCoordinatorTests.swift"
+      ]
     },
     {
       "id": "T7",
       "title": "Coordinator: restore-on-launch and damaged-history detection (flows 1 and 5)",
       "layer": "app",
-      "deps": ["T6", "T5"],
-      "acs": ["AC-01", "AC-04", "AC-05", "AC-05b", "AC-09"],
+      "deps": [
+        "T6",
+        "T5"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-04",
+        "AC-05",
+        "AC-05b",
+        "AC-09"
+      ],
       "dod": "Integration tests with a real SessionStore + injected Clock prove: a readable snapshot restores via engine.reconcile with the result applied verbatim, queuing the restore banner (AC-01, AC-09); a focus that completed while closed is recorded exactly as reconcile emits it (AC-04); an unreadable snapshot resets to idle and queues the unrestorable-state notice, leaving history untouched (AC-05); damaged history rows queue the damaged-history notice while every other record still counts (AC-05b).",
-      "files_hint": ["App/FocusBar/Session/SessionPersistenceCoordinator.swift", "App/FocusBarTests/SessionPersistenceCoordinatorTests.swift"]
+      "files_hint": [
+        "App/FocusBar/Session/SessionPersistenceCoordinator.swift",
+        "App/FocusBarTests/SessionPersistenceCoordinatorTests.swift"
+      ]
     },
     {
       "id": "T8",
       "title": "Coordinator: wake realignment (flow 3)",
       "layer": "app",
-      "deps": ["T7"],
-      "acs": ["AC-02", "AC-09b"],
+      "deps": [
+        "T7"
+      ],
+      "acs": [
+        "AC-02",
+        "AC-09b"
+      ],
       "dod": "A test simulating a sleep/wake notification with an injected Clock proves realignment runs silently (no notice queued) and that a snapshot whose capturedAt is later than now (clock moved backward) clamps elapsed to zero instead of resetting the session.",
-      "files_hint": ["App/FocusBar/Session/SessionPersistenceCoordinator.swift", "App/FocusBar/System/AppLifecycleObserver.swift", "App/FocusBarTests/SessionPersistenceCoordinatorTests.swift"]
+      "files_hint": [
+        "App/FocusBar/Session/SessionPersistenceCoordinator.swift",
+        "App/FocusBar/System/AppLifecycleObserver.swift",
+        "App/FocusBarTests/SessionPersistenceCoordinatorTests.swift"
+      ]
     },
     {
       "id": "T9",
       "title": "Coordinator: cancellation write and durable exit flush (flow 4)",
       "layer": "app",
-      "deps": ["T8"],
-      "acs": ["AC-07"],
+      "deps": [
+        "T8"
+      ],
+      "acs": [
+        "AC-07"
+      ],
       "dod": "A test proves cancelling overwrites the single live-snapshot row to idle (never a second row) and that a subsequent relaunch reads it back unchanged, with no resurrected timer; a second test proves applicationWillTerminate awaits the final write's completion before the process may exit.",
-      "files_hint": ["App/FocusBar/Session/SessionPersistenceCoordinator.swift", "App/FocusBar/System/AppLifecycleObserver.swift"]
+      "files_hint": [
+        "App/FocusBar/Session/SessionPersistenceCoordinator.swift",
+        "App/FocusBar/System/AppLifecycleObserver.swift"
+      ]
     },
     {
       "id": "T10",
       "title": "Coordinator: persistent write-failure counting (flow 6)",
       "layer": "app",
-      "deps": ["T9"],
-      "acs": ["AC-10"],
+      "deps": [
+        "T9"
+      ],
+      "acs": [
+        "AC-10"
+      ],
       "dod": "A test with a store double that always throws proves the timer keeps counting in memory through repeated failures, and the write-failure notice is queued only after exactly 2 consecutive failures — across every write path (transition, restore, wake, exit).",
-      "files_hint": ["App/FocusBar/Session/SessionPersistenceCoordinator.swift", "App/FocusBarTests/SessionPersistenceCoordinatorTests.swift"]
+      "files_hint": [
+        "App/FocusBar/Session/SessionPersistenceCoordinator.swift",
+        "App/FocusBarTests/SessionPersistenceCoordinatorTests.swift"
+      ]
     },
     {
       "id": "T11",
       "title": "Wire the store and coordinator into the composition root",
       "layer": "wiring",
-      "deps": ["T10", "T5"],
+      "deps": [
+        "T10",
+        "T5"
+      ],
       "acs": [],
       "dod": "App/FocusBar/FocusBarApp.swift constructs the real SessionStore and SessionPersistenceCoordinator and drives restore before the menu bar renders; the app launches, ticks, and terminates cleanly with the real (non-mock) store.",
-      "files_hint": ["App/FocusBar/FocusBarApp.swift"]
+      "files_hint": [
+        "App/FocusBar/FocusBarApp.swift"
+      ]
     },
     {
       "id": "T12",
       "title": "UI: pending-notice banner in the popover",
       "layer": "ui",
-      "deps": ["T11"],
-      "acs": ["AC-01", "AC-05", "AC-05b", "AC-10"],
+      "deps": [
+        "T11"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-05",
+        "AC-05b",
+        "AC-10"
+      ],
       "dod": "A queued notice (any of the four kinds) renders once the popover is next opened, clears on dismiss, and survives a relaunch if never shown; reuses PopoverView/ControlsView's existing SwiftUI style per architecture-map.md §Frontend — no new design system introduced.",
-      "files_hint": ["App/FocusBar/Popover/PopoverView.swift", "App/FocusBar/Popover/NoticeBannerView.swift", "App/FocusBarTests/PopoverControlsTests.swift"]
+      "files_hint": [
+        "App/FocusBar/Popover/PopoverView.swift",
+        "App/FocusBar/Popover/NoticeBannerView.swift",
+        "App/FocusBarTests/PopoverControlsTests.swift"
+      ]
     },
     {
       "id": "T13",
       "title": "Host-drive restore-matrix and crash-injection suite",
       "layer": "tests",
-      "deps": ["T11"],
-      "acs": ["AC-01", "AC-02", "AC-04", "AC-05", "AC-05b", "AC-06", "AC-06b", "AC-07", "AC-09", "AC-09b", "AC-10"],
+      "deps": [
+        "T11"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-02",
+        "AC-04",
+        "AC-05",
+        "AC-05b",
+        "AC-06",
+        "AC-06b",
+        "AC-07",
+        "AC-09",
+        "AC-09b",
+        "AC-10"
+      ],
       "dod": "Every TimerState × expired/not × clock-forward/backward/long-sleep combination restores correctly (spec §7 KPI: 100% of the restore matrix); the crash-injection set (crash before snapshot update, crash before record write) shows 0 duplicates and 0 losses.",
-      "files_hint": ["App/FocusBarTests/SessionPersistenceIntegrationTests.swift", "Packages/FocusData/Tests/FocusDataTests/CrashInjectionTests.swift"]
+      "files_hint": [
+        "App/FocusBarTests/SessionPersistenceIntegrationTests.swift",
+        "Packages/FocusData/Tests/FocusDataTests/CrashInjectionTests.swift"
+      ]
+    },
+    {
+      "id": "R0",
+      "layer": "infra",
+      "title": "Gate: make test must run the app test suite",
+      "deps": [],
+      "acs": [],
+      "dod": "`make test` runs Packages/FocusCore, Packages/FocusData AND the FocusBarTests app bundle; a failing app test fails the gate.",
+      "files_hint": [
+        "Makefile"
+      ],
+      "finding": "gate hole found during review 2026-08-05",
+      "round": "review-2026-08-05"
+    },
+    {
+      "id": "R1",
+      "layer": "app",
+      "title": "Enforce the 200-char title bound at input; stop treating a long title as corruption",
+      "deps": [],
+      "acs": [
+        "AC-03",
+        "AC-05b"
+      ],
+      "dod": "A >200-char title cannot be submitted from the picker; asDomainRecord no longer nils a row on title length; a 200-char title round-trips through the real store unchanged.",
+      "files_hint": [
+        "App/FocusBar/Popover/FocusPickerView.swift",
+        "Packages/FocusData/Sources/FocusData/SessionStore.swift",
+        "Packages/FocusData/Tests/FocusDataTests/SessionStoreTests.swift",
+        "App/FocusBarTests/"
+      ],
+      "finding": "F01, part of F14",
+      "round": "review-2026-08-05"
+    },
+    {
+      "id": "R2",
+      "layer": "ports",
+      "title": "Widen SessionStoring so a pending notice lands in the same transaction",
+      "deps": [],
+      "acs": [
+        "AC-01"
+      ],
+      "dod": "saveLiveSnapshot/recordCompletedFocus accept an optional notice to mark pending; the store sets it inside the same context.save(); the coordinator no longer issues a separate setNoticePending on the restore path.",
+      "files_hint": [
+        "Packages/FocusCore/Sources/FocusCore/Ports/SessionStoring.swift",
+        "Packages/FocusData/Sources/FocusData/SessionStore.swift",
+        "App/FocusBar/Session/SessionPersistenceCoordinator.swift"
+      ],
+      "finding": "F07 (ADR-0005) — compile-coupled lane: port + store + coordinator + test spies",
+      "round": "review-2026-08-05"
+    },
+    {
+      "id": "R3",
+      "layer": "infra",
+      "title": "setNoticePending must not fabricate an undecodable snapshot row",
+      "deps": [
+        "R2"
+      ],
+      "acs": [
+        "AC-05"
+      ],
+      "dod": "A notice written to a store with no snapshot row never makes the next loadLiveSnapshot throw; a fresh store + notice + relaunch shows no false unrestorable notice.",
+      "files_hint": [
+        "Packages/FocusData/Sources/FocusData/SessionStore.swift"
+      ],
+      "finding": "F05",
+      "round": "review-2026-08-05"
+    },
+    {
+      "id": "R4",
+      "layer": "app",
+      "title": "Restore: overwrite the unreadable snapshot row so the notice is once-per-snapshot",
+      "deps": [
+        "R2",
+        "R3"
+      ],
+      "acs": [
+        "AC-05"
+      ],
+      "dod": "After a corrupt-snapshot restore the row is replaced with a valid idle snapshot; corrupt -> restore -> dismiss -> restore again queues no second notice.",
+      "files_hint": [
+        "App/FocusBar/Session/SessionPersistenceCoordinator.swift"
+      ],
+      "finding": "F04",
+      "round": "review-2026-08-05"
+    },
+    {
+      "id": "R5",
+      "layer": "app",
+      "title": "Wake realignment must not clobber live in-memory state",
+      "deps": [
+        "R2"
+      ],
+      "acs": [
+        "AC-02",
+        "AC-10"
+      ],
+      "dod": "A wake after a failed transition write leaves the running session intact; the store is only reconciled into a controller that is idle.",
+      "files_hint": [
+        "App/FocusBar/Session/SessionPersistenceCoordinator.swift"
+      ],
+      "finding": "F06",
+      "round": "review-2026-08-05"
+    },
+    {
+      "id": "R6",
+      "layer": "app",
+      "title": "AC-10 notice: in-memory fallback, retry past 2, and read-failure is not a write failure",
+      "deps": [
+        "R2"
+      ],
+      "acs": [
+        "AC-10",
+        "AC-05b"
+      ],
+      "dod": "On an unwritable store the write-failure notice is shown from memory; the durable write is retried at every failure >=2; a loadHistory failure never increments the write-failure counter.",
+      "files_hint": [
+        "App/FocusBar/Session/SessionPersistenceCoordinator.swift"
+      ],
+      "finding": "F03, F08",
+      "round": "review-2026-08-05"
+    },
+    {
+      "id": "R7",
+      "layer": "wiring",
+      "title": "Composition root: no silent in-memory fallback, no try! on the launch path",
+      "deps": [
+        "R6"
+      ],
+      "acs": [
+        "AC-10"
+      ],
+      "dod": "A failed on-disk container surfaces the write-failure notice at launch instead of silently succeeding; no try! remains on the launch path.",
+      "files_hint": [
+        "App/FocusBar/FocusBarApp.swift"
+      ],
+      "finding": "F02",
+      "round": "review-2026-08-05"
+    },
+    {
+      "id": "R8",
+      "layer": "app",
+      "title": "Restore/input race and an exit flush that awaits the in-flight write",
+      "deps": [
+        "R5",
+        "R7"
+      ],
+      "acs": [
+        "AC-09"
+      ],
+      "dod": "A session started while restore is in flight is not clobbered; flushBeforeExit awaits any outstanding completed-focus write before the process may exit.",
+      "files_hint": [
+        "App/FocusBar/FocusBarApp.swift",
+        "App/FocusBar/Session/SessionPersistenceCoordinator.swift"
+      ],
+      "finding": "F16, F17",
+      "round": "review-2026-08-05"
+    },
+    {
+      "id": "R9",
+      "layer": "tests",
+      "title": "AC-03: a completed focus survives a relaunch with planned/actual/overtime/title",
+      "deps": [
+        "R1",
+        "R2"
+      ],
+      "acs": [
+        "AC-03"
+      ],
+      "dod": "An integration test drives a completion through the real SessionStore, rebuilds controller+coordinator, and asserts the loaded record equals the emitted FocusSession field-for-field; swapping planned/actual at the write site fails it.",
+      "files_hint": [
+        "App/FocusBarTests/"
+      ],
+      "finding": "F09",
+      "round": "review-2026-08-05"
+    },
+    {
+      "id": "R10",
+      "layer": "tests",
+      "title": "Real crash injection: a SessionStoring double that throws mid-write",
+      "deps": [
+        "R2"
+      ],
+      "acs": [
+        "AC-06",
+        "AC-06b"
+      ],
+      "dod": "A throwing store double exercises the coordinator's crash window; splitting recordCompletedFocus into two saves fails the suite; restoring twice on one store yields exactly one history row.",
+      "files_hint": [
+        "App/FocusBarTests/",
+        "Packages/FocusData/Tests/FocusDataTests/"
+      ],
+      "finding": "F10",
+      "round": "review-2026-08-05"
+    },
+    {
+      "id": "R11",
+      "layer": "tests",
+      "title": "AC-05 history-intact against a real store; AC-02 focus finished while asleep",
+      "deps": [
+        "R4",
+        "R5"
+      ],
+      "acs": [
+        "AC-05",
+        "AC-02"
+      ],
+      "dod": "A seeded real store keeps both records across an unreadable-snapshot restore; a wake over a past-deadline overtime-off snapshot records exactly one focus and queues no notice.",
+      "files_hint": [
+        "App/FocusBarTests/"
+      ],
+      "finding": "F11, F12",
+      "round": "review-2026-08-05"
+    },
+    {
+      "id": "R12",
+      "layer": "ui",
+      "title": "Popover notice delivery seam: render and dismiss each notice kind",
+      "deps": [
+        "R7"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-05",
+        "AC-05b",
+        "AC-10"
+      ],
+      "dod": "A test renders the banner for each notice kind and asserts dismissal clears it, and that opening the popover triggers refreshPendingNotice.",
+      "files_hint": [
+        "App/FocusBarTests/"
+      ],
+      "finding": "F13",
+      "round": "review-2026-08-05"
+    },
+    {
+      "id": "R13",
+      "layer": "tests",
+      "title": "The three unmeasured §6 NFRs",
+      "deps": [
+        "R9"
+      ],
+      "acs": [],
+      "dod": "Restore <=500ms with 1000 seeded records; <=2KB per record at a 200-char title; the write-latency benchmark goes through SessionStore, not a raw ModelContext.",
+      "files_hint": [
+        "Packages/FocusData/Tests/FocusDataTests/",
+        "App/FocusBarTests/"
+      ],
+      "finding": "F14",
+      "round": "review-2026-08-05"
+    },
+    {
+      "id": "R14",
+      "layer": "wiring",
+      "title": "AC-08: record the sandbox-container evidence",
+      "deps": [
+        "R7"
+      ],
+      "acs": [
+        "AC-08"
+      ],
+      "dod": "A locally signed build confirms the store resolves inside ~/Library/Containers/com.focusbar.app/; the output is recorded as report evidence.",
+      "files_hint": [
+        "reports/2026-08/"
+      ],
+      "finding": "F15",
+      "round": "review-2026-08-05"
     }
   ]
 }

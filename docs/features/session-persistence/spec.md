@@ -298,3 +298,21 @@ presents an unsaved session as a protected one.
       them. Default now: make the completed-record write and the live-snapshot advance a single
       atomic unit, so the ambiguous window cannot occur; the fallback is an app-side identity stored
       alongside the record. Engine changes are excluded (§3). — owner: Tech Lead, due: before sdd:design
+- [ ] Launch decodes and validates the **entire** completed-focus history just to compute the
+      AC-05b damaged-records `Bool` (`SessionStore.loadHistory` on the launch path), which
+      contradicts `sad.md` §7's claim that restore cost is independent of history size. Deferred
+      from review 2026-08-05 (F18); revisit alongside the ≤500 ms @ 1000-records NFR measurement.
+      — owner: Tech Lead, due: before `v0.2.0`
+- [ ] A notice dismissal whose durable clear fails is invisible to the Engineer — the banner
+      re-renders and Dismiss appears to do nothing. Deferred from review 2026-08-05 (F19); the
+      likely resolution is clearing the notice in memory even when the durable write fails, so
+      dismissal is at worst not durable rather than not functional. — owner: Tech Lead, due: before
+      `v0.2.0`
+- [ ] `AppLifecycleObserver` owns only the wake hook, while `sad.md` §5 assigns it launch,
+      terminate, sleep and wake; launch/terminate shipped inline in `AppDelegate`. Decide whether
+      the type absorbs them or the SAD is amended to match the shipped split. Deferred from review
+      2026-08-05 (F20). — owner: Tech Lead, due: before `v0.2.0`
+- [ ] The coordinator allocates one unstructured `Task` per tick even when the transition check
+      owes no write (the early-out is decided asynchronously). Spec §6's "0 writes per tick" still
+      holds; this is allocation churn, not writes. Deferred from review 2026-08-05 (F21).
+      — owner: Tech Lead, due: before `v0.2.0`
