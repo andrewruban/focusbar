@@ -4,8 +4,13 @@ import SwiftData
 @testable import FocusData
 
 /// T3 (sad.md §11's top risk): the ≤ 50 ms write budget (spec §6) was chosen for
-/// transactionality (ADR-0002), not measured for speed. This benchmark produces the real number
-/// and asserts it — kept permanently as a regression guard, not deleted after the spike.
+/// transactionality (ADR-0002), not measured for speed. This is the original T3 spike number,
+/// kept as the floor measurement of what SwiftData itself costs.
+///
+/// It times a raw `ModelContext`, NOT the port, so it does not guard `SessionStore`'s actual write
+/// path — it passed regardless of what the store did (review 2026-08-05, F14). The budget that
+/// actually guards spec §6 is `StorageBudgetTests.writeLatencyThroughThePort`; this one stays only
+/// as the SwiftData baseline the spike established.
 @Suite("Write-latency benchmark")
 struct WriteLatencyBenchmarkTests {
 
