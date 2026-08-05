@@ -44,14 +44,23 @@ final class SessionPersistenceCoordinator {
     /// store cannot also silence the warning about itself (ADR-0005; review F03).
     private var undurableNotices: Set<PendingNotice> = []
 
-    /// The tail of the serialized write chain. **Every** owed write links onto it — transition,
-    /// restore and wake alike — so the writes stay ordered and `flushBeforeExit()` has a single
-    /// handle to await (F17).
+    /// The tail of the serialized write chain. Every write that advances the live snapshot links
+    /// onto it — the transition path, restore's success path, restore's unrestorable-reset path,
+    /// and wake — so those writes stay ordered and `flushBeforeExit()` has a single handle to
+    /// await (F17). (Round-3's comment here claimed "every owed write" without qualification;
+    /// that overstated it — see the exception below — round-4, F46.)
     ///
-    /// Restore and wake used to write off-chain, which made that promise false for them: ⌘Q during
-    /// a launch restore returned without awaiting the write carrying the AC-01/AC-05 notice, so a
-    /// notice ADR-0005 had deliberately made atomic could still be lost at exit (review 2026-08-05
-    /// round 3, F39).
+    /// Restore and wake used to write off-chain, which made the ordering promise false for them:
+    /// ⌘Q during a launch restore returned without awaiting the write carrying the AC-01/AC-05
+    /// notice, so a notice ADR-0005 had deliberately made atomic could still be lost at exit
+    /// (review 2026-08-05 round 3, F39; the unrestorable-reset write was missed in that same pass
+    /// and closed separately, round 4, F46).
+    ///
+    /// **Exception, by design:** the four bare `setNoticePending` calls (`dismissNotice`,
+    /// `checkHistoryForDamage`, `queueNotice`'s durable attempt) stay off-chain. They are not
+    /// snapshot-advancing, so a lost one degrades to `undurableNotices` (ADR-0005) rather than
+    /// losing the session — worth the durability of the notice surviving a relaunch, not the
+    /// notice's delivery this session, which `queueNotice`'s in-memory fallback already covers.
     private var pendingWrite: Task<Void, Never>?
 
     /// Runs `operation` as the next link in the write chain, awaits it, and rethrows whatever it
@@ -264,7 +273,14 @@ final class SessionPersistenceCoordinator {
             // notice's own copy ("was reset") has to be true of the store, not just of the
             // in-memory engine (review 2026-08-05, F04).
             do {
-                try await store.saveLiveSnapshot(controller.snapshot(), markingPending: .unrestorableState)
+                // On the chain (F46), same as the restore success and wake writes (F39) — without
+                // this, ⌘Q while this write was in flight lost the "couldn't be restored" notice
+                // ADR-0005 made atomic, exactly the failure F39 described for the happy path.
+                try await chainedThrowing {
+                    try await self.store.saveLiveSnapshot(
+                        controller.snapshot(), markingPending: .unrestorableState
+                    )
+                }
                 consecutiveFailures = 0
             } catch {
                 await recordWriteFailure()

@@ -7,6 +7,9 @@ import FocusCore
 /// open — and can prove a caller truly awaited an outstanding write.
 actor DelayedSessionStoring: SessionStoring {
     var stubbedSnapshot: Snapshot?
+    /// Makes `loadLiveSnapshot()` throw instead of returning `stubbedSnapshot` — drives
+    /// `restore()` into its unreadable-snapshot catch branch, the same way a corrupt row would.
+    var loadError: Error?
     let loadDelay: Duration
     let writeDelay: Duration
     /// Applied to recordCompletedFocus only, so a slow record write can be left in flight while
@@ -38,6 +41,8 @@ actor DelayedSessionStoring: SessionStoring {
     }
 
     func setStubbedSnapshot(_ snapshot: Snapshot?) { stubbedSnapshot = snapshot }
+    func setLoadError(_ error: Error?) { loadError = error }
+    struct Failure: Error {}
 
     /// Signalling that the read has STARTED, so a test can act inside the window rather than
     /// guessing at it with a wall-clock sleep short enough to land there (review 2026-08-05
@@ -76,6 +81,7 @@ actor DelayedSessionStoring: SessionStoring {
     func loadLiveSnapshot() async throws -> Snapshot? {
         signalLoadBegan()
         if loadDelay != .zero { try? await Task.sleep(for: loadDelay) }
+        if let loadError { throw loadError }
         return stubbedSnapshot
     }
     func saveLiveSnapshot(_ snapshot: Snapshot, markingPending notice: PendingNotice?) async throws {
@@ -224,6 +230,40 @@ struct SessionPersistenceLifecycleRaceTests {
         if case .focus = controller.state {} else {
             Issue.record("the retained focus must survive a flush that lands mid-restore, got \(controller.state)")
         }
+        withExtendedLifetime(controller) {}
+    }
+
+    /// F46 — F39 chained the restore SUCCESS path and the wake write, but the AC-05
+    /// unrestorable-reset write (the catch branch that replaces an unreadable snapshot with idle,
+    /// carrying `.unrestorableState` in the same write) was still off-chain. ⌘Q while that write
+    /// was in flight returned without awaiting it — the "couldn't be restored and was reset"
+    /// notice, ADR-0005 made atomic, lost at exit exactly like F39 described for the happy path
+    /// (review 2026-08-05 round 4, F46).
+    @Test("the exit flush waits for an in-flight UNRESTORABLE-RESET write, not only the happy restore path")
+    func exitFlushAwaitsInFlightUnrestorableResetWrite() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        // Only the reset write lingers; the flush's own write (if any) is instant.
+        let store = DelayedSessionStoring(writeDelay: .milliseconds(200), slowWrites: 1)
+        await store.setLoadError(DelayedSessionStoring.Failure())
+
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        let restoring = Task { @MainActor in await coordinator.restore() }
+        // Act only once the reset write is genuinely in flight.
+        await store.waitUntilWriteBegins()
+
+        // The Engineer hits ⌘Q. Termination is gated on this call alone.
+        await coordinator.flushBeforeExit()
+
+        #expect(await store.completedWrites >= 1, """
+            the flush returned while the AC-05 unrestorable-reset write was still in flight — the \
+            process would be allowed to exit with the "couldn't be restored" notice unsaved
+            """)
+        #expect(await store.noticesOnWrites.contains(.unrestorableState),
+                "the notice-carrying reset write must have landed before exit")
+        await restoring.value
         withExtendedLifetime(controller) {}
     }
 
