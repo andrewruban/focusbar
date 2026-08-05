@@ -87,7 +87,8 @@ struct SessionPersistenceWakeSafetyTests {
 func makeAppSnapshot(
     schemaVersion: Int = TimerEngine.currentSchemaVersion,
     state: TimerState = .idle,
-    capturedAt: Instant = Date(timeIntervalSince1970: 1_700_000_000)
+    capturedAt: Instant = Date(timeIntervalSince1970: 1_700_000_000),
+    overtimeEnabled: Bool = true
 ) -> Snapshot {
     Snapshot(
         schemaVersion: schemaVersion,
@@ -97,7 +98,7 @@ func makeAppSnapshot(
             shortBreakDuration: .seconds(300),
             longBreakDuration: .seconds(900),
             focusesBeforeLongBreak: 4,
-            overtimeEnabled: true
+            overtimeEnabled: overtimeEnabled
         ),
         cycle: Cycle(currentSegment: .focus, longBreakTally: 0, position: .focusPhase),
         capturedAt: capturedAt,
