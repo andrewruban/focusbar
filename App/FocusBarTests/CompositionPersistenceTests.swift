@@ -9,8 +9,11 @@ import FocusData
 /// T11 — proves the composition-root wiring end to end: a real (non-mock) SessionStore, a real
 /// coordinator, restore before the UI renders, and the existing Observation-driven title sync
 /// (MenuBarController.observeState) picking up the restored state with no extra glue.
+/// `.timeLimit` because several cases below await a continuation `AppComposition.terminate`'s
+/// reply closure resumes; if that seam ever regresses to never replying, the case must time out
+/// and fail rather than hang the gate (mirrors `SessionPersistenceLifecycleRaceTests.swift`, F44).
 @MainActor
-@Suite("Composition — persistence wiring")
+@Suite("Composition — persistence wiring", .timeLimit(.minutes(1)))
 struct CompositionPersistenceTests {
 
     @Test("restoring a non-idle session updates both the controller and the menu-bar title, via the real store")
@@ -121,6 +124,19 @@ struct CompositionPersistenceTests {
     /// quit) both left the app-bundle gate green. `AppComposition.terminate` is the extracted,
     /// testable seam. It also carries F45's guard 1: awaiting the launch restore's own `Task`
     /// before ever flushing, so a ⌘Q landing during the restore's disk read cannot race ahead of it.
+    ///
+    /// F55 — the previous version of this test asserted `replyCount == 0` immediately after calling
+    /// `terminate` (true regardless of guard 1, since the spawned Task provably hasn't run yet) and
+    /// then `replyCount == 1` after a fixed sleep — every assertion held even with guard 1 deleted,
+    /// because `flushBeforeExit`'s OWN guard also declines to write during the read window, so
+    /// "idle never landed" was equally true whether or not restore was awaited. The fix here is to
+    /// capture `controller.state` INSIDE the reply closure, at the moment of reply: guard 1 present
+    /// means the reply cannot fire until restore's reconcile has run, so state must be `.focus`; with
+    /// guard 1 gone, the reply fires while the engine is still at its construction-time `.idle`.
+    ///
+    /// F58 — sequencing was a bare sleep with the read+write's combined delay plus ~80 ms of margin;
+    /// on a loaded host the reply could land after the assertion. The reply closure now resumes a
+    /// continuation instead, so the test waits for the actual event, not a guess at its timing.
     @Test("terminate awaits the launch restore, then the flush, before replying — exactly once")
     func terminateAwaitsRestoreThenFlushesBeforeReplyingOnce() async throws {
         let clock = TestClock()
@@ -134,27 +150,46 @@ struct CompositionPersistenceTests {
         )
 
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
+        // A private center (F51/F59): the shared NSWorkspace one is process-global, and this test's
+        // wiring must not be reachable from any other suite's post.
+        let notificationCenter = NotificationCenter()
         let wiring = AppComposition.wirePersistence(
-            controller: controller, menuBar: menuBar, store: store, storeIsDurable: true
+            controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
+            notificationCenter: notificationCenter
         )
 
         var replyCount = 0
         var repliedWith: Bool?
-        let outcome = AppComposition.terminate(coordinator: wiring.coordinator, awaiting: wiring.restored) { success in
-            replyCount += 1
-            repliedWith = success
+        var stateAtReply: TimerState?
+        var outcome: NSApplication.TerminateReply?
+
+        // `terminate` itself returns synchronously (captured into `outcome` before the first
+        // suspension below); the reply fires later, asynchronously — the reply closure resumes
+        // this continuation directly the moment it runs, so the test waits for the actual event
+        // rather than guessing at its timing with a sleep (F58).
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            outcome = AppComposition.terminate(coordinator: wiring.coordinator, awaiting: wiring.restored) { success in
+                replyCount += 1
+                repliedWith = success
+                // Captured AT the moment of reply — this is what F55 needed: with guard 1 present
+                // the reply cannot fire before restore's reconcile has run, so this must be
+                // `.focus`; with guard 1 removed it would be `.idle`, the engine's untouched
+                // construction-time default.
+                stateAtReply = controller.state
+                continuation.resume()
+            }
         }
+
         #expect(outcome == .terminateLater)
-
-        // ⌘Q landed immediately — the restore's disk read is still in flight, well before either
-        // its reconcile or its write. Nothing must have been reported back yet.
-        #expect(replyCount == 0, "must not reply before the launch restore's own write has landed")
-
-        // The restore's read (100 ms) + its write (100 ms) + margin for the flush's own instant write.
-        try await Task.sleep(for: .milliseconds(280))
-
         #expect(replyCount == 1, "reply must fire exactly once")
         #expect(repliedWith == true)
+        if case .focus = stateAtReply {} else {
+            Issue.record("""
+                the reply must not fire until the launch restore has actually settled the \
+                session; got \(String(describing: stateAtReply)) — idle here means the flush \
+                raced ahead of restore's own reconcile
+                """)
+        }
 
         // And the retained session's real state — never idle — is what ended up durable.
         let idleWrites = await store.savedSnapshots.filter {
@@ -162,6 +197,44 @@ struct CompositionPersistenceTests {
             return false
         }
         #expect(idleWrites.isEmpty, "terminate must never let idle land over the restored session")
+        withExtendedLifetime(controller) {}
+    }
+
+    /// F56 — `terminate` used to await the launch restore unconditionally. If the store read never
+    /// settles (a locked or stalled volume, a damaged container — the kind of failure Swift's
+    /// cooperative cancellation cannot interrupt), the app could never be quit. `restoreTimeout`
+    /// bounds the wait; this drives it with a restore `Task` that never completes and a short
+    /// timeout, and requires the reply to land anyway.
+    @Test("terminate falls through to the flush if the launch restore never settles")
+    func terminateFallsThroughWhenRestoreNeverSettles() async throws {
+        let clock = TestClock()
+        let store = DelayedSessionStoring()
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
+        let notificationCenter = NotificationCenter()
+        let wiring = AppComposition.wirePersistence(
+            controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
+            notificationCenter: notificationCenter
+        )
+
+        // Models a stuck read: this Task never completes, ever.
+        let stuckRestore = Task<Void, Never> {
+            await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in }
+        }
+
+        var replyCount = 0
+        var outcome: NSApplication.TerminateReply?
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            outcome = AppComposition.terminate(
+                coordinator: wiring.coordinator, awaiting: stuckRestore, restoreTimeout: .milliseconds(30)
+            ) { _ in
+                replyCount += 1
+                continuation.resume()
+            }
+        }
+
+        #expect(outcome == .terminateLater)
+        #expect(replyCount == 1, "a stuck restore must not make quitting impossible")
+        stuckRestore.cancel()
         withExtendedLifetime(controller) {}
     }
 

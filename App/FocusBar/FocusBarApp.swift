@@ -89,6 +89,38 @@ enum AppComposition {
         )
     }
 
+    /// How long `terminate` waits for the launch restore before proceeding to flush anyway.
+    ///
+    /// SwiftData's underlying read is a blocking I/O call Swift's cooperative cancellation cannot
+    /// interrupt, so a locked or stalled volume can leave `restore()` suspended indefinitely.
+    /// Before this bound, `terminate` awaited it unconditionally — a stuck read made the app
+    /// unquittable, and macOS would report "cancelled logout" at shutdown (review round 5, F56).
+    /// Chosen well above the §6 restore budget (≤500 ms @ 1000 records) so a healthy, merely slow
+    /// launch is never affected.
+    static let terminateRestoreTimeout: Duration = .seconds(5)
+
+    /// Races `task` against `timeout`, returning as soon as either finishes — WITHOUT waiting for
+    /// the loser to actually complete. That distinction is the whole point: `withTaskGroup` joins
+    /// every child task before returning, so cancelling the slow side there still blocks until it
+    /// finishes, which a non-cooperating stuck read never does. Two unstructured `Task`s racing to
+    /// resume one continuation once each returns the instant the winner resumes; the loser is
+    /// abandoned, not awaited.
+    @MainActor
+    private static func awaitWithTimeout(_ task: Task<Void, Never>?, timeout: Duration) async {
+        guard let task else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let latch = ResumeOnce(continuation)
+            Task { @MainActor in
+                await task.value
+                latch.resume()
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: timeout)
+                latch.resume()
+            }
+        }
+    }
+
     /// Durability at exit (sad.md §5/§8, spec §6): block termination until the final snapshot is
     /// durable, and never let a ⌘Q race ahead of an in-flight launch restore.
     ///
@@ -97,21 +129,23 @@ enum AppComposition {
     /// `.terminateNow`, or deleting the reply call, left the whole gate green while silently
     /// dropping the final snapshot or hanging every quit forever (review 2026-08-05 round 4, F47).
     ///
-    /// `restored` is `wirePersistence`'s launch-restore handle, awaited FIRST: `flushBeforeExit()`
-    /// alone only drains `pendingWrite`, which is `nil` for the whole of `restore()`'s disk read —
-    /// so a ⌘Q landing during that read found nothing to wait for and flushed the engine's still-
-    /// idle state over whatever `restore()` was about to apply (F45's guard 1; the coordinator's
-    /// own `hasCompletedRestore` check is guard 2, defence in depth for callers that reach
-    /// `flushBeforeExit()` without going through this seam).
+    /// `restored` is `wirePersistence`'s launch-restore handle, awaited FIRST (bounded by
+    /// `restoreTimeout`, F56): `flushBeforeExit()` alone only drains `pendingWrite`, which is `nil`
+    /// for the whole of `restore()`'s disk read — so a ⌘Q landing during that read found nothing to
+    /// wait for and flushed the engine's still-idle state over whatever `restore()` was about to
+    /// apply (F45's guard 1 — genuinely load-bearing, confirmed by mutation in
+    /// `CompositionPersistenceTests`, not merely defence-in-depth as an earlier round claimed,
+    /// round 5 F55; the coordinator's own `hasCompletedRestore` check is guard 2).
     @MainActor
     static func terminate(
         coordinator: SessionPersistenceCoordinator?,
         awaiting restored: Task<Void, Never>?,
+        restoreTimeout: Duration = terminateRestoreTimeout,
         reply: @escaping @MainActor (Bool) -> Void
     ) -> NSApplication.TerminateReply {
         guard let coordinator else { return .terminateNow }
         Task { @MainActor in
-            await restored?.value
+            await awaitWithTimeout(restored, timeout: restoreTimeout)
             await coordinator.flushBeforeExit()
             reply(true)
         }
@@ -162,6 +196,18 @@ enum AppComposition {
             for: schema, migrationPlan: SessionSchemaMigrationPlan.self, configurations: inMemory
         )
         return ResolvedStore(container: fallback, isDurable: false)
+    }
+}
+
+/// Resumes a continuation at most once, from whichever of two racing `Task`s gets there first.
+@MainActor
+private final class ResumeOnce {
+    private var continuation: CheckedContinuation<Void, Never>?
+    init(_ continuation: CheckedContinuation<Void, Never>) { self.continuation = continuation }
+    func resume() {
+        guard let continuation else { return }
+        self.continuation = nil
+        continuation.resume()
     }
 }
 
