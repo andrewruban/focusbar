@@ -1,8 +1,0 @@
-{
-  "permissions": {
-    "allow": [
-      "Bash(osascript -e 'tell application id \"com.focusbar.app\" to quit')",
-      "Bash(xargs ls)"
-    ]
-  }
-}

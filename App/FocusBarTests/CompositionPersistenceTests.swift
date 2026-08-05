@@ -1,6 +1,7 @@
 import Testing
 import Foundation
 import AppKit
+import SwiftUI
 import SwiftData
 import FocusCore
 import FocusData
@@ -37,6 +38,78 @@ struct CompositionPersistenceTests {
         // already re-synced the title with no code added here — proving restore integrates with
         // the pre-existing UI wiring rather than needing its own sync call.
         #expect(menuBar.statusItem.button?.attributedTitle.string.contains("Ready") == false)
+    }
+
+    /// The launch wiring itself — everything `AppDelegate` does after building the menu bar.
+    ///
+    /// This used to live inline in `applicationDidFinishLaunching`, where no test could reach it;
+    /// once R18 made the delegate skip that block under the test harness, the wake observer, the
+    /// notice-aware popover swap, the `onWillShowPopover` hook and the launch restore were executed
+    /// by nothing at all, and deleting any of them kept the whole gate green (review 2026-08-05
+    /// round 3, F34). `wirePersistence` exists so the delegate holds only the guard and one call,
+    /// and the wiring is asserted here.
+    @Test("wirePersistence installs the notice-aware popover, the refresh hook, the wake observer and restores")
+    func wirePersistenceInstallsTheWholeLaunchWiring() async throws {
+        let container = try makeTestContainer()
+        let store = SessionStore(container: container)
+        let clock = TestClock()
+        // A retained non-idle session plus a pending notice: launch must restore the one and be
+        // able to show the other.
+        try await store.saveLiveSnapshot(
+            makeSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now),
+            markingPending: .restoreBanner
+        )
+
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
+        let wiring = AppComposition.wirePersistence(
+            controller: controller, menuBar: menuBar, store: store, storeIsDurable: true
+        )
+        await wiring.restored.value
+
+        // 1. The launch restore ran — and landed on the retained session's real remaining time.
+        guard case .focus(let afterRestore) = controller.state else {
+            Issue.record("launch wiring must restore the retained session, got \(controller.state)")
+            return
+        }
+        #expect(afterRestore == .seconds(1500))
+
+        // 2. The wake observer is live — AC-02's only production wake wiring. Driven through the
+        //    real notification it subscribes to, and asserted by the elapsed time it must realign:
+        //    a "still .focus" check would pass even with no observer at all, since restore already
+        //    left it in .focus.
+        clock.advance(by: .seconds(300))
+        NSWorkspace.shared.notificationCenter.post(
+            name: NSWorkspace.didWakeNotification, object: nil
+        )
+        try await Task.sleep(for: .milliseconds(80))
+        guard case .focus(let afterWake) = controller.state else {
+            Issue.record("a wake must realign, not lose, the session — got \(controller.state)")
+            return
+        }
+        #expect(afterWake == .seconds(1200),
+                "the wake observer must realign the session across the elapsed sleep (AC-02)")
+
+        // 3. The refresh hook is installed. Nothing else populates `pendingNotice`, so the restore
+        //    banner reaching the coordinator IS the proof that opening the popover refreshes it.
+        let hook = try #require(menuBar.onWillShowPopover, "onWillShowPopover must be wired")
+        #expect(wiring.coordinator.pendingNotice == nil, "nothing is shown until the popover opens")
+        hook()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(wiring.coordinator.pendingNotice == .restoreBanner,
+                "the pre-open hook must refresh the notice the launch restore queued")
+
+        // 4. The hosted content is the notice-aware PopoverView. Measured by render height with the
+        //    notice now pending: the plain PopoverView has no banner branch at all, so it cannot
+        //    grow. This is what fails if the swap at wirePersistence is deleted.
+        let hosted = try #require(menuBar.popoverContentHeight)
+        let plain = NSHostingView(rootView: PopoverView(controller: controller))
+        plain.layout()
+        #expect(hosted > plain.fittingSize.height,
+                "the popover must have been swapped for the persistence-aware one that renders the banner")
+
+        // 5. And dismissing clears it, so the banner is not permanent.
+        await wiring.coordinator.dismissNotice()
+        #expect(wiring.coordinator.pendingNotice == nil)
     }
 
     @Test("makePersistence wires the coordinator to observe the given controller")

@@ -222,6 +222,11 @@ reader trusts the fix, not the original diagnosis:
   *outside* `ModelContainer.init`, where such a lock cannot reach. `--no-parallel` measured **0 / 25**
   and is what shipped. A stress test written against the lock hypothesis never went red and was
   deleted rather than kept as false assurance.
+  > **Correction (round 3, F37).** That last sentence was false when written: the `rm` was
+  > interactive, received no input, and did not delete the file, so `ContainerCreationSafetyTests.swift`
+  > was committed in R18 and asserted the *opposite* of the Makefile's premise for a further round.
+  > It is deleted for real in R19, verified by listing the directory rather than by trusting a
+  > command's exit status.
 
 ## Gate
 

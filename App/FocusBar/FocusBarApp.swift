@@ -42,6 +42,52 @@ enum AppComposition {
         return coordinator
     }
 
+    /// Everything the launch wiring produces, so the caller can retain it (and a test can assert it).
+    struct PersistenceWiring {
+        let coordinator: SessionPersistenceCoordinator
+        let lifecycleObserver: AppLifecycleObserver
+        /// The launch restore, exposed so a test can await it instead of sleeping.
+        let restored: Task<Void, Never>
+    }
+
+    /// The whole launch wiring: coordinator, wake observer, the notice-aware popover swap, the
+    /// pre-open refresh hook, and the launch restore.
+    ///
+    /// Extracted from `AppDelegate.applicationDidFinishLaunching` because nothing could reach it
+    /// there. Once the delegate began skipping that block under the test harness, this wiring was
+    /// executed by no test at all — deleting the wake observer, the popover swap, the hook or the
+    /// restore left the entire gate green (review 2026-08-05 round 3, F34). The delegate now keeps
+    /// only its guard and one call to this.
+    @MainActor
+    static func wirePersistence(
+        controller: SessionController,
+        menuBar: MenuBarController,
+        store: any SessionStoring,
+        storeIsDurable: Bool
+    ) -> PersistenceWiring {
+        let coordinator = makePersistence(
+            controller: controller, store: store, storeIsDurable: storeIsDurable
+        )
+        let observer = AppLifecycleObserver(coordinator: coordinator)
+
+        // Swap in the notice-aware popover content now that the coordinator exists (makeMenuBar
+        // built the plain, persistence-unaware content first — it has no coordinator to give it).
+        menuBar.setPopoverContent(PopoverView(controller: controller, persistence: coordinator))
+        menuBar.onWillShowPopover = { [weak coordinator] in
+            guard let coordinator else { return }
+            Task { @MainActor in await coordinator.refreshPendingNotice() }
+        }
+
+        // Restore before the Engineer can interact with the popover. MenuBarController's existing
+        // Observation hook (menu-bar-mvp ADR-0003) re-syncs the title automatically once
+        // `reconcile` changes `controller.state` inside `restore()` — no extra glue needed here.
+        let restored = Task { @MainActor in await coordinator.restore() }
+
+        return PersistenceWiring(
+            coordinator: coordinator, lifecycleObserver: observer, restored: restored
+        )
+    }
+
     /// A `ModelContainer` plus whether it is the real on-disk one.
     struct ResolvedStore {
         let container: ModelContainer
@@ -118,9 +164,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// path shared with every other app that takes the default (review 2026-08-05 round 2, F27).
     /// The shipped app is signed and sandboxed, so it never resolved there; this is a
     /// test-harness artifact, but it is still session data written where AC-08 says none goes.
+    /// Only the harness-set environment variable. `NSClassFromString("XCTestCase") != nil` was also
+    /// checked here, but that is a property of the loaded image rather than of the harness: were
+    /// XCTest ever present in a shipped process, the app would launch with no store, no restore and
+    /// no exit flush — and could not say so, because `markStoreNotDurable` and the AC-10 notice sit
+    /// inside the block being skipped. `xcodebuild test` always sets this variable, so the extra
+    /// clause bought nothing (review 2026-08-05 round 3, F41).
     private static var isRunningUnitTests: Bool {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-            || NSClassFromString("XCTestCase") != nil
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -135,27 +186,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // If even the in-memory fallback cannot be built the process cannot persist anything at
         // all; the timer still runs, so launch the menu bar without persistence rather than crash.
         guard let resolved = try? AppComposition.makeStoreContainer() else { return }
-        let store = SessionStore(container: resolved.container)
-        let coordinator = AppComposition.makePersistence(
-            controller: controller, store: store, storeIsDurable: resolved.isDurable
+        let wiring = AppComposition.wirePersistence(
+            controller: controller,
+            menuBar: menuBar,
+            store: SessionStore(container: resolved.container),
+            storeIsDurable: resolved.isDurable
         )
-        self.persistenceCoordinator = coordinator
-        self.lifecycleObserver = AppLifecycleObserver(coordinator: coordinator)
-
-        // Swap in the notice-aware popover content now that the coordinator exists (makeMenuBar
-        // built the plain, persistence-unaware content first — it has no coordinator to give it).
-        menuBar.setPopoverContent(PopoverView(controller: controller, persistence: coordinator))
-        menuBar.onWillShowPopover = { [weak coordinator] in
-            guard let coordinator else { return }
-            Task { @MainActor in await coordinator.refreshPendingNotice() }
-        }
-
-        // Restore before the Engineer can interact with the popover. MenuBarController's existing
-        // Observation hook (menu-bar-mvp ADR-0003) re-syncs the title automatically once
-        // `reconcile` changes `controller.state` inside `restore()` — no extra glue needed here.
-        Task { @MainActor in
-            await coordinator.restore()
-        }
+        self.persistenceCoordinator = wiring.coordinator
+        self.lifecycleObserver = wiring.lifecycleObserver
     }
 
     /// Durability at exit (sad.md §5/§8, spec §6): block termination until the final snapshot is

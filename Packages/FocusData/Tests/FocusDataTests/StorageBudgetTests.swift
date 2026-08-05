@@ -7,9 +7,11 @@ import FocusCore
 /// spec §6 budgets that had no measurement at all before review 2026-08-05 (F14):
 /// per-record storage growth, and the write-latency budget measured through the actual port.
 /// `.serialized` because both cases write thousands of records to a real sqlite file — running
-/// them against each other measures disk contention rather than the budget. (Container *creation*
-/// is serialized process-wide in `Builders.swift`; that, not this attribute, is what fixed the
-/// intermittent SIGSEGV — see F29.)
+/// them against each other measures disk contention rather than the budget. It is **not** what
+/// fixed F29's intermittent SIGSEGV: that is `--no-parallel` in the Makefile's `test-packages`
+/// target (measured 0 crashes / 25 runs, against 2 / 25 for the `Builders.swift` lock, which cannot
+/// reach the store load). Do not drop `--no-parallel` on the strength of this attribute or that
+/// lock.
 @Suite("Storage budgets (spec §6)", .serialized)
 struct StorageBudgetTests {
 
