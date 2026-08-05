@@ -80,6 +80,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.persistenceCoordinator = coordinator
         self.lifecycleObserver = AppLifecycleObserver(coordinator: coordinator)
 
+        // Swap in the notice-aware popover content now that the coordinator exists (makeMenuBar
+        // built the plain, persistence-unaware content first — it has no coordinator to give it).
+        menuBar.setPopoverContent(PopoverView(controller: controller, persistence: coordinator))
+        menuBar.onWillShowPopover = { [weak coordinator] in
+            guard let coordinator else { return }
+            Task { @MainActor in await coordinator.refreshPendingNotice() }
+        }
+
         // Restore before the Engineer can interact with the popover. MenuBarController's existing
         // Observation hook (menu-bar-mvp ADR-0003) re-syncs the title automatically once
         // `reconcile` changes `controller.state` inside `restore()` — no extra glue needed here.

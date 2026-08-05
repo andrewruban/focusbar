@@ -7,10 +7,19 @@ import FocusCore
 /// tidiness: it is the component that counts *consecutive* write failures for AC-10, so a write
 /// that bypassed it would be a failure nothing counts.
 @MainActor
+@Observable
 final class SessionPersistenceCoordinator {
 
     private let store: any SessionStoring
     private weak var controller: SessionController?
+
+    /// The notice currently shown in the popover, or `nil`. Only one at a time — if several are
+    /// pending (spec AC-01/05/05b/10 can co-occur), a fixed priority order picks which one shows;
+    /// dismissing it re-queries so the next pending kind, if any, takes its place.
+    private(set) var pendingNotice: PendingNotice?
+
+    /// The order a notice is shown in when more than one is pending — most urgent first.
+    private static let noticePriority: [PendingNotice] = [.unrestorableState, .writeFailure, .damagedHistory, .restoreBanner]
 
     /// The last state *case* observed — compared by case, never by payload, since
     /// `.focus(remaining:)` changes its associated value every tick with no case change owed.
@@ -160,6 +169,20 @@ final class SessionPersistenceCoordinator {
         } catch {
             await recordWriteFailure()
         }
+    }
+
+    /// Re-reads which notices are pending and picks the one to show, by priority. Called when the
+    /// popover is about to open (spec AC-01/05/05b/10: "the next popover open").
+    func refreshPendingNotice() async {
+        let pending = (try? await store.pendingNotices()) ?? []
+        pendingNotice = Self.noticePriority.first { pending.contains($0) }
+    }
+
+    /// Durably clears the currently shown notice, then re-checks for another pending one.
+    func dismissNotice() async {
+        guard let notice = pendingNotice else { return }
+        try? await store.setNoticePending(notice, false)
+        await refreshPendingNotice()
     }
 
     /// AC-05b: a damaged history row is excluded, never all-or-nothing — this only queues the

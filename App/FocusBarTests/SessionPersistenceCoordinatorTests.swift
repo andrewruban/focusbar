@@ -40,7 +40,9 @@ actor SpySessionStoring: SessionStoring {
     }
 
     func pendingNotices() async throws -> Set<PendingNotice> {
-        Set(noticeChanges.filter(\.1).map(\.0))
+        var latest: [PendingNotice: Bool] = [:]
+        for (notice, isPending) in noticeChanges { latest[notice] = isPending }
+        return Set(latest.filter(\.value).map(\.key))
     }
 
     func setStubbedSnapshot(_ snapshot: Snapshot?) { stubbedSnapshot = snapshot }

@@ -15,6 +15,14 @@ final class MenuBarController {
     private let controller: SessionController
     private let popover: NSPopover
 
+    /// Called just before the popover opens (session-persistence, T12). `NSPopover` keeps its
+    /// hosted SwiftUI content alive across show/close cycles, so `.task`/`.onAppear` on that
+    /// content is not a reliable "the popover is about to open" signal for anything after the
+    /// first open — this explicit hook is. Fire-and-forget is acceptable: the pending-notice read
+    /// is ~0.2 ms (T3's benchmark) and the banner updates reactively via `@Observable` the moment
+    /// it resolves, well before the Engineer can react to the popover appearing.
+    var onWillShowPopover: (() -> Void)?
+
     init(controller: SessionController, statusBar: NSStatusBar = .system) {
         self.controller = controller
         self.statusItem = statusBar.statusItem(withLength: NSStatusItem.variableLength)
@@ -67,6 +75,7 @@ final class MenuBarController {
         if popover.isShown {
             popover.performClose(nil)
         } else {
+            onWillShowPopover?()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         }
     }
