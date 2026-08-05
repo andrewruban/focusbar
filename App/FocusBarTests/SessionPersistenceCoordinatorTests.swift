@@ -12,10 +12,15 @@ actor SpySessionStoring: SessionStoring {
     var stubbedSnapshot: Snapshot?
     var stubbedHistory = HistoryLoadResult(sessions: [], hadDamagedRecords: false)
     var shouldThrowOnWrite = false
+    var stubbedLoadError: Error?
 
     struct Failure: Error {}
+    struct UnreadableSnapshot: Error {}
 
-    func loadLiveSnapshot() async throws -> Snapshot? { stubbedSnapshot }
+    func loadLiveSnapshot() async throws -> Snapshot? {
+        if let stubbedLoadError { throw stubbedLoadError }
+        return stubbedSnapshot
+    }
 
     func saveLiveSnapshot(_ snapshot: Snapshot) async throws {
         if shouldThrowOnWrite { throw Failure() }
@@ -36,6 +41,11 @@ actor SpySessionStoring: SessionStoring {
     func pendingNotices() async throws -> Set<PendingNotice> {
         Set(noticeChanges.filter(\.1).map(\.0))
     }
+
+    func setStubbedSnapshot(_ snapshot: Snapshot?) { stubbedSnapshot = snapshot }
+    func setStubbedHistory(_ history: HistoryLoadResult) { stubbedHistory = history }
+    func setStubbedLoadError(_ error: Error?) { stubbedLoadError = error }
+    func setShouldThrowOnWrite(_ value: Bool) { shouldThrowOnWrite = value }
 }
 
 @MainActor
@@ -103,5 +113,163 @@ struct SessionPersistenceCoordinatorTests {
         let recorded = await store.recordedSessions
         #expect(recorded.count == 1)
         #expect(recorded.first?.0.title == "deep-work block")
+    }
+}
+
+// MARK: - Fixture builders (App-layer)
+
+func makeSnapshot(
+    schemaVersion: Int = 1,
+    state: TimerState = .idle,
+    capturedAt: Instant = Date(timeIntervalSince1970: 1_700_000_000),
+    title: String? = nil
+) -> Snapshot {
+    Snapshot(
+        schemaVersion: schemaVersion,
+        state: state,
+        latched: LatchedSettings(
+            focusDuration: .seconds(1500),
+            shortBreakDuration: .seconds(300),
+            longBreakDuration: .seconds(900),
+            focusesBeforeLongBreak: 4,
+            overtimeEnabled: true
+        ),
+        cycle: Cycle(currentSegment: .focus, longBreakTally: 0, position: .focusPhase),
+        capturedAt: capturedAt,
+        title: title
+    )
+}
+
+func makeFocusSession(
+    id: UUID = UUID(),
+    planned: Duration = .seconds(1500),
+    actual: Duration = .seconds(1500),
+    overtime: Duration = .zero,
+    title: String? = "deep-work block"
+) -> FocusSession {
+    FocusSession(id: id, planned: planned, actual: actual, overtime: overtime, title: title)
+}
+
+@MainActor
+@Suite("SessionPersistenceCoordinator — restore on launch and damaged history (flows 1, 5)")
+struct SessionPersistenceCoordinatorRestoreTests {
+
+    @Test("a readable, non-idle retained snapshot restores via reconcile, applied verbatim, and queues the restore banner (AC-01, AC-09)")
+    func restoresNonIdleSnapshotAndQueuesBanner() async throws {
+        let clock = TestClock(now: Date(timeIntervalSince1970: 1_700_001_000))
+        let controller = SessionController(clock: clock)
+        let store = SpySessionStoring()
+        // Retained 500s ago, 1500s focus, overtime on → 1000s remaining now.
+        await store.setStubbedSnapshot(makeSnapshot(
+            state: .focus(remaining: .seconds(1500)),
+            capturedAt: Date(timeIntervalSince1970: 1_700_000_500)
+        ))
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        await coordinator.restore()
+
+        if case .focus(let remaining) = controller.state {
+            #expect(remaining.asTestSeconds == 1000)
+        } else {
+            Issue.record("expected .focus, got \(controller.state)")
+        }
+        let notices = await store.noticeChanges
+        #expect(notices.contains { $0.0 == .restoreBanner && $0.1 == true })
+        #expect(!notices.contains { $0.0 == .unrestorableState && $0.1 == true })
+    }
+
+    @Test("a retained idle snapshot restores silently — no banner (AC-07)")
+    func idleSnapshotRestoresSilently() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        let store = SpySessionStoring()
+        await store.setStubbedSnapshot(makeSnapshot(state: .idle))
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        await coordinator.restore()
+
+        let notices = await store.noticeChanges
+        #expect(!notices.contains { $0.1 == true }, "an idle restore is unremarkable — no notice of any kind")
+    }
+
+    @Test("a focus that completed while closed is recorded exactly once, and the app rests at the following state (AC-04)")
+    func completedWhileClosedIsRecorded() async throws {
+        let clock = TestClock(now: Date(timeIntervalSince1970: 1_700_010_000))
+        let controller = SessionController(clock: clock)
+        let store = SpySessionStoring()
+        // Overtime OFF, planned 1500s, captured 2000s ago → the focus finished while closed.
+        await store.setStubbedSnapshot(Snapshot(
+            schemaVersion: 1,
+            state: .focus(remaining: .seconds(1500)),
+            latched: LatchedSettings(
+                focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
+                longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4, overtimeEnabled: false
+            ),
+            cycle: Cycle(currentSegment: .focus, longBreakTally: 0, position: .focusPhase),
+            capturedAt: Date(timeIntervalSince1970: 1_700_008_000),
+            title: "deep-work block"
+        ))
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        await coordinator.restore()
+
+        let recorded = await store.recordedSessions
+        #expect(recorded.count == 1)
+        #expect(recorded.first?.0.title == "deep-work block")
+    }
+
+    @Test("an undecodable snapshot resets to idle and queues the unrestorable-state notice, history untouched (AC-05)")
+    func undecodableSnapshotQueuesUnrestorableNotice() async throws {
+        let controller = SessionController(clock: TestClock())
+        let store = SpySessionStoring()
+        await store.setStubbedLoadError(SpySessionStoring.UnreadableSnapshot())
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        await coordinator.restore()
+
+        if case .idle = controller.state {} else { Issue.record("expected idle after an unreadable snapshot") }
+        let notices = await store.noticeChanges
+        #expect(notices.contains { $0.0 == .unrestorableState && $0.1 == true })
+        #expect(await store.recordedSessions.isEmpty)
+    }
+
+    @Test("a schema-version mismatch queues the unrestorable notice, not the restore banner, even though the bytes decoded fine")
+    func versionMismatchIsUnrestorable() async throws {
+        let controller = SessionController(clock: TestClock())
+        let store = SpySessionStoring()
+        await store.setStubbedSnapshot(makeSnapshot(schemaVersion: 999, state: .focus(remaining: .seconds(1000))))
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        await coordinator.restore()
+
+        let notices = await store.noticeChanges
+        #expect(notices.contains { $0.0 == .unrestorableState && $0.1 == true })
+        #expect(!notices.contains { $0.0 == .restoreBanner && $0.1 == true })
+    }
+
+    @Test("a history with damaged records queues the damaged-history notice, independent of the snapshot's own outcome (AC-05b)")
+    func damagedHistoryQueuesItsOwnNotice() async throws {
+        let controller = SessionController(clock: TestClock())
+        let store = SpySessionStoring()
+        await store.setStubbedSnapshot(makeSnapshot(state: .idle))
+        await store.setStubbedHistory(HistoryLoadResult(sessions: [makeFocusSession()], hadDamagedRecords: true))
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        await coordinator.restore()
+
+        let notices = await store.noticeChanges
+        #expect(notices.contains { $0.0 == .damagedHistory && $0.1 == true })
+    }
+}
+
+extension Duration {
+    var asTestSeconds: Double {
+        Double(components.seconds) + Double(components.attoseconds) / 1e18
     }
 }

@@ -20,6 +20,16 @@ final class SessionPersistenceCoordinator {
     /// the AC-10 counter. Reset to zero on any success.
     private(set) var consecutiveFailures = 0
 
+    /// True while `restore()`/`realignAfterWake()` is driving `controller.reconcile(_:)` itself.
+    /// `reconcile` triggers the same `onStateChange` hook the ordinary transition-write path
+    /// (T6) listens on, and without this guard that path would fire a **second**, redundant
+    /// write for the very same state change restore/wake is already about to persist explicitly.
+    /// Checked synchronously inside the `onStateChange` closure — `reconcile` calls `refresh()`
+    /// (which fires the hook) synchronously, before returning, so the check happens while this
+    /// flag is still `true`; checking it later, inside the spawned `Task`, would race, since that
+    /// `Task` only runs after the caller's synchronous block (and the flag reset) has finished.
+    private var isApplyingControlledReconcile = false
+
     init(store: any SessionStoring) {
         self.store = store
     }
@@ -30,7 +40,7 @@ final class SessionPersistenceCoordinator {
         self.controller = controller
         self.lastCase = TimerStateCase(controller.state)
         controller.onStateChange = { [weak self] state, session in
-            guard let self else { return }
+            guard let self, !self.isApplyingControlledReconcile else { return }
             Task { await self.handleStateChange(state, emitting: session) }
         }
     }
@@ -52,6 +62,71 @@ final class SessionPersistenceCoordinator {
                 try await store.saveLiveSnapshot(controller.snapshot())
             }
             consecutiveFailures = 0
+        } catch {
+            await recordWriteFailure()
+        }
+    }
+
+    /// Restore on launch (flow 1) plus the damaged-history check (flow 5) — both triggered by the
+    /// same launch entrypoint. Call once, before the menu bar renders.
+    func restore() async {
+        guard let controller else { return }
+        do {
+            guard let snapshot = try await store.loadLiveSnapshot() else {
+                // Fresh install — nothing retained. Already idle by construction; unremarkable.
+                lastCase = TimerStateCase(controller.state)
+                await checkHistoryForDamage()
+                return
+            }
+
+            let wasIdle: Bool
+            if case .idle = snapshot.state { wasIdle = true } else { wasIdle = false }
+            // The spec's AC-05 bundles "corrupt bytes" and "written by an incompatible version"
+            // under one outcome. Corrupt bytes throw before we get here (SessionStore); a version
+            // mismatch is checked here so the right NOTICE is chosen — this inspects the input's
+            // version tag, not the state reconcile computes, so it does not violate AC-09's "never
+            // second-guess the engine's result". Internal validity checks the engine also applies
+            // (e.g. a negative cycle tally) are not replicated here — an accepted, narrower limit.
+            let versionCompatible = snapshot.schemaVersion == TimerEngine.currentSchemaVersion
+
+            isApplyingControlledReconcile = true
+            let emitted = controller.reconcile(snapshot)
+            isApplyingControlledReconcile = false
+            lastCase = TimerStateCase(controller.state)
+
+            do {
+                if let emitted {
+                    try await store.recordCompletedFocus(emitted, advancingTo: controller.snapshot())
+                } else {
+                    try await store.saveLiveSnapshot(controller.snapshot())
+                }
+                consecutiveFailures = 0
+            } catch {
+                await recordWriteFailure()
+            }
+
+            if !versionCompatible {
+                try? await store.setNoticePending(.unrestorableState, true)
+            } else if !wasIdle {
+                try? await store.setNoticePending(.restoreBanner, true)
+            }
+        } catch {
+            // An unreadable snapshot (SessionStoreError from FocusData, or any other load
+            // failure) — the engine is already idle by construction; nothing to reconcile.
+            lastCase = TimerStateCase(controller.state)
+            try? await store.setNoticePending(.unrestorableState, true)
+        }
+        await checkHistoryForDamage()
+    }
+
+    /// AC-05b: a damaged history row is excluded, never all-or-nothing — this only queues the
+    /// notice; it never blocks or alters the snapshot's own restore outcome above.
+    private func checkHistoryForDamage() async {
+        do {
+            let result = try await store.loadHistory()
+            if result.hadDamagedRecords {
+                try await store.setNoticePending(.damagedHistory, true)
+            }
         } catch {
             await recordWriteFailure()
         }
