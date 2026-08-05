@@ -224,10 +224,25 @@ C4Container
 
 ## 6. Runtime view
 
-Two seed flows are recorded here — the launch restore and the completion write. They are the two
-places the month's guarantees are actually won or lost. The `sequences` stage expands coverage to
-every §5 acceptance criterion (wake realignment, cancellation, corrupt-history start, persistent
-write failure).
+Six flows cover every §4 user story and every §5 acceptance criterion. AC-08 (US-06, the sandbox
+access boundary) is the one deliberate non-runtime item: it is an OS entitlement enforced by App
+Sandbox (ADR-0001), not a message exchange between participants, so no flow draws it.
+
+| AC | Shown by |
+|---|---|
+| AC-01 | Flow 1 (happy branch) |
+| AC-02 | Flow 3 |
+| AC-03 | Flow 2 |
+| AC-04 | Flow 1 (happy branch — the reconcile-emitted record) |
+| AC-05 | Flow 1 (else branch) |
+| AC-05b | Flow 5 |
+| AC-06 | Flow 1 + Flow 2 — atomicity structurally prevents the duplicate window (ADR-0002); no dedicated branch needed |
+| AC-06b | Flow 2 (transaction note) |
+| AC-07 | Flow 4 |
+| AC-08 | N/A — access boundary is an OS entitlement (ADR-0001), not a message exchange |
+| AC-09 | Flow 1 (reconcile call, applied verbatim) |
+| AC-09b | Flow 3 (alt branch) |
+| AC-10 | Flow 6 |
 
 **Critical flow 1: restore on launch** (spec AC-01, AC-04, AC-05, AC-09)
 
@@ -284,6 +299,111 @@ sequenceDiagram
     Store-->>Coord: Committed as a single transaction
     Note over Coord,Store: A crash anywhere here leaves both or neither — never a duplicate, never a loss
     App-->>Engineer: The menu bar shows the resting state
+```
+
+### Critical flow 3: wake realignment (spec AC-02, AC-09b)
+
+```mermaid
+sequenceDiagram
+    participant macOS
+    participant App as FocusBar app
+    participant Coord as Persistence coordinator
+    participant Store as SessionStore (FocusData)
+    participant Engine as TimerEngine (FocusCore)
+
+    macOS-->>App: Wake notification
+    App->>Coord: Realign after wake
+    Coord->>Store: Load the retained live snapshot
+    Store-->>Coord: The retained live snapshot
+    alt The snapshot's captured time is later than now (the system clock moved backward)
+        Coord->>Engine: Reconcile — elapsed clamps to zero, never negative
+        Engine-->>Coord: The session unchanged, preserved rather than reset
+    else Ordinary elapsed time
+        Coord->>Engine: Reconcile against the current wall clock
+        Engine-->>Coord: The aligned state, plus any focus that completed while asleep
+    end
+    Coord->>Store: Record any completed focus and advance the snapshot — one transaction, no notice queued
+    Coord-->>App: The aligned state
+    Note over App: No banner, however many times the Mac wakes — wake is silent by design (§8)
+```
+
+*May repeat many times per live session — once per sleep/wake cycle. Deliberately produces no
+user-visible signal; contrast with flow 1, whose identical alignment step ends in a queued banner
+because it follows a launch, not a wake.*
+
+### Critical flow 4: cancellation leaves no ghost (spec AC-07)
+
+```mermaid
+sequenceDiagram
+    actor Engineer
+    participant App as FocusBar app
+    participant Coord as Persistence coordinator
+    participant Store as SessionStore (FocusData)
+    participant Engine as TimerEngine (FocusCore)
+
+    Engineer->>App: Cancels the running session
+    App->>Engine: Cancel
+    Engine-->>App: State is now idle
+    App->>Coord: State changed to idle
+    Coord->>Store: Overwrite the single live-snapshot row with idle
+    Store-->>Coord: Committed
+    Note over Coord,Store: Exactly one live-snapshot row ever exists — idle is written, not omitted
+
+    Note over Engineer,Store: — later —
+
+    Engineer->>App: Quits, then relaunches
+    App->>Coord: Restore the session
+    Coord->>Store: Load the retained live snapshot
+    Store-->>Coord: The idle snapshot
+    Coord->>Engine: Reconcile
+    Engine-->>Coord: Idle, unchanged
+    Coord-->>App: Idle
+    App-->>Engineer: The app opens idle — no resurrected timer
+```
+
+### Critical flow 5: damaged history discovered at launch (spec AC-05b)
+
+```mermaid
+sequenceDiagram
+    actor Engineer
+    participant App as FocusBar app
+    participant Coord as Persistence coordinator
+    participant Store as SessionStore (FocusData)
+
+    Engineer->>App: Launches FocusBar
+    App->>Coord: Restore the session
+    Coord->>Store: Load the retained live snapshot and the completed-focus history
+    Store-->>Coord: The snapshot restores normally; some history rows fail to decode
+    Note over Coord,Store: Row-level isolation (ADR-0002) — only the damaged rows are excluded; every other completed focus is still counted
+    Coord->>Store: Mark the damaged-history notice pending — independent of the restore banner
+    Coord-->>App: The restored state, unaffected by the history damage
+    App-->>Engineer: The menu bar shows the correct state; the next popover open reports that some records could not be read
+```
+
+### Critical flow 6: a write persistently fails (spec AC-10)
+
+```mermaid
+sequenceDiagram
+    actor Engineer
+    participant App as FocusBar app
+    participant Coord as Persistence coordinator
+    participant Store as SessionStore (FocusData)
+
+    loop Each state transition while the disk is unwritable
+        App->>Coord: State changed
+        Coord->>Store: Write the transition
+        Store--xCoord: Write fails
+        Note over Coord: Consecutive-failure count increments; the timer keeps running correctly in memory
+    end
+
+    alt Two consecutive failures reached
+        Coord->>Store: Attempt to mark the write-failure notice pending
+        Note over Coord,Store: Best-effort — if this write also fails, the notice degrades to in-memory for this session (ADR-0005)
+        Coord-->>App: State updated in memory; notice pending
+        App-->>Engineer: The next popover open shows this session currently cannot be saved
+    else Fewer than two consecutive failures
+        Coord-->>App: State updated in memory; no notice yet
+    end
 ```
 
 ## 7. Deployment view
