@@ -26,11 +26,28 @@ enum AppComposition {
     /// Wires the persistence coordinator (session-persistence) to observe `controller`. Split
     /// from `makeMenuBar` so tests can inject any `SessionStoring` — a real `SessionStore` or a
     /// double — without needing a real on-disk container.
+    ///
+    /// `storeIsDurable: false` means the app fell back to an in-memory container: writes will all
+    /// *succeed* while nothing survives quit, so the coordinator is told up front to warn the
+    /// Engineer rather than let a doomed session look protected (AC-10; review F02).
     @MainActor
-    static func makePersistence(controller: SessionController, store: any SessionStoring) -> SessionPersistenceCoordinator {
+    static func makePersistence(
+        controller: SessionController,
+        store: any SessionStoring,
+        storeIsDurable: Bool = true
+    ) -> SessionPersistenceCoordinator {
         let coordinator = SessionPersistenceCoordinator(store: store)
         coordinator.attach(to: controller)
+        if !storeIsDurable { coordinator.markStoreNotDurable() }
         return coordinator
+    }
+
+    /// A `ModelContainer` plus whether it is the real on-disk one.
+    struct ResolvedStore {
+        let container: ModelContainer
+        /// `false` when the on-disk container could not be opened and this is the in-memory
+        /// fallback — nothing written to it survives the process.
+        let isDurable: Bool
     }
 
     /// The production `ModelContainer` — resolves inside the App Sandbox container (ADR-0001),
@@ -38,15 +55,21 @@ enum AppComposition {
     /// disk full at first launch), degrade to an in-memory container so the app still launches
     /// rather than crashing at startup — the ADR-0005 "degrade to in-memory for this session"
     /// fallback, applied at its widest point.
-    static func makeStoreContainer() -> ModelContainer {
+    ///
+    /// The degradation is **reported**, never silent: an in-memory container accepts every write,
+    /// so nothing downstream could otherwise tell that the Engineer's sessions are being discarded.
+    /// Throws only if even the in-memory container cannot be built, which the caller handles —
+    /// architecture-map §Conventions forbids `fatalError` on a recoverable path.
+    static func makeStoreContainer() throws -> ResolvedStore {
         let schema = Schema(versionedSchema: SchemaV1.self)
         if let container = try? ModelContainer(for: schema, migrationPlan: SessionSchemaMigrationPlan.self) {
-            return container
+            return ResolvedStore(container: container, isDurable: true)
         }
         let inMemory = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
-        // An in-memory container has no realistic failure mode SwiftData itself would reject; if
-        // this ever throws, the process cannot run at all regardless.
-        return try! ModelContainer(for: schema, migrationPlan: SessionSchemaMigrationPlan.self, configurations: inMemory)
+        let fallback = try ModelContainer(
+            for: schema, migrationPlan: SessionSchemaMigrationPlan.self, configurations: inMemory
+        )
+        return ResolvedStore(container: fallback, isDurable: false)
     }
 }
 
@@ -75,8 +98,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.controller = controller
         self.menuBar = menuBar
 
-        let store = SessionStore(container: AppComposition.makeStoreContainer())
-        let coordinator = AppComposition.makePersistence(controller: controller, store: store)
+        // If even the in-memory fallback cannot be built the process cannot persist anything at
+        // all; the timer still runs, so launch the menu bar without persistence rather than crash.
+        guard let resolved = try? AppComposition.makeStoreContainer() else { return }
+        let store = SessionStore(container: resolved.container)
+        let coordinator = AppComposition.makePersistence(
+            controller: controller, store: store, storeIsDurable: resolved.isDurable
+        )
         self.persistenceCoordinator = coordinator
         self.lifecycleObserver = AppLifecycleObserver(coordinator: coordinator)
 

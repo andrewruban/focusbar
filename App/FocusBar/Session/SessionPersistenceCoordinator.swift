@@ -231,6 +231,14 @@ final class SessionPersistenceCoordinator {
         }
     }
 
+    /// Told at composition time that the store is the in-memory fallback: writes will succeed but
+    /// nothing survives quit, so the write-failure counter can never notice. Warn immediately
+    /// instead — AC-10's "never silently presents an unsaved session as a protected one" (F02).
+    func markStoreNotDurable() {
+        undurableNotices.insert(.writeFailure)
+        pendingNotice = .writeFailure
+    }
+
     /// Re-reads which notices are pending and picks the one to show, by priority. Called when the
     /// popover is about to open (spec AC-01/05/05b/10: "the next popover open").
     ///
