@@ -13,10 +13,21 @@ import FocusData
 /// resumes a continuation unless something reacts to that flip).
 private actor CancellableLatch {
     private var continuation: CheckedContinuation<Void, Never>?
+    /// Set by whichever of `cancel()` / `awaitCancellation()` runs first, so the other can tell a
+    /// cancel already happened rather than assuming a continuation is still waiting to be stored.
+    /// Without this: `cancel()` racing ahead of `awaitCancellation()` installing its continuation
+    /// resumes nothing (there is nothing to resume yet), the continuation installed moments later
+    /// is never resumed, and the awaiting `Task` hangs until the suite's `.timeLimit` — a lost
+    /// wakeup, round 7 F75. It survived on scheduling luck (≥30 ms elapsing before the cancel) in
+    /// the shape rounds 2, 4 and 5 each removed elsewhere.
+    private var isCancelled = false
+
     func awaitCancellation() async {
+        if isCancelled { return }
         await withCheckedContinuation { continuation = $0 }
     }
     func cancel() {
+        isCancelled = true
         continuation?.resume()
         continuation = nil
     }
@@ -299,6 +310,17 @@ struct CompositionPersistenceTests {
         #expect(outcome == .terminateLater)
         #expect(replyCount == 1, "a stuck exit-flush write must not make quitting impossible")
         withExtendedLifetime(controller) {}
+    }
+
+    /// F75 — `cancel()` arriving before `awaitCancellation()` has installed its continuation used
+    /// to resume nothing (there was nothing to resume yet); the continuation installed moments
+    /// later then hung forever. Forces exactly that ordering — `cancel()` completes BEFORE
+    /// `awaitCancellation()` is ever called — and requires the latter to still return.
+    @Test("CancellableLatch's awaitCancellation returns immediately if cancel already happened")
+    func cancellableLatchHandlesCancelBeforeAwait() async throws {
+        let latch = CancellableLatch()
+        await latch.cancel()          // cancelled before anyone is waiting
+        await latch.awaitCancellation() // must not hang
     }
 
     @Test("terminate returns .terminateNow and never replies when there is no persistence coordinator")
