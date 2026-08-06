@@ -108,3 +108,18 @@ AC-observable defect beyond the pre-existing ones round 6 itself found).
 | R28 | F64, F65 — a wake now counts as live input, and drains any in-flight write before reading | done |
 | R29 | F68 — the exit flush itself is bounded, not only the launch restore's read | done |
 | R30 | F66, F67, F69–F71 — comments cite by function name only, a no-op test call fixed, test-double symmetry and cancellability closed | done |
+
+## Review round 7 — 2026-08-06 (findings F72–F79)
+
+Follow-up tasks from `_review/review-2026-08-06-round7.md`. All 8 findings fixed; none deferred.
+Round 6's eight findings all closed genuinely, but R28 introduced a regression this round caught:
+`DelayedSessionStoring`'s read-your-writes change silently defused the F16 and F54 regression tests
+(verified directly — with `restore()`'s guard deleted, both kept passing). The two reviewers
+dispatched this round directly contradicted each other on that exact question; a mutation settled it.
+
+| Task | Finding | Status |
+|---|---|---|
+| R31 | F74 — read-your-writes gated behind an opt-in flag; guard-deletion mutation re-verified to fail F16+F54 again | done |
+| R32 | F72, F73 — the drain loops until the chain tail stops moving; the wake-read window now has its own guard (`pendingWake`) | done |
+| R33 | F75 — `CancellableLatch`'s lost-wakeup race closed with an `isCancelled` flag | done |
+| R34 | F76–F79 — comment truth (already closed as a byproduct of R31), sleep-and-hope removed, the composite timeout documented, redundant `isIdle` dropped for `TimerStateCase` | done |

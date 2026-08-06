@@ -107,6 +107,12 @@ enum AppComposition {
     /// all — and a stuck volume is a more common failure moment AT QUIT than at launch. Without
     /// this, the app was still unquittable on exactly the failure F56 was raised to prevent, one
     /// line later (review round 6, F68). Same 10×-over-budget reasoning as `terminateRestoreTimeout`.
+    ///
+    /// **The two bounds are sequential, not shared** (round 7, F78): `terminate` awaits
+    /// `restoreTimeout` fully, THEN separately awaits `flushTimeout`, so a volume stuck at both
+    /// steps delays `reply(true)` by up to their SUM — 10 s at the current values, not 5 s. That
+    /// composite figure, not either constant in isolation, is what actually bounds how long a
+    /// "cancelled logout" (F56) can be observed to hang for.
     static let terminateFlushTimeout: Duration = .seconds(5)
 
     /// Races `task` against `timeout`, returning as soon as either finishes — WITHOUT waiting for

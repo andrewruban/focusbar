@@ -251,7 +251,7 @@ final class SessionPersistenceCoordinator {
             // already won" just as much as the Engineer's own action does, or `restore()`
             // reconciles the stale pre-wake snapshot straight over it (review round 6, F64; an
             // earlier version of this comment claimed the flag alone was sufficient — it is not).
-            if hasSeenLiveInput || !isIdle(controller.state) {
+            if hasSeenLiveInput || TimerStateCase(controller.state) != .idle {
                 lastCase = TimerStateCase(controller.state)
                 await checkHistoryForDamage()
                 return
@@ -556,13 +556,6 @@ final class SessionPersistenceCoordinator {
     private static func rank(_ notice: PendingNotice) -> Int {
         noticePriority.firstIndex(of: notice) ?? noticePriority.count
     }
-}
-
-/// `true` only for `.idle` — the plain-state half of `restore()`'s F16/F64 guard, kept as a named
-/// function so the guard reads as "input OR non-idle", not a buried `if case`.
-private func isIdle(_ state: TimerState) -> Bool {
-    if case .idle = state { return true }
-    return false
 }
 
 /// Carries an error out of the write chain's non-throwing `Task` back to the caller that owned it.

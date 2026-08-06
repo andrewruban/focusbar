@@ -281,7 +281,13 @@ struct CompositionPersistenceTests {
     @Test("terminate replies even if the exit flush's own write never settles")
     func terminateRepliesWhenFlushWriteNeverSettles() async throws {
         let clock = TestClock()
-        // The write never completes within any bound this test could wait for.
+        // The write never completes within any bound this test could wait for. Its abandoned
+        // Task.sleep(3600s) — and the flush Task racing it in awaitWithTimeout — outlive this test
+        // case (round 7, F77): unlike CancellableLatch's continuation (F70/F75), Task.sleep DOES
+        // respond to cancellation in principle, but nothing here holds a handle to cancel it, since
+        // it is buried inside the coordinator's own write path. Left as an accepted, bounded leak
+        // (resolves on its own within the hour, holds no real resource) rather than threaded
+        // through the production API purely to make a test tidier.
         let store = DelayedSessionStoring(writeDelay: .seconds(3600))
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
         let notificationCenter = NotificationCenter()
@@ -293,7 +299,8 @@ struct CompositionPersistenceTests {
 
         // A real transition so flushBeforeExit's guard lets the write through.
         controller.start(focusDuration: .seconds(1500), title: nil)
-        try await Task.sleep(for: .milliseconds(20))
+        // The handshake, not a guessed sleep (round 7, F77) — the idiom rounds 2 and 4 standardised.
+        await store.waitUntilWriteBegins()
 
         var replyCount = 0
         var outcome: NSApplication.TerminateReply?
