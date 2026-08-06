@@ -354,6 +354,30 @@ final class SessionPersistenceCoordinator {
             // `!= .idle` branch just below catches it instead, and reconciles nothing.
             if userCommandGeneration > 0 {
                 lastCase = TimerStateCase(controller.state)
+                // The snapshot just read may itself describe a focus that finished while the app
+                // was closed (AC-04: overtime off, planned length passed) — the Engineer's own
+                // command still wins the live session, but that completed focus is not covered by
+                // any other write path: the Engineer's own write, chained by `attach`'s closure the
+                // moment the command fired, overwrites the single retained row via
+                // `upsertSnapshotRow` with no trace of it. `previewReconcile` runs the engine's real
+                // `reconcile` against a scratch copy — the live controller is untouched — so this
+                // records exactly what `reconcile` says happened, per AC-09, without resurrecting it
+                // (review round 11, F127; a prior version of this branch returned unconditionally
+                // here, silently discarding that record forever).
+                if let emitted = controller.previewReconcile(snapshot) {
+                    let advanced = controller.snapshot()
+                    lastAttemptedSnapshot = advanced
+                    do {
+                        // On the chain, same as every other write path (F39/F46) — a ⌘Q racing this
+                        // write must drain it too, not just the Engineer's own transition write.
+                        try await chainedThrowing {
+                            try await self.store.recordCompletedFocus(emitted, advancingTo: advanced)
+                        }
+                        consecutiveFailures = 0
+                    } catch {
+                        await recordWriteFailure()
+                    }
+                }
                 await checkHistoryForDamage()
                 return
             }

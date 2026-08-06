@@ -120,6 +120,14 @@ final class SessionController {
         return emitted
     }
 
+    /// Reports what `reconcile` would emit for `snapshot` WITHOUT applying it — the live session is
+    /// left entirely untouched, no `refresh()` fires. Used by `restore()`'s live-input branch to
+    /// recover a retained snapshot's own completed-focus record (AC-04) even when the Engineer's own
+    /// action, not this snapshot, is what wins the live session (session-persistence, F127).
+    func previewReconcile(_ snapshot: Snapshot) -> FocusSession? {
+        engine.previewReconcile(snapshot)
+    }
+
     // MARK: Tick-loop gating
 
     /// Re-read the engine's state and re-gate the tick loop. Every command funnels through here, so

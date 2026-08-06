@@ -1055,4 +1055,57 @@ struct SessionPersistenceLifecycleRaceTests {
             """)
         withExtendedLifetime(controller) {}
     }
+
+    /// F127 — the live-input early return in `restore()` gave up on the snapshot it had just read
+    /// without ever reconciling it. When that snapshot describes a focus that finished while the app
+    /// was closed (AC-04's exact shape: overtime off, planned length passed), the `FocusSession`
+    /// `reconcile` would have emitted for it never happens — and the Engineer's own racing command
+    /// then chains its own write, which overwrites the single retained row via `upsertSnapshotRow`.
+    /// The completed focus is gone: no crash, no notice, nothing in history (review round 11, F127).
+    @Test("a focus completed while closed is still recorded even when a command races the restore read (AC-04)")
+    func completedWhileClosedSurvivesARacingCommand() async throws {
+        let clock = TestClock(now: Date(timeIntervalSince1970: 1_700_010_000))
+        let controller = SessionController(clock: clock)
+        let store = DelayedSessionStoring(loadDelay: .milliseconds(150))
+        // Overtime OFF, planned 1500s, captured 2000s before "now" — the focus finished while
+        // closed, exactly AC-04's scenario (mirrors
+        // SessionPersistenceCoordinatorTests.completedWhileClosedIsRecorded).
+        await store.setStubbedSnapshot(Snapshot(
+            schemaVersion: TimerEngine.currentSchemaVersion,
+            state: .focus(remaining: .seconds(1500)),
+            latched: LatchedSettings(
+                focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
+                longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4, overtimeEnabled: false
+            ),
+            cycle: Cycle(currentSegment: .focus, longBreakTally: 0, position: .focusPhase),
+            capturedAt: Date(timeIntervalSince1970: 1_700_008_000),
+            title: "deep-work block"
+        ))
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        let restoring = Task { @MainActor in await coordinator.restore() }
+        await store.waitUntilLoadBegins()
+
+        // The Engineer starts a brand-new focus before the read lands — live input wins the live
+        // session, but the retained snapshot's own completed focus must still reach history.
+        controller.start(focusDuration: .seconds(1500), title: "started during launch")
+
+        await restoring.value
+
+        let recorded = await store.recordedSessions
+        #expect(recorded.count == 1, """
+            the focus that completed while the app was closed must still be recorded even though \
+            the Engineer's own command won the live session — nothing else records it once the \
+            racing command's own write overwrites the single retained row
+            """)
+        #expect(recorded.first?.title == "deep-work block")
+
+        guard case .focus(let remaining) = controller.state else {
+            Issue.record("the Engineer's own live session must be untouched, got \(controller.state)")
+            return
+        }
+        #expect(remaining == .seconds(1500), "the Engineer's own command must still win the live session")
+        withExtendedLifetime(controller) {}
+    }
 }
