@@ -163,3 +163,36 @@ were redesigned, then mutation-verified 5/5.
 | R42 | F90, F105 — F73's regression test now asserts `savedSnapshots.count` grew, not state alone; its comment corrected to cite the reconcile, not the write landing, as what satisfies the guard | done |
 | R43 | F102 — added the discriminating case F85's guard doc claimed to cover (a session already running, cancelled during the wake's read) instead of only the idle-start case; mutation-verified 3/3 | done |
 | R44 | F104, F106 — `pendingWrite`'s doc corrected (the chain is drained, never emptied; the write COULD chain, it simply doesn't); `onDrainBegan` marked `@ObservationIgnored` to match `SessionController.onStateChange`'s precedent | done |
+
+## Review round 10 — 2026-08-06 (findings F110–F113, F120–F126)
+
+Follow-up tasks from `_review/review-2026-08-06-round10.md`. Eight findings fixed, one dismissed
+with reason. F112 was the round's most consequential: it exposed the ROOT CAUSE behind six rounds of
+findings on one variable (F54, F64, F85, F91, F103, F112). `liveInputGeneration` was being asked two
+different questions — "was a write owed?" (wake's question; a case-crossing tick owes one) and "did
+the Engineer act?" (restore's question; a tick is not the Engineer) — and every prior round had
+re-tuned the single bump site instead of splitting the signal. Split into `owedWriteGeneration` and
+`userCommandGeneration`, with the origin (`.command` | `.timer`) now carried on
+`SessionController.onStateChange`.
+
+F113/F124 is the round's only **dismissed** finding, and both reviewers raised it independently:
+they read the new banner branch as announcing a resume for an incompatible-version snapshot AC-05
+says must be reset. Unreachable — `Transitions.isValid` gates on `schemaVersion`, so `reconcile`
+resets the engine to `.idle` for such a row, the branch is never taken, and the normal path queues
+`.unrestorableState` correctly. "Incompatible version but engine-valid" is not a reachable state.
+The comment that misled both reviewers (asserting the version check was skipped there) is corrected.
+
+Two regression tests were again unreliable on re-verification — the round's recurring lesson. F110
+was the third round on one assertion (F83 → F105 → F110): its baseline was sampled before the wake's
+own write, so the wake alone satisfied it. F120 found that F100's fix has two halves and only the
+re-drain was ever exercised; the re-issue — the only defence when flush's stale write lands LAST,
+which is reachable because that write is off-chain against an actor store — was pinned by nothing.
+
+| Task | Finding | Status |
+|---|---|---|
+| R45 | F112 — live-input counter split into `owedWriteGeneration` (wake's question) and `userCommandGeneration` (restore's question); `StateChangeOrigin` added to the `onStateChange` seam so a timer tick is no longer read as Engineer action. F113/F124 dismissed as unreachable; the comment that caused it corrected | done |
+| R46 | F110 — F90's assertion counted absolutely (`>= 2`: the wake's write AND flush's own) instead of against a baseline the wake itself moved; mutation-verified | done |
+| R47 | F120 — added the inverted-timing case where flush's own write is the slow one, so only the re-issue keeps the stale row from landing last; mutation-verified, and the only test of 150 that catches a re-issue-only mutation | done |
+| R48 | F121, F111, F123 — false loop-termination argument replaced with the real two-part bound (finite chain-moving events + `terminateFlushTimeout`'s abandon); the stale "drains only `pendingWrite`" claim F104 missed in `FocusBarApp`; the F80 test's `slowWrites: 2` note re-argued from order-independence | done |
+| R49 | F122, F125 — unexercised `atLeast:` threshold reverted to a one-shot flag; `onDrainBegan`'s one-shot consumers hardened against the repeat fire F100's loop made possible, and its doc corrected to "once per drain" | done |
+| R50 | F126 — guard 2 hoisted out of the loop where it could never fire after the first pass, while keeping the drain on the return path (the finding's literal suggestion would have abandoned in-flight writes) | done |
