@@ -185,28 +185,47 @@ final class SessionPersistenceCoordinator {
     /// exits, which is exactly the boundary of the unsafe window.
     private var hasCompletedRestore = false
 
-    /// Bumped every time `attach`'s closure sees genuine live input that OWES a write — a
-    /// transition or a completed session — never from a controlled `reconcile` (guarded out
-    /// separately, see `isApplyingControlledReconcile`). `restore()` checks `> 0` to tell "nothing
-    /// has happened yet" from "the Engineer already acted"; `performWakeRealignment` snapshots the
-    /// value before its read and skips the reconcile if it moved by the time the read returns.
+    /// Bumped every time `attach`'s closure sees a state change that OWES a write — a transition or
+    /// a completed session — whatever caused it, Engineer or timer. Never bumped by a controlled
+    /// `reconcile` (guarded out separately, see `isApplyingControlledReconcile`).
     ///
-    /// Replaces a former one-shot `hasSeenLiveInput` flag PLUS this same counter (round 9, F101):
-    /// the flag was set at the identical unconditional site as the counter's first increment, so
-    /// `hasSeenLiveInput ⟺ liveInputGeneration > 0` always held — the flag was pure redundancy,
-    /// the same argument round 8's F82 used to delete a different generation counter.
+    /// **`performWakeRealignment`'s counter.** Its question is "was a write owed during my read?":
+    /// it snapshots this before the read and skips the reconcile if it moved, because reconciling
+    /// the row it read would revert whatever that write was about to persist — and a CASE-CROSSING
+    /// TICK owes a write just as much as a command does.
     ///
-    /// Bumped only when something is actually OWED (`isTransition || session != nil`), not
-    /// unconditionally on every call — a ROUTINE TICK (same case, nothing owed) used to bump this
-    /// too, so a tick landing inside a wake's read counted as "live input during this window"
-    /// exactly as genuine action would, and `performWakeRealignment` bailed out silently on a
-    /// timer firing, not an Engineer. The engine's own wall-clock `tick()` keeps `controller.state`
-    /// numerically correct regardless, which is what let this hide for a round, but flow 3's own
-    /// write — the fresh anchor a subsequent crash would restore from — never happened (round 9,
-    /// F91). A same-case tick still cannot be confused with "nothing has happened yet" by this
-    /// change: `restore()`'s start-then-cancel scenario (F54) is two TRANSITIONS (idle→focus,
-    /// focus→idle), both owed, both still bump regardless of where in the closure the bump sits.
-    private var liveInputGeneration = 0
+    /// Bumped only when something is actually owed, not unconditionally on every call — a ROUTINE
+    /// TICK (same case, nothing owed) used to bump it too, so a tick landing inside a wake's read
+    /// counted as "live input during this window" exactly as genuine action would, and the wake
+    /// bailed out silently on a timer firing, not an Engineer. The engine's own wall-clock `tick()`
+    /// keeps `controller.state` numerically correct regardless, which is what let this hide for a
+    /// round, but flow 3's own write — the fresh anchor a subsequent crash would restore from —
+    /// never happened (round 9, F91).
+    private var owedWriteGeneration = 0
+
+    /// Bumped on the subset of the above that the ENGINEER caused — `StateChangeOrigin.command`,
+    /// i.e. everything except the tick loop.
+    ///
+    /// **`restore()`'s counter.** Its question is different: "did the Engineer act during my read?"
+    /// — used to tell "nothing has happened yet" from "the Engineer already acted", so a session
+    /// started inside the read window is never clobbered by the stale row the read returned.
+    ///
+    /// Split from `owedWriteGeneration` because a timer tick answers the two questions differently
+    /// and one counter could only answer one of them (round 10, F112). With them merged, a
+    /// case-crossing tick (`.focus`→`.overtime`) firing between a racing wake's reconcile and a
+    /// late `restore()`'s read read as Engineer action, so `restore()` returned early and never
+    /// queued AC-01's confirmation — round 9's F103 recurring through a different door. Sixth round
+    /// this one variable's dual meaning produced a finding (F54, F64, F85, F91, F103, F112).
+    ///
+    /// A former one-shot `hasSeenLiveInput` flag was deleted in round 9 (F101) as pure redundancy —
+    /// it was set at the identical site as the counter's first increment, so
+    /// `hasSeenLiveInput ⟺ generation > 0` always held; the same argument round 8's F82 used to
+    /// delete a different generation counter. These two counters are NOT that kind of redundancy:
+    /// they genuinely diverge, on exactly the timer-driven transitions F112 is about.
+    ///
+    /// `restore()`'s start-then-cancel scenario (F54) is two COMMANDS (idle→focus, focus→idle),
+    /// both owed, so both still bump this and the guard still fires.
+    private var userCommandGeneration = 0
 
     /// True while `restore()`/`realignAfterWake()` is driving `controller.reconcile(_:)` itself.
     /// `reconcile` triggers the same `onStateChange` hook the ordinary transition-write path
@@ -227,7 +246,7 @@ final class SessionPersistenceCoordinator {
     func attach(to controller: SessionController) {
         self.controller = controller
         self.lastCase = TimerStateCase(controller.state)
-        controller.onStateChange = { [weak self] state, session in
+        controller.onStateChange = { [weak self] state, session, origin in
             guard let self, !self.isApplyingControlledReconcile else { return }
             // Decide synchronously whether anything is owed. A same-case tick with no emitted
             // record owes nothing (spec §6: 0 writes per tick), and settling that here keeps the
@@ -237,10 +256,14 @@ final class SessionPersistenceCoordinator {
             self.lastCase = currentCase
             guard isTransition || session != nil else { return }
 
-            // Any call reaching here is genuine live input, never a controlled reconcile and never
-            // a routine same-case tick (round 9, F91 — a tick used to bump this too, since the
-            // bump previously ran unconditionally above the guard).
-            self.liveInputGeneration += 1
+            // Everything reaching here owes a write — never a controlled reconcile, never a routine
+            // same-case tick (round 9, F91 — a tick used to bump this too, since the bump
+            // previously ran unconditionally above the guard).
+            self.owedWriteGeneration += 1
+            // ...but only a COMMAND is the Engineer acting. A case-crossing tick owes a write while
+            // being nobody's action, and `restore()` must not read it as "the Engineer already
+            // acted" (round 10, F112). See both counters' docs for the two questions they answer.
+            if origin == .command { self.userCommandGeneration += 1 }
 
             // Writes are chained rather than fired independently, so they land in the order the
             // transitions happened and so `flushBeforeExit()` has a single handle to await
@@ -306,33 +329,47 @@ final class SessionPersistenceCoordinator {
             // runs — losing it from memory AND disk (review F16). The engine is only "idle by
             // construction" until the first user action; once it is not, live input wins.
             //
-            // Judged by `liveInputGeneration > 0` OR current state, not by the generation alone: a
+            // Judged by `userCommandGeneration > 0` OR current state, not by the counter alone: a
             // start-then-cancel inside the read window leaves the engine back at `.idle`,
-            // indistinguishable by state from "nothing has happened yet" — the generation counter
-            // catches that case (review round 5, F54; the counter replaced a `hasSeenLiveInput`
-            // flag that made the identical check, round 9, F101). Current state alone does NOT
-            // cover every way the engine can leave `.idle`: `realignAfterWake`'s own reconcile
-            // moves it there too, and that reconcile runs with `isApplyingControlledReconcile`
-            // true, which is exactly what keeps `attach`'s closure — and so the generation — from
-            // ever seeing it. A wake settling the session before a late-arriving `restore()` read
-            // completes must still win over the stale pre-wake snapshot this read returned (review
-            // round 6, F64).
-            if liveInputGeneration > 0 {
+            // indistinguishable by state from "nothing has happened yet" — the counter catches that
+            // case (review round 5, F54; it replaced a `hasSeenLiveInput` flag that made the
+            // identical check, round 9, F101). Current state alone does NOT cover every way the
+            // engine can leave `.idle`: `realignAfterWake`'s own reconcile moves it there too, and
+            // that reconcile runs with `isApplyingControlledReconcile` true, which is exactly what
+            // keeps `attach`'s closure — and so both counters — from ever seeing it. A wake settling
+            // the session before a late-arriving `restore()` read completes must still win over the
+            // stale pre-wake snapshot this read returned (review round 6, F64).
+            //
+            // The COMMAND counter, not `owedWriteGeneration`: a timer tick owes a write without
+            // being Engineer action, and reading it as action here cost AC-01's confirmation
+            // (round 10, F112). Skipping the clobber-protection a tick would otherwise trigger is
+            // safe because a tick cannot leave the engine `.idle` — every tick-driven exit from a
+            // counting state lands on `.overtime`, `.breakRunning` or `.awaitingNext` — so the
+            // `!= .idle` branch just below catches it instead, and reconciles nothing.
+            if userCommandGeneration > 0 {
                 lastCase = TimerStateCase(controller.state)
                 await checkHistoryForDamage()
                 return
             }
             if TimerStateCase(controller.state) != .idle {
-                // The ONLY way the engine reaches here non-idle with no genuine live input is a
-                // wake's controlled reconcile of this exact retained row (the branch above already
-                // excluded real Engineer action, and nothing else calls `reconcile` this early in
-                // the launch sequence). The Engineer still resumed a session and is still owed
-                // AC-01's confirmation, even though a racing wake — not this call — was the one
-                // that actually applied it: silently returning here (as an earlier version of this
-                // branch did) left the resumed session confirmed by nothing at all (review round 9,
-                // F103). Wake's own reconcile does not replicate restore()'s version-compatibility
-                // check below, so this always treats the outcome as a plain resume, matching the
-                // scope wake already has everywhere else.
+                // Reaching here means the engine is running a session that neither this call nor the
+                // Engineer started. Two ways in, both rooted in a racing wake: its controlled
+                // reconcile of this exact retained row, or a timer tick advancing what that
+                // reconcile applied (round 10, F112). The branch above already excluded real
+                // Engineer action, and nothing else calls `reconcile` this early in the launch
+                // sequence. Either way the Engineer resumed a session and is still owed AC-01's
+                // confirmation, even though a racing wake — not this call — was what actually
+                // applied it: silently returning here (as an earlier version of this branch did)
+                // left the resumed session confirmed by nothing at all (review round 9, F103).
+                //
+                // Treating the outcome as a plain resume is correct, NOT a gap in the version check
+                // below — round 10's F113/F124 read it as one, in both reviewers' reports. An
+                // incompatible-version row cannot reach this branch: `Transitions.isValid` gates on
+                // `schemaVersion`, so `reconcile` would have reset the engine to `.idle`
+                // (`TimerEngine.reconcile` → `resetToIdle()`), and a wake applying such a row leaves
+                // the engine idle — this branch is not taken, and the normal path below computes
+                // `versionCompatible == false` and queues `.unrestorableState` as AC-05 requires.
+                // "Incompatible version but engine-valid" is not a reachable state.
                 lastCase = TimerStateCase(controller.state)
                 await queueNotice(.restoreBanner)
                 await checkHistoryForDamage()
@@ -485,7 +522,7 @@ final class SessionPersistenceCoordinator {
         // permanently switched wake to the in-memory anchor and ignored a healthy stored row from
         // then on (review 2026-08-05 round 2, F24). A read that fails at wake simply means there is
         // nothing to realign against; no AC covers it and no counter should move.
-        let generationBeforeRead = liveInputGeneration
+        let generationBeforeRead = owedWriteGeneration
         let snapshot: Snapshot?
         do {
             snapshot = try await freshestSnapshotForWake()
@@ -494,12 +531,17 @@ final class SessionPersistenceCoordinator {
         }
         guard let snapshot else { return }
 
-        // A focus started (or cancelled, or completed) by the Engineer during the read above must
-        // win over the pre-sleep snapshot just read — the same F16/F54 shape `restore()` already
-        // guards, on the wake path (round 8, F85). `restore()` can additionally check "is the
-        // engine idle right now", but wake's read commonly starts with a session already running,
-        // so only the generation moving proves something happened DURING this specific window.
-        guard liveInputGeneration == generationBeforeRead else { return }
+        // Anything that owed a write during the read above must win over the pre-sleep snapshot just
+        // read — the same F16/F54 shape `restore()` already guards, on the wake path (round 8, F85).
+        // `restore()` can additionally check "is the engine idle right now", but wake's read commonly
+        // starts with a session already running, so only the generation moving proves something
+        // happened DURING this specific window.
+        //
+        // The OWED-WRITE counter, not `userCommandGeneration`: unlike `restore()`, this call must
+        // also yield to a case-crossing TICK, because reconciling the row it read would revert the
+        // transition that tick just made and drop the write it owes (round 10, F112 — the two
+        // callers ask different questions of the same event; see both counters' docs).
+        guard owedWriteGeneration == generationBeforeRead else { return }
 
         do {
             isApplyingControlledReconcile = true

@@ -333,8 +333,9 @@ struct SessionPersistenceLifecycleRaceTests {
         withExtendedLifetime(controller) {}
     }
 
-    /// F64 — the comment justifying the live-input guard (then a `hasSeenLiveInput` flag, since
-    /// round 9's F101 a `liveInputGeneration` counter — see that variable's doc) as a replacement
+    /// F64 — the comment justifying the live-input guard (then a `hasSeenLiveInput` flag, then round
+    /// 9's F101 single `liveInputGeneration` counter, since round 10's F112 the `userCommandGeneration`
+    /// half of a split pair — see that variable's doc) as a replacement
     /// for the plain state check claimed "every transition sets it before changing state", but
     /// `attach`'s closure returns early whenever `isApplyingControlledReconcile` is true — so a
     /// wake's own reconcile call moves the engine away from `.idle` WITHOUT bumping it. A
@@ -397,6 +398,74 @@ struct SessionPersistenceLifecycleRaceTests {
         #expect(coordinator.pendingNotice == .restoreBanner, """
             the Engineer must still be told a session was resumed — AC-01's confirmation is owed \
             whether restore() or a racing wake was the one that actually applied it
+            """)
+        withExtendedLifetime(controller) {}
+    }
+
+    /// F112 — `liveInputGeneration` was being asked two DIFFERENT questions by two callers, and a
+    /// timer-driven transition answers them differently. `performWakeRealignment` asks "was any
+    /// write owed during my read?" (a case-crossing tick owes one, so it must block the reconcile —
+    /// otherwise wake reverts the tick's own transition). `restore()` asks "did the ENGINEER act
+    /// during my read?" — and for that question a tick is not the Engineer. With one counter serving
+    /// both, a case-crossing tick (`.focus`→`.overtime`) firing between a racing wake's reconcile
+    /// and a late `restore()`'s read made `restore()` take its `> 0` branch and return with NO
+    /// `.restoreBanner` — the resumed session confirmed by nothing, i.e. round 9's F103 recurring
+    /// through a different door (review 2026-08-06 round 10, F112). Sixth round this one counter's
+    /// dual meaning has produced a finding (F54, F64, F85, F91, F103, F112), hence the split into
+    /// `owedWriteGeneration` (wake's question) and `userCommandGeneration` (restore's question).
+    ///
+    /// Deterministic sequencing (wake settles → tick → restore), matching
+    /// `restoreAfterWakeDoesNotReapplyStaleSnapshot`'s precedent above: the logical defect is a
+    /// timer-driven transition being counted as Engineer action, which does not need real
+    /// concurrency to demonstrate, and an overlapping-timing version of that test was flaky.
+    @Test("a case-crossing TICK is not Engineer input — restore() still owes the AC-01 confirmation")
+    func tickDuringRestoreReadDoesNotSuppressTheRestoreConfirmation() async throws {
+        let clock = TestClock()
+        // A long tick interval so the ONLY tick in this test is the explicit one below — the
+        // background loop `syncTickLoop` starts once the wake leaves the engine counting must not
+        // add unscheduled transitions and make the assertions timing-dependent.
+        let controller = SessionController(clock: clock, tickInterval: .seconds(3600))
+        // samplesRowAtCompletion: true — the later restore() must read the row the wake/tick wrote,
+        // not the original seeded stub (F74).
+        let store = DelayedSessionStoring(samplesRowAtCompletion: true)
+        // A pre-sleep focus with only 10s left, so a single tick past it crosses into `.overtime`.
+        await store.setStubbedSnapshot(
+            makeSnapshot(state: .focus(remaining: .seconds(10)), capturedAt: clock.now)
+        )
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        // The wake realigns first — a CONTROLLED reconcile, which by design bumps neither counter.
+        await coordinator.realignAfterWake()
+        guard case .focus = controller.state else {
+            Issue.record("setup failed: wake should have realigned to .focus, got \(controller.state)")
+            return
+        }
+
+        // The focus now expires on a routine TIMER tick — no Engineer involved. It crosses
+        // `.focus`→`.overtime`, so it genuinely OWES a write (wake's question: yes), but it is not
+        // Engineer input (restore's question: no).
+        clock.advance(by: .seconds(30))
+        controller.tick()
+        guard case .overtime = controller.state else {
+            Issue.record("setup failed: the tick should have crossed into .overtime, got \(controller.state)")
+            return
+        }
+
+        // restore()'s read lands after all of that. The Engineer resumed a session across this
+        // relaunch and is owed AC-01's confirmation; a timer tick must not have cancelled that debt.
+        await coordinator.restore()
+
+        guard case .overtime = controller.state else {
+            Issue.record("restore() must not clobber the wake-realigned, tick-advanced session, got \(controller.state)")
+            return
+        }
+        // Checked on the coordinator, not through `refreshPendingNotice()` — `DelayedSessionStoring`
+        // is a no-op notice stub, so re-querying the store would incorrectly read back nil (the same
+        // reasoning as the F103 assertion above).
+        #expect(coordinator.pendingNotice == .restoreBanner, """
+            a routine timer tick is not Engineer input — AC-01's confirmation is still owed for the \
+            session the Engineer resumed, whoever applied it
             """)
         withExtendedLifetime(controller) {}
     }
@@ -773,7 +842,8 @@ struct SessionPersistenceLifecycleRaceTests {
         withExtendedLifetime(controller) {}
     }
 
-    /// F91 — `liveInputGeneration` was bumped unconditionally, before the transition/session
+    /// F91 — the live-input counter (a single `liveInputGeneration` then; `owedWriteGeneration` since
+    /// round 10's F112 split it in two) was bumped unconditionally, before the transition/session
     /// early-out — so a ROUTINE TICK (same case, nothing owed) landing inside a wake's read counted
     /// as "live input happened during this window" exactly as genuine Engineer action would, and
     /// `performWakeRealignment` bailed out silently. The engine's own wall-clock `tick()` still
