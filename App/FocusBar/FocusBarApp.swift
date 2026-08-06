@@ -147,10 +147,14 @@ enum AppComposition {
     /// dropping the final snapshot or hanging every quit forever (review 2026-08-05 round 4, F47).
     ///
     /// `restored` is `wirePersistence`'s launch-restore handle, awaited FIRST (bounded by
-    /// `restoreTimeout`, F56): `flushBeforeExit()` alone only drains `pendingWrite`, which is `nil`
-    /// for the whole of `restore()`'s disk read — so a ⌘Q landing during that read found nothing to
-    /// wait for and flushed the engine's still-idle state over whatever `restore()` was about to
-    /// apply (F45's guard 1 — genuinely load-bearing, confirmed by mutation in
+    /// `restoreTimeout`, F56): `flushBeforeExit()` drains both write chains, but NEITHER is
+    /// populated for the whole of `restore()`'s disk read — so a ⌘Q landing during that read found
+    /// nothing to wait for and flushed the engine's still-idle state over whatever `restore()` was
+    /// about to apply. (Said "only drains `pendingWrite`" until round 10's F111; that has been
+    /// untrue since round 8 taught the drain to await `pendingWake` too — round 9's F104 corrected
+    /// the same claim one function above this one and missed this copy. The F45 argument the
+    /// sentence supports is unaffected; only its premise was stale.)
+    /// (F45's guard 1 — genuinely load-bearing, confirmed by mutation in
     /// `CompositionPersistenceTests`, not merely defence-in-depth as an earlier round claimed,
     /// round 5 F55; the coordinator's own `hasCompletedRestore` check is guard 2). The flush itself
     /// is then bounded by `flushTimeout` (F68) — wrapped as its own `Task` so `awaitWithTimeout` can

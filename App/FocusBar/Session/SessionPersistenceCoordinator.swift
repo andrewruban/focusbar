@@ -84,6 +84,12 @@ final class SessionPersistenceCoordinator {
     /// — both `DelayedSessionStoring`-based regression tests for this drain used to sequence on a
     /// bare sleep, which could land before or after the drain had actually started).
     ///
+    /// **Fires once per DRAIN, which since F100 can be several times per `flushBeforeExit()`** — that
+    /// function loops drain→write→re-drain until neither chain moves. A one-shot consumer (a
+    /// `CheckedContinuation` resumer, as both current tests use) must therefore clear this from
+    /// inside its own closure; a second `resume()` on one continuation traps rather than failing
+    /// cleanly (round 10, F125). Both call sites do.
+    ///
     /// `@ObservationIgnored` — matching `SessionController.onStateChange`'s identical seam (round 9,
     /// F106): without it, `@Observable`'s macro routes every read/write through the observation
     /// registrar, issuing an `access(keyPath:)` on each drain for a property no view ever reads —
@@ -591,18 +597,41 @@ final class SessionPersistenceCoordinator {
         // QUIT than at launch — up to 5 s, not negligible). So the whole drain-then-write is
         // looped: after the write, if either chain moved DURING it, the write's own result is
         // stale and must be superseded — drain again (folding in whatever just arrived) and issue
-        // a fresh write against the now-settled state. Terminates because nothing keeps injecting
-        // new work into a coordinator whose controller only this function is driving at this
-        // point in the app's lifecycle.
+        // a fresh write against the now-settled state.
+        //
+        // **Why the unbounded loop terminates.** An earlier version of this note claimed "nothing
+        // keeps injecting new work into a coordinator whose controller only this function is driving
+        // at this point in the app's lifecycle". Both clauses are false (round 10, F121):
+        // `SessionController`'s tick loop is still live for the whole of the flush — a quit does not
+        // stop it — and the wake observer is still installed, which is precisely the premise of this
+        // function's own regression tests. The real bound is two-part:
+        //  1. The supply of chain-moving events is finite. A same-case tick owes no write and moves
+        //     neither chain (see `attach`'s closure), so only CASE-CROSSING ticks re-arm the loop,
+        //     and a segment sequence can cross a finite number of boundaries without a new command
+        //     (`.focus`→`.overtime` once, a focus expiring once, a break ending once). Wakes are
+        //     external OS events, not something this loop generates.
+        //  2. `AppComposition.terminate` races this entire call against `terminateFlushTimeout`
+        //     using `awaitWithTimeout`, which ABANDONS the loser rather than joining it — so even a
+        //     pathologically re-armed loop cannot delay `reply(true)` past that bound, and the app
+        //     stays quittable. That is the guarantee the app actually rests on; point 1 is why it is
+        //     not normally needed.
+        await drainPendingOperations()
+
+        // Guard 2 of F45's fix (the composition root supplies guard 1: awaiting the launch restore's
+        // own Task before ever calling this). Even so, defend here: a flush landing before
+        // `restore()` has completed AND before any real transition has happened has no grounds to
+        // believe `.idle` is true — `restore()` may still be mid-read, about to apply something else
+        // entirely. Writing here would race ahead of that and silently discard it.
+        //
+        // Checked ONCE, outside the loop, which is what it always effectively was: it used to sit
+        // inside, reading as per-iteration protection, but the write below sets `lastAttemptedSnapshot`
+        // unconditionally, so from the second iteration onward the condition was trivially true and
+        // the guard could never fire (round 10, F126). Note this still runs AFTER the first drain, not
+        // before it — returning here must not abandon an in-flight wake or transition write, so the
+        // drain is not something to skip on the way out.
+        guard hasCompletedRestore || lastAttemptedSnapshot != nil else { return }
+
         while true {
-            await drainPendingOperations()
-            // Guard 2 of F45's fix (the composition root supplies guard 1: awaiting the launch
-            // restore's own Task before ever calling this). Even so, defend here: a flush landing
-            // before `restore()` has completed AND before any real transition has happened has no
-            // grounds to believe `.idle` is true — `restore()` may still be mid-read, about to
-            // apply something else entirely. Writing here would race ahead of that and silently
-            // discard it.
-            guard hasCompletedRestore || lastAttemptedSnapshot != nil else { return }
             let wakeBeforeWrite = pendingWake
             let writeBeforeWrite = pendingWrite
             do {
@@ -614,6 +643,9 @@ final class SessionPersistenceCoordinator {
                 await recordWriteFailure()
             }
             if pendingWake == wakeBeforeWrite && pendingWrite == writeBeforeWrite { return }
+            // Either chain moved during the write, so its result is stale: fold in whatever arrived
+            // and write again against the settled state.
+            await drainPendingOperations()
         }
     }
 

@@ -94,24 +94,28 @@ actor DelayedSessionStoring: SessionStoring {
         loadBegunWaiters.removeAll()
     }
 
-    /// The same handshake for writes, so a test can act once a write is genuinely in flight
-    /// rather than guessing when it started. Counter-based, not a one-shot flag: a test needs to
-    /// distinguish the FIRST write beginning (the common case) from the SECOND beginning — e.g.
-    /// `flushBeforeExit`'s own final write starting, as opposed to the write its drain already
-    /// awaited (round 9, F100's regression test).
-    private var writesBegunCount = 0
-    private var writeBegunWaiters: [(threshold: Int, continuation: CheckedContinuation<Void, Never>)] = []
+    /// The same handshake for writes, so a test can act once a write is genuinely in flight rather
+    /// than guessing when it started.
+    ///
+    /// One-shot, like the read handshake above. It briefly took an `atLeast:` threshold on the
+    /// premise that a case would need to distinguish the FIRST write beginning from the SECOND
+    /// (`flushBeforeExit`'s own final write, as opposed to the write its drain already awaited).
+    /// No case ever passed it — every call site, including F100's own regression test that the
+    /// justification named, used the default — so at `threshold == 1` the counter was behaviourally
+    /// identical to this flag and the doc asserted a need nothing had (round 10, F122). Reinstate a
+    /// threshold when a case genuinely needs the second write, not before.
+    private var writeHasBegun = false
+    private var writeBegunWaiters: [CheckedContinuation<Void, Never>] = []
 
-    func waitUntilWriteBegins(atLeast threshold: Int = 1) async {
-        if writesBegunCount >= threshold { return }
-        await withCheckedContinuation { writeBegunWaiters.append((threshold, $0)) }
+    func waitUntilWriteBegins() async {
+        if writeHasBegun { return }
+        await withCheckedContinuation { writeBegunWaiters.append($0) }
     }
 
     private func signalWriteBegan() {
-        writesBegunCount += 1
-        let ready = writeBegunWaiters.filter { writesBegunCount >= $0.threshold }
-        writeBegunWaiters.removeAll { writesBegunCount >= $0.threshold }
-        for waiter in ready { waiter.continuation.resume() }
+        writeHasBegun = true
+        for waiter in writeBegunWaiters { waiter.resume() }
+        writeBegunWaiters.removeAll()
     }
 
     func loadLiveSnapshot() async throws -> Snapshot? {
@@ -581,7 +585,15 @@ struct SessionPersistenceLifecycleRaceTests {
         // suspended awaiting it — precisely the window this test needs to act inside.
         var flushing: Task<Void, Never>!
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            coordinator.onDrainBegan = { continuation.resume() }
+            // Cleared from INSIDE the closure, not only after the `await` below (round 10, F125):
+            // since F100 the hook fires once per drain ITERATION, so a flush that loops would fire
+            // it again — and a second `resume()` on the same continuation is a fatal
+            // continuation-misuse trap, i.e. a crashed suite instead of a reported failure. Nilling
+            // it here makes the one-shot resumer safe against a repeat fire by construction.
+            coordinator.onDrainBegan = { [weak coordinator] in
+                coordinator?.onDrainBegan = nil
+                continuation.resume()
+            }
             flushing = Task { @MainActor in await coordinator.flushBeforeExit() }
         }
         coordinator.onDrainBegan = nil
@@ -615,8 +627,16 @@ struct SessionPersistenceLifecycleRaceTests {
         // `slowWrites: 2`, not 1: the wake's own completion write must ALSO be slow, or it can
         // land (and get recorded) before flush's un-awaited drain returns purely by luck of
         // scheduling — a race that would pass whether or not flush genuinely awaited the wake.
-        // With both writes slow, flush returning before the wake's write is even in flight is only
-        // possible if flush skipped awaiting `pendingWake` outright.
+        //
+        // What makes this case sound is ORDER-INDEPENDENCE, not "both writes are slow" — that
+        // earlier justification restated the very shared-budget error F88 was raised to correct
+        // (round 10, F123). Three callers share `applySnapshotWriteDelay`'s counter here (the
+        // start's write, flush's own, the wake's), so flush's write is deterministically the third
+        // one — and therefore instant — only in the FIXED build. Under the mutation, flush's write
+        // and the wake's race for slot #2, so exactly one of them is slow and which one depends on
+        // resume order. The conclusion survives either way: whichever wins the slot, the mutated
+        // flush persists its pre-wake `.focus(1500)` and returns without awaiting the wake, so
+        // `savedSnapshots.last` is that stale row in both orders. That is what this case detects.
         let store = DelayedSessionStoring(writeDelay: .milliseconds(100), slowWrites: 2)
         let coordinator = SessionPersistenceCoordinator(store: store)
         coordinator.attach(to: controller)
@@ -640,7 +660,15 @@ struct SessionPersistenceLifecycleRaceTests {
         // `pendingWake` (nil — no wake exists yet) and committed to awaiting the transition write.
         var flushing: Task<Void, Never>!
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            coordinator.onDrainBegan = { continuation.resume() }
+            // Cleared from INSIDE the closure, not only after the `await` below (round 10, F125):
+            // since F100 the hook fires once per drain ITERATION, so a flush that loops would fire
+            // it again — and a second `resume()` on the same continuation is a fatal
+            // continuation-misuse trap, i.e. a crashed suite instead of a reported failure. Nilling
+            // it here makes the one-shot resumer safe against a repeat fire by construction.
+            coordinator.onDrainBegan = { [weak coordinator] in
+                coordinator?.onDrainBegan = nil
+                continuation.resume()
+            }
             flushing = Task { @MainActor in await coordinator.flushBeforeExit() }
         }
         coordinator.onDrainBegan = nil
