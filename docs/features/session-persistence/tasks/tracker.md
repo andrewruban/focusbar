@@ -94,3 +94,17 @@ rounds: a second ghost-session path in the same launch-read window as F16 and F4
 | R25 | F54 — a cancel during restore's read no longer resurrects the cancelled session (AC-07) | done |
 | R26 | F55, F56, F58, F59 — guard 1 made genuinely provable, the quit bounded against a stuck restore, sleep-and-hope removed, notification channel isolated | done |
 | R27 | F57, F60–F63 — comment truthfulness (2 sites), test-double symmetry, one unified snapshot builder, stale spec §8 premise corrected | done |
+
+## Review round 6 — 2026-08-06 (findings F64–F71)
+
+Follow-up tasks from `_review/review-2026-08-06-round6.md`. All 8 findings fixed; none deferred.
+Round 5's ten findings were 8 closed cleanly, 2 not genuinely closed (F54's subsumption claim,
+F57's own citations). R25–R27 introduced two regressions (F65, F69) — rounds 2/3/5 each introduced
+defects, round 4 introduced none, round 6 the smallest count yet (2, both test/logic-level, no new
+AC-observable defect beyond the pre-existing ones round 6 itself found).
+
+| Task | Finding | Status |
+|---|---|---|
+| R28 | F64, F65 — a wake now counts as live input, and drains any in-flight write before reading | done |
+| R29 | F68 — the exit flush itself is bounded, not only the launch restore's read | done |
+| R30 | F66, F67, F69–F71 — comments cite by function name only, a no-op test call fixed, test-double symmetry and cancellability closed | done |

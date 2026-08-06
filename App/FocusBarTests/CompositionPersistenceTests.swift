@@ -6,6 +6,22 @@ import FocusCore
 import FocusData
 @testable import FocusBar
 
+/// Models a suspended operation that stays suspended until explicitly cancelled — the opposite of
+/// a bare `withCheckedContinuation { _ in }`, whose continuation nothing can ever resume, which
+/// leaks the awaiting `Task` (and its continuation) for the life of the process even after
+/// `.cancel()` is called on it (round 6, F70: a `Task.cancel()` only flips `isCancelled`; nothing
+/// resumes a continuation unless something reacts to that flip).
+private actor CancellableLatch {
+    private var continuation: CheckedContinuation<Void, Never>?
+    func awaitCancellation() async {
+        await withCheckedContinuation { continuation = $0 }
+    }
+    func cancel() {
+        continuation?.resume()
+        continuation = nil
+    }
+}
+
 /// T11 — proves the composition-root wiring end to end: a real (non-mock) SessionStore, a real
 /// coordinator, restore before the UI renders, and the existing Observation-driven title sync
 /// (MenuBarController.observeState) picking up the restored state with no extra glue.
@@ -216,9 +232,14 @@ struct CompositionPersistenceTests {
             notificationCenter: notificationCenter
         )
 
-        // Models a stuck read: this Task never completes, ever.
+        // Models a stuck read: suspended until this test cancels it below.
+        let latch = CancellableLatch()
         let stuckRestore = Task<Void, Never> {
-            await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in }
+            await withTaskCancellationHandler {
+                await latch.awaitCancellation()
+            } onCancel: {
+                Task { await latch.cancel() }
+            }
         }
 
         var replyCount = 0
@@ -234,7 +255,9 @@ struct CompositionPersistenceTests {
 
         #expect(outcome == .terminateLater)
         #expect(replyCount == 1, "a stuck restore must not make quitting impossible")
+        // Genuinely reclaims the Task (via CancellableLatch), not merely flipping isCancelled.
         stuckRestore.cancel()
+        await stuckRestore.value
         withExtendedLifetime(controller) {}
     }
 

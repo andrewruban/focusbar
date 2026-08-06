@@ -89,11 +89,20 @@ actor DelayedSessionStoring: SessionStoring {
         // the same case, so this is additive.
         return savedSnapshots.last ?? stubbedSnapshot
     }
-    func saveLiveSnapshot(_ snapshot: Snapshot, markingPending notice: PendingNotice?) async throws {
-        signalWriteBegan()
+    /// Shared by `saveLiveSnapshot` and `recordCompletedFocus` — `slowWrites` counts SNAPSHOT
+    /// writes regardless of which method issued them, so "only the first N linger" holds for both
+    /// (round 6, F69: `recordCompletedFocus` used to ignore `slowWrites` entirely, silently making
+    /// every record write slow the moment a test combined the two — the same asymmetry F61 was
+    /// raised to close, half-fixed).
+    private func applySnapshotWriteDelay(_ delay: Duration) async {
         snapshotWriteCount += 1
         let isSlow = snapshotWriteCount <= slowWrites
-        if writeDelay != .zero, isSlow { try? await Task.sleep(for: writeDelay) }
+        if delay != .zero, isSlow { try? await Task.sleep(for: delay) }
+    }
+
+    func saveLiveSnapshot(_ snapshot: Snapshot, markingPending notice: PendingNotice?) async throws {
+        signalWriteBegan()
+        await applySnapshotWriteDelay(writeDelay)
         savedSnapshots.append(snapshot)
         if let notice { noticesOnWrites.append(notice) }
         completedWrites += 1
@@ -110,8 +119,7 @@ actor DelayedSessionStoring: SessionStoring {
         // markingPending:, so an assertion about a notice riding a completed-focus write failed
         // for the wrong reason.
         signalWriteBegan()
-        let delay = recordDelay != .zero ? recordDelay : writeDelay
-        if delay != .zero { try? await Task.sleep(for: delay) }
+        await applySnapshotWriteDelay(recordDelay != .zero ? recordDelay : writeDelay)
         recordedSessions.append(session)
         savedSnapshots.append(snapshot)
         if let notice { noticesOnWrites.append(notice) }

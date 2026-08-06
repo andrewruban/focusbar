@@ -3,9 +3,10 @@ import FocusCore
 
 /// The app bundle's one `Snapshot` fixture builder.
 ///
-/// Two divergent copies used to exist — `makeSnapshot` (this file, `schemaVersion` hardcoded to
-/// the literal `1`) and `makeAppSnapshot` (defaulting to `TimerEngine.currentSchemaVersion`).
-/// They agreed only because that constant is currently `1`; the day it changes, every
+/// Two divergent copies used to exist — `makeSnapshot` (formerly in
+/// `SessionPersistenceCoordinatorTests.swift`, `schemaVersion` hardcoded to the literal `1`) and
+/// `makeAppSnapshot` (formerly in `SessionPersistenceWakeSafetyTests.swift`, defaulting to
+/// `TimerEngine.currentSchemaVersion`). They agreed only because that constant is currently `1`; the day it changes, every
 /// `makeSnapshot` call would have silently crossed into AC-05's version-mismatch branch (review
 /// 2026-08-05 round 5, F62). Consolidated here, defaulting to `TimerEngine.currentSchemaVersion`
 /// — version-mismatch tests pass the literal explicitly (see

@@ -166,6 +166,12 @@ struct SessionPersistenceUnrestorableResetTests {
 
         let (firstController, first) = relaunch(over: store)
         await first.restore()
+        // `restore()`'s success path never sets `pendingNotice` in memory directly — only
+        // `refreshPendingNotice()` does, which is what the next popover open triggers. Without
+        // this call, `dismissNotice()` below is a guarded no-op against `pendingNotice == nil`,
+        // and the row's flags end up cleared by the second `seedCorruptSnapshot`'s upsert instead
+        // of by the dismissal this test is named for (review 2026-08-06 round 6, F67).
+        await first.refreshPendingNotice()
         await first.dismissNotice()
 
         // The store goes bad a second time — a distinct unrestorable snapshot, so the Engineer

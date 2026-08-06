@@ -54,17 +54,19 @@ final class SessionPersistenceCoordinator {
     /// (review 2026-08-05 round 3, F39; the unrestorable-reset write was missed in that same pass
     /// and closed separately, round 4, F46).
     ///
-    /// **Two things stay off-chain, by design — this list has been miscounted twice, so it is
-    /// exhaustive and cross-checked against the source (round 5, F57):**
-    /// - The three bare `setNoticePending` calls — `dismissNotice` (`:405`), `checkHistoryForDamage`
-    ///   (`:415`), and `queueNotice`'s durable attempt (`:445`). None is snapshot-advancing. A lost
-    ///   `queueNotice` write degrades to `undurableNotices` and is still shown this session
-    ///   (ADR-0005); a lost `dismissNotice` clear is NOT covered by that fallback — it re-shows the
-    ///   dismissed banner next `refreshPendingNotice()`, which is F19's still-open gap (spec §8),
-    ///   not something this chain fixes.
-    /// - `flushBeforeExit`'s own write (`:364`). It cannot link onto this chain because it IS the
-    ///   drain: it runs only after `await pendingWrite?.value` has already emptied the chain, so
-    ///   there is nothing left to append to.
+    /// **Two things stay off-chain, by design — cited by FUNCTION NAME, never a line number: this
+    /// list was wrong twice running (round 5, F57; round 6, F66) because a line number in a
+    /// comment shifts on every edit to the comment itself, including this one. Verify by grep, not
+    /// by trusting this text:**
+    /// - The three bare `setNoticePending` calls — `dismissNotice`, `checkHistoryForDamage`, and
+    ///   `queueNotice`'s durable attempt. None is snapshot-advancing. A lost `queueNotice` write
+    ///   degrades to `undurableNotices` and is still shown this session (ADR-0005); a lost
+    ///   `dismissNotice` clear is NOT covered by that fallback — it re-shows the dismissed banner
+    ///   next `refreshPendingNotice()`, which is F19's still-open gap (spec §8), not something this
+    ///   chain fixes.
+    /// - `flushBeforeExit`'s own write. It cannot link onto this chain because it IS the drain: it
+    ///   runs only after `await pendingWrite?.value` has already emptied the chain, so there is
+    ///   nothing left to append to.
     private var pendingWrite: Task<Void, Never>?
 
     /// Runs `operation` as the next link in the write chain, awaits it, and rethrows whatever it
