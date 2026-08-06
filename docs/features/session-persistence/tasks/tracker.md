@@ -140,3 +140,26 @@ timing; fixed by making the wake's completion write slow too, removing that race
 | R36 | F85 — the wake's read window gets its own live-input guard (`liveInputGeneration`), mirroring `restore()`'s | done |
 | R37 | F86 — `readsOwnWrites` renamed `samplesRowAtCompletion` with an explicit selection rule | done |
 | R38 | F87 — `.claude/settings.local.json` added to `.gitignore` | done |
+
+## Review round 9 — 2026-08-06 (findings F88–F91, F100–F106)
+
+Follow-up tasks from `_review/review-2026-08-06-round9.md`. All 11 findings fixed; none deferred.
+F100 was the round's most consequential: R35's fix for F80 left the identical defect shape one
+statement later — `flushBeforeExit`'s own final write (after the drain) had no guard against a wake
+starting during it. Closed by looping the whole drain-then-write until a full pass sees neither
+chain move during the write, not just draining once up front. F91/F103 were a matched pair on
+`liveInputGeneration`: it counted routine ticks as live input (over-counting, silently skipping
+wake's own write) while never counting a wake's own controlled reconcile (under-counting, silently
+dropping the AC-01 confirmation on a launch-restore race) — fixed together since both are the same
+bump-site design question. Two regression tests were themselves unreliable on re-verification
+(F88, measured ~1 run in 20; F102 never exercised the case its own guard's doc claimed to cover) and
+were redesigned, then mutation-verified 5/5.
+
+| Task | Finding | Status |
+|---|---|---|
+| R39 | F100 — `flushBeforeExit` loops guard→write→redrain until neither chain moves during its own final write; mutation-verified 5/5 | done |
+| R40 | F91, F103, F101 — `liveInputGeneration` bumped only for owed writes (not routine ticks); `restore()` queues the AC-01 confirmation when a racing wake, not this call, applied the resume; redundant `hasSeenLiveInput` deleted | done |
+| R41 | F88, F89 — F72's regression test redesigned around `endFocus()` (one completion write, no intermediate plain-snapshot write to race for a delay slot) plus an unconditional, counter-independent `recordDelay`; comment corrected to the real write sequence; mutation-verified 5/5 | done |
+| R42 | F90, F105 — F73's regression test now asserts `savedSnapshots.count` grew, not state alone; its comment corrected to cite the reconcile, not the write landing, as what satisfies the guard | done |
+| R43 | F102 — added the discriminating case F85's guard doc claimed to cover (a session already running, cancelled during the wake's read) instead of only the idle-start case; mutation-verified 3/3 | done |
+| R44 | F104, F106 — `pendingWrite`'s doc corrected (the chain is drained, never emptied; the write COULD chain, it simply doesn't); `onDrainBegan` marked `@ObservationIgnored` to match `SessionController.onStateChange`'s precedent | done |

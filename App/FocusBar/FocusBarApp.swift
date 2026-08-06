@@ -99,8 +99,9 @@ enum AppComposition {
     /// launch is never affected.
     static let terminateRestoreTimeout: Duration = .seconds(5)
 
-    /// How long `terminate` waits for `flushBeforeExit()` — including the `pendingWrite` drain
-    /// inside it — before replying anyway.
+    /// How long `terminate` waits for `flushBeforeExit()` — including its drain of both the
+    /// `pendingWrite` and `pendingWake` chains, and its own final write, looped until neither
+    /// chain moves during that write (round 9, F100) — before replying anyway.
     ///
     /// `restoreTimeout` alone only bounded the launch READ; `flushBeforeExit()`, called
     /// immediately after, makes the identical class of blocking SwiftData call with no bound at

@@ -64,12 +64,17 @@ final class SessionPersistenceCoordinator {
     ///   `dismissNotice` clear is NOT covered by that fallback — it re-shows the dismissed banner
     ///   next `refreshPendingNotice()`, which is F19's still-open gap (spec §8), not something this
     ///   chain fixes.
-    /// - `flushBeforeExit`'s own write. It cannot link onto this chain because it IS the drain: it
-    ///   runs only after `drainPendingOperations()` has already emptied both chains, so there is
-    ///   nothing left to append to — an ordering guarantee, not a claim that nothing else could
-    ///   ever chain something new (round 8, F84: an earlier version of this note cited the removed
-    ///   `await pendingWrite?.value` expression and claimed "nothing left to append to" as an
-    ///   absolute, which F72 disproved).
+    /// - `flushBeforeExit`'s own write. Issued directly, never through `chainedThrowing` — a design
+    ///   choice, not a technical impossibility (round 9, F104: an earlier version of this note
+    ///   claimed it "cannot" link onto this chain because the drain "has already emptied both
+    ///   chains", which is false on both counts — `pendingWrite` is never reset to `nil` once
+    ///   anything has ever written, so nothing is ever "emptied", per this same file's own
+    ///   `drainPendingOperations()` doc; and the write COULD be wrapped in `chainedThrowing` exactly
+    ///   as `restore()`/`performWakeRealignment()` are). What actually keeps it ordered is
+    ///   `flushBeforeExit`'s own loop (round 9, F100): it drains both chains, writes, and — if
+    ///   either chain moved DURING that write — drains and writes again, until a full pass observes
+    ///   neither chain move. That is what makes its final write always reflect whatever the chains
+    ///   most recently settled to, without needing to literally be one of their links.
     private var pendingWrite: Task<Void, Never>?
 
     /// Fired synchronously at the very top of `drainPendingOperations()`, before it reads either
@@ -78,6 +83,12 @@ final class SessionPersistenceCoordinator {
     /// production code never assigns it, so it is `nil` and a no-op there (review round 8, F81/F83
     /// — both `DelayedSessionStoring`-based regression tests for this drain used to sequence on a
     /// bare sleep, which could land before or after the drain had actually started).
+    ///
+    /// `@ObservationIgnored` — matching `SessionController.onStateChange`'s identical seam (round 9,
+    /// F106): without it, `@Observable`'s macro routes every read/write through the observation
+    /// registrar, issuing an `access(keyPath:)` on each drain for a property no view ever reads —
+    /// the popover observes `pendingNotice`, never this.
+    @ObservationIgnored
     var onDrainBegan: (() -> Void)?
 
     /// Awaits `pendingWrite` alone, looping until it stops changing — the change detector is
@@ -174,26 +185,27 @@ final class SessionPersistenceCoordinator {
     /// exits, which is exactly the boundary of the unsafe window.
     private var hasCompletedRestore = false
 
-    /// True once the Engineer (or the tick loop, which cannot run before they start something) has
-    /// driven any real state change — set the moment `attach`'s `onStateChange` closure fires from
-    /// genuine input, never from a controlled `reconcile`.
+    /// Bumped every time `attach`'s closure sees genuine live input that OWES a write — a
+    /// transition or a completed session — never from a controlled `reconcile` (guarded out
+    /// separately, see `isApplyingControlledReconcile`). `restore()` checks `> 0` to tell "nothing
+    /// has happened yet" from "the Engineer already acted"; `performWakeRealignment` snapshots the
+    /// value before its read and skips the reconcile if it moved by the time the read returns.
     ///
-    /// `restore()`'s F16 guard used to ask only "is the engine idle right now?" — but a
-    /// start-THEN-cancel inside the read window leaves the engine back at `.idle` without this
-    /// having been "nothing happened yet". Judging by current state alone let `restore()` reconcile
-    /// the stale snapshot it read before the cancel and resurrect a session the Engineer had just
-    /// retired — the ghost AC-07 forbids (review 2026-08-05 round 5, F54).
-    private var hasSeenLiveInput = false
-
-    /// Bumped every time `attach`'s closure sees genuine live input (same event, same guard
-    /// against controlled reconciles) — a finer-grained signal than `hasSeenLiveInput`, which is a
-    /// one-shot latch and so cannot tell "input arrived during THIS window" from "input arrived at
-    /// some point in the past". `performWakeRealignment` snapshots this before its read and skips
-    /// the reconcile if it moved by the time the read returns — the same shape as `restore()`'s
-    /// live-input guard, needed separately because wake's window usually starts with the engine
-    /// already non-idle (a running focus), so `restore()`'s "current state != .idle" half of its
-    /// check does not distinguish "was already running" from "started during the read" (round 8,
-    /// F85).
+    /// Replaces a former one-shot `hasSeenLiveInput` flag PLUS this same counter (round 9, F101):
+    /// the flag was set at the identical unconditional site as the counter's first increment, so
+    /// `hasSeenLiveInput ⟺ liveInputGeneration > 0` always held — the flag was pure redundancy,
+    /// the same argument round 8's F82 used to delete a different generation counter.
+    ///
+    /// Bumped only when something is actually OWED (`isTransition || session != nil`), not
+    /// unconditionally on every call — a ROUTINE TICK (same case, nothing owed) used to bump this
+    /// too, so a tick landing inside a wake's read counted as "live input during this window"
+    /// exactly as genuine action would, and `performWakeRealignment` bailed out silently on a
+    /// timer firing, not an Engineer. The engine's own wall-clock `tick()` keeps `controller.state`
+    /// numerically correct regardless, which is what let this hide for a round, but flow 3's own
+    /// write — the fresh anchor a subsequent crash would restore from — never happened (round 9,
+    /// F91). A same-case tick still cannot be confused with "nothing has happened yet" by this
+    /// change: `restore()`'s start-then-cancel scenario (F54) is two TRANSITIONS (idle→focus,
+    /// focus→idle), both owed, both still bump regardless of where in the closure the bump sits.
     private var liveInputGeneration = 0
 
     /// True while `restore()`/`realignAfterWake()` is driving `controller.reconcile(_:)` itself.
@@ -217,11 +229,6 @@ final class SessionPersistenceCoordinator {
         self.lastCase = TimerStateCase(controller.state)
         controller.onStateChange = { [weak self] state, session in
             guard let self, !self.isApplyingControlledReconcile else { return }
-            // Any call reaching here is genuine live input, never a controlled reconcile — set
-            // unconditionally, before the same-case-tick early-out below, so even a same-case tick
-            // counts (it could only fire because a real transition started the loop). F54.
-            self.hasSeenLiveInput = true
-            self.liveInputGeneration += 1
             // Decide synchronously whether anything is owed. A same-case tick with no emitted
             // record owes nothing (spec §6: 0 writes per tick), and settling that here keeps the
             // serialized chain below made of real writes only.
@@ -229,6 +236,11 @@ final class SessionPersistenceCoordinator {
             let isTransition = currentCase != self.lastCase
             self.lastCase = currentCase
             guard isTransition || session != nil else { return }
+
+            // Any call reaching here is genuine live input, never a controlled reconcile and never
+            // a routine same-case tick (round 9, F91 — a tick used to bump this too, since the
+            // bump previously ran unconditionally above the guard).
+            self.liveInputGeneration += 1
 
             // Writes are chained rather than fired independently, so they land in the order the
             // transitions happened and so `flushBeforeExit()` has a single handle to await
@@ -294,19 +306,35 @@ final class SessionPersistenceCoordinator {
             // runs — losing it from memory AND disk (review F16). The engine is only "idle by
             // construction" until the first user action; once it is not, live input wins.
             //
-            // Judged by `hasSeenLiveInput` OR current state, not by `hasSeenLiveInput` alone: a
+            // Judged by `liveInputGeneration > 0` OR current state, not by the generation alone: a
             // start-then-cancel inside the read window leaves the engine back at `.idle`,
-            // indistinguishable by state from "nothing has happened yet" — the flag catches that
-            // case (review round 5, F54). But `hasSeenLiveInput` does NOT cover every way the
-            // engine can leave `.idle`: `realignAfterWake`'s own reconcile moves it there too, and
-            // that reconcile runs with `isApplyingControlledReconcile` true, which is exactly what
-            // keeps `attach`'s closure — and so the flag — from ever seeing it. A wake settling the
-            // session before a late-arriving `restore()` read completes must count as "live input
-            // already won" just as much as the Engineer's own action does, or `restore()`
-            // reconciles the stale pre-wake snapshot straight over it (review round 6, F64; an
-            // earlier version of this comment claimed the flag alone was sufficient — it is not).
-            if hasSeenLiveInput || TimerStateCase(controller.state) != .idle {
+            // indistinguishable by state from "nothing has happened yet" — the generation counter
+            // catches that case (review round 5, F54; the counter replaced a `hasSeenLiveInput`
+            // flag that made the identical check, round 9, F101). Current state alone does NOT
+            // cover every way the engine can leave `.idle`: `realignAfterWake`'s own reconcile
+            // moves it there too, and that reconcile runs with `isApplyingControlledReconcile`
+            // true, which is exactly what keeps `attach`'s closure — and so the generation — from
+            // ever seeing it. A wake settling the session before a late-arriving `restore()` read
+            // completes must still win over the stale pre-wake snapshot this read returned (review
+            // round 6, F64).
+            if liveInputGeneration > 0 {
                 lastCase = TimerStateCase(controller.state)
+                await checkHistoryForDamage()
+                return
+            }
+            if TimerStateCase(controller.state) != .idle {
+                // The ONLY way the engine reaches here non-idle with no genuine live input is a
+                // wake's controlled reconcile of this exact retained row (the branch above already
+                // excluded real Engineer action, and nothing else calls `reconcile` this early in
+                // the launch sequence). The Engineer still resumed a session and is still owed
+                // AC-01's confirmation, even though a racing wake — not this call — was the one
+                // that actually applied it: silently returning here (as an earlier version of this
+                // branch did) left the resumed session confirmed by nothing at all (review round 9,
+                // F103). Wake's own reconcile does not replicate restore()'s version-compatibility
+                // check below, so this always treats the outcome as a plain resume, matching the
+                // scope wake already has everywhere else.
+                lastCase = TimerStateCase(controller.state)
+                await queueNotice(.restoreBanner)
                 await checkHistoryForDamage()
                 return
             }
@@ -509,24 +537,41 @@ final class SessionPersistenceCoordinator {
         // TRANSITION write (F17), looping until neither has anything new to await (F72, F80): a
         // wake's read has nothing on `pendingWrite` for its duration — the same unsafe window F45
         // identified for `restore()` — and a single read of either chain missed work that arrived
-        // while this function was awaiting the other one. Accepted, narrower residual: this drain
-        // runs ONCE, before the write below — a wake starting specifically during that final write
-        // (not before it) is not re-drained. That window is materially smaller (the write is a
-        // single fast store call, not a disk read) and is not what F80 was raised against.
-        await drainPendingOperations()
-        // Guard 2 of F45's fix (the composition root supplies guard 1: awaiting the launch
-        // restore's own Task before ever calling this). Even so, defend here: a flush landing
-        // before `restore()` has completed AND before any real transition has happened has no
-        // grounds to believe `.idle` is true — `restore()` may still be mid-read, about to apply
-        // something else entirely. Writing here would race ahead of that and silently discard it.
-        guard hasCompletedRestore || lastAttemptedSnapshot != nil else { return }
-        do {
-            let snapshot = controller.snapshot()
-            lastAttemptedSnapshot = snapshot
-            try await store.saveLiveSnapshot(snapshot)
-            consecutiveFailures = 0
-        } catch {
-            await recordWriteFailure()
+        // while this function was awaiting the other one.
+        //
+        // The write below is ALSO a real `await`, so it opens the identical window one statement
+        // later: something (most concretely a wake) can start while THIS write is in flight, and
+        // a single write-then-return would persist whatever `controller.snapshot()` was BEFORE
+        // that arrival — the same loss, just narrower (round 9, F100; a prior version of this
+        // comment called that residual "materially smaller… a single fast store call, not a disk
+        // read", which is false: `FocusBarApp.swift`'s `terminateFlushTimeout` exists precisely
+        // because this call has no bound and a stuck volume is a more common failure moment AT
+        // QUIT than at launch — up to 5 s, not negligible). So the whole drain-then-write is
+        // looped: after the write, if either chain moved DURING it, the write's own result is
+        // stale and must be superseded — drain again (folding in whatever just arrived) and issue
+        // a fresh write against the now-settled state. Terminates because nothing keeps injecting
+        // new work into a coordinator whose controller only this function is driving at this
+        // point in the app's lifecycle.
+        while true {
+            await drainPendingOperations()
+            // Guard 2 of F45's fix (the composition root supplies guard 1: awaiting the launch
+            // restore's own Task before ever calling this). Even so, defend here: a flush landing
+            // before `restore()` has completed AND before any real transition has happened has no
+            // grounds to believe `.idle` is true — `restore()` may still be mid-read, about to
+            // apply something else entirely. Writing here would race ahead of that and silently
+            // discard it.
+            guard hasCompletedRestore || lastAttemptedSnapshot != nil else { return }
+            let wakeBeforeWrite = pendingWake
+            let writeBeforeWrite = pendingWrite
+            do {
+                let snapshot = controller.snapshot()
+                lastAttemptedSnapshot = snapshot
+                try await store.saveLiveSnapshot(snapshot)
+                consecutiveFailures = 0
+            } catch {
+                await recordWriteFailure()
+            }
+            if pendingWake == wakeBeforeWrite && pendingWrite == writeBeforeWrite { return }
         }
     }
 

@@ -12,9 +12,19 @@ actor DelayedSessionStoring: SessionStoring {
     var loadError: Error?
     let loadDelay: Duration
     let writeDelay: Duration
-    /// Applied to recordCompletedFocus only, so a slow record write can be left in flight while
-    /// the exit flush's own snapshot write is instant — otherwise the flush's own latency masks
-    /// whether it actually awaited anything.
+    /// Applied to `recordCompletedFocus` UNCONDITIONALLY when non-zero — never gated by
+    /// `slowWrites`' shared counter, unlike `writeDelay`. So a slow record write can be left in
+    /// flight while the exit flush's own snapshot write is instant — otherwise the flush's own
+    /// latency masks whether it actually awaited anything.
+    ///
+    /// Kept independent of `snapshotWriteCount` on purpose (round 9, F88): when both counted
+    /// against the same budget, whichever of two *simultaneously-ready* continuations the runtime
+    /// happened to resume first — flush's drain-await, or a chained write's own internal
+    /// `await previous.value` — claimed the next budget slot, so an UNRELATED write (flush's own)
+    /// could accidentally consume the slot a test meant for the record write, scrambling which one
+    /// ended up slow. Measured ~1 run in 20 false-passing `flushDrainsAWriteChainedDuringItsOwnDrain`
+    /// as a result. A test that wants a record write on the shared budget instead (the common case,
+    /// unaffected by this change) simply leaves `recordDelay` at its default `.zero`.
     let recordDelay: Duration
     private(set) var recordedSessions: [FocusSession] = []
     private(set) var savedSnapshots: [Snapshot] = []
@@ -85,19 +95,23 @@ actor DelayedSessionStoring: SessionStoring {
     }
 
     /// The same handshake for writes, so a test can act once a write is genuinely in flight
-    /// rather than guessing when it started.
-    private var writeHasBegun = false
-    private var writeBegunWaiters: [CheckedContinuation<Void, Never>] = []
+    /// rather than guessing when it started. Counter-based, not a one-shot flag: a test needs to
+    /// distinguish the FIRST write beginning (the common case) from the SECOND beginning — e.g.
+    /// `flushBeforeExit`'s own final write starting, as opposed to the write its drain already
+    /// awaited (round 9, F100's regression test).
+    private var writesBegunCount = 0
+    private var writeBegunWaiters: [(threshold: Int, continuation: CheckedContinuation<Void, Never>)] = []
 
-    func waitUntilWriteBegins() async {
-        if writeHasBegun { return }
-        await withCheckedContinuation { writeBegunWaiters.append($0) }
+    func waitUntilWriteBegins(atLeast threshold: Int = 1) async {
+        if writesBegunCount >= threshold { return }
+        await withCheckedContinuation { writeBegunWaiters.append((threshold, $0)) }
     }
 
     private func signalWriteBegan() {
-        writeHasBegun = true
-        for waiter in writeBegunWaiters { waiter.resume() }
-        writeBegunWaiters.removeAll()
+        writesBegunCount += 1
+        let ready = writeBegunWaiters.filter { writesBegunCount >= $0.threshold }
+        writeBegunWaiters.removeAll { writesBegunCount >= $0.threshold }
+        for waiter in ready { waiter.continuation.resume() }
     }
 
     func loadLiveSnapshot() async throws -> Snapshot? {
@@ -111,20 +125,23 @@ actor DelayedSessionStoring: SessionStoring {
         guard samplesRowAtCompletion else { return stubbedSnapshot }
         return savedSnapshots.last ?? stubbedSnapshot
     }
-    /// Shared by `saveLiveSnapshot` and `recordCompletedFocus` — `slowWrites` counts SNAPSHOT
-    /// writes regardless of which method issued them, so "only the first N linger" holds for both
-    /// (round 6, F69: `recordCompletedFocus` used to ignore `slowWrites` entirely, silently making
-    /// every record write slow the moment a test combined the two — the same asymmetry F61 was
-    /// raised to close, half-fixed).
-    private func applySnapshotWriteDelay(_ delay: Duration) async {
+    /// Used by `saveLiveSnapshot`, and by `recordCompletedFocus` whenever `recordDelay` is left at
+    /// its default `.zero` — `slowWrites` counts SNAPSHOT writes regardless of which method issued
+    /// them, so "only the first N linger" holds for both (round 6, F69: `recordCompletedFocus` used
+    /// to ignore `slowWrites` entirely, silently making every record write slow the moment a test
+    /// combined the two — the same asymmetry F61 was raised to close, half-fixed). A test that
+    /// wants its record write governed by this shared budget instead of `recordDelay`'s
+    /// unconditional delay (see that property's doc, round 9, F88) simply leaves `recordDelay` at
+    /// `.zero`.
+    private func applySnapshotWriteDelay() async {
         snapshotWriteCount += 1
         let isSlow = snapshotWriteCount <= slowWrites
-        if delay != .zero, isSlow { try? await Task.sleep(for: delay) }
+        if writeDelay != .zero, isSlow { try? await Task.sleep(for: writeDelay) }
     }
 
     func saveLiveSnapshot(_ snapshot: Snapshot, markingPending notice: PendingNotice?) async throws {
         signalWriteBegan()
-        await applySnapshotWriteDelay(writeDelay)
+        await applySnapshotWriteDelay()
         savedSnapshots.append(snapshot)
         if let notice { noticesOnWrites.append(notice) }
         completedWrites += 1
@@ -141,7 +158,11 @@ actor DelayedSessionStoring: SessionStoring {
         // markingPending:, so an assertion about a notice riding a completed-focus write failed
         // for the wrong reason.
         signalWriteBegan()
-        await applySnapshotWriteDelay(recordDelay != .zero ? recordDelay : writeDelay)
+        if recordDelay != .zero {
+            try? await Task.sleep(for: recordDelay)
+        } else {
+            await applySnapshotWriteDelay()
+        }
         recordedSessions.append(session)
         savedSnapshots.append(snapshot)
         if let notice { noticesOnWrites.append(notice) }
@@ -312,16 +333,23 @@ struct SessionPersistenceLifecycleRaceTests {
         withExtendedLifetime(controller) {}
     }
 
-    /// F64 — the comment justifying `hasSeenLiveInput` as a replacement for the plain state check
-    /// claimed "every transition sets it before changing state", but `attach`'s closure returns
-    /// early whenever `isApplyingControlledReconcile` is true — so a wake's own reconcile call
-    /// moves the engine away from `.idle` WITHOUT setting the flag. A late-arriving `restore()`
-    /// (its own read landing after the wake) then sees `hasSeenLiveInput == false` and proceeds to
-    /// reconcile the stale, pre-wake snapshot it read — clobbering the wake-realigned session
-    /// (review 2026-08-06 round 6, F64). Reproduced deterministically (wake fully settles, THEN
-    /// restore runs) rather than via real concurrency, since the logical defect — a
-    /// controlled-reconcile state change not registering as "live input already won" — is the same
-    /// either way.
+    /// F64 — the comment justifying the live-input guard (then a `hasSeenLiveInput` flag, since
+    /// round 9's F101 a `liveInputGeneration` counter — see that variable's doc) as a replacement
+    /// for the plain state check claimed "every transition sets it before changing state", but
+    /// `attach`'s closure returns early whenever `isApplyingControlledReconcile` is true — so a
+    /// wake's own reconcile call moves the engine away from `.idle` WITHOUT bumping it. A
+    /// late-arriving `restore()` (its own read landing after the wake) then sees no genuine live
+    /// input recorded and proceeds to reconcile the stale, pre-wake snapshot it read — clobbering
+    /// the wake-realigned session (review 2026-08-06 round 6, F64). Reproduced deterministically
+    /// (wake fully settles, THEN restore runs) rather than via real concurrency, since the logical
+    /// defect — a controlled-reconcile state change not registering as "live input already won" —
+    /// is the same either way. Also carries F103's regression assertion (the `pendingNotice` check
+    /// at the end): leaving the session untouched is necessary but not sufficient — the Engineer is
+    /// still owed the AC-01 confirmation for a resumed session, even though the wake, not this
+    /// `restore()` call, is what actually applied it (review 2026-08-06 round 9, F103). Kept in the
+    /// same deterministic (non-overlapping) scenario as F64 rather than a separate racing one: an
+    /// overlapping-timing version of this test raced restore's own read against wake's, with no
+    /// guarantee which resolved first, and was flaky for exactly that reason.
     @Test("restore() must not reconcile a stale snapshot over a session wake already realigned")
     func restoreAfterWakeDoesNotReapplyStaleSnapshot() async throws {
         let clock = TestClock()
@@ -357,6 +385,19 @@ struct SessionPersistenceLifecycleRaceTests {
         }
         #expect(afterRestore == .seconds(1500),
                 "restore() re-applied the stale pre-wake snapshot instead of leaving the wake-realigned state alone")
+
+        // F103 — leaving the session untouched is not the whole obligation: the Engineer still
+        // resumed a session across this relaunch and is still owed AC-01's confirmation, even
+        // though the wake — not this `restore()` call — was the one that actually applied it.
+        // Checked directly, not via `refreshPendingNotice()`: `DelayedSessionStoring.setNoticePending`
+        // is a no-op stub that never persists what `pendingNotices()` would read back, so
+        // re-querying through the store would incorrectly reset this to nil. The property under
+        // test is `restore()`'s own in-memory `queueNotice` call on this branch (review 2026-08-06
+        // round 9, F103).
+        #expect(coordinator.pendingNotice == .restoreBanner, """
+            the Engineer must still be told a session was resumed — AC-01's confirmation is owed \
+            whether restore() or a racing wake was the one that actually applied it
+            """)
         withExtendedLifetime(controller) {}
     }
 
@@ -433,16 +474,28 @@ struct SessionPersistenceLifecycleRaceTests {
     /// that the already-captured tail never sees. At exit, `flushBeforeExit` then advances the
     /// snapshot past a completed focus whose record write may never land — the record is gone and
     /// no retained snapshot describes it as finishing, which is exactly the ordering AC-06b says
-    /// can only ever cost a duplicate, never a record (review 2026-08-06 round 7, F72). `slowWrites:
-    /// 2` makes BOTH the start's snapshot write (150 ms) and the completion's record write (an
-    /// additional 50 ms, chained behind it) slow — deterministically wide apart from flush's own
-    /// instant third write, so this does not depend on scheduler tie-breaking.
+    /// can only ever cost a duplicate, never a record (review 2026-08-06 round 7, F72).
+    ///
+    /// Ends the focus EARLY via `endFocus()` rather than `tick()` + `finishOvertime()` (round 9,
+    /// F88/F89): the tick/overtime path chains a THIRD, intermediate plain-snapshot write (the
+    /// `.focus → .overtime` transition) between the start and the completion, not two writes as an
+    /// earlier version of this test's comment claimed — and that intermediate write shared
+    /// `slowWrites`' counter with flush's own final write, so whichever of the two happened to win
+    /// the race for chain-task #1's simultaneously-ready awaiters (flush's drain-await vs. the
+    /// intermediate write's own internal `await previous.value`) claimed the "slow" slot, sometimes
+    /// scrambling flush's own write into it instead — measured false-passing this test's mutation
+    /// check ~1 run in 20. `endFocus()` completes directly from `.focus`, chaining exactly ONE
+    /// write (the completion record) behind the start — nothing left to race for a slot, since the
+    /// completion record uses `recordDelay`'s now-unconditional delay (see that property's doc),
+    /// never `slowWrites`' shared counter at all. `slowWrites: 1` covers the start alone, so
+    /// flush's own write (the only OTHER caller of the shared counter) is deterministically instant
+    /// regardless of any resume-order tie-breaking.
     @Test("the exit flush drains a write chained DURING its own drain, not only the one it started with")
     func flushDrainsAWriteChainedDuringItsOwnDrain() async throws {
         let clock = TestClock()
         let controller = SessionController(clock: clock)
         let store = DelayedSessionStoring(
-            writeDelay: .milliseconds(150), recordDelay: .milliseconds(50), slowWrites: 2
+            writeDelay: .milliseconds(150), recordDelay: .milliseconds(50), slowWrites: 1
         )
         let coordinator = SessionPersistenceCoordinator(store: store)
         coordinator.attach(to: controller)
@@ -464,11 +517,10 @@ struct SessionPersistenceLifecycleRaceTests {
         }
         coordinator.onDrainBegan = nil
 
-        // Complete the focus NOW — chaining write #2 (the completion record) behind write #1,
-        // which flush has already committed to awaiting without having seen this one.
-        clock.advance(by: .seconds(1600))
-        controller.tick()
-        controller.finishOvertime()
+        // End the focus early NOW — chaining write #2 (the completion record, and the ONLY other
+        // write) directly behind write #1, which flush has already committed to awaiting without
+        // having seen this one.
+        controller.endFocus()
 
         await flushing.value
 
@@ -571,8 +623,9 @@ struct SessionPersistenceLifecycleRaceTests {
         // flush ran, but that field is set inside a CHAINED write, so on a loaded host the sleeps
         // could elapse before it landed and flush would bail at its own guard, writing nothing —
         // passing the test whether or not the fix was present). With F80's fix, flushBeforeExit's
-        // combined drain awaits `pendingWake` itself before ever reaching its guard, and the
-        // wake's own write — once it lands — is what sets `lastAttemptedSnapshot`, satisfying the
+        // combined drain awaits `pendingWake` itself before ever reaching its guard, and it is
+        // wake's RECONCILE — not its write landing (round 9, F105: an earlier version of this
+        // comment named the wrong mechanism) — that sets `lastAttemptedSnapshot`, satisfying the
         // guard as a genuine consequence of the fix rather than an unrelated setup step.
 
         // The Mac sleeps 300s, then wakes — the wake's read begins.
@@ -580,8 +633,20 @@ struct SessionPersistenceLifecycleRaceTests {
         let waking = Task { @MainActor in await coordinator.realignAfterWake() }
         await store.waitUntilLoadBegins()
 
+        // Captured before flush runs, so the assertion below can tell "flush's own write actually
+        // landed" from "flush wrote nothing and wake's write alone is what savedSnapshots.last
+        // shows" — the gap F90 raised: the state-only assertion further down is satisfied either
+        // way, so on its own it cannot distinguish the two.
+        let countBeforeFlush = await store.savedSnapshots.count
+
         // The Engineer quits WHILE the wake's read is still in flight.
         await coordinator.flushBeforeExit()
+
+        #expect(await store.savedSnapshots.count > countBeforeFlush, """
+            flushBeforeExit must itself have written before returning — durability at exit (spec §6) \
+            is this function's own obligation, not something to fulfill only by coincidence of a \
+            wake's write landing on its own
+            """)
 
         // Asserted the instant flush returns — the point a real quit would already have let the
         // process exit. `store.savedSnapshots.last` is what the NEXT launch would read back.
@@ -660,6 +725,155 @@ struct SessionPersistenceLifecycleRaceTests {
                 "the live focus must be untouched by the pre-sleep snapshot the wake was reading")
         #expect(controller.snapshot().title == "started during wake's read",
                 "the Engineer's own input wins over the stale wake snapshot")
+        withExtendedLifetime(controller) {}
+    }
+
+    /// F102 — F85's only regression test (above) seeds an IDLE stub and starts from an IDLE engine:
+    /// exactly the sub-case a plain `TimerStateCase(controller.state) != .idle` check (with no
+    /// generation counter at all) would ALSO catch, since the engine is non-idle only because of
+    /// the live input. It leaves untested the case the guard's own doc says it exists FOR: wake's
+    /// window commonly starts with a session ALREADY running, where "is the engine idle right now"
+    /// cannot distinguish "was already running" from "started during the read". Here the Engineer
+    /// CANCELS a focus that was already running before the wake's read began — the engine ends the
+    /// read back at `.idle`, indistinguishable BY STATE ALONE from "the wake's own retained snapshot
+    /// really was idle too" — so only the generation counter moving proves live input happened
+    /// during this specific window (review 2026-08-06 round 9, F102).
+    @Test("a focus running before the wake's read begins, but cancelled DURING it, must not be resurrected")
+    func cancelDuringWakeReadIsNotResurrected() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        let store = DelayedSessionStoring(loadDelay: .milliseconds(120))
+        // The retained pre-sleep row: the SAME focus that is about to be cancelled below.
+        await store.setStubbedSnapshot(
+            makeSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now)
+        )
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        // A focus already running BEFORE the wake's read begins — unlike F85's test above, which
+        // starts from idle.
+        controller.start(focusDuration: .seconds(1500), title: nil)
+
+        clock.advance(by: .seconds(300))
+        let waking = Task { @MainActor in await coordinator.realignAfterWake() }
+        await store.waitUntilLoadBegins()
+
+        // The Engineer cancels DURING the wake's read — the engine returns to `.idle`, the same
+        // case the retained pre-sleep snapshot would reconcile to if nothing had happened.
+        controller.cancel()
+
+        await waking.value
+
+        if case .idle = controller.state {} else {
+            Issue.record("""
+                the cancelled session must not be resurrected by the wake's stale pre-sleep read; \
+                got \(controller.state)
+                """)
+        }
+        withExtendedLifetime(controller) {}
+    }
+
+    /// F91 — `liveInputGeneration` was bumped unconditionally, before the transition/session
+    /// early-out — so a ROUTINE TICK (same case, nothing owed) landing inside a wake's read counted
+    /// as "live input happened during this window" exactly as genuine Engineer action would, and
+    /// `performWakeRealignment` bailed out silently. The engine's own wall-clock `tick()` still
+    /// keeps `controller.state` numerically correct on its own, which is what let this hide for a
+    /// round — but flow 3 ("record any completed focus and advance the snapshot") never ran for
+    /// that wake, so nothing new reached disk: a crash immediately afterward would restore from the
+    /// stale pre-wake row (review 2026-08-06 round 9, F91).
+    @Test("a routine tick during the wake's own read must not suppress the wake's write")
+    func tickDuringWakeReadDoesNotSuppressWakeWrite() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        let store = DelayedSessionStoring(loadDelay: .milliseconds(120))
+        await store.setStubbedSnapshot(
+            makeSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now)
+        )
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        // A focus already running before the wake's read begins — the documented common shape:
+        // wake's window usually starts non-idle, unlike restore's.
+        controller.start(focusDuration: .seconds(1500), title: nil)
+
+        clock.advance(by: .seconds(300))
+        let waking = Task { @MainActor in await coordinator.realignAfterWake() }
+        await store.waitUntilLoadBegins()
+
+        // `performWakeRealignment` drains the start's own transition write before reading, so by
+        // the time the read has begun (the handshake above), that write has already landed.
+        let countBeforeTick = await store.savedSnapshots.count
+
+        // A ROUTINE TICK fires during the read — same case (`.focus`), no session emitted. It must
+        // not be mistaken for live input that interrupts the realignment.
+        controller.tick()
+
+        await waking.value
+
+        let countAfter = await store.savedSnapshots.count
+        #expect(countAfter > countBeforeTick, """
+            a routine tick during the wake's read must not suppress the wake's own write — flow 3 \
+            still owes a fresh anchor on disk even though the engine's own tick already kept \
+            in-memory state correct
+            """)
+        withExtendedLifetime(controller) {}
+    }
+
+    /// F100 — F80's fix drains both chains, but only ONCE, before `flushBeforeExit`'s own final
+    /// write: that write is a real `await`, releasing the main actor for its duration with nothing
+    /// watching `pendingWake`. A wake starting strictly DURING that final write — after the drain
+    /// already returned — is never awaited, so flush can persist the un-realigned pre-wake state
+    /// while the wake's own write is still outstanding when the process exits: F80's data loss, one
+    /// statement later (review 2026-08-06 round 9, F100).
+    @Test("a wake starting DURING the flush's own final write must still be awaited")
+    func flushAwaitsAWakeThatStartsDuringItsOwnFinalWrite() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        // `loadDelay` pushes wake's own write to start well after flush's single (mutated) write
+        // has already begun, and by a margin (50 ms) far wider than any scheduler tie-breaking —
+        // without it, both writes are ~100 ms and start only microseconds apart, so under the
+        // mutation whichever one's `Task.sleep` happens to elapse first is a near coin flip:
+        // measured 4/5 catching the bug, 1/5 false-passing it (round 9, F100 self-correction).
+        let store = DelayedSessionStoring(loadDelay: .milliseconds(50), writeDelay: .milliseconds(100))
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        // A completed restore against a fresh install — sets hasCompletedRestore, so flush's own
+        // guard passes with nothing pending on either chain: the drain it runs first is a no-op,
+        // and it falls straight through to its own final write.
+        await coordinator.restore()
+
+        // NOW seed the pre-sleep snapshot the wake will read.
+        await store.setStubbedSnapshot(
+            makeSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now)
+        )
+
+        let flushing = Task { @MainActor in await coordinator.flushBeforeExit() }
+        // Flush's drain is a no-op (nothing pending), so this is flush's own final write —
+        // the first (and, pre-fix, only) write it ever issues.
+        await store.waitUntilWriteBegins()
+
+        // The wake fires NOW — strictly during flush's own final write, after its drain already
+        // returned with nothing to await.
+        clock.advance(by: .seconds(300))
+        let waking = Task { @MainActor in await coordinator.realignAfterWake() }
+
+        await flushing.value
+
+        let latestWrite = await store.savedSnapshots.last
+        guard case .focus(let remaining) = latestWrite?.state else {
+            Issue.record("""
+                flushBeforeExit must not persist a pre-wake state while a wake that started DURING \
+                its own final write has not yet settled; got \(String(describing: latestWrite))
+                """)
+            return
+        }
+        #expect(remaining == .seconds(1200), """
+            the retained session must reflect the wake's full realignment, not be reset by a \
+            flush whose own final write raced ahead of a wake it never awaited
+            """)
+
+        await waking.value
         withExtendedLifetime(controller) {}
     }
 }
