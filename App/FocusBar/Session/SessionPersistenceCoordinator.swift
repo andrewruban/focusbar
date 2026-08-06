@@ -214,14 +214,18 @@ final class SessionPersistenceCoordinator {
             // runs — losing it from memory AND disk (review F16). The engine is only "idle by
             // construction" until the first user action; once it is not, live input wins.
             //
-            // Judged by `hasSeenLiveInput`, not by current state alone: a start-then-cancel inside
-            // the read window leaves the engine back at `.idle`, indistinguishable by state from
-            // "nothing has happened yet" — reconciling the stale snapshot in that case resurrects
-            // a session the Engineer had just retired, the ghost AC-07 forbids (review round 5,
-            // F54). Whenever `hasSeenLiveInput` is false the engine cannot have left `.idle` at
-            // all (every transition sets it before changing state), so this single check subsumes
-            // the plain state check it replaces.
-            if hasSeenLiveInput {
+            // Judged by `hasSeenLiveInput` OR current state, not by `hasSeenLiveInput` alone: a
+            // start-then-cancel inside the read window leaves the engine back at `.idle`,
+            // indistinguishable by state from "nothing has happened yet" — the flag catches that
+            // case (review round 5, F54). But `hasSeenLiveInput` does NOT cover every way the
+            // engine can leave `.idle`: `realignAfterWake`'s own reconcile moves it there too, and
+            // that reconcile runs with `isApplyingControlledReconcile` true, which is exactly what
+            // keeps `attach`'s closure — and so the flag — from ever seeing it. A wake settling the
+            // session before a late-arriving `restore()` read completes must count as "live input
+            // already won" just as much as the Engineer's own action does, or `restore()`
+            // reconciles the stale pre-wake snapshot straight over it (review round 6, F64; an
+            // earlier version of this comment claimed the flag alone was sufficient — it is not).
+            if hasSeenLiveInput || !isIdle(controller.state) {
                 lastCase = TimerStateCase(controller.state)
                 await checkHistoryForDamage()
                 return
@@ -332,6 +336,14 @@ final class SessionPersistenceCoordinator {
     /// the session; this simply doesn't get in its way.
     func realignAfterWake() async {
         guard let controller else { return }
+
+        // Drain any in-flight transition write before reading, mirroring `flushBeforeExit` — for
+        // the identical reason (F17): the stored row lags the engine while a write is merely
+        // outstanding, not only while writes are failing. Without this, a wake landing mid-write
+        // could read the stale pre-write row and reconcile it, silently reverting the Engineer's
+        // own action in memory (the F06 failure mode on the in-flight branch rather than the
+        // failing one — review round 6, F65).
+        await pendingWrite?.value
 
         // The READ is deliberately outside the write's `do`. Folding it in fed a failed
         // `loadLiveSnapshot()` to `recordWriteFailure()`, so an unreadable snapshot at wake told the
@@ -487,6 +499,13 @@ final class SessionPersistenceCoordinator {
     private static func rank(_ notice: PendingNotice) -> Int {
         noticePriority.firstIndex(of: notice) ?? noticePriority.count
     }
+}
+
+/// `true` only for `.idle` — the plain-state half of `restore()`'s F16/F64 guard, kept as a named
+/// function so the guard reads as "input OR non-idle", not a buried `if case`.
+private func isIdle(_ state: TimerState) -> Bool {
+    if case .idle = state { return true }
+    return false
 }
 
 /// Carries an error out of the write chain's non-throwing `Task` back to the caller that owned it.

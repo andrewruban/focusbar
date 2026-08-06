@@ -82,7 +82,12 @@ actor DelayedSessionStoring: SessionStoring {
         signalLoadBegan()
         if loadDelay != .zero { try? await Task.sleep(for: loadDelay) }
         if let loadError { throw loadError }
-        return stubbedSnapshot
+        // Read-your-writes (round 6, F65): the most recent completed write, if any, else the
+        // seeded stub. Without this a "drain the write, THEN read" fix is untestable against this
+        // double — the read would return the same stale stub whether or not draining happened,
+        // since nothing modelled a write ever landing. No existing test reads after writing within
+        // the same case, so this is additive.
+        return savedSnapshots.last ?? stubbedSnapshot
     }
     func saveLiveSnapshot(_ snapshot: Snapshot, markingPending notice: PendingNotice?) async throws {
         signalWriteBegan()
@@ -274,6 +279,85 @@ struct SessionPersistenceLifecycleRaceTests {
         if case .idle = controller.state {} else {
             Issue.record("the cancelled session must not be resurrected by the pending restore, got \(controller.state)")
         }
+        withExtendedLifetime(controller) {}
+    }
+
+    /// F64 — the comment justifying `hasSeenLiveInput` as a replacement for the plain state check
+    /// claimed "every transition sets it before changing state", but `attach`'s closure returns
+    /// early whenever `isApplyingControlledReconcile` is true — so a wake's own reconcile call
+    /// moves the engine away from `.idle` WITHOUT setting the flag. A late-arriving `restore()`
+    /// (its own read landing after the wake) then sees `hasSeenLiveInput == false` and proceeds to
+    /// reconcile the stale, pre-wake snapshot it read — clobbering the wake-realigned session
+    /// (review 2026-08-06 round 6, F64). Reproduced deterministically (wake fully settles, THEN
+    /// restore runs) rather than via real concurrency, since the logical defect — a
+    /// controlled-reconcile state change not registering as "live input already won" — is the same
+    /// either way.
+    @Test("restore() must not reconcile a stale snapshot over a session wake already realigned")
+    func restoreAfterWakeDoesNotReapplyStaleSnapshot() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        let store = DelayedSessionStoring()
+        // The stale, pre-wake row restore()'s own read would still see.
+        await store.setStubbedSnapshot(
+            makeSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now)
+        )
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        // Wake realigns first — moves the engine via a CONTROLLED reconcile, which must not count
+        // as "nothing has happened yet".
+        await coordinator.realignAfterWake()
+        guard case .focus(let afterWake) = controller.state else {
+            Issue.record("setup failed: wake should have realigned to .focus, got \(controller.state)")
+            return
+        }
+        #expect(afterWake == .seconds(1500))
+
+        // Time passes; restore() runs and reads the SAME stale stub. It must treat the engine's
+        // already-non-idle state (however it got there) as live input having already won.
+        clock.advance(by: .seconds(300))
+        await coordinator.restore()
+
+        guard case .focus(let afterRestore) = controller.state else {
+            Issue.record("restore() must not clobber the wake-realigned session, got \(controller.state)")
+            return
+        }
+        #expect(afterRestore == .seconds(1500),
+                "restore() re-applied the stale pre-wake snapshot instead of leaving the wake-realigned state alone")
+        withExtendedLifetime(controller) {}
+    }
+
+    /// F65 — `realignAfterWake` never drains `pendingWrite` before reading, unlike
+    /// `flushBeforeExit`, which does for exactly this reason. A wake landing while a transition
+    /// write is still outstanding can read a stored row that lags the engine and reconcile it,
+    /// silently reverting the Engineer's own action — the F06 failure mode on the in-flight branch
+    /// rather than the failing branch (review 2026-08-06 round 6, F65).
+    @Test("a wake must drain any in-flight write before reading, so it can't reconcile a stale row over it")
+    func wakeDrainsPendingWriteBeforeReading() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        // The stub is a stale idle row — as if nothing meaningful were retained yet. This double
+        // never reflects what the coordinator writes, which is exactly the property that makes it
+        // a faithful stand-in for "the disk row lags the engine".
+        let store = DelayedSessionStoring(writeDelay: .milliseconds(200), slowWrites: 1)
+        await store.setStubbedSnapshot(makeSnapshot(state: .idle, capturedAt: clock.now))
+
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        controller.start(focusDuration: .seconds(1500), title: "started just before a wake")
+        // The transition write for `start` is chained and slow. Act once it is genuinely in flight.
+        await store.waitUntilWriteBegins()
+
+        // A wake fires while that write is still outstanding.
+        await coordinator.realignAfterWake()
+
+        guard case .focus(let remaining) = controller.state else {
+            Issue.record("a wake mid-write must not roll the just-started focus back to a stale stored row, got \(controller.state)")
+            return
+        }
+        #expect(remaining == .seconds(1500),
+                "the wake must not have reconciled a stale row while the start's own write was still in flight")
         withExtendedLifetime(controller) {}
     }
 
