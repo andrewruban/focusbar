@@ -65,29 +65,73 @@ final class SessionPersistenceCoordinator {
     ///   next `refreshPendingNotice()`, which is F19's still-open gap (spec §8), not something this
     ///   chain fixes.
     /// - `flushBeforeExit`'s own write. It cannot link onto this chain because it IS the drain: it
-    ///   runs only after `await pendingWrite?.value` has already emptied the chain, so there is
-    ///   nothing left to append to.
+    ///   runs only after `drainPendingOperations()` has already emptied both chains, so there is
+    ///   nothing left to append to — an ordering guarantee, not a claim that nothing else could
+    ///   ever chain something new (round 8, F84: an earlier version of this note cited the removed
+    ///   `await pendingWrite?.value` expression and claimed "nothing left to append to" as an
+    ///   absolute, which F72 disproved).
     private var pendingWrite: Task<Void, Never>?
 
-    /// Incremented every time `pendingWrite` is reassigned to a NEW task — the change detector
-    /// `drainPendingWrite()` uses. `Task` has no public identity/equality API, so a generation
-    /// counter is the simplest correct way to notice "a write appeared while I was awaiting the
-    /// one I started with" (review round 7, F72).
-    private var pendingWriteGeneration = 0
+    /// Fired synchronously at the very top of `drainPendingOperations()`, before it reads either
+    /// chain — lets a test act at the exact instant a drain begins instead of guessing with a
+    /// sleep. `internal`, not `private`: `@testable import` needs this visibility to set it;
+    /// production code never assigns it, so it is `nil` and a no-op there (review round 8, F81/F83
+    /// — both `DelayedSessionStoring`-based regression tests for this drain used to sequence on a
+    /// bare sleep, which could land before or after the drain had actually started).
+    var onDrainBegan: (() -> Void)?
 
-    /// Awaits `pendingWrite` in a LOOP until the observed tail stops changing.
+    /// Awaits `pendingWrite` alone, looping until it stops changing — the change detector is
+    /// direct `Task` identity comparison (`Task` conforms to `Equatable`; an earlier version used
+    /// a hand-rolled generation counter on the false premise that `Task` has no such conformance —
+    /// round 8, F82). A single read-then-await releases the main actor for its duration, and a
+    /// real transition (a tick expiring a focus, say) firing in exactly that window chains a NEW
+    /// write the already-captured reference never sees — at exit, `flushBeforeExit` then advanced
+    /// the snapshot past a completed focus whose record write was left un-awaited, costing
+    /// AC-06b's "only ever a duplicate, never a record" guarantee (round 7, F72).
     ///
-    /// A single `await pendingWrite?.value` releases the main actor for its duration, and a real
-    /// transition (a tick expiring a focus, for instance) firing in exactly that window chains a
-    /// NEW write onto `pendingWrite` that the already-captured tail never sees. At exit,
-    /// `flushBeforeExit` then advanced the snapshot past a completed focus whose record write was
-    /// left un-awaited — costing AC-06b's "only ever a duplicate, never a record" guarantee. Every
-    /// caller that used to do `await pendingWrite?.value` now calls this instead.
+    /// Used by `performWakeRealignment` and, as the write half of `drainPendingOperations()`
+    /// below, by `flushBeforeExit`. **Never** by anything that is itself part of the WAKE chain —
+    /// see that function's doc for why.
     private func drainPendingWrite() async {
-        var lastDrainedGeneration = 0
-        while let tail = pendingWrite, pendingWriteGeneration != lastDrainedGeneration {
-            lastDrainedGeneration = pendingWriteGeneration
+        var drained: Task<Void, Never>?
+        while let tail = pendingWrite, tail != drained {
+            drained = tail
             await tail.value
+        }
+    }
+
+    /// Awaits `pendingWake` **and** `pendingWrite` together, looping until neither has anything new
+    /// to await — the same fix as `drainPendingWrite()`, extended to the wake chain (round 8, F80).
+    /// `flushBeforeExit` used to read `pendingWake` exactly once, so a wake starting DURING the
+    /// subsequent write-drain was never awaited — the same F73 data loss in the mirror ordering
+    /// (⌘Q first, wake second). Looping both, re-checking after every await, closes it: whichever
+    /// chain moved most recently is re-drained until a full pass observes no change on either.
+    ///
+    /// **Only safe for a caller outside both chains** — i.e. `flushBeforeExit`. `performWakeRealignment`
+    /// must never call this: by the time it runs, `pendingWake` already points to the very task
+    /// wrapping IT, so draining `pendingWake` there would await the currently-running task and
+    /// deadlock. That is why the wake path calls `drainPendingWrite()` alone.
+    private func drainPendingOperations() async {
+        onDrainBegan?()
+        var drainedWake: Task<Void, Never>?
+        var drainedWrite: Task<Void, Never>?
+        while true {
+            if let tail = pendingWake, tail != drainedWake {
+                drainedWake = tail
+                await tail.value
+                continue   // the wake may have chained a write — re-check from the top
+            }
+            if let tail = pendingWrite, tail != drainedWrite {
+                // `pendingWrite` is never reset to `nil` once anything has ever written, so
+                // checking `pendingWrite != nil` alone spins forever after the first drain — it
+                // stays true even once fully drained. Compare against the tail actually drained,
+                // same as the wake branch above (self-caught while diagnosing a live 99%-CPU hang
+                // in this exact loop, round 8 follow-up).
+                await drainPendingWrite()
+                drainedWrite = pendingWrite
+                continue   // draining could itself have taken long enough for a new wake to start
+            }
+            break
         }
     }
 
@@ -102,7 +146,6 @@ final class SessionPersistenceCoordinator {
     /// failure that belongs to another caller.
     private func chainedThrowing(_ operation: @escaping @MainActor () async throws -> Void) async throws {
         let previous = pendingWrite
-        pendingWriteGeneration += 1
         let box = ThrownError()
         let task = Task { @MainActor in
             await previous?.value
@@ -180,7 +223,6 @@ final class SessionPersistenceCoordinator {
             // (review F17). Without this, the durability of a focus completed moments before ⌘Q
             // rested on unspecified task ordering.
             let previous = self.pendingWrite
-            self.pendingWriteGeneration += 1
             self.pendingWrite = Task { @MainActor [weak self] in
                 await previous?.value
                 guard let self else { return }
@@ -391,7 +433,8 @@ final class SessionPersistenceCoordinator {
         // could read the stale pre-write row and reconcile it, silently reverting the Engineer's
         // own action in memory (the F06 failure mode on the in-flight branch rather than the
         // failing one — review round 6, F65). A single await is not enough (F72), same reasoning
-        // as `flushBeforeExit`.
+        // as `flushBeforeExit`. WRITE-only, never the combined drain: `pendingWake` already points
+        // to the task wrapping this very call, so draining it here would deadlock (F80's doc).
         await drainPendingWrite()
 
         // The READ is deliberately outside the write's `do`. Folding it in fed a failed
@@ -442,17 +485,15 @@ final class SessionPersistenceCoordinator {
     /// returns, so the final transition is durable before the process ends.
     func flushBeforeExit() async {
         guard let controller else { return }
-        // Drain any in-flight WAKE first (F73): a wake's read+reconcile+write is a single
-        // operation with nothing on `pendingWrite` for the whole of its read — the same unsafe
-        // window F45 identified for `restore()`, but with no guard of its own until now. Awaiting
-        // `pendingWake` means a ⌘Q landing during a wake's read waits for the wake to fully settle
-        // (including its own chained write, drained below) before this function's own write can
-        // ever run, so it can never persist the un-realigned pre-wake state.
-        await pendingWake?.value
-        // Drain any in-flight transition write next — a focus completed seconds before ⌘Q is
-        // still being recorded, and the process must not be allowed to exit without it (F17). A
-        // single await is not enough (F72): a write chained WHILE draining must be drained too.
-        await drainPendingWrite()
+        // Drains any in-flight WAKE (its whole read+reconcile+write, F73) and any in-flight
+        // TRANSITION write (F17), looping until neither has anything new to await (F72, F80): a
+        // wake's read has nothing on `pendingWrite` for its duration — the same unsafe window F45
+        // identified for `restore()` — and a single read of either chain missed work that arrived
+        // while this function was awaiting the other one. Accepted, narrower residual: this drain
+        // runs ONCE, before the write below — a wake starting specifically during that final write
+        // (not before it) is not re-drained. That window is materially smaller (the write is a
+        // single fast store call, not a disk read) and is not what F80 was raised against.
+        await drainPendingOperations()
         // Guard 2 of F45's fix (the composition root supplies guard 1: awaiting the launch
         // restore's own Task before ever calling this). Even so, defend here: a flush landing
         // before `restore()` has completed AND before any real transition has happened has no

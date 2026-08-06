@@ -442,10 +442,21 @@ struct SessionPersistenceLifecycleRaceTests {
         // Write #1 (the start transition) is now chained and slow.
         await store.waitUntilWriteBegins()
 
-        let flushing = Task { @MainActor in await coordinator.flushBeforeExit() }
-        // Give flushBeforeExit's drain time to begin awaiting write #1, then complete the focus —
-        // chaining write #2 (the completion record) DURING that await, behind write #1.
-        try await Task.sleep(for: .milliseconds(60))
+        // Deterministic handshake, not a guessed sleep (round 8, F81 — the 60 ms version of this
+        // test measured false-passing roughly 1 run in 9 across independent verification runs).
+        // `onDrainBegan` fires synchronously the instant flushBeforeExit's drain begins; by
+        // construction (no suspension point between the hook and the drain's first `await`) flush
+        // has, by the time this test resumes, already captured write #1 as its tail and is
+        // suspended awaiting it — precisely the window this test needs to act inside.
+        var flushing: Task<Void, Never>!
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            coordinator.onDrainBegan = { continuation.resume() }
+            flushing = Task { @MainActor in await coordinator.flushBeforeExit() }
+        }
+        coordinator.onDrainBegan = nil
+
+        // Complete the focus NOW — chaining write #2 (the completion record) behind write #1,
+        // which flush has already committed to awaiting without having seen this one.
         clock.advance(by: .seconds(1600))
         controller.tick()
         controller.finishOvertime()
@@ -460,6 +471,73 @@ struct SessionPersistenceLifecycleRaceTests {
         withExtendedLifetime(controller) {}
     }
 
+    /// F80 — `flushBeforeExit` read `pendingWake` exactly once (before F72's fix taught it to loop
+    /// `pendingWrite`), so a WAKE that started DURING the subsequent write-drain — after flush had
+    /// already committed to awaiting a transition write without having seen the wake — was never
+    /// awaited. Flush then persisted the un-realigned pre-wake `controller.snapshot()`, and the
+    /// wake's own write need not land before the process exits — F73's data loss verbatim, in the
+    /// mirror ordering (⌘Q first, wake second) of the one F73's own test covers (review 2026-08-06
+    /// round 8, F80).
+    @Test("a wake starting AFTER the flush's drain has already begun must still be awaited")
+    func flushAwaitsAWakeThatStartsDuringItsOwnDrain() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        // `slowWrites: 2`, not 1: the wake's own completion write must ALSO be slow, or it can
+        // land (and get recorded) before flush's un-awaited drain returns purely by luck of
+        // scheduling — a race that would pass whether or not flush genuinely awaited the wake.
+        // With both writes slow, flush returning before the wake's write is even in flight is only
+        // possible if flush skipped awaiting `pendingWake` outright.
+        let store = DelayedSessionStoring(writeDelay: .milliseconds(100), slowWrites: 2)
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        // A completed restore against a fresh install (nothing retained) — sets
+        // hasCompletedRestore, so flushBeforeExit's own guard passes regardless of what happens
+        // next, with no side effect on the stub the wake will read later.
+        await coordinator.restore()
+
+        // NOW seed the pre-sleep retained snapshot the wake will read.
+        await store.setStubbedSnapshot(
+            makeSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now)
+        )
+
+        // A slow transition write, so the flush's drain has something to be awaiting when the
+        // wake arrives.
+        controller.start(focusDuration: .seconds(1500), title: nil)
+        await store.waitUntilWriteBegins()
+
+        // Same handshake as F81's fix above: by the time this resumes, flush has already read
+        // `pendingWake` (nil — no wake exists yet) and committed to awaiting the transition write.
+        var flushing: Task<Void, Never>!
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            coordinator.onDrainBegan = { continuation.resume() }
+            flushing = Task { @MainActor in await coordinator.flushBeforeExit() }
+        }
+        coordinator.onDrainBegan = nil
+
+        // The wake fires NOW — strictly after flush's one-and-only (pre-fix) read of `pendingWake`.
+        clock.advance(by: .seconds(300))
+        let waking = Task { @MainActor in await coordinator.realignAfterWake() }
+
+        await flushing.value
+
+        let latestWrite = await store.savedSnapshots.last
+        guard case .focus(let remaining) = latestWrite?.state else {
+            Issue.record("""
+                flushBeforeExit must not persist a pre-wake state while a wake that started \
+                DURING its own drain has not yet settled; got \(String(describing: latestWrite))
+                """)
+            return
+        }
+        #expect(remaining == .seconds(1200), """
+            the retained session must reflect the wake's full realignment, not be reset by a \
+            flush that raced ahead of a wake it never awaited
+            """)
+
+        await waking.value
+        withExtendedLifetime(controller) {}
+    }
+
     /// F73 — `realignAfterWake`'s read has no equivalent of F45's guards: nothing is on the write
     /// chain for the whole of `freshestSnapshotForWake()`, so a ⌘Q landing during a wake's read
     /// writes the UN-realigned engine state stamped `capturedAt = now`. If that lands and the
@@ -470,9 +548,7 @@ struct SessionPersistenceLifecycleRaceTests {
     func flushDuringWakeReadDoesNotDiscardRealignment() async throws {
         let clock = TestClock()
         let controller = SessionController(clock: clock)
-        // readsOwnWrites: false (the default) — the setup below writes an unrelated idle
-        // transition (start then cancel) before the wake ever reads; the wake must see the
-        // SEEDED pre-sleep stub, not whatever that setup happened to write most recently.
+        // readsOwnWrites: false (the default) — the wake must see the SEEDED pre-sleep stub.
         let store = DelayedSessionStoring(loadDelay: .milliseconds(150))
         // The retained focus from before the sleep — what the wake will read and realign across.
         await store.setStubbedSnapshot(
@@ -481,12 +557,14 @@ struct SessionPersistenceLifecycleRaceTests {
         let coordinator = SessionPersistenceCoordinator(store: store)
         coordinator.attach(to: controller)
 
-        // A prior transition, so flushBeforeExit's own guard passes regardless of
-        // hasCompletedRestore — mirrors "the app has been running normally, then slept".
-        controller.start(focusDuration: .seconds(1500), title: nil)
-        try await Task.sleep(for: .milliseconds(20))
-        controller.cancel()
-        try await Task.sleep(for: .milliseconds(20))
+        // No prior transition is needed here (round 8, F83 — the previous version's `start()` +
+        // `cancel()` + two 20 ms sleeps existed only to make `lastAttemptedSnapshot != nil` before
+        // flush ran, but that field is set inside a CHAINED write, so on a loaded host the sleeps
+        // could elapse before it landed and flush would bail at its own guard, writing nothing —
+        // passing the test whether or not the fix was present). With F80's fix, flushBeforeExit's
+        // combined drain awaits `pendingWake` itself before ever reaching its guard, and the
+        // wake's own write — once it lands — is what sets `lastAttemptedSnapshot`, satisfying the
+        // guard as a genuine consequence of the fix rather than an unrelated setup step.
 
         // The Mac sleeps 300s, then wakes — the wake's read begins.
         clock.advance(by: .seconds(300))
