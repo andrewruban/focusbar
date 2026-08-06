@@ -702,19 +702,28 @@ struct SessionPersistenceLifecycleRaceTests {
         let waking = Task { @MainActor in await coordinator.realignAfterWake() }
         await store.waitUntilLoadBegins()
 
-        // Captured before flush runs, so the assertion below can tell "flush's own write actually
-        // landed" from "flush wrote nothing and wake's write alone is what savedSnapshots.last
-        // shows" — the gap F90 raised: the state-only assertion further down is satisfied either
-        // way, so on its own it cannot distinguish the two.
-        let countBeforeFlush = await store.savedSnapshots.count
-
         // The Engineer quits WHILE the wake's read is still in flight.
         await coordinator.flushBeforeExit()
 
-        #expect(await store.savedSnapshots.count > countBeforeFlush, """
+        // Counted ABSOLUTELY, not against a baseline sampled before the flush (round 10, F110): at
+        // this point in the setup NOTHING has been written yet (no prior transition — see the note
+        // above), and the wake's own chained write lands INSIDE flushBeforeExit's drain, i.e. after
+        // any such baseline would have been taken. So a `> countBeforeFlush` comparison was moved
+        // 0→1 by the wake's write alone and passed even with flush's own write deleted outright —
+        // exactly the ambiguity F90 raised, reintroduced by the fix for it. Two writes are owed here
+        // and both must be present:
+        //   #1 the wake's own realignment write (chained, drained by the flush)
+        //   #2 flushBeforeExit's own final write
+        // `>=`, not `==`: flush's loop legitimately reissues its write if either chain moved during
+        // it (F100), so a third write is correct behaviour, not a failure.
+        // Read once into a local: `#expect`'s message is a non-async autoclosure, so an `await`
+        // cannot appear inside it.
+        let writesAfterFlush = await store.savedSnapshots.count
+        #expect(writesAfterFlush >= 2, """
             flushBeforeExit must itself have written before returning — durability at exit (spec §6) \
             is this function's own obligation, not something to fulfill only by coincidence of a \
-            wake's write landing on its own
+            wake's write landing on its own. Expected the wake's write AND the flush's own; got \
+            \(writesAfterFlush)
             """)
 
         // Asserted the instant flush returns — the point a real quit would already have let the
@@ -944,6 +953,78 @@ struct SessionPersistenceLifecycleRaceTests {
             """)
 
         await waking.value
+        withExtendedLifetime(controller) {}
+    }
+
+    /// F120 — F100's fix has TWO halves, and the test above only exercises one of them.
+    ///
+    /// `flushBeforeExit`'s loop (a) RE-DRAINS after its own write, so it does not return while a
+    /// wake is outstanding, and (b) RE-ISSUES the write, so the row it leaves behind is the settled
+    /// state rather than the one it snapshotted before the wake existed. Half (a) is enough whenever
+    /// the wake's own write happens to land last anyway — which is exactly the timing the test above
+    /// creates (`loadDelay: 50 ms` pushes wake's write to 50→150 ms against flush's 0→100 ms), so
+    /// deleting the re-issue leaves it green. Half (b) is the only defence when the ordering is
+    /// reversed, and flush's own write is off-chain — `SessionStore` is an `actor` whose method
+    /// bodies are synchronous, so flush's direct `saveLiveSnapshot` and the wake's *chained* write
+    /// are concurrent on the store and their landing order is genuinely undefined.
+    ///
+    /// So this case inverts the timing: flush's own write is the SLOW one (`slowWrites: 1` makes
+    /// only the first snapshot write linger) and the wake's is instant, so the stale pre-wake row
+    /// lands LAST unless flush supersedes it. Without the re-issue the retained row is the `.idle`
+    /// state flush captured before the wake — the Engineer's whole restored session lost at exit,
+    /// AC-02's desync in its most severe form (review 2026-08-06 round 10, F120).
+    @Test("flushBeforeExit must SUPERSEDE its own stale write, not merely await the wake")
+    func flushReissuesItsWriteWhenAWakeSettledDuringIt() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        // Only the FIRST snapshot write lingers. Ordering below makes that flush's own write; the
+        // wake's is instant, so the stale row would land last if flush never reissued it.
+        // `loadDelay: .zero` (the default) keeps the wake's whole read+reconcile+write inside
+        // flush's 200 ms write window.
+        let store = DelayedSessionStoring(writeDelay: .milliseconds(200), slowWrites: 1)
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        // A completed restore against a fresh install — sets `hasCompletedRestore` so flush's own
+        // guard passes, and writes NOTHING (the fresh-install branch returns before any write), so
+        // the `slowWrites: 1` budget is still unspent when flush's own write claims it.
+        await coordinator.restore()
+        #expect(await store.savedSnapshots.isEmpty,
+                "setup precondition: the fresh-install restore must not have consumed the slow-write budget")
+
+        // NOW seed the pre-sleep row the wake will read and realign across.
+        await store.setStubbedSnapshot(
+            makeSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now)
+        )
+
+        let flushing = Task { @MainActor in await coordinator.flushBeforeExit() }
+        // Flush's drain is a no-op (nothing pending), so this handshake catches flush's OWN write —
+        // the slow one. The engine is still idle here, so the row it is writing says `.idle`.
+        await store.waitUntilWriteBegins()
+
+        // The wake fires during that slow write and settles completely inside it: read (instant),
+        // reconcile to `.focus(1200)`, and its own instant write.
+        clock.advance(by: .seconds(300))
+        let waking = Task { @MainActor in await coordinator.realignAfterWake() }
+        await waking.value
+
+        await flushing.value
+
+        // The row the NEXT launch would read back. Under a re-drain-only fix this is flush's stale
+        // `.idle` snapshot, which landed after the wake's.
+        let latestWrite = await store.savedSnapshots.last
+        guard case .focus(let remaining) = latestWrite?.state else {
+            Issue.record("""
+                flushBeforeExit's own stale write must not be the last thing on disk — it has to be \
+                superseded by a fresh write against the state the wake settled to; \
+                got \(String(describing: latestWrite))
+                """)
+            return
+        }
+        #expect(remaining == .seconds(1200), """
+            the retained session must reflect the wake's realignment (1500 - 300), not the state \
+            flush snapshotted before the wake it later awaited
+            """)
         withExtendedLifetime(controller) {}
     }
 }
