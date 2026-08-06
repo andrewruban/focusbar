@@ -28,29 +28,38 @@ actor DelayedSessionStoring: SessionStoring {
     let slowWrites: Int
     private var snapshotWriteCount = 0
 
-    /// Opt-in only (round 7, F74). Defaulting this to "on" — as an earlier round did — silently
-    /// broke the F16 and F54 regression tests: both start (F54: then cancel) a focus WHILE a read
-    /// is in flight, the chained write lands in `savedSnapshots` before the read resumes (the
-    /// store actor is free during the read's `Task.sleep`), and a read-your-writes
-    /// `loadLiveSnapshot()` then returns the LIVE snapshot instead of the seeded stub — so even
+    /// Which instant `loadLiveSnapshot()` samples its row at — call time (`false`, the default) or
+    /// completion of the read (`true`). Both are physically realistic for a real SQLite read whose
+    /// latency `loadDelay` models: a real read can return either the row present when it started
+    /// or a row written while it was in flight, depending on isolation level and timing. **Selection
+    /// rule:** opt in (`true`) only when the case's premise is that the read must observe a write
+    /// issued strictly AFTER the read began — e.g. proving a drain landed before the read resumed.
+    /// Leave at the default (`false`) whenever the case's premise is a stale row the read must NOT
+    /// see move — the far more common shape, and the one silently broken when an earlier round
+    /// defaulted this to "on" (round 7, F74): the F16 and F54 regression tests both start (F54:
+    /// then cancel) a focus WHILE a read is in flight; the chained write landed in `savedSnapshots`
+    /// before the read resumed (the store actor is free during the read's `Task.sleep`), and
+    /// sampling-at-completion then returned the LIVE snapshot instead of the seeded stub — so even
     /// with `restore()`'s guard deleted outright, both tests kept passing, because the "stale"
     /// snapshot being reconciled was no longer stale. Verified directly: with the guard removed,
-    /// both cases passed before this flag existed and fail once it defaults to `false` again. Only
-    /// the two cases that genuinely need read-your-writes (the F64/F65 wake tests) opt in.
-    let readsOwnWrites: Bool
+    /// both cases passed before this flag existed and failed once it defaulted back to `false`.
+    /// Renamed from `readsOwnWrites` (round 8, F86) — that name described every real store's
+    /// eventual consistency, not the specific choice this flag makes, so a new case had no
+    /// principle to pick by beyond "which two tests it broke".
+    let samplesRowAtCompletion: Bool
 
     init(
         loadDelay: Duration = .zero,
         writeDelay: Duration = .zero,
         recordDelay: Duration = .zero,
         slowWrites: Int = .max,
-        readsOwnWrites: Bool = false
+        samplesRowAtCompletion: Bool = false
     ) {
         self.loadDelay = loadDelay
         self.writeDelay = writeDelay
         self.recordDelay = recordDelay
         self.slowWrites = slowWrites
-        self.readsOwnWrites = readsOwnWrites
+        self.samplesRowAtCompletion = samplesRowAtCompletion
     }
 
     func setStubbedSnapshot(_ snapshot: Snapshot?) { stubbedSnapshot = snapshot }
@@ -95,11 +104,11 @@ actor DelayedSessionStoring: SessionStoring {
         signalLoadBegan()
         if loadDelay != .zero { try? await Task.sleep(for: loadDelay) }
         if let loadError { throw loadError }
-        // Read-your-writes ONLY when opted in (round 6, F65; gated round 7, F74 — see the
-        // `readsOwnWrites` doc for why defaulting it "on" silently broke two regression tests).
-        // Without opting in, a test asserting "the read still sees the seeded stub, unaffected by
-        // any write" keeps that guarantee.
-        guard readsOwnWrites else { return stubbedSnapshot }
+        // Sample at completion ONLY when opted in (round 6, F65; gated round 7, F74 — see
+        // `samplesRowAtCompletion`'s doc for the selection rule and why defaulting it "on" silently
+        // broke two regression tests). Without opting in, a test asserting "the read still sees the
+        // seeded stub, unaffected by any write" keeps that guarantee.
+        guard samplesRowAtCompletion else { return stubbedSnapshot }
         return savedSnapshots.last ?? stubbedSnapshot
     }
     /// Shared by `saveLiveSnapshot` and `recordCompletedFocus` — `slowWrites` counts SNAPSHOT
@@ -317,9 +326,9 @@ struct SessionPersistenceLifecycleRaceTests {
     func restoreAfterWakeDoesNotReapplyStaleSnapshot() async throws {
         let clock = TestClock()
         let controller = SessionController(clock: clock)
-        // readsOwnWrites: true — the wake's own write below must be what the later restore() reads,
-        // not the original seeded stub (F74).
-        let store = DelayedSessionStoring(readsOwnWrites: true)
+        // samplesRowAtCompletion: true — the wake's own write below must be what the later
+        // restore() reads, not the original seeded stub (F74).
+        let store = DelayedSessionStoring(samplesRowAtCompletion: true)
         // The pre-wake row on disk, read once by realignAfterWake() below.
         await store.setStubbedSnapshot(
             makeSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now)
@@ -360,10 +369,10 @@ struct SessionPersistenceLifecycleRaceTests {
     func wakeDrainsPendingWriteBeforeReading() async throws {
         let clock = TestClock()
         let controller = SessionController(clock: clock)
-        // readsOwnWrites: true — the whole point of this test is that DRAINING lets the start's
-        // write land BEFORE the wake's read, so the read sees the live focus rather than the stale
-        // idle stub; without the drain the read would return the stub instead (F74).
-        let store = DelayedSessionStoring(writeDelay: .milliseconds(200), slowWrites: 1, readsOwnWrites: true)
+        // samplesRowAtCompletion: true — the whole point of this test is that DRAINING lets the
+        // start's write land BEFORE the wake's read, so the read sees the live focus rather than
+        // the stale idle stub; without the drain the read would return the stub instead (F74).
+        let store = DelayedSessionStoring(writeDelay: .milliseconds(200), slowWrites: 1, samplesRowAtCompletion: true)
         await store.setStubbedSnapshot(makeSnapshot(state: .idle, capturedAt: clock.now))
 
         let coordinator = SessionPersistenceCoordinator(store: store)
@@ -548,7 +557,7 @@ struct SessionPersistenceLifecycleRaceTests {
     func flushDuringWakeReadDoesNotDiscardRealignment() async throws {
         let clock = TestClock()
         let controller = SessionController(clock: clock)
-        // readsOwnWrites: false (the default) — the wake must see the SEEDED pre-sleep stub.
+        // samplesRowAtCompletion: false (the default) — the wake must see the SEEDED pre-sleep stub.
         let store = DelayedSessionStoring(loadDelay: .milliseconds(150))
         // The retained focus from before the sleep — what the wake will read and realign across.
         await store.setStubbedSnapshot(
@@ -618,6 +627,39 @@ struct SessionPersistenceLifecycleRaceTests {
 
         #expect(await store.recordedSessions.count == 1,
                 "the completed focus must be durable before the process is allowed to exit")
+        withExtendedLifetime(controller) {}
+    }
+
+    /// F85 — `performWakeRealignment`'s read window had no live-input guard, unlike `restore()`'s:
+    /// a focus started by the Engineer while the wake's read is still in flight was clobbered once
+    /// the read landed and reconcile ran over it — the same F16/F54 shape, on the wake path,
+    /// narrower than the launch read's and so missed by eight rounds (review round 8, F85).
+    @Test("a focus started during the wake's own READ is not clobbered by the pre-sleep snapshot")
+    func startDuringWakeReadSurvives() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        let store = DelayedSessionStoring(loadDelay: .milliseconds(120))
+        await store.setStubbedSnapshot(makeSnapshot(state: .idle, capturedAt: clock.now))
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        clock.advance(by: .seconds(300))
+        let waking = Task { @MainActor in await coordinator.realignAfterWake() }
+        await store.waitUntilLoadBegins()
+
+        // The Engineer clicks through and starts a focus before the wake's read lands.
+        controller.start(focusDuration: .seconds(1500), title: "started during wake's read")
+        await waking.value
+
+        guard case .focus(let remaining) = controller.state else {
+            Issue.record("a focus started during wake's read was clobbered; state = \(controller.state)")
+            return
+        }
+        // The stubbed snapshot is idle, so a reconcile would have reset the session outright.
+        #expect(remaining == .seconds(1500),
+                "the live focus must be untouched by the pre-sleep snapshot the wake was reading")
+        #expect(controller.snapshot().title == "started during wake's read",
+                "the Engineer's own input wins over the stale wake snapshot")
         withExtendedLifetime(controller) {}
     }
 }

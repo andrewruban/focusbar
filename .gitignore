@@ -73,3 +73,4 @@ fastlane/test_output
 
 # Claude Code local tool config (machine-specific; sdd.local.md holds the shared settings)
 .claude/settings.json
+.claude/settings.local.json

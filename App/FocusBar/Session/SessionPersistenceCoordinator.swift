@@ -185,6 +185,17 @@ final class SessionPersistenceCoordinator {
     /// retired — the ghost AC-07 forbids (review 2026-08-05 round 5, F54).
     private var hasSeenLiveInput = false
 
+    /// Bumped every time `attach`'s closure sees genuine live input (same event, same guard
+    /// against controlled reconciles) — a finer-grained signal than `hasSeenLiveInput`, which is a
+    /// one-shot latch and so cannot tell "input arrived during THIS window" from "input arrived at
+    /// some point in the past". `performWakeRealignment` snapshots this before its read and skips
+    /// the reconcile if it moved by the time the read returns — the same shape as `restore()`'s
+    /// live-input guard, needed separately because wake's window usually starts with the engine
+    /// already non-idle (a running focus), so `restore()`'s "current state != .idle" half of its
+    /// check does not distinguish "was already running" from "started during the read" (round 8,
+    /// F85).
+    private var liveInputGeneration = 0
+
     /// True while `restore()`/`realignAfterWake()` is driving `controller.reconcile(_:)` itself.
     /// `reconcile` triggers the same `onStateChange` hook the ordinary transition-write path
     /// (T6) listens on, and without this guard that path would fire a **second**, redundant
@@ -210,6 +221,7 @@ final class SessionPersistenceCoordinator {
             // unconditionally, before the same-case-tick early-out below, so even a same-case tick
             // counts (it could only fire because a real transition started the loop). F54.
             self.hasSeenLiveInput = true
+            self.liveInputGeneration += 1
             // Decide synchronously whether anything is owed. A same-case tick with no emitted
             // record owes nothing (spec §6: 0 writes per tick), and settling that here keeps the
             // serialized chain below made of real writes only.
@@ -445,6 +457,7 @@ final class SessionPersistenceCoordinator {
         // permanently switched wake to the in-memory anchor and ignored a healthy stored row from
         // then on (review 2026-08-05 round 2, F24). A read that fails at wake simply means there is
         // nothing to realign against; no AC covers it and no counter should move.
+        let generationBeforeRead = liveInputGeneration
         let snapshot: Snapshot?
         do {
             snapshot = try await freshestSnapshotForWake()
@@ -452,6 +465,13 @@ final class SessionPersistenceCoordinator {
             return
         }
         guard let snapshot else { return }
+
+        // A focus started (or cancelled, or completed) by the Engineer during the read above must
+        // win over the pre-sleep snapshot just read — the same F16/F54 shape `restore()` already
+        // guards, on the wake path (round 8, F85). `restore()` can additionally check "is the
+        // engine idle right now", but wake's read commonly starts with a session already running,
+        // so only the generation moving proves something happened DURING this specific window.
+        guard liveInputGeneration == generationBeforeRead else { return }
 
         do {
             isApplyingControlledReconcile = true

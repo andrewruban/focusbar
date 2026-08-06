@@ -123,3 +123,20 @@ dispatched this round directly contradicted each other on that exact question; a
 | R32 | F72, F73 — the drain loops until the chain tail stops moving; the wake-read window now has its own guard (`pendingWake`) | done |
 | R33 | F75 — `CancellableLatch`'s lost-wakeup race closed with an `isCancelled` flag | done |
 | R34 | F76–F79 — comment truth (already closed as a byproduct of R31), sleep-and-hope removed, the composite timeout documented, redundant `isIdle` dropped for `TimerStateCase` | done |
+
+## Review round 8 — 2026-08-06 (findings F80–F87)
+
+Follow-up tasks from `_review/review-2026-08-06-round8.md`. All 8 findings fixed; none deferred.
+R32 introduced one new production defect (F80) one line from the fix that caught the same class,
+plus two weak regression tests (F81, F83). Fixing F80 with a naive `pendingWrite != nil` write-check
+introduced a genuine infinite-loop hang, self-caught before commit by running the suite and finding
+the test host pinned at 99% CPU — fixed by tracking the drained tail exactly as the wake branch
+already did. The new F80 test's first version also passed under its own mutation by luck of write
+timing; fixed by making the wake's completion write slow too, removing that race.
+
+| Task | Finding | Status |
+|---|---|---|
+| R35 | F80, F81, F82, F83, F84 — `flushBeforeExit` drains both chains until neither moves; `Task`'s real `Equatable` conformance replaces the generation counter; both regression tests sequence off an `onDrainBegan` hook instead of a sleep; stale doc citations corrected | done |
+| R36 | F85 — the wake's read window gets its own live-input guard (`liveInputGeneration`), mirroring `restore()`'s | done |
+| R37 | F86 — `readsOwnWrites` renamed `samplesRowAtCompletion` with an explicit selection rule | done |
+| R38 | F87 — `.claude/settings.local.json` added to `.gitignore` | done |
