@@ -28,16 +28,29 @@ actor DelayedSessionStoring: SessionStoring {
     let slowWrites: Int
     private var snapshotWriteCount = 0
 
+    /// Opt-in only (round 7, F74). Defaulting this to "on" — as an earlier round did — silently
+    /// broke the F16 and F54 regression tests: both start (F54: then cancel) a focus WHILE a read
+    /// is in flight, the chained write lands in `savedSnapshots` before the read resumes (the
+    /// store actor is free during the read's `Task.sleep`), and a read-your-writes
+    /// `loadLiveSnapshot()` then returns the LIVE snapshot instead of the seeded stub — so even
+    /// with `restore()`'s guard deleted outright, both tests kept passing, because the "stale"
+    /// snapshot being reconciled was no longer stale. Verified directly: with the guard removed,
+    /// both cases passed before this flag existed and fail once it defaults to `false` again. Only
+    /// the two cases that genuinely need read-your-writes (the F64/F65 wake tests) opt in.
+    let readsOwnWrites: Bool
+
     init(
         loadDelay: Duration = .zero,
         writeDelay: Duration = .zero,
         recordDelay: Duration = .zero,
-        slowWrites: Int = .max
+        slowWrites: Int = .max,
+        readsOwnWrites: Bool = false
     ) {
         self.loadDelay = loadDelay
         self.writeDelay = writeDelay
         self.recordDelay = recordDelay
         self.slowWrites = slowWrites
+        self.readsOwnWrites = readsOwnWrites
     }
 
     func setStubbedSnapshot(_ snapshot: Snapshot?) { stubbedSnapshot = snapshot }
@@ -82,11 +95,11 @@ actor DelayedSessionStoring: SessionStoring {
         signalLoadBegan()
         if loadDelay != .zero { try? await Task.sleep(for: loadDelay) }
         if let loadError { throw loadError }
-        // Read-your-writes (round 6, F65): the most recent completed write, if any, else the
-        // seeded stub. Without this a "drain the write, THEN read" fix is untestable against this
-        // double — the read would return the same stale stub whether or not draining happened,
-        // since nothing modelled a write ever landing. No existing test reads after writing within
-        // the same case, so this is additive.
+        // Read-your-writes ONLY when opted in (round 6, F65; gated round 7, F74 — see the
+        // `readsOwnWrites` doc for why defaulting it "on" silently broke two regression tests).
+        // Without opting in, a test asserting "the read still sees the seeded stub, unaffected by
+        // any write" keeps that guarantee.
+        guard readsOwnWrites else { return stubbedSnapshot }
         return savedSnapshots.last ?? stubbedSnapshot
     }
     /// Shared by `saveLiveSnapshot` and `recordCompletedFocus` — `slowWrites` counts SNAPSHOT
@@ -304,8 +317,10 @@ struct SessionPersistenceLifecycleRaceTests {
     func restoreAfterWakeDoesNotReapplyStaleSnapshot() async throws {
         let clock = TestClock()
         let controller = SessionController(clock: clock)
-        let store = DelayedSessionStoring()
-        // The stale, pre-wake row restore()'s own read would still see.
+        // readsOwnWrites: true — the wake's own write below must be what the later restore() reads,
+        // not the original seeded stub (F74).
+        let store = DelayedSessionStoring(readsOwnWrites: true)
+        // The pre-wake row on disk, read once by realignAfterWake() below.
         await store.setStubbedSnapshot(
             makeSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now)
         )
@@ -321,8 +336,9 @@ struct SessionPersistenceLifecycleRaceTests {
         }
         #expect(afterWake == .seconds(1500))
 
-        // Time passes; restore() runs and reads the SAME stale stub. It must treat the engine's
-        // already-non-idle state (however it got there) as live input having already won.
+        // Time passes; restore() runs and reads the row the WAKE itself just wrote (read-your-
+        // writes), still stamped at the pre-advance time. It must treat the engine's already-
+        // non-idle state (however it got there) as live input having already won.
         clock.advance(by: .seconds(300))
         await coordinator.restore()
 
@@ -344,10 +360,10 @@ struct SessionPersistenceLifecycleRaceTests {
     func wakeDrainsPendingWriteBeforeReading() async throws {
         let clock = TestClock()
         let controller = SessionController(clock: clock)
-        // The stub is a stale idle row — as if nothing meaningful were retained yet. This double
-        // never reflects what the coordinator writes, which is exactly the property that makes it
-        // a faithful stand-in for "the disk row lags the engine".
-        let store = DelayedSessionStoring(writeDelay: .milliseconds(200), slowWrites: 1)
+        // readsOwnWrites: true — the whole point of this test is that DRAINING lets the start's
+        // write land BEFORE the wake's read, so the read sees the live focus rather than the stale
+        // idle stub; without the drain the read would return the stub instead (F74).
+        let store = DelayedSessionStoring(writeDelay: .milliseconds(200), slowWrites: 1, readsOwnWrites: true)
         await store.setStubbedSnapshot(makeSnapshot(state: .idle, capturedAt: clock.now))
 
         let coordinator = SessionPersistenceCoordinator(store: store)
