@@ -99,6 +99,16 @@ enum AppComposition {
     /// launch is never affected.
     static let terminateRestoreTimeout: Duration = .seconds(5)
 
+    /// How long `terminate` waits for `flushBeforeExit()` — including the `pendingWrite` drain
+    /// inside it — before replying anyway.
+    ///
+    /// `restoreTimeout` alone only bounded the launch READ; `flushBeforeExit()`, called
+    /// immediately after, makes the identical class of blocking SwiftData call with no bound at
+    /// all — and a stuck volume is a more common failure moment AT QUIT than at launch. Without
+    /// this, the app was still unquittable on exactly the failure F56 was raised to prevent, one
+    /// line later (review round 6, F68). Same 10×-over-budget reasoning as `terminateRestoreTimeout`.
+    static let terminateFlushTimeout: Duration = .seconds(5)
+
     /// Races `task` against `timeout`, returning as soon as either finishes — WITHOUT waiting for
     /// the loser to actually complete. That distinction is the whole point: `withTaskGroup` joins
     /// every child task before returning, so cancelling the slow side there still blocks until it
@@ -135,18 +145,22 @@ enum AppComposition {
     /// wait for and flushed the engine's still-idle state over whatever `restore()` was about to
     /// apply (F45's guard 1 — genuinely load-bearing, confirmed by mutation in
     /// `CompositionPersistenceTests`, not merely defence-in-depth as an earlier round claimed,
-    /// round 5 F55; the coordinator's own `hasCompletedRestore` check is guard 2).
+    /// round 5 F55; the coordinator's own `hasCompletedRestore` check is guard 2). The flush itself
+    /// is then bounded by `flushTimeout` (F68) — wrapped as its own `Task` so `awaitWithTimeout` can
+    /// race it exactly as it races `restored`.
     @MainActor
     static func terminate(
         coordinator: SessionPersistenceCoordinator?,
         awaiting restored: Task<Void, Never>?,
         restoreTimeout: Duration = terminateRestoreTimeout,
+        flushTimeout: Duration = terminateFlushTimeout,
         reply: @escaping @MainActor (Bool) -> Void
     ) -> NSApplication.TerminateReply {
         guard let coordinator else { return .terminateNow }
         Task { @MainActor in
             await awaitWithTimeout(restored, timeout: restoreTimeout)
-            await coordinator.flushBeforeExit()
+            let flush = Task { @MainActor in await coordinator.flushBeforeExit() }
+            await awaitWithTimeout(flush, timeout: flushTimeout)
             reply(true)
         }
         return .terminateLater

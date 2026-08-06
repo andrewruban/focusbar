@@ -238,6 +238,46 @@ struct CompositionPersistenceTests {
         withExtendedLifetime(controller) {}
     }
 
+    /// F68 — `restoreTimeout` (F56) bounded only the launch READ; `flushBeforeExit()`, called
+    /// immediately after, made the same class of blocking SwiftData call with no bound at all. On a
+    /// locked or stalled volume at QUIT — the more common failure moment than at launch — the app
+    /// was still unquittable, the exact defect F56 was raised to prevent, one line later (review
+    /// 2026-08-06 round 6, F68). Drives it with a write that never settles and a short
+    /// `flushTimeout`, and requires the reply to land anyway.
+    @Test("terminate replies even if the exit flush's own write never settles")
+    func terminateRepliesWhenFlushWriteNeverSettles() async throws {
+        let clock = TestClock()
+        // The write never completes within any bound this test could wait for.
+        let store = DelayedSessionStoring(writeDelay: .seconds(3600))
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
+        let notificationCenter = NotificationCenter()
+        let wiring = AppComposition.wirePersistence(
+            controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
+            notificationCenter: notificationCenter
+        )
+        await wiring.restored.value
+
+        // A real transition so flushBeforeExit's guard lets the write through.
+        controller.start(focusDuration: .seconds(1500), title: nil)
+        try await Task.sleep(for: .milliseconds(20))
+
+        var replyCount = 0
+        var outcome: NSApplication.TerminateReply?
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            outcome = AppComposition.terminate(
+                coordinator: wiring.coordinator, awaiting: nil,
+                restoreTimeout: .milliseconds(30), flushTimeout: .milliseconds(30)
+            ) { _ in
+                replyCount += 1
+                continuation.resume()
+            }
+        }
+
+        #expect(outcome == .terminateLater)
+        #expect(replyCount == 1, "a stuck exit-flush write must not make quitting impossible")
+        withExtendedLifetime(controller) {}
+    }
+
     @Test("terminate returns .terminateNow and never replies when there is no persistence coordinator")
     func terminateWithNoCoordinatorReturnsTerminateNow() async throws {
         var replyCount = 0
