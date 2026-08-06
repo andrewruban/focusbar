@@ -1,0 +1,63 @@
+# Review (round 11) — session-persistence — 2026-08-06
+
+**Verdict: CHANGES REQUESTED**
+
+| | |
+|---|---|
+| Scope | `git diff 6d5870e..HEAD` on `sdd/session-persistence` — 64 commits, since round 10 adds `518af6a`, `ac3546b`, `64f1da6`, `97bc4aa` (claims F110, F112, F113/F124, F120–F126 closed) |
+| Reviewers | two clean-context `sdd:reviewer` passes (opus, effort high): stage-1 round-10 closure re-verification + whole-AC-set trace; stage-2 concurrency/test-adequacy/comment-truth over the delta since round 10 |
+| Baseline read | `spec.md`, `sad.md`, `data-model.md`, `test-plan.md`, `tasks.json`, `adr/0001`–`0005`, `CONTEXT.md`, review records rounds 8–10, `SessionPersistenceCoordinator.swift`, `SessionController.swift`, `FocusBarApp.swift`, `AppLifecycleObserver.swift`, `SessionStore.swift`, `Transitions.swift`, `TimerEngine.swift`, all cases of `SessionPersistenceLifecycleRaceTests.swift` |
+| Gate | `make vet` clean; `make test` green (150 tests, 32 suites, 0 failures) |
+| Dispatcher cross-checks | Both reviewers' two most consequential new claims were independently re-verified by the dispatcher (not just accepted): the AC-04 early-return path (`SessionPersistenceCoordinator.swift:355-359` vs `SessionPersistenceCoordinatorTests.swift:195-220`'s lack of concurrent input), the `AppLifecycleObserver`/`wirePersistence` wiring order (`FocusBarApp.swift:72` vs `:85`), the `Transitions.isValid`/`resetToIdle` chain backing F113/F124's dismissal, and the same-case-tick blind spot in `tickDuringWakeReadDoesNotSuppressWakeWrite` (`SessionPersistenceLifecycleRaceTests.swift:892-927`) |
+
+## Round-10 closure verdicts
+
+| # | Verdict | Note |
+|---|---|---|
+| F110 | **CLOSED** | `SessionPersistenceLifecycleRaceTests.swift:749-755` now counts absolutely (`writesAfterFlush >= 2`) against a setup that writes nothing before the wake. Mutation-verified: deleting flush's own write leaves count `== 1` and the assertion fails. |
+| F112 | **CLOSED** | Counter split (`owedWriteGeneration` / `userCommandGeneration`) is real; `restore()` reads the command counter (`:355`), `performWakeRealignment` reads the owed-write counter (`:531`, `:550`). Origin classification is exhaustive — every `SessionController` mutation funnels through the single `refresh()` (`SessionController.swift:129-133`); only `tick()` passes `.timer`. Mutation-verified on the `restore()` half (see Checked and clean). |
+| F113 / F124 | **DISMISSAL CONFIRMED CORRECT** | Independently re-derived from the code, not the round-10 argument: `Transitions.isValid` rejects on `schemaVersion` first (`Transitions.swift:105`), `TimerEngine.reconcile` calls `resetToIdle()` on that failure (`TimerEngine.swift:227-230`), `resetToIdle` sets `state = .idle` (`Transitions.swift:128-129`). A racing wake cannot leave the engine non-idle for an incompatible row on the direct path — see F128 below for the residual reachable only through a different mechanism. |
+| F120 | **CLOSED** | `SessionPersistenceLifecycleRaceTests.swift:1004-1057` inverts the timing so the stale row lands last unless the reissue fires. Mutation-verified: deleting the reissue while keeping the re-drain fails the assertion. |
+| F121 | **PARTIAL → F131** | False claim replaced with a two-part bound (`SessionPersistenceCoordinator.swift:602-617`). Point 2 (`terminateFlushTimeout` abandons the loser) is unconditionally true and is what the app actually rests on. Point 1's "finite chain-moving events" enumeration silently depends on `autoStartEnabled: false` (`SessionController.swift:190`) — with auto-start on, `settleFocusBoundary`/`completeBreak` chain indefinitely (`Transitions.swift:78-98`). Not a safety gap (point 2 still holds unconditionally), but the comment overstates point 1. |
+| F122 | **CLOSED** | `atLeast:` reverted to a one-shot flag; no `atLeast` remains anywhere in the repo. |
+| F123 | **NOT CLOSED → F130** | The replacement comment (`SessionPersistenceLifecycleRaceTests.swift:630-639`) is internally inconsistent about which write claims "slot #2" under the mutation. The test itself remains a genuine, mutation-verified detector — this is a comment-truth defect, not a test defect. |
+| F125 | **CLOSED** | Both consumers nil the hook from inside the closure (`:593-596`, `:668-671`); `onDrainBegan?()` copies the closure before invoking, so self-clearing during the call is safe. |
+| F126 | **CLOSED** | Guard hoisted above `while true` (`:632`), after the first drain, preserving the "don't abandon in-flight writes" property. Mutation-verified load-bearing. |
+
+No round-10 fix introduced a regression on the surface it touched.
+
+## Findings
+
+### Stage 1 — AC-relevant (new this round)
+
+- **[F127]** `restore()`'s live-input early return (`SessionPersistenceCoordinator.swift:355-359`) never reconciles the snapshot it just read before returning. When the retained snapshot is AC-04's exact case — a focus whose planned length passed while the app was closed, overtime off — and an Engineer command lands during the disk read, the `FocusSession` that `reconcile()` would have emitted for it is never produced and never recorded; the Engineer's own subsequent transition write then overwrites the single retained row via `upsertSnapshotRow` (`SessionStore.swift:117-127`), permanently destroying the only evidence that focus completed. No crash, no notice, no AC-10 counter movement. Reachable: `makeMenuBar` installs a live, clickable status item (`FocusBarApp.swift:283`) before `wirePersistence` starts the restore (`:294`), and `restore()`'s first `await` (`:325`) releases the main actor for the whole read (budgeted up to 5s, `terminateRestoreTimeout`). Untested: the existing AC-04 test (`SessionPersistenceCoordinatorTests.swift:195-220`) has no concurrent input; `SessionPersistenceLifecycleRaceTests.swift:192-227` seeds an idle snapshot, so no record is ever owed in that window. AC-04, AC-06b. **Independently confirmed** by the dispatcher (wiring order + early-return structure).
+- **[F128]** A wake racing before a launch `restore()`'s read completes can silently erase AC-05's evidence. `AppLifecycleObserver`'s wake listener is registered (`FocusBarApp.swift:72`) before the restore `Task` is even created (`:85`). If a sleep/wake cycle lands inside that window while the retained row is an incompatible-version snapshot, `performWakeRealignment` reconciles it — `Transitions.isValid` correctly rejects it, `resetToIdle()` fires — then silently (AC-02) writes the fresh, valid, idle row over it (`SessionPersistenceCoordinator.swift:552-568`, no `markingPending`). If `restore()`'s own read lands after that overwrite, it sees `versionCompatible == true`, `wasIdle == true` → `noticeOwed = nil` (`:421-426`): AC-05's "exactly one notice... once per unrestorable snapshot" is never shown, and the row that would have proven it necessary is already gone from disk, so no later launch re-queues it either. Narrower than F127 (needs an actual sleep/wake event inside a sub-5s launch window), but the same class of silent, permanent loss. AC-05, AC-01.
+
+### Stage 2 — test adequacy, comment truth, convention
+
+- **[F129]** The wake-half of F112's counter split is pinned by no test. `performWakeRealignment`'s `owedWriteGeneration == generationBeforeRead` guard (`SessionPersistenceCoordinator.swift:531`, `:550`) can be swapped to `userCommandGeneration` and the entire 150-case suite stays green — mutation-verified by the reviewer and independently re-derived by the dispatcher: `tickDuringWakeReadDoesNotSuppressWakeWrite` (`SessionPersistenceLifecycleRaceTests.swift:892-927`) fires a same-case tick (`.focus`→`.focus`), which bumps neither counter, so it cannot discriminate which one `performWakeRealignment` reads. Same "narrated, not pinned" pattern as F110/F120. AC-02.
+- **[F130]** The F123 replacement comment (`SessionPersistenceLifecycleRaceTests.swift:630-639`) argues order-independence but the specific claim — "whichever wins the slot, the mutated flush persists its pre-wake `.focus(1500)`" — does not hold as stated: the actual reason flush's write deterministically claims the write-race slot is that the wake must cross a suspension point (`freshestSnapshotForWake()` → `store.loadLiveSnapshot()`, `:534`) before it can write at all, not the hedge the comment describes. The test remains a sound, mutation-verified detector.
+- **[F131]** F121's loop-termination comment's point 1 ("the supply of chain-moving events is finite") is conditional on `autoStartEnabled: false` and doesn't say so — with auto-start on, `settleFocusBoundary`/`completeBreak` (`Transitions.swift:78-98`) chain focus↔break indefinitely. Not a safety gap: point 2 (`terminateFlushTimeout` abandons the loser unconditionally, `FocusBarApp.swift:126-139,174`) is what the app's quittability actually rests on regardless.
+- **[F132]** `@ObservationIgnored` is applied to exactly 1 of the coordinator's 7 non-UI stored properties (`onDrainBegan`, `:97-98`) on a rationale — avoiding needless `@Observable` registrar traffic for a property no view reads — that applies at least as strongly to the other 6 (`lastCase`, `pendingWrite`, `owedWriteGeneration`, `userCommandGeneration`, `isApplyingControlledReconcile`, `pendingWake`), e.g. `lastCase` is written on every tick while counting, strictly more traffic than `onDrainBegan`.
+- **[F133]** `tickDuringRestoreReadDoesNotSuppressTheRestoreConfirmation` (`SessionPersistenceLifecycleRaceTests.swift:426`) is misnamed: the tick fires strictly before `await coordinator.restore()` is called (`:453` vs `:461`), not during it — the function's own doc (`:421-424`) states the sequencing correctly, only the symbol name is wrong.
+
+## AC coverage
+
+All 13 ACs trace end-to-end to code and a non-tautological test across the `desktop-app` surface. AC-04 and AC-05 move to **PARTIAL** this round (F127, F128); AC-01 and AC-02 remain SATISFIED but with a newly-identified test gap on AC-02's wake-guard protection (F129, non-blocking — the code is correct today, only the regression protection is missing). Every other AC remains SATISFIED. No user story or AC dropped out of the chain. Contract fidelity holds: `data-model.md` entities match `@Model` types field-for-field; ADR-0002–0005 all hold on the changed surface; `timer-core` (`Packages/FocusCore/Sources`) untouched except the additive `Ports/SessionStoring.swift`.
+
+## Checked and clean
+
+`flushBeforeExit`'s loop has no lost-wakeup or re-entrancy hazard; `drainPendingOperations` cannot be reached from inside either chain it drains, so no deadlock. `isApplyingControlledReconcile` is set/cleared with no `await` between. F112's origin classification is exhaustive — every state mutation funnels through `SessionController.refresh()`; `tick()` is the sole `.timer` site. No `print`/`os_log`/`NSLog`/`debugPrint`/`Logger` in the changed packages — §6.1 privacy holds. No test disabled, skipped, or weakened. Changes stayed inside the modules the tasks named. §8-deferred F18–F20 remain deferred by decision. §6 budgets measured in-suite (write p95 = 0.23ms, record size 409B).
+
+## Resolution
+
+All 7 findings (F127, F128, F129, F130, F131, F132, F133) → **fix now** (Tech Lead, 2026-08-06). None deferred, none dismissed. Matches every prior round's resolution pattern (rounds 1–11 are 100% fix-now for surviving findings).
+
+- **F127** — highest priority: reconcile the read snapshot against a scratch `TimerEngine` on the live-input branch before returning, and record any emitted `FocusSession` through the existing chain, without touching the Engineer's live in-memory session (`reconcile` is pure). Pin with a test that seeds the AC-04 snapshot and issues a command mid-read.
+- **F128** — have `performWakeRealignment` defer to `restore()` while `hasCompletedRestore == false`, or otherwise preserve the incompatible snapshot's bytes for `restore()`'s own read to see. Pin with a race test.
+- **F129** — add the case-crossing-tick-during-wake-read test the reviewer specified (a running session, stale stored row, delayed wake read, a tick crossing case boundaries mid-read).
+- **F130, F131, F132, F133** — cheap, well-cited hygiene: correct the F123 order-independence argument (name the actual suspension-point reason), name `autoStartEnabled: false` as F121's load-bearing premise, annotate the remaining 6 stored properties `@ObservationIgnored` (or drop the F106 rationale), rename the misnamed test function.
+
+## Gate
+
+**CHANGES REQUESTED** — F127–F133 return to `implement`. Ship is blocked until F127 and F128 are green (both are silent, permanent data/notice loss on an AC path), then F129 (test-adequacy gap on AC-02), then the F130–F133 hygiene items. Re-review the changed surface afterwards.
