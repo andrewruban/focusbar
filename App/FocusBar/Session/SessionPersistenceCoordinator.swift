@@ -69,6 +69,28 @@ final class SessionPersistenceCoordinator {
     ///   nothing left to append to.
     private var pendingWrite: Task<Void, Never>?
 
+    /// Incremented every time `pendingWrite` is reassigned to a NEW task — the change detector
+    /// `drainPendingWrite()` uses. `Task` has no public identity/equality API, so a generation
+    /// counter is the simplest correct way to notice "a write appeared while I was awaiting the
+    /// one I started with" (review round 7, F72).
+    private var pendingWriteGeneration = 0
+
+    /// Awaits `pendingWrite` in a LOOP until the observed tail stops changing.
+    ///
+    /// A single `await pendingWrite?.value` releases the main actor for its duration, and a real
+    /// transition (a tick expiring a focus, for instance) firing in exactly that window chains a
+    /// NEW write onto `pendingWrite` that the already-captured tail never sees. At exit,
+    /// `flushBeforeExit` then advanced the snapshot past a completed focus whose record write was
+    /// left un-awaited — costing AC-06b's "only ever a duplicate, never a record" guarantee. Every
+    /// caller that used to do `await pendingWrite?.value` now calls this instead.
+    private func drainPendingWrite() async {
+        var lastDrainedGeneration = 0
+        while let tail = pendingWrite, pendingWriteGeneration != lastDrainedGeneration {
+            lastDrainedGeneration = pendingWriteGeneration
+            await tail.value
+        }
+    }
+
     /// Runs `operation` as the next link in the write chain, awaits it, and rethrows whatever it
     /// threw — so callers keep their existing `do`/`catch` behaviour unchanged.
     ///
@@ -80,6 +102,7 @@ final class SessionPersistenceCoordinator {
     /// failure that belongs to another caller.
     private func chainedThrowing(_ operation: @escaping @MainActor () async throws -> Void) async throws {
         let previous = pendingWrite
+        pendingWriteGeneration += 1
         let box = ThrownError()
         let task = Task { @MainActor in
             await previous?.value
@@ -157,6 +180,7 @@ final class SessionPersistenceCoordinator {
             // (review F17). Without this, the durability of a focus completed moments before ⌘Q
             // rested on unspecified task ordering.
             let previous = self.pendingWrite
+            self.pendingWriteGeneration += 1
             self.pendingWrite = Task { @MainActor [weak self] in
                 await previous?.value
                 guard let self else { return }
@@ -331,12 +355,34 @@ final class SessionPersistenceCoordinator {
         await checkHistoryForDamage()
     }
 
+    /// The tail of the wake-operation chain — the whole read→reconcile→write of
+    /// `realignAfterWake()`, not just its write. `flushBeforeExit()` awaits this FIRST (F73): a
+    /// wake's read has no equivalent of `restore()`'s `hasCompletedRestore` guard, so without this
+    /// a ⌘Q landing during a wake's disk read persisted the un-realigned pre-wake state — the
+    /// entire sleep interval silently lost on the next launch.
+    private var pendingWake: Task<Void, Never>?
+
     /// Wake realignment (flow 3, spec AC-02/AC-09b) — identical read → reconcile → apply
     /// sequence to `restore()`, but deliberately silent: no notice is ever queued, however many
     /// times the Mac wakes (CONTEXT.md's Restore-vs-wake-alignment distinction). A backward clock
     /// (AC-09b) needs no special handling here — the engine's own elapsed-clamp already preserves
     /// the session; this simply doesn't get in its way.
+    ///
+    /// A thin, chaining wrapper around `performWakeRealignment()` — chained the same way
+    /// transition writes are, so two wakes landing close together never run their reads
+    /// concurrently, and exposed as `pendingWake` so `flushBeforeExit()` has something to await
+    /// for the WHOLE operation, not only its final write (F73).
     func realignAfterWake() async {
+        let previous = pendingWake
+        let task = Task { @MainActor [weak self] in
+            await previous?.value
+            await self?.performWakeRealignment()
+        }
+        pendingWake = task
+        await task.value
+    }
+
+    private func performWakeRealignment() async {
         guard let controller else { return }
 
         // Drain any in-flight transition write before reading, mirroring `flushBeforeExit` — for
@@ -344,8 +390,9 @@ final class SessionPersistenceCoordinator {
         // outstanding, not only while writes are failing. Without this, a wake landing mid-write
         // could read the stale pre-write row and reconcile it, silently reverting the Engineer's
         // own action in memory (the F06 failure mode on the in-flight branch rather than the
-        // failing one — review round 6, F65).
-        await pendingWrite?.value
+        // failing one — review round 6, F65). A single await is not enough (F72), same reasoning
+        // as `flushBeforeExit`.
+        await drainPendingWrite()
 
         // The READ is deliberately outside the write's `do`. Folding it in fed a failed
         // `loadLiveSnapshot()` to `recordWriteFailure()`, so an unreadable snapshot at wake told the
@@ -395,9 +442,17 @@ final class SessionPersistenceCoordinator {
     /// returns, so the final transition is durable before the process ends.
     func flushBeforeExit() async {
         guard let controller else { return }
-        // Drain any in-flight transition write first — a focus completed seconds before ⌘Q is
-        // still being recorded, and the process must not be allowed to exit without it (F17).
-        await pendingWrite?.value
+        // Drain any in-flight WAKE first (F73): a wake's read+reconcile+write is a single
+        // operation with nothing on `pendingWrite` for the whole of its read — the same unsafe
+        // window F45 identified for `restore()`, but with no guard of its own until now. Awaiting
+        // `pendingWake` means a ⌘Q landing during a wake's read waits for the wake to fully settle
+        // (including its own chained write, drained below) before this function's own write can
+        // ever run, so it can never persist the un-realigned pre-wake state.
+        await pendingWake?.value
+        // Drain any in-flight transition write next — a focus completed seconds before ⌘Q is
+        // still being recorded, and the process must not be allowed to exit without it (F17). A
+        // single await is not enough (F72): a write chained WHILE draining must be drained too.
+        await drainPendingWrite()
         // Guard 2 of F45's fix (the composition root supplies guard 1: awaiting the launch
         // restore's own Task before ever calling this). Even so, defend here: a flush landing
         // before `restore()` has completed AND before any real transition has happened has no

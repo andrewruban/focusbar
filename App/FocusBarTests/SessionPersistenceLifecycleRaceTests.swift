@@ -419,6 +419,102 @@ struct SessionPersistenceLifecycleRaceTests {
         withExtendedLifetime(controller) {}
     }
 
+    /// F72 — `await pendingWrite?.value` reads the chain tail ONCE. That await releases the main
+    /// actor, and a completion firing in exactly that window chains a NEW write onto `pendingWrite`
+    /// that the already-captured tail never sees. At exit, `flushBeforeExit` then advances the
+    /// snapshot past a completed focus whose record write may never land — the record is gone and
+    /// no retained snapshot describes it as finishing, which is exactly the ordering AC-06b says
+    /// can only ever cost a duplicate, never a record (review 2026-08-06 round 7, F72). `slowWrites:
+    /// 2` makes BOTH the start's snapshot write (150 ms) and the completion's record write (an
+    /// additional 50 ms, chained behind it) slow — deterministically wide apart from flush's own
+    /// instant third write, so this does not depend on scheduler tie-breaking.
+    @Test("the exit flush drains a write chained DURING its own drain, not only the one it started with")
+    func flushDrainsAWriteChainedDuringItsOwnDrain() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        let store = DelayedSessionStoring(
+            writeDelay: .milliseconds(150), recordDelay: .milliseconds(50), slowWrites: 2
+        )
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        controller.start(focusDuration: .seconds(1500), title: nil)
+        // Write #1 (the start transition) is now chained and slow.
+        await store.waitUntilWriteBegins()
+
+        let flushing = Task { @MainActor in await coordinator.flushBeforeExit() }
+        // Give flushBeforeExit's drain time to begin awaiting write #1, then complete the focus —
+        // chaining write #2 (the completion record) DURING that await, behind write #1.
+        try await Task.sleep(for: .milliseconds(60))
+        clock.advance(by: .seconds(1600))
+        controller.tick()
+        controller.finishOvertime()
+
+        await flushing.value
+
+        // Asserted the instant the flush returns — the point at which a real quit would already
+        // have let the process exit. Sleeping afterward would let write #2 land on its own and
+        // mask exactly the bug this test exists to catch.
+        #expect(await store.recordedSessions.count == 1,
+                "the focus completed during the flush's own drain must still be durable by the time the flush returns")
+        withExtendedLifetime(controller) {}
+    }
+
+    /// F73 — `realignAfterWake`'s read has no equivalent of F45's guards: nothing is on the write
+    /// chain for the whole of `freshestSnapshotForWake()`, so a ⌘Q landing during a wake's read
+    /// writes the UN-realigned engine state stamped `capturedAt = now`. If that lands and the
+    /// wake's own write does not (the process is exiting), the retained row claims the pre-sleep
+    /// state was current at quit time — the next launch reconciles zero elapsed and the entire
+    /// sleep is silently lost, the desync AC-02 forbids (review 2026-08-06 round 7, F73).
+    @Test("flushBeforeExit landing during a wake's READ must not discard the realignment")
+    func flushDuringWakeReadDoesNotDiscardRealignment() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        // readsOwnWrites: false (the default) — the setup below writes an unrelated idle
+        // transition (start then cancel) before the wake ever reads; the wake must see the
+        // SEEDED pre-sleep stub, not whatever that setup happened to write most recently.
+        let store = DelayedSessionStoring(loadDelay: .milliseconds(150))
+        // The retained focus from before the sleep — what the wake will read and realign across.
+        await store.setStubbedSnapshot(
+            makeSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now)
+        )
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        // A prior transition, so flushBeforeExit's own guard passes regardless of
+        // hasCompletedRestore — mirrors "the app has been running normally, then slept".
+        controller.start(focusDuration: .seconds(1500), title: nil)
+        try await Task.sleep(for: .milliseconds(20))
+        controller.cancel()
+        try await Task.sleep(for: .milliseconds(20))
+
+        // The Mac sleeps 300s, then wakes — the wake's read begins.
+        clock.advance(by: .seconds(300))
+        let waking = Task { @MainActor in await coordinator.realignAfterWake() }
+        await store.waitUntilLoadBegins()
+
+        // The Engineer quits WHILE the wake's read is still in flight.
+        await coordinator.flushBeforeExit()
+
+        // Asserted the instant flush returns — the point a real quit would already have let the
+        // process exit. `store.savedSnapshots.last` is what the NEXT launch would read back.
+        let latestWrite = await store.savedSnapshots.last
+        guard case .focus(let remaining) = latestWrite?.state else {
+            Issue.record("""
+                flushBeforeExit must not persist a pre-wake state while the wake's own read is \
+                still in flight; got \(String(describing: latestWrite))
+                """)
+            return
+        }
+        #expect(remaining == .seconds(1200), """
+            the retained session must reflect the full elapsed sleep (1500 - 300), not be reset \
+            by a flush that raced ahead of the wake's own reconcile
+            """)
+
+        await waking.value   // drains the wake for cleanup; not part of the assertion above
+        withExtendedLifetime(controller) {}
+    }
+
     /// F17 — transition writes are fire-and-forget Tasks; flushBeforeExit only issued its own
     /// snapshot write and never awaited an outstanding recordCompletedFocus, so the durability of a
     /// focus completed seconds before ⌘Q rested on unspecified task ordering.
