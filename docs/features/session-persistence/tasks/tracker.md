@@ -196,3 +196,26 @@ which is reachable because that write is off-chain against an actor store — wa
 | R48 | F121, F111, F123 — false loop-termination argument replaced with the real two-part bound (finite chain-moving events + `terminateFlushTimeout`'s abandon); the stale "drains only `pendingWrite`" claim F104 missed in `FocusBarApp`; the F80 test's `slowWrites: 2` note re-argued from order-independence | done |
 | R49 | F122, F125 — unexercised `atLeast:` threshold reverted to a one-shot flag; `onDrainBegan`'s one-shot consumers hardened against the repeat fire F100's loop made possible, and its doc corrected to "once per drain" | done |
 | R50 | F126 — guard 2 hoisted out of the loop where it could never fire after the first pass, while keeping the drain on the return path (the finding's literal suggestion would have abandoned in-flight writes) | done |
+
+## Review round 11 — 2026-08-07 (findings F127–F133)
+
+Follow-up tasks from `_review/review-2026-08-06-round11.md`. All seven findings fixed; one
+(F133) turned out moot. F128 was the round's most consequential: it eliminated an entire class of
+races — F54, F64, F85, F91, F103, F112 had each re-tuned how `restore()` and a racing wake
+recognize each other's effects, but F128 found a case (an incompatible-version snapshot) where a
+racing wake could destroy the evidence `restore()` needed before ever detecting the race at all.
+The fix is structural rather than another bump-site tweak: `performWakeRealignment` now refuses to
+run at all until `hasCompletedRestore` is true, which makes F64/F103/F112's whole "wake settles
+before a late restore" scenario unreachable by construction — their regression tests were retired
+and replaced by one that pins the new invariant directly (an early wake is inert; `restore()` alone
+reconciles and confirms). Every other wake-exercising test in the suite needed a preceding
+fresh-install `restore()` call to remain reachable at all, and the read-handshake test double
+gained a counted `atLeast:` threshold so a test can still synchronize on the wake's own read once
+restore's read is no longer the first one issued.
+
+| Task | Finding | Status |
+|---|---|---|
+| R51 | F127 — `restore()`'s live-input early return now previews what `reconcile` would emit for the just-read snapshot (via `TimerEngine.previewReconcile`, a scratch-copy reconcile that never touches live state) and records any completed focus it finds, before giving up on the snapshot — closing a silent, permanent loss of an AC-04 completion when an Engineer command raced the read | done |
+| R52 | F128 — `performWakeRealignment` gated on `hasCompletedRestore`; closes the AC-05 hole where a racing wake could reconcile-and-silently-overwrite an incompatible-version row before `restore()`'s own read ever saw it. Structurally retires F64/F103/F112's "wake before restore" scenario; their tests replaced by one pinning the new invariant. Every other wake test updated to run a fresh-install `restore()` first; the read handshake gained `atLeast:` to target the right read | done |
+| R53 | F129 — added the discriminating case-crossing-tick-during-wake-read test the round's own review specified; mutation-verified (temporarily reverted the counter split, confirmed only this new test fails, reverted back) | done |
+| R54 | F130, F131, F132 — corrected the F123 comment's order-independence argument to the real suspension-point reason; named `autoStartEnabled: false` as F121's point-1 premise; applied `@ObservationIgnored` to the coordinator's remaining six non-UI stored properties for consistency with `onDrainBegan`. F133 dismissed as moot — its target function was retired by R52's restructuring, not renamed | done |
