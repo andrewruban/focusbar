@@ -562,15 +562,23 @@ struct SessionPersistenceLifecycleRaceTests {
         // land (and get recorded) before flush's un-awaited drain returns purely by luck of
         // scheduling — a race that would pass whether or not flush genuinely awaited the wake.
         //
-        // What makes this case sound is ORDER-INDEPENDENCE, not "both writes are slow" — that
-        // earlier justification restated the very shared-budget error F88 was raised to correct
-        // (round 10, F123). Three callers share `applySnapshotWriteDelay`'s counter here (the
-        // start's write, flush's own, the wake's), so flush's write is deterministically the third
-        // one — and therefore instant — only in the FIXED build. Under the mutation, flush's write
-        // and the wake's race for slot #2, so exactly one of them is slow and which one depends on
-        // resume order. The conclusion survives either way: whichever wins the slot, the mutated
-        // flush persists its pre-wake `.focus(1500)` and returns without awaiting the wake, so
-        // `savedSnapshots.last` is that stale row in both orders. That is what this case detects.
+        // Three callers share `applySnapshotWriteDelay`'s counter here (the start's write, flush's
+        // own, the wake's). Under the MUTATION (F80's fix removed — flush never drains
+        // `pendingWake`), flush's own write deterministically claims slot #2, not by winning an
+        // unpredictable race (an earlier version of this comment argued exactly that hedge —
+        // round 10, F123, restating the shared-budget error F88 was raised to correct): once both
+        // flush and the wake resume from awaiting the start's write (slot #1), flush calls
+        // `store.saveLiveSnapshot` directly, while the wake must first cross its OWN suspension
+        // point — `freshestSnapshotForWake()`'s `store.loadLiveSnapshot()` read (`:534`) — before it
+        // can even attempt a write. That extra hop means flush always reaches
+        // `applySnapshotWriteDelay` first, claiming slot #2 (SLOW, its payload the pre-wake
+        // `controller.snapshot()` — the wake hasn't reconciled anything yet at this instant) while
+        // the wake's write becomes slot #3 (instant, past `slowWrites: 2`). So under the mutation
+        // the wake's write lands FIRST — almost immediately — and flush's own slow write lands
+        // ~100 ms later, overwriting it: `savedSnapshots.last`, at the moment flush returns (as soon
+        // as its own write lands), is flush's stale pre-wake `.focus(1500)`, not the wake's fresh
+        // realignment. That is what this case detects — not an unpredictable race, but a
+        // deterministic ordering the suspension-point asymmetry guarantees.
         let store = DelayedSessionStoring(writeDelay: .milliseconds(100), slowWrites: 2)
         let coordinator = SessionPersistenceCoordinator(store: store)
         coordinator.attach(to: controller)

@@ -23,6 +23,11 @@ final class SessionPersistenceCoordinator {
 
     /// The last state *case* observed — compared by case, never by payload, since
     /// `.focus(remaining:)` changes its associated value every tick with no case change owed.
+    /// `@ObservationIgnored`: written on every state change including same-case ticks — i.e. once
+    /// per second while counting, more registrar traffic than `onDrainBegan` below — and no view
+    /// reads it either (round 11, F132: `onDrainBegan` was the only one of this type's seven
+    /// non-UI stored properties annotated, on a rationale that applies at least as strongly here).
+    @ObservationIgnored
     private var lastCase: TimerStateCase?
 
     /// Consecutive failed writes across **every** write path (transition, restore, wake, exit) —
@@ -75,6 +80,8 @@ final class SessionPersistenceCoordinator {
     ///   either chain moved DURING that write — drains and writes again, until a full pass observes
     ///   neither chain move. That is what makes its final write always reflect whatever the chains
     ///   most recently settled to, without needing to literally be one of their links.
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above (round 11, F132).
+    @ObservationIgnored
     private var pendingWrite: Task<Void, Never>?
 
     /// Fired synchronously at the very top of `drainPendingOperations()`, before it reads either
@@ -207,6 +214,8 @@ final class SessionPersistenceCoordinator {
     /// keeps `controller.state` numerically correct regardless, which is what let this hide for a
     /// round, but flow 3's own write — the fresh anchor a subsequent crash would restore from —
     /// never happened (round 9, F91).
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above (round 11, F132).
+    @ObservationIgnored
     private var owedWriteGeneration = 0
 
     /// Bumped on the subset of the above that the ENGINEER caused — `StateChangeOrigin.command`,
@@ -231,6 +240,8 @@ final class SessionPersistenceCoordinator {
     ///
     /// `restore()`'s start-then-cancel scenario (F54) is two COMMANDS (idle→focus, focus→idle),
     /// both owed, so both still bump this and the guard still fires.
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above (round 11, F132).
+    @ObservationIgnored
     private var userCommandGeneration = 0
 
     /// True while `restore()`/`realignAfterWake()` is driving `controller.reconcile(_:)` itself.
@@ -241,6 +252,8 @@ final class SessionPersistenceCoordinator {
     /// (which fires the hook) synchronously, before returning, so the check happens while this
     /// flag is still `true`; checking it later, inside the spawned `Task`, would race, since that
     /// `Task` only runs after the caller's synchronous block (and the flag reset) has finished.
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above (round 11, F132).
+    @ObservationIgnored
     private var isApplyingControlledReconcile = false
 
     init(store: any SessionStoring) {
@@ -509,6 +522,8 @@ final class SessionPersistenceCoordinator {
     /// wake's read has no equivalent of `restore()`'s `hasCompletedRestore` guard, so without this
     /// a ⌘Q landing during a wake's disk read persisted the un-realigned pre-wake state — the
     /// entire sleep interval silently lost on the next launch.
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above (round 11, F132).
+    @ObservationIgnored
     private var pendingWake: Task<Void, Never>?
 
     /// Wake realignment (flow 3, spec AC-02/AC-09b) — identical read → reconcile → apply
@@ -643,10 +658,15 @@ final class SessionPersistenceCoordinator {
         // `SessionController`'s tick loop is still live for the whole of the flush — a quit does not
         // stop it — and the wake observer is still installed, which is precisely the premise of this
         // function's own regression tests. The real bound is two-part:
-        //  1. The supply of chain-moving events is finite. A same-case tick owes no write and moves
-        //     neither chain (see `attach`'s closure), so only CASE-CROSSING ticks re-arm the loop,
-        //     and a segment sequence can cross a finite number of boundaries without a new command
-        //     (`.focus`→`.overtime` once, a focus expiring once, a break ending once). Wakes are
+        //  1. The supply of chain-moving events is finite — CONDITIONAL on `autoStartEnabled: false`
+        //     (`AppSettings.mvpDefaults`, `SessionController.swift`): a same-case tick owes no write
+        //     and moves neither chain (see `attach`'s closure), so only CASE-CROSSING ticks re-arm
+        //     the loop, and a segment sequence can cross a finite number of boundaries without a new
+        //     command (`.focus`→`.overtime` once, a focus expiring once, a break ending once) — ONLY
+        //     because nothing auto-chains into the next segment (round 11, F131: an earlier version
+        //     of this point omitted that condition; with auto-start on, `settleFocusBoundary` and
+        //     `completeBreak`, `Packages/FocusCore/Sources/FocusCore/Engine/Transitions.swift`, chain
+        //     focus↔break indefinitely, and point 1 alone would not bound the loop). Wakes are
         //     external OS events, not something this loop generates.
         //  2. `AppComposition.terminate` races this entire call against `terminateFlushTimeout`
         //     using `awaitWithTimeout`, which ABANDONS the loser rather than joining it — so even a
