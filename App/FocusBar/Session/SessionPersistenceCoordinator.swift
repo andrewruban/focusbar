@@ -534,6 +534,20 @@ final class SessionPersistenceCoordinator {
     private func performWakeRealignment() async {
         guard let controller else { return }
 
+        // Defer entirely to `restore()` while it hasn't yet completed. Reconciling and writing
+        // here can otherwise race ahead of a launch `restore()`'s own still-in-flight read: for an
+        // incompatible-version row, this call's `reconcile` correctly resets it to idle and writes
+        // that fresh, valid row back — silently, per AC-02 — before `restore()`'s read (which can
+        // sample the row at completion) ever sees the bytes that made it unrestorable. `restore()`
+        // then reads back a valid idle row and concludes nothing was wrong, permanently losing
+        // AC-05's notice along with the only evidence that would have proven it necessary (review
+        // round 11, F128). Nothing is lost by waiting: `restore()`'s own reconcile computes the
+        // identical elapsed-since-`capturedAt` math this call would, on the same retained row, so a
+        // wake landing in this narrow window is fully subsumed by the restore that is already
+        // about to run — only the double-write's ability to clobber `restore()`'s evidence is
+        // removed.
+        guard hasCompletedRestore else { return }
+
         // Drain any in-flight transition write before reading, mirroring `flushBeforeExit` — for
         // the identical reason (F17): the stored row lags the engine while a write is merely
         // outstanding, not only while writes are failing. Without this, a wake landing mid-write

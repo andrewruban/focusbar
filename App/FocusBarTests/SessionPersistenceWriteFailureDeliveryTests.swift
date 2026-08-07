@@ -127,6 +127,10 @@ struct SessionPersistenceWriteFailureDeliveryTests {
         let store = SpySessionStoring()
         await store.setStubbedLoadError(SpySessionStoring.UnreadableSnapshot())
         let (controller, coordinator, _) = startedCoordinator(store)
+        // A completed launch restore — sets `hasCompletedRestore`, the precondition
+        // `realignAfterWake` now requires (F128). Also exercises restore()'s own unreadable-snapshot
+        // path first, exactly as production would.
+        await coordinator.restore()
 
         // Writes are healthy; only the read fails.
         await coordinator.realignAfterWake()
@@ -147,6 +151,11 @@ struct SessionPersistenceWriteFailureDeliveryTests {
         let store = SpySessionStoring()
         await store.setStubbedLoadError(SpySessionStoring.UnreadableSnapshot())
         let (controller, coordinator, _) = startedCoordinator(store)
+        // A completed launch restore — sets `hasCompletedRestore`, the precondition
+        // `realignAfterWake` now requires (F128). The load error is already stubbed, so this
+        // exercises restore()'s own unreadable-snapshot path exactly as production would hit it
+        // first, before any wake.
+        await coordinator.restore()
 
         await coordinator.realignAfterWake()
 

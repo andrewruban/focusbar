@@ -18,11 +18,15 @@ struct SessionPersistenceWakeSafetyTests {
         let clock = TestClock()
         let controller = SessionController(clock: clock)
         let store = SpySessionStoring()
-        // The store still holds the pre-session idle state — the lagging row.
-        await store.setStubbedSnapshot(makeSnapshot(state: .idle, capturedAt: clock.now))
-
         let coordinator = SessionPersistenceCoordinator(store: store)
         coordinator.attach(to: controller)
+        // A completed launch restore against a fresh install — sets `hasCompletedRestore`, the
+        // precondition `realignAfterWake` now requires (F128); without it wake no-ops and this
+        // test's own assertion (the session survives) would hold vacuously.
+        await coordinator.restore()
+
+        // The store still holds the pre-session idle state — the lagging row.
+        await store.setStubbedSnapshot(makeSnapshot(state: .idle, capturedAt: clock.now))
 
         // The volume goes read-only, then the Engineer starts a focus. The write fails.
         await store.setShouldThrowOnWrite(true)
@@ -45,14 +49,18 @@ struct SessionPersistenceWakeSafetyTests {
         let clock = TestClock(now: Date(timeIntervalSince1970: 1_700_000_000))
         let controller = SessionController(clock: clock)
         let store = SpySessionStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+        // A completed launch restore against a fresh install — sets `hasCompletedRestore`, the
+        // precondition `realignAfterWake` now requires (F128).
+        await coordinator.restore()
+
         // A focus captured 500s ago with 1500s remaining -> 1000s remaining now.
         await store.setStubbedSnapshot(makeSnapshot(
             state: .focus(remaining: .seconds(1500)),
             capturedAt: Date(timeIntervalSince1970: 1_699_999_500)
         ))
 
-        let coordinator = SessionPersistenceCoordinator(store: store)
-        coordinator.attach(to: controller)
         await coordinator.realignAfterWake()
 
         if case .focus(let remaining) = controller.state {
@@ -69,6 +77,10 @@ struct SessionPersistenceWakeSafetyTests {
         let store = SpySessionStoring()
         let coordinator = SessionPersistenceCoordinator(store: store)
         coordinator.attach(to: controller)
+        // A completed launch restore against a fresh install — sets `hasCompletedRestore`, the
+        // precondition `realignAfterWake` now requires (F128); without it wake no-ops and this
+        // test's own assertion (the session survives) would hold vacuously.
+        await coordinator.restore()
 
         controller.start(focusDuration: .seconds(1500), title: nil)
         try await Task.sleep(for: .milliseconds(30))

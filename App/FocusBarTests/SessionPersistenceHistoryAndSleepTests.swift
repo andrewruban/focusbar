@@ -56,6 +56,13 @@ struct SessionPersistenceHistoryAndSleepTests {
         let clock = TestClock(now: Date(timeIntervalSince1970: 1_700_000_000))
         let controller = SessionController(clock: clock)
         let store = SpySessionStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+        // A completed launch restore against a fresh install (nothing yet stubbed) — sets
+        // `hasCompletedRestore`, the precondition `realignAfterWake` now requires (F128), matching
+        // production: `restore()` always runs immediately at launch, well before any wake.
+        await coordinator.restore()
+
         // Overtime OFF and the planned length already passed while asleep -> the engine emits a
         // completed focus on reconcile.
         await store.setStubbedSnapshot(makeSnapshot(
@@ -64,8 +71,6 @@ struct SessionPersistenceHistoryAndSleepTests {
             overtimeEnabled: false
         ))
 
-        let coordinator = SessionPersistenceCoordinator(store: store)
-        coordinator.attach(to: controller)
         await coordinator.realignAfterWake()
 
         #expect(await store.recordedSessions.count == 1,
@@ -84,16 +89,19 @@ struct SessionPersistenceHistoryAndSleepTests {
         let (store, _) = try makeStore()
         let clock = TestClock(now: Date(timeIntervalSince1970: 1_700_000_000))
 
+        let controller = SessionController(clock: clock)
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+        // A completed launch restore against a fresh install — sets `hasCompletedRestore`, the
+        // precondition `realignAfterWake` now requires (F128).
+        await coordinator.restore()
+
         // Seed the store with a pre-sleep focus whose planned length passes during the sleep.
         try await store.saveLiveSnapshot(makeSnapshot(
             state: .focus(remaining: .seconds(1500)),
             capturedAt: Date(timeIntervalSince1970: 1_699_998_000),
             overtimeEnabled: false
         ))
-
-        let controller = SessionController(clock: clock)
-        let coordinator = SessionPersistenceCoordinator(store: store)
-        coordinator.attach(to: controller)
 
         await coordinator.realignAfterWake()
         let afterFirst = try await store.loadHistory().sessions.count

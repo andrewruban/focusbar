@@ -282,12 +282,17 @@ struct SessionPersistenceCoordinatorWakeTests {
         let clock = TestClock(now: Date(timeIntervalSince1970: 1_700_001_000))
         let controller = SessionController(clock: clock)
         let store = SpySessionStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+        // A completed launch restore against a fresh install (nothing yet stubbed) — sets
+        // `hasCompletedRestore`, the precondition `realignAfterWake` now requires (F128), matching
+        // production: `restore()` always runs immediately at launch, well before any wake.
+        await coordinator.restore()
+
         await store.setStubbedSnapshot(makeSnapshot(
             state: .focus(remaining: .seconds(1500)),
             capturedAt: Date(timeIntervalSince1970: 1_700_000_500)
         ))
-        let coordinator = SessionPersistenceCoordinator(store: store)
-        coordinator.attach(to: controller)
 
         await coordinator.realignAfterWake()
 
@@ -305,13 +310,17 @@ struct SessionPersistenceCoordinatorWakeTests {
         let clock = TestClock(now: Date(timeIntervalSince1970: 1_700_000_000))
         let controller = SessionController(clock: clock)
         let store = SpySessionStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+        // A completed launch restore against a fresh install — sets `hasCompletedRestore`, the
+        // precondition `realignAfterWake` now requires (F128).
+        await coordinator.restore()
+
         // capturedAt is LATER than the clock's now — the system clock moved backward.
         await store.setStubbedSnapshot(makeSnapshot(
             state: .focus(remaining: .seconds(900)),
             capturedAt: Date(timeIntervalSince1970: 1_700_000_100)
         ))
-        let coordinator = SessionPersistenceCoordinator(store: store)
-        coordinator.attach(to: controller)
 
         await coordinator.realignAfterWake()
 
@@ -327,12 +336,16 @@ struct SessionPersistenceCoordinatorWakeTests {
         let clock = TestClock(now: Date(timeIntervalSince1970: 1_700_001_000))
         let controller = SessionController(clock: clock)
         let store = SpySessionStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+        // A completed launch restore against a fresh install — sets `hasCompletedRestore`, the
+        // precondition `realignAfterWake` now requires (F128).
+        await coordinator.restore()
+
         await store.setStubbedSnapshot(makeSnapshot(
             state: .focus(remaining: .seconds(1500)),
             capturedAt: Date(timeIntervalSince1970: 1_700_000_500)
         ))
-        let coordinator = SessionPersistenceCoordinator(store: store)
-        coordinator.attach(to: controller)
         // A private center: NSWorkspace.shared.notificationCenter is process-global, and this
         // suite's post would otherwise be visible to any other suite's live observer too (review
         // 2026-08-05 round 4, F51).

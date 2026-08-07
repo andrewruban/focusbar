@@ -38,6 +38,16 @@ actor DelayedSessionStoring: SessionStoring {
     let slowWrites: Int
     private var snapshotWriteCount = 0
 
+    /// How many of the first `loadLiveSnapshot()` calls are slow (governed by `loadDelay`) — the
+    /// read analogue of `slowWrites`. Both a launch `restore()` and a racing `realignAfterWake()`
+    /// read through this same actor with the identical `loadDelay`, so without a way to make one
+    /// read linger while a later one returns instantly, the two can only race on near-identical
+    /// timing instead of resolving in the specific order a case needs (review round 11, F128's
+    /// regression test: restore's read must still be in flight when a racing wake's read, reconcile,
+    /// and write all land first). Counted against `loadCallCount` below — the same counter the read
+    /// handshake uses, since both answer "which read is this."
+    let slowReads: Int
+
     /// Which instant `loadLiveSnapshot()` samples its row at — call time (`false`, the default) or
     /// completion of the read (`true`). Both are physically realistic for a real SQLite read whose
     /// latency `loadDelay` models: a real read can return either the row present when it started
@@ -63,12 +73,14 @@ actor DelayedSessionStoring: SessionStoring {
         writeDelay: Duration = .zero,
         recordDelay: Duration = .zero,
         slowWrites: Int = .max,
+        slowReads: Int = .max,
         samplesRowAtCompletion: Bool = false
     ) {
         self.loadDelay = loadDelay
         self.writeDelay = writeDelay
         self.recordDelay = recordDelay
         self.slowWrites = slowWrites
+        self.slowReads = slowReads
         self.samplesRowAtCompletion = samplesRowAtCompletion
     }
 
@@ -76,22 +88,32 @@ actor DelayedSessionStoring: SessionStoring {
     func setLoadError(_ error: Error?) { loadError = error }
     struct Failure: Error {}
 
-    /// Signalling that the read has STARTED, so a test can act inside the window rather than
+    /// Signalling that a read has STARTED, so a test can act inside the window rather than
     /// guessing at it with a wall-clock sleep short enough to land there (review 2026-08-05
     /// round 2, F31). Without this, a stalled host let `restore()` finish first and the race test
     /// passed without ever entering the race.
-    private var loadHasBegun = false
-    private var loadBegunWaiters: [CheckedContinuation<Void, Never>] = []
+    ///
+    /// Counted, not one-shot (review round 11, F128's collateral tests): once a case needs a
+    /// fresh-install `restore()` to run BEFORE the read under test — the precondition
+    /// `realignAfterWake` now requires — that restore is itself a read on this same store. A
+    /// one-shot latch would resolve on THAT read and let the test proceed before the read it
+    /// actually meant to wait for (the wake's) had even begun, racing non-deterministically instead
+    /// of synchronizing. `atLeast:` (default 1, the prior one-shot behaviour) lets a case wait for
+    /// the Nth read specifically — unlike the write handshake's `atLeast:`, which round 10's F122
+    /// found no case ever needed, this one has real, exercised call sites (below).
+    private var loadCallCount = 0
+    private var loadBegunWaiters: [(threshold: Int, continuation: CheckedContinuation<Void, Never>)] = []
 
-    func waitUntilLoadBegins() async {
-        if loadHasBegun { return }
-        await withCheckedContinuation { loadBegunWaiters.append($0) }
+    func waitUntilLoadBegins(atLeast threshold: Int = 1) async {
+        if loadCallCount >= threshold { return }
+        await withCheckedContinuation { loadBegunWaiters.append((threshold, $0)) }
     }
 
     private func signalLoadBegan() {
-        loadHasBegun = true
-        for waiter in loadBegunWaiters { waiter.resume() }
-        loadBegunWaiters.removeAll()
+        loadCallCount += 1
+        let ready = loadBegunWaiters.filter { loadCallCount >= $0.threshold }
+        loadBegunWaiters.removeAll { loadCallCount >= $0.threshold }
+        for waiter in ready { waiter.continuation.resume() }
     }
 
     /// The same handshake for writes, so a test can act once a write is genuinely in flight rather
@@ -119,8 +141,8 @@ actor DelayedSessionStoring: SessionStoring {
     }
 
     func loadLiveSnapshot() async throws -> Snapshot? {
-        signalLoadBegan()
-        if loadDelay != .zero { try? await Task.sleep(for: loadDelay) }
+        signalLoadBegan()   // increments loadCallCount
+        if loadDelay != .zero, loadCallCount <= slowReads { try? await Task.sleep(for: loadDelay) }
         if let loadError { throw loadError }
         // Sample at completion ONLY when opted in (round 6, F65; gated round 7, F74 — see
         // `samplesRowAtCompletion`'s doc for the selection rule and why defaulting it "on" silently
@@ -337,139 +359,46 @@ struct SessionPersistenceLifecycleRaceTests {
         withExtendedLifetime(controller) {}
     }
 
-    /// F64 — the comment justifying the live-input guard (then a `hasSeenLiveInput` flag, then round
-    /// 9's F101 single `liveInputGeneration` counter, since round 10's F112 the `userCommandGeneration`
-    /// half of a split pair — see that variable's doc) as a replacement
-    /// for the plain state check claimed "every transition sets it before changing state", but
-    /// `attach`'s closure returns early whenever `isApplyingControlledReconcile` is true — so a
-    /// wake's own reconcile call moves the engine away from `.idle` WITHOUT bumping it. A
-    /// late-arriving `restore()` (its own read landing after the wake) then sees no genuine live
-    /// input recorded and proceeds to reconcile the stale, pre-wake snapshot it read — clobbering
-    /// the wake-realigned session (review 2026-08-06 round 6, F64). Reproduced deterministically
-    /// (wake fully settles, THEN restore runs) rather than via real concurrency, since the logical
-    /// defect — a controlled-reconcile state change not registering as "live input already won" —
-    /// is the same either way. Also carries F103's regression assertion (the `pendingNotice` check
-    /// at the end): leaving the session untouched is necessary but not sufficient — the Engineer is
-    /// still owed the AC-01 confirmation for a resumed session, even though the wake, not this
-    /// `restore()` call, is what actually applied it (review 2026-08-06 round 9, F103). Kept in the
-    /// same deterministic (non-overlapping) scenario as F64 rather than a separate racing one: an
-    /// overlapping-timing version of this test raced restore's own read against wake's, with no
-    /// guarantee which resolved first, and was flaky for exactly that reason.
-    @Test("restore() must not reconcile a stale snapshot over a session wake already realigned")
-    func restoreAfterWakeDoesNotReapplyStaleSnapshot() async throws {
+    /// F64/F103/F112's original scenario — a wake fully realigning the session BEFORE a late-arriving
+    /// `restore()` read — is now structurally unreachable: `performWakeRealignment` refuses to do
+    /// anything at all before `restore()` has completed (F128), so "wake settles, THEN restore runs"
+    /// can no longer happen. That is a strictly stronger fix than the six rounds of bump-site tuning
+    /// (F54, F64, F85, F91, F103, F112) that preceded it — it removes the race's precondition instead
+    /// of teaching `restore()` to recognise its aftermath. This test pins the two halves of the new
+    /// invariant directly: an early wake attempt has NO effect (no state change, no write — the
+    /// inertness F128 relies on), and `restore()` then reconciles the very same retained snapshot and
+    /// delivers AC-01's confirmation entirely on its own, with no help from — or need to detect — a
+    /// wake that never ran.
+    @Test("a wake attempted before restore has completed is inert; restore() alone reconciles and confirms")
+    func wakeBeforeRestoreCompletesIsInertRestoreConfirmsAlone() async throws {
         let clock = TestClock()
         let controller = SessionController(clock: clock)
-        // samplesRowAtCompletion: true — the wake's own write below must be what the later
-        // restore() reads, not the original seeded stub (F74).
-        let store = DelayedSessionStoring(samplesRowAtCompletion: true)
-        // The pre-wake row on disk, read once by realignAfterWake() below.
-        await store.setStubbedSnapshot(
-            makeSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now)
-        )
+        let store = DelayedSessionStoring()
         let coordinator = SessionPersistenceCoordinator(store: store)
         coordinator.attach(to: controller)
 
-        // Wake realigns first — moves the engine via a CONTROLLED reconcile, which must not count
-        // as "nothing has happened yet".
+        // A wake fires before any restore has ever run — `hasCompletedRestore` is still false.
         await coordinator.realignAfterWake()
-        guard case .focus(let afterWake) = controller.state else {
-            Issue.record("setup failed: wake should have realigned to .focus, got \(controller.state)")
-            return
+        if case .idle = controller.state {} else {
+            Issue.record("a wake before restore has completed must have no effect at all, got \(controller.state)")
         }
-        #expect(afterWake == .seconds(1500))
+        #expect(await store.savedSnapshots.isEmpty, "an early wake must not write anything either")
 
-        // Time passes; restore() runs and reads the row the WAKE itself just wrote (read-your-
-        // writes), still stamped at the pre-advance time. It must treat the engine's already-
-        // non-idle state (however it got there) as live input having already won.
+        // The retained snapshot restore() will read — unrelated to (and untouched by) the inert wake.
+        await store.setStubbedSnapshot(
+            makeSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now)
+        )
         clock.advance(by: .seconds(300))
         await coordinator.restore()
 
         guard case .focus(let afterRestore) = controller.state else {
-            Issue.record("restore() must not clobber the wake-realigned session, got \(controller.state)")
+            Issue.record("restore() must reconcile the retained session on its own, got \(controller.state)")
             return
         }
-        #expect(afterRestore == .seconds(1500),
-                "restore() re-applied the stale pre-wake snapshot instead of leaving the wake-realigned state alone")
-
-        // F103 — leaving the session untouched is not the whole obligation: the Engineer still
-        // resumed a session across this relaunch and is still owed AC-01's confirmation, even
-        // though the wake — not this `restore()` call — was the one that actually applied it.
-        // Checked directly, not via `refreshPendingNotice()`: `DelayedSessionStoring.setNoticePending`
-        // is a no-op stub that never persists what `pendingNotices()` would read back, so
-        // re-querying through the store would incorrectly reset this to nil. The property under
-        // test is `restore()`'s own in-memory `queueNotice` call on this branch (review 2026-08-06
-        // round 9, F103).
-        #expect(coordinator.pendingNotice == .restoreBanner, """
-            the Engineer must still be told a session was resumed — AC-01's confirmation is owed \
-            whether restore() or a racing wake was the one that actually applied it
-            """)
-        withExtendedLifetime(controller) {}
-    }
-
-    /// F112 — `liveInputGeneration` was being asked two DIFFERENT questions by two callers, and a
-    /// timer-driven transition answers them differently. `performWakeRealignment` asks "was any
-    /// write owed during my read?" (a case-crossing tick owes one, so it must block the reconcile —
-    /// otherwise wake reverts the tick's own transition). `restore()` asks "did the ENGINEER act
-    /// during my read?" — and for that question a tick is not the Engineer. With one counter serving
-    /// both, a case-crossing tick (`.focus`→`.overtime`) firing between a racing wake's reconcile
-    /// and a late `restore()`'s read made `restore()` take its `> 0` branch and return with NO
-    /// `.restoreBanner` — the resumed session confirmed by nothing, i.e. round 9's F103 recurring
-    /// through a different door (review 2026-08-06 round 10, F112). Sixth round this one counter's
-    /// dual meaning has produced a finding (F54, F64, F85, F91, F103, F112), hence the split into
-    /// `owedWriteGeneration` (wake's question) and `userCommandGeneration` (restore's question).
-    ///
-    /// Deterministic sequencing (wake settles → tick → restore), matching
-    /// `restoreAfterWakeDoesNotReapplyStaleSnapshot`'s precedent above: the logical defect is a
-    /// timer-driven transition being counted as Engineer action, which does not need real
-    /// concurrency to demonstrate, and an overlapping-timing version of that test was flaky.
-    @Test("a case-crossing TICK is not Engineer input — restore() still owes the AC-01 confirmation")
-    func tickDuringRestoreReadDoesNotSuppressTheRestoreConfirmation() async throws {
-        let clock = TestClock()
-        // A long tick interval so the ONLY tick in this test is the explicit one below — the
-        // background loop `syncTickLoop` starts once the wake leaves the engine counting must not
-        // add unscheduled transitions and make the assertions timing-dependent.
-        let controller = SessionController(clock: clock, tickInterval: .seconds(3600))
-        // samplesRowAtCompletion: true — the later restore() must read the row the wake/tick wrote,
-        // not the original seeded stub (F74).
-        let store = DelayedSessionStoring(samplesRowAtCompletion: true)
-        // A pre-sleep focus with only 10s left, so a single tick past it crosses into `.overtime`.
-        await store.setStubbedSnapshot(
-            makeSnapshot(state: .focus(remaining: .seconds(10)), capturedAt: clock.now)
-        )
-        let coordinator = SessionPersistenceCoordinator(store: store)
-        coordinator.attach(to: controller)
-
-        // The wake realigns first — a CONTROLLED reconcile, which by design bumps neither counter.
-        await coordinator.realignAfterWake()
-        guard case .focus = controller.state else {
-            Issue.record("setup failed: wake should have realigned to .focus, got \(controller.state)")
-            return
-        }
-
-        // The focus now expires on a routine TIMER tick — no Engineer involved. It crosses
-        // `.focus`→`.overtime`, so it genuinely OWES a write (wake's question: yes), but it is not
-        // Engineer input (restore's question: no).
-        clock.advance(by: .seconds(30))
-        controller.tick()
-        guard case .overtime = controller.state else {
-            Issue.record("setup failed: the tick should have crossed into .overtime, got \(controller.state)")
-            return
-        }
-
-        // restore()'s read lands after all of that. The Engineer resumed a session across this
-        // relaunch and is owed AC-01's confirmation; a timer tick must not have cancelled that debt.
-        await coordinator.restore()
-
-        guard case .overtime = controller.state else {
-            Issue.record("restore() must not clobber the wake-realigned, tick-advanced session, got \(controller.state)")
-            return
-        }
-        // Checked on the coordinator, not through `refreshPendingNotice()` — `DelayedSessionStoring`
-        // is a no-op notice stub, so re-querying the store would incorrectly read back nil (the same
-        // reasoning as the F103 assertion above).
-        #expect(coordinator.pendingNotice == .restoreBanner, """
-            a routine timer tick is not Engineer input — AC-01's confirmation is still owed for the \
-            session the Engineer resumed, whoever applied it
+        #expect(afterRestore == .seconds(1200), "restore()'s own reconcile must reflect the elapsed time")
+        #expect(await store.noticesOnWrites.contains(.restoreBanner), """
+            the Engineer must be told a session was resumed — restore()'s own reconcile now delivers \
+            this confirmation unaided, since a wake can no longer apply it first
             """)
         withExtendedLifetime(controller) {}
     }
@@ -487,11 +416,16 @@ struct SessionPersistenceLifecycleRaceTests {
         // start's write land BEFORE the wake's read, so the read sees the live focus rather than
         // the stale idle stub; without the drain the read would return the stub instead (F74).
         let store = DelayedSessionStoring(writeDelay: .milliseconds(200), slowWrites: 1, samplesRowAtCompletion: true)
-        await store.setStubbedSnapshot(makeSnapshot(state: .idle, capturedAt: clock.now))
-
         let coordinator = SessionPersistenceCoordinator(store: store)
         coordinator.attach(to: controller)
+        // A completed launch restore against a fresh install (nothing yet stubbed, so no write is
+        // issued and `slowWrites`' single slot stays reserved for the start's write below) — sets
+        // `hasCompletedRestore`, the precondition `realignAfterWake` now requires (F128); without
+        // it wake no-ops and this test's own assertion would hold vacuously regardless of the drain
+        // it claims to exercise.
+        await coordinator.restore()
 
+        await store.setStubbedSnapshot(makeSnapshot(state: .idle, capturedAt: clock.now))
         controller.start(focusDuration: .seconds(1500), title: "started just before a wake")
         // The transition write for `start` is chained and slow. Act once it is genuinely in flight.
         await store.waitUntilWriteBegins()
@@ -708,27 +642,34 @@ struct SessionPersistenceLifecycleRaceTests {
         let controller = SessionController(clock: clock)
         // samplesRowAtCompletion: false (the default) — the wake must see the SEEDED pre-sleep stub.
         let store = DelayedSessionStoring(loadDelay: .milliseconds(150))
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+        // A completed launch restore against a fresh install (nothing yet stubbed) — sets
+        // `hasCompletedRestore`, the precondition `realignAfterWake` now requires (F128); without
+        // it wake no-ops and the handshake below never fires.
+        await coordinator.restore()
+
         // The retained focus from before the sleep — what the wake will read and realign across.
         await store.setStubbedSnapshot(
             makeSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now)
         )
-        let coordinator = SessionPersistenceCoordinator(store: store)
-        coordinator.attach(to: controller)
 
-        // No prior transition is needed here (round 8, F83 — the previous version's `start()` +
-        // `cancel()` + two 20 ms sleeps existed only to make `lastAttemptedSnapshot != nil` before
-        // flush ran, but that field is set inside a CHAINED write, so on a loaded host the sleeps
-        // could elapse before it landed and flush would bail at its own guard, writing nothing —
-        // passing the test whether or not the fix was present). With F80's fix, flushBeforeExit's
-        // combined drain awaits `pendingWake` itself before ever reaching its guard, and it is
-        // wake's RECONCILE — not its write landing (round 9, F105: an earlier version of this
-        // comment named the wrong mechanism) — that sets `lastAttemptedSnapshot`, satisfying the
-        // guard as a genuine consequence of the fix rather than an unrelated setup step.
+        // No prior transition is needed here (round 8, F83). `flushBeforeExit`'s own guard 2
+        // (`hasCompletedRestore || lastAttemptedSnapshot != nil`) is already satisfied by the
+        // fresh-install restore above, via `hasCompletedRestore` — a different route than the one
+        // this comment originally described (round 9, F105 / round 10, F111 both concerned an
+        // earlier version of this note; since F128 requires a genuine restore before any wake can
+        // run at all, that restore now satisfies guard 2 on its own, before the wake ever reads).
+        // What is actually under test here is unrelated to guard 2: whether `flushBeforeExit`'s
+        // combined drain (F80) awaits the in-flight `pendingWake` before writing, not racing ahead
+        // of it.
 
         // The Mac sleeps 300s, then wakes — the wake's read begins.
         clock.advance(by: .seconds(300))
         let waking = Task { @MainActor in await coordinator.realignAfterWake() }
-        await store.waitUntilLoadBegins()
+        // `atLeast: 2` — the fresh-install restore above was read #1; this waits for the WAKE's own
+        // read specifically, not the earlier one a one-shot latch would have resolved on instead.
+        await store.waitUntilLoadBegins(atLeast: 2)
 
         // The Engineer quits WHILE the wake's read is still in flight.
         await coordinator.flushBeforeExit()
@@ -810,13 +751,18 @@ struct SessionPersistenceLifecycleRaceTests {
         let clock = TestClock()
         let controller = SessionController(clock: clock)
         let store = DelayedSessionStoring(loadDelay: .milliseconds(120))
-        await store.setStubbedSnapshot(makeSnapshot(state: .idle, capturedAt: clock.now))
         let coordinator = SessionPersistenceCoordinator(store: store)
         coordinator.attach(to: controller)
+        // A completed launch restore against a fresh install — sets `hasCompletedRestore`, the
+        // precondition `realignAfterWake` now requires (F128).
+        await coordinator.restore()
+
+        await store.setStubbedSnapshot(makeSnapshot(state: .idle, capturedAt: clock.now))
 
         clock.advance(by: .seconds(300))
         let waking = Task { @MainActor in await coordinator.realignAfterWake() }
-        await store.waitUntilLoadBegins()
+        // `atLeast: 2` — the fresh-install restore above was read #1; wait for the wake's own read.
+        await store.waitUntilLoadBegins(atLeast: 2)
 
         // The Engineer clicks through and starts a focus before the wake's read lands.
         controller.start(focusDuration: .seconds(1500), title: "started during wake's read")
@@ -849,12 +795,16 @@ struct SessionPersistenceLifecycleRaceTests {
         let clock = TestClock()
         let controller = SessionController(clock: clock)
         let store = DelayedSessionStoring(loadDelay: .milliseconds(120))
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+        // A completed launch restore against a fresh install — sets `hasCompletedRestore`, the
+        // precondition `realignAfterWake` now requires (F128).
+        await coordinator.restore()
+
         // The retained pre-sleep row: the SAME focus that is about to be cancelled below.
         await store.setStubbedSnapshot(
             makeSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now)
         )
-        let coordinator = SessionPersistenceCoordinator(store: store)
-        coordinator.attach(to: controller)
 
         // A focus already running BEFORE the wake's read begins — unlike F85's test above, which
         // starts from idle.
@@ -862,7 +812,8 @@ struct SessionPersistenceLifecycleRaceTests {
 
         clock.advance(by: .seconds(300))
         let waking = Task { @MainActor in await coordinator.realignAfterWake() }
-        await store.waitUntilLoadBegins()
+        // `atLeast: 2` — the fresh-install restore above was read #1; wait for the wake's own read.
+        await store.waitUntilLoadBegins(atLeast: 2)
 
         // The Engineer cancels DURING the wake's read — the engine returns to `.idle`, the same
         // case the retained pre-sleep snapshot would reconcile to if nothing had happened.
@@ -893,11 +844,16 @@ struct SessionPersistenceLifecycleRaceTests {
         let clock = TestClock()
         let controller = SessionController(clock: clock)
         let store = DelayedSessionStoring(loadDelay: .milliseconds(120))
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+        // A completed launch restore against a fresh install — sets `hasCompletedRestore`, the
+        // precondition `realignAfterWake` now requires (F128); no write is issued (fresh install),
+        // so the write count the test baselines below is unaffected.
+        await coordinator.restore()
+
         await store.setStubbedSnapshot(
             makeSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now)
         )
-        let coordinator = SessionPersistenceCoordinator(store: store)
-        coordinator.attach(to: controller)
 
         // A focus already running before the wake's read begins — the documented common shape:
         // wake's window usually starts non-idle, unlike restore's.
@@ -905,7 +861,8 @@ struct SessionPersistenceLifecycleRaceTests {
 
         clock.advance(by: .seconds(300))
         let waking = Task { @MainActor in await coordinator.realignAfterWake() }
-        await store.waitUntilLoadBegins()
+        // `atLeast: 2` — the fresh-install restore above was read #1; wait for the wake's own read.
+        await store.waitUntilLoadBegins(atLeast: 2)
 
         // `performWakeRealignment` drains the start's own transition write before reading, so by
         // the time the read has begun (the handshake above), that write has already landed.
@@ -1106,6 +1063,50 @@ struct SessionPersistenceLifecycleRaceTests {
             return
         }
         #expect(remaining == .seconds(1500), "the Engineer's own command must still win the live session")
+        withExtendedLifetime(controller) {}
+    }
+
+    /// F128 — a wake racing before a launch `restore()`'s own read completes could reconcile an
+    /// incompatible-version row itself, correctly reset it to idle, and silently (AC-02) overwrite it
+    /// with a fresh valid one — before `restore()`'s own read, which samples the row at completion,
+    /// ever gets to see the bytes that made it unrestorable. `restore()` then reads back a valid,
+    /// idle row and concludes nothing was wrong: AC-05's "exactly one notice... once per unrestorable
+    /// snapshot" is never shown, and the incompatible row that would have proven it necessary is
+    /// already gone from disk, so no later launch re-queues it either (review round 11, F128).
+    @Test("a wake racing before restore's read completes must not erase AC-05's evidence")
+    func wakeRacingRestoreReadDoesNotEraseUnrestorableEvidence() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        // `slowReads: 1` — only restore's read (issued first) is slow; the wake's read, issued once
+        // restore's is already in flight, returns instantly, so the wake's reconcile+write land
+        // well before restore's read resumes. `samplesRowAtCompletion: true` — restore's read
+        // samples the row AT COMPLETION, the physically-realistic choice for a case whose premise
+        // is a write landing strictly after the read began (see that flag's own doc).
+        let store = DelayedSessionStoring(
+            loadDelay: .milliseconds(150), slowReads: 1, samplesRowAtCompletion: true
+        )
+        // An incompatible-version row — AC-05's exact shape.
+        await store.setStubbedSnapshot(makeSnapshot(
+            schemaVersion: TimerEngine.currentSchemaVersion + 1,
+            state: .focus(remaining: .seconds(1500)),
+            capturedAt: clock.now
+        ))
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        let restoring = Task { @MainActor in await coordinator.restore() }
+        await store.waitUntilLoadBegins()
+
+        // The Mac wakes while restore's own read is still outstanding.
+        let waking = Task { @MainActor in await coordinator.realignAfterWake() }
+        await waking.value
+        await restoring.value
+
+        #expect(await store.noticesOnWrites.contains(.unrestorableState), """
+            the incompatible-version snapshot restore() read must still be reported to the Engineer \
+            as reset, even though a racing wake reconciled — and silently overwrote — the same row \
+            first
+            """)
         withExtendedLifetime(controller) {}
     }
 }
