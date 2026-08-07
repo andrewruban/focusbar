@@ -883,6 +883,62 @@ struct SessionPersistenceLifecycleRaceTests {
         withExtendedLifetime(controller) {}
     }
 
+    /// F129 — round 10's F112 split `owedWriteGeneration` (wake's question: "was a write owed
+    /// during my read?") from `userCommandGeneration` (restore's question: "did the Engineer act?"),
+    /// but only the `restore()` half was ever pinned by a test that fails when the wrong counter is
+    /// read. The test directly above uses a SAME-CASE tick, which bumps NEITHER counter, so it
+    /// cannot tell them apart — swapping `performWakeRealignment`'s guard to read
+    /// `userCommandGeneration` instead of `owedWriteGeneration` left the entire 150-case suite green
+    /// (review round 11, F129). This pins the discriminating case: a CASE-CROSSING tick genuinely
+    /// owes a write (wake's question: yes) while being nobody's command (restore's question: no) —
+    /// reading the wrong counter here would let the wake reconcile the stale pre-sleep row straight
+    /// over the tick's own transition, reverting it and dropping the write flow 3 owes.
+    @Test("a case-crossing tick during the wake's own read must suppress its stale reconcile")
+    func caseCrossingTickDuringWakeReadSuppressesReconcile() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock, tickInterval: .seconds(3600))
+        let store = DelayedSessionStoring(loadDelay: .milliseconds(120))
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+        // A completed launch restore against a fresh install — sets `hasCompletedRestore`, the
+        // precondition `realignAfterWake` now requires (F128).
+        await coordinator.restore()
+
+        // A session already running with only 10s left, so a single tick crosses into `.overtime`.
+        controller.start(focusDuration: .seconds(10), title: nil)
+
+        // The stale pre-sleep row wake will read — deliberately different from where the tick will
+        // leave the live engine, so a wrongly-applied reconcile is visibly distinguishable.
+        await store.setStubbedSnapshot(
+            makeSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now)
+        )
+
+        clock.advance(by: .seconds(300))
+        let waking = Task { @MainActor in await coordinator.realignAfterWake() }
+        // `atLeast: 2` — the fresh-install restore above was read #1; wait for the wake's own read.
+        await store.waitUntilLoadBegins(atLeast: 2)
+
+        // A routine TIMER tick crosses `.focus` -> `.overtime` DURING the wake's read — genuinely
+        // owed a write (wake's question), but not Engineer input (restore's question).
+        clock.advance(by: .seconds(30))
+        controller.tick()
+        guard case .overtime = controller.state else {
+            Issue.record("setup failed: the tick should have crossed into .overtime, got \(controller.state)")
+            return
+        }
+
+        await waking.value
+
+        guard case .overtime = controller.state else {
+            Issue.record("""
+                the wake must not have reconciled the stale pre-sleep row over the tick's own \
+                transition, got \(controller.state)
+                """)
+            return
+        }
+        withExtendedLifetime(controller) {}
+    }
+
     /// F100 — F80's fix drains both chains, but only ONCE, before `flushBeforeExit`'s own final
     /// write: that write is a real `await`, releasing the main actor for its duration with nothing
     /// watching `pendingWake`. A wake starting strictly DURING that final write — after the drain
