@@ -364,23 +364,24 @@ final class SessionPersistenceCoordinator {
             // runs — losing it from memory AND disk (review F16). The engine is only "idle by
             // construction" until the first user action; once it is not, live input wins.
             //
-            // Judged by `userCommandGeneration > 0` OR current state, not by the counter alone: a
-            // start-then-cancel inside the read window leaves the engine back at `.idle`,
-            // indistinguishable by state from "nothing has happened yet" — the counter catches that
-            // case (review round 5, F54; it replaced a `hasSeenLiveInput` flag that made the
-            // identical check, round 9, F101). Current state alone does NOT cover every way the
-            // engine can leave `.idle`: `realignAfterWake`'s own reconcile moves it there too, and
-            // that reconcile runs with `isApplyingControlledReconcile` true, which is exactly what
-            // keeps `attach`'s closure — and so both counters — from ever seeing it. A wake settling
-            // the session before a late-arriving `restore()` read completes must still win over the
-            // stale pre-wake snapshot this read returned (review round 6, F64).
+            // Judged by `userCommandGeneration > 0` alone: a start-then-cancel inside the read
+            // window leaves the engine back at `.idle`, indistinguishable by state from "nothing
+            // has happened yet" — the counter catches that case (review round 5, F54; it replaced a
+            // `hasSeenLiveInput` flag that made the identical check, round 9, F101). A racing wake
+            // used to be a second way to leave `.idle` this counter alone couldn't see
+            // (`realignAfterWake`'s reconcile runs with `isApplyingControlledReconcile` true, which
+            // hides it from `attach`'s closure and so from both counters) — round 6, F64 required a
+            // state-based branch below to detect and defer to it. F128 (round 11) removed that need
+            // structurally instead: `performWakeRealignment` cannot run at all until this function
+            // returns (see its own doc), so no wake can move `controller.state` during this read.
+            // The counter alone is sufficient now; see the removed-branch note below for why.
             //
             // The COMMAND counter, not `owedWriteGeneration`: a timer tick owes a write without
             // being Engineer action, and reading it as action here cost AC-01's confirmation
-            // (round 10, F112). Skipping the clobber-protection a tick would otherwise trigger is
-            // safe because a tick cannot leave the engine `.idle` — every tick-driven exit from a
-            // counting state lands on `.overtime`, `.breakRunning` or `.awaitingNext` — so the
-            // `!= .idle` branch just below catches it instead, and reconciles nothing.
+            // (round 10, F112). A tick cannot leave the engine `.idle` — every tick-driven exit from
+            // a counting state lands on `.overtime`, `.breakRunning` or `.awaitingNext` — so a tick
+            // landing during this read cannot trip this branch either way; it simply falls through
+            // to the reconcile below, which is exactly what it should do.
             if userCommandGeneration > 0 {
                 lastCase = TimerStateCase(controller.state)
                 // The snapshot just read may itself describe a focus that finished while the app
@@ -413,12 +414,15 @@ final class SessionPersistenceCoordinator {
             // A `TimerStateCase(controller.state) != .idle` branch used to live here, for a
             // controller left non-idle by a racing wake's controlled reconcile before this read
             // completed (round 9, F103; round 10, F112/F113/F124). F128 (round 11) made that
-            // structurally unreachable: `performWakeRealignment` now refuses to run at all while
-            // `hasCompletedRestore` is false (`:564`), and that flag only flips on this function's
-            // own return (`defer`, `:336`) — so nothing can move `controller.state` off `.idle`
-            // between entry and here except the `userCommandGeneration > 0` branch already handled
-            // above. Removed rather than left dead (round 12, F134); if a future caller reintroduces
-            // a way to reconcile concurrently with `restore()`, its regression test belongs here.
+            // structurally unreachable: `performWakeRealignment`'s own `hasCompletedRestore` guard
+            // refuses to run at all until this function's `defer` above has fired — so nothing can
+            // move `controller.state` off `.idle` between entry and here except the
+            // `userCommandGeneration > 0` branch already handled above. That holds only for the
+            // single `restore()` call `AppComposition` issues per launch, one per fresh-attached
+            // controller (`FocusBarApp.swift`) — a second call on the same coordinator would reopen
+            // this window, since `hasCompletedRestore` is already `true` by then (round 13, F146).
+            // Removed rather than left dead (round 12, F134); if a future caller reintroduces a way
+            // to reconcile concurrently with `restore()`, its regression test belongs here.
 
             let wasIdle: Bool
             if case .idle = snapshot.state { wasIdle = true } else { wasIdle = false }
