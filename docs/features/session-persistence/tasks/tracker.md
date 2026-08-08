@@ -249,8 +249,8 @@ hygiene, same disposition as every prior round (fix now).
 
 | Task | Finding | Status |
 |---|---|---|
-| R61 | F143 — three fresh stale line-number citations from this round's own comment fixes (`:564`→`:562`, `:336`→`:349` in the coordinator; `:62-65`→`:72` in the test file); replace all with symbol-name citations | todo |
-| R62 | F144 — rewrite `SessionPersistenceCoordinator.swift:364-380` so it no longer narrates the rationale for the branch F134 deleted (the "OR current state" disjunction, the F64 "must still win" claim, "the `!= .idle` branch just below" — none still apply) | todo |
-| R63 | F145 — annotate `controller` and `SessionController.engine` `@ObservationIgnored` (third recurrence of the same criterion), and replace the miscounted "seven... non-UI stored properties" rationale with a rule that doesn't need recounting | todo |
-| R64 | F146 — qualify F134's replacement comment with its unstated precondition: the "nothing can move state off `.idle`" invariant holds only because `AppComposition` issues exactly one `restore()` per coordinator | todo |
-| R65 | F147 — bump `updated_at` in `timer-core/contracts/public-api.md` and `api-sync-report.md` to the date they were actually edited | todo |
+| R61 | F143 — replaced all three stale citations with symbol names (`performWakeRealignment`'s guard, `restore()`'s own `defer`, `pendingWrite`'s doc comment) | done |
+| R62 | F144 — rewrote `SessionPersistenceCoordinator.swift`'s pre-branch comment to describe only the surviving counter-only check, folding the F128 unreachability argument in rather than leaving the deleted disjunction's rationale standing | done |
+| R63 | F145 — annotated `controller` and `SessionController.engine` `@ObservationIgnored`; replaced every per-property "round N, FNNN" citation and the miscounted "seven" count with one stated rule ("`@ObservationIgnored` unless a view reads it directly") that doesn't need recounting | done |
+| R64 | F146 — F134's removal comment now states its precondition explicitly: the invariant holds because `AppComposition` issues exactly one `restore()` per coordinator, and a second call would reopen the window | done |
+| R65 | F147 — bumped `updated_at` in `timer-core/contracts/public-api.md` and `api-sync-report.md` to 2026-08-08, the date `previewReconcile`/row F6 were actually added | done |
