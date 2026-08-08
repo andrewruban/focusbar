@@ -32,6 +32,10 @@ final class SessionPersistenceCoordinator {
 
     /// Consecutive failed writes across **every** write path (transition, restore, wake, exit) —
     /// the AC-10 counter. Reset to zero on any success.
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above (round 11, F132; round
+    /// 12, F135 — the round-11 fix only annotated the six properties it happened to enumerate,
+    /// not every property meeting the same criterion).
+    @ObservationIgnored
     private(set) var consecutiveFailures = 0
 
     /// The most recent snapshot handed to the store, **whether or not that write landed**.
@@ -43,10 +47,16 @@ final class SessionPersistenceCoordinator {
     /// so while they are failing the stored row lags the engine, and reconciling it would revert
     /// the Engineer's running session (review 2026-08-05, F06). This keeps the anchor the engine
     /// actually reached, so a lagging store can never roll the session backwards.
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above (round 11, F132; round
+    /// 12, F135).
+    @ObservationIgnored
     private var lastAttemptedSnapshot: Snapshot?
 
     /// Notices the store refused to persist. Shown for the remainder of this session so a broken
     /// store cannot also silence the warning about itself (ADR-0005; review F03).
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above (round 11, F132; round
+    /// 12, F135).
+    @ObservationIgnored
     private var undurableNotices: Set<PendingNotice> = []
 
     /// The tail of the serialized write chain: the transition path, restore's success path,
@@ -196,6 +206,9 @@ final class SessionPersistenceCoordinator {
     /// session actually retained on disk — the silent total loss spec N1 forbids (review
     /// 2026-08-05 round 4, F45). `defer` guarantees this flips only once `restore()` genuinely
     /// exits, which is exactly the boundary of the unsafe window.
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above (round 11, F132; round
+    /// 12, F135).
+    @ObservationIgnored
     private var hasCompletedRestore = false
 
     /// Bumped every time `attach`'s closure sees a state change that OWES a write — a transition or
@@ -394,30 +407,15 @@ final class SessionPersistenceCoordinator {
                 await checkHistoryForDamage()
                 return
             }
-            if TimerStateCase(controller.state) != .idle {
-                // Reaching here means the engine is running a session that neither this call nor the
-                // Engineer started. Two ways in, both rooted in a racing wake: its controlled
-                // reconcile of this exact retained row, or a timer tick advancing what that
-                // reconcile applied (round 10, F112). The branch above already excluded real
-                // Engineer action, and nothing else calls `reconcile` this early in the launch
-                // sequence. Either way the Engineer resumed a session and is still owed AC-01's
-                // confirmation, even though a racing wake — not this call — was what actually
-                // applied it: silently returning here (as an earlier version of this branch did)
-                // left the resumed session confirmed by nothing at all (review round 9, F103).
-                //
-                // Treating the outcome as a plain resume is correct, NOT a gap in the version check
-                // below — round 10's F113/F124 read it as one, in both reviewers' reports. An
-                // incompatible-version row cannot reach this branch: `Transitions.isValid` gates on
-                // `schemaVersion`, so `reconcile` would have reset the engine to `.idle`
-                // (`TimerEngine.reconcile` → `resetToIdle()`), and a wake applying such a row leaves
-                // the engine idle — this branch is not taken, and the normal path below computes
-                // `versionCompatible == false` and queues `.unrestorableState` as AC-05 requires.
-                // "Incompatible version but engine-valid" is not a reachable state.
-                lastCase = TimerStateCase(controller.state)
-                await queueNotice(.restoreBanner)
-                await checkHistoryForDamage()
-                return
-            }
+            // A `TimerStateCase(controller.state) != .idle` branch used to live here, for a
+            // controller left non-idle by a racing wake's controlled reconcile before this read
+            // completed (round 9, F103; round 10, F112/F113/F124). F128 (round 11) made that
+            // structurally unreachable: `performWakeRealignment` now refuses to run at all while
+            // `hasCompletedRestore` is false (`:564`), and that flag only flips on this function's
+            // own return (`defer`, `:336`) — so nothing can move `controller.state` off `.idle`
+            // between entry and here except the `userCommandGeneration > 0` branch already handled
+            // above. Removed rather than left dead (round 12, F134); if a future caller reintroduces
+            // a way to reconcile concurrently with `restore()`, its regression test belongs here.
 
             let wasIdle: Bool
             if case .idle = snapshot.state { wasIdle = true } else { wasIdle = false }
