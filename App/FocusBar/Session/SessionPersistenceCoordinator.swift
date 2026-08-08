@@ -151,7 +151,14 @@ final class SessionPersistenceCoordinator {
     /// must never call this: by the time it runs, `pendingWake` already points to the very task
     /// wrapping IT, so draining `pendingWake` there would await the currently-running task and
     /// deadlock. That is why the wake path calls `drainPendingWrite()` alone.
-    private func drainPendingOperations() async {
+    ///
+    /// `internal`, not `private`: `@testable import` needs this visibility so a test can drain the
+    /// chained write a transition (e.g. `cancel()`) issued **without** also going through
+    /// `flushBeforeExit`, which issues a write of its own past its guard (`:683`) once anything has
+    /// ever been persisted — a test that drains via `flushBeforeExit` cannot tell the transition's
+    /// own write from that follow-up write (review round 20, F168). Production code never calls this
+    /// directly outside `flushBeforeExit`/`performWakeRealignment`.
+    func drainPendingOperations() async {
         onDrainBegan?()
         var drainedWake: Task<Void, Never>?
         var drainedWrite: Task<Void, Never>?

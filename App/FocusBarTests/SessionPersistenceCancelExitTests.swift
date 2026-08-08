@@ -25,14 +25,26 @@ struct SessionPersistenceCancelExitTests {
         // chained Task, which nothing here awaits, so a bare sleep only *hopes* the idle row has
         // landed before the fetch and the relaunch below read it. Under the parallel suite run a
         // slow 20 ms would read the stale `.focus` row and report "a stale session resurrected" —
-        // a false red against correct code (review round 19, F167). `flushBeforeExit()` is the
-        // same drain this file already uses below, for the same reason.
-        await coordinator1.flushBeforeExit()
+        // a false red against correct code (review round 19, F167).
+        //
+        // `drainPendingOperations()`, not `flushBeforeExit()`: the latter issues a write of its own
+        // once anything has ever been persisted (its own doc, `SessionPersistenceCoordinator.swift`
+        // point 2), so a test that drains via `flushBeforeExit` cannot tell whether the idle row it
+        // reads came from the cancel or from that follow-up write — this test would stay green even
+        // if the cancel itself persisted nothing (review round 20, F168). Draining alone isolates
+        // the cancel's own write, which is what AC-07's "a cancelled state is itself persisted"
+        // clause is about.
+        await coordinator1.drainPendingOperations()
 
-        // Exactly one live-snapshot row must exist — never a second, whatever the state.
+        // Exactly one live-snapshot row must exist — never a second, whatever the state — and it
+        // must already read idle from the cancel's own write, before any exit flush runs.
         let context = ModelContext(container)
         let rows = try context.fetch(FetchDescriptor<StoredLiveSnapshot>())
         #expect(rows.count == 1)
+        let persisted = try await store.loadLiveSnapshot()
+        if case .idle = persisted?.state {} else {
+            Issue.record("expected the cancel to persist idle by itself, got \(String(describing: persisted?.state))")
+        }
 
         // "Relaunch": a fresh controller + coordinator sharing the same real store.
         let clock2 = TestClock()
