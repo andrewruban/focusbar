@@ -42,7 +42,7 @@ behaviour; `timer-core` stays frozen and is consumed through its public API only
 - **Swift 6.0**, strict concurrency (`project.yml` `SWIFT_VERSION: "6.0"`).
 - **macOS 14.0** minimum (`project.yml` `deploymentTarget.macOS`) — the floor SwiftData, Observation and Swift Testing all require.
 - **SwiftUI + AppKit**; the app is a menu-bar agent with no Dock icon and **no window at launch** (`Info.plist` `LSUIElement: true`) — this is a hard constraint on how any notice reaches the Engineer.
-- **`timer-core` is frozen** (spec §3): consumed only through `TimerEngine.snapshot() -> Snapshot`, `mutating reconcile(Snapshot) -> FocusSession?`, and the emitting commands. `Snapshot` and `FocusSession` are already `Sendable + Equatable + Codable` and JSON round-trip is covered by an existing test.
+- **`timer-core` is frozen** (spec §3): consumed only through `TimerEngine.snapshot() -> Snapshot`, `mutating reconcile(Snapshot) -> FocusSession?`, and the emitting commands. `Snapshot` and `FocusSession` are already `Sendable + Equatable + Codable` and JSON round-trip is covered by an existing test. One narrow, behaviour-preserving exception (review round 12, F140): `previewReconcile(Snapshot) -> FocusSession?` (`TimerEngine.swift:274-284`) runs `reconcile` against a scratch value-copy (`var scratch = self`) to let `restore()` discover a completed focus in a snapshot it must not apply live, without adding any new engine behaviour — see `timer-core`'s `contracts/public-api.md`.
 - **No network** (spec N4) — no sync, no telemetry, no remote backup.
 - **App Sandbox is enabled by this feature** — see ADR-0001. It is *not* on today (no `.entitlements`, no plist keys); AC-08 requires it, so it becomes a fixed constraint before the first byte is written.
 
