@@ -1127,6 +1127,21 @@ struct SessionPersistenceLifecycleRaceTests {
             return
         }
         #expect(remaining == .seconds(1500), "the Engineer's own command must still win the live session")
+
+        // F136 — the two assertions above don't discriminate `advancingTo: advanced` from
+        // `advancingTo: snapshot` at the coordinator's write site: this scenario's stale read
+        // snapshot happens to have the SAME `.focus(1500)` remaining as the Engineer's live session,
+        // so neither `recorded`'s count/title nor `controller.state` would catch a regression that
+        // persisted the stale pre-quit row instead of the Engineer's actual live one. The title
+        // differs, so it does discriminate: only `advanced == controller.snapshot()` carries
+        // "started during launch" onto disk (review round 12, F136).
+        let latestWrite = await store.savedSnapshots.last
+        #expect(latestWrite?.title == "started during launch", """
+            the persisted live snapshot must be the Engineer's own live session, not the stale \
+            pre-quit row `restore()` read — a swap of `advancingTo: advanced` for \
+            `advancingTo: snapshot` would silently desync disk from the Engineer's actual session, \
+            risking a wrong AC-01 restore on the next relaunch
+            """)
         withExtendedLifetime(controller) {}
     }
 
