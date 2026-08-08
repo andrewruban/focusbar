@@ -4,7 +4,7 @@ owner: "Lib owner (FocusCore)"
 updated_at: "2026-08-08"
 contract: public-api.md
 surface: library-sdk
-last_reconcile: "2026-08-08 — session-persistence added previewReconcile; F6 closed"
+last_reconcile: "2026-07-05 — data-model.md gained Snapshot.capturedAt; F1 closed"
 ---
 
 # API sync report — timer-core
