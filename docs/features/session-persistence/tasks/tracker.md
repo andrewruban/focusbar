@@ -308,3 +308,15 @@ finding, disposed the same way as every prior round (fix now).
 | Task | Finding | Status |
 |---|---|---|
 | R76 | F158 — the `caseCrossingTickDuringWakeReadSuppressesReconcile` precedent comment added by R75 cited a line number (`:976`) that the same commit's own 4-line insertion shifted out from under before the commit landed — `:976` ended up pointing at the last line of that test's doc comment, not the `tickInterval` construct it meant. Violates the convention `SessionPersistenceCoordinator.swift:78-81` states explicitly (adopted after F57, F66): cite by function name only, never a line number, because a line number in a comment shifts on every edit to the comment itself. Deleted the `, :976` fragment; the function name is correct and greppable on its own | done |
+
+## Review round 18 — 2026-08-08 (findings F159–F161)
+
+Follow-up tasks from `_review/review-2026-08-08-round18.md`. No stage-1 (AC-blocking) finding; all
+13 ACs and all six user stories re-traced end-to-end with no regression, and round-17's F158
+confirmed CLOSED at source. Three stage-2 findings, all comment-only, all disposed fix-now.
+
+| Task | Finding | Status |
+|---|---|---|
+| R77 | F160 — `AppLifecycleObserver.swift:4`'s class doc claimed "Sleep/wake here (T8); launch/terminate added by T9/T11", false in both halves: the type registers only `NSWorkspace.didWakeNotification` (no sleep hook exists anywhere in the app), and launch/terminate were never added to this file — they shipped in `AppComposition.wirePersistence` / `AppComposition.terminate`; the file's whole history on this branch is T8 plus one round-4 test fix. Rewrote the doc to state the shipped split, citing by symbol name per the `SessionPersistenceCoordinator.swift:78-81` convention | done |
+| R78 | F159 — a class-sweep after F158 found two more line-number citations of the same shape: `PopoverNoticeSeamTests.swift:8` cited `test-plan.md:21`, `RestoreLatencyTests.swift:9` cited `test-plan.md:73-75`. Both were accurate today but drift-prone. Re-cited by section heading (`test-plan.md`'s "## Levels" table / "## NFR validation (load)") instead of line number | done |
+| R79 | F161 — `RestoreLatencyTests.swift`'s doc quoted the full launch-to-first-render §6 scenario, but the timed window opens after `makeTestContainer` and the 1000-record seed, excluding the `ModelContainer` open the real launch path pays. Fixed the doc, not the test: stated the actually-measured scope (`restore()` against an already-open store) and pointed at the existing `spec.md` §8 (F18) tracking item for the excluded launch-time cost | done |

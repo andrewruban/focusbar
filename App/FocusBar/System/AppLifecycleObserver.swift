@@ -1,7 +1,8 @@
 import AppKit
 
 /// Turns macOS lifecycle notifications into calls on the persistence coordinator (sad.md §5).
-/// Sleep/wake here (T8); launch/terminate added by T9/T11.
+/// Wake only — there is no sleep hook. Launch and terminate are wired in
+/// `AppComposition.wirePersistence` / `AppComposition.terminate`, not here (review round 18, F160).
 @MainActor
 final class AppLifecycleObserver {
     private let coordinator: SessionPersistenceCoordinator

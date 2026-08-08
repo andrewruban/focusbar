@@ -5,8 +5,13 @@ import FocusData
 @testable import FocusBar
 
 /// spec §6: "Restore latency (launch → correct state visible) ≤ 500 ms with ≥ 1000 completed
-/// sessions stored", measured by a "launch-to-first-render timing test, seeded with 1000 records".
-/// test-plan.md:73-75 assigned this to T11 and it was never written (review 2026-08-05, F14).
+/// sessions stored". test-plan.md's "## NFR validation (load)" section assigned this to T11 and it
+/// was never written (review 2026-08-05, F14).
+///
+/// Measured scope: `restore()` against an already-open, pre-seeded 1000-record store — not
+/// launch-to-first-render through the real composition root. `ModelContainer` construction and
+/// migration-plan resolution (paid on the real launch path, `FocusBarApp.swift`) are outside this
+/// budget; that gap is tracked at `spec.md` §8 (F18) (review round 18, F159, F161).
 @MainActor
 @Suite("Restore latency (spec §6)", .serialized)
 struct RestoreLatencyTests {

@@ -5,7 +5,8 @@ import AppKit
 import FocusCore
 @testable import FocusBar
 
-/// test-plan.md:21 requires a component-level render + dismiss test per notice kind. Only the pure
+/// test-plan.md's "## Levels" table, Component row, requires a component-level render + dismiss
+/// test per notice kind (review round 18, F159). Only the pure
 /// copy function was covered, and MenuBarControllerTests still built the persistence-unaware
 /// PopoverView — so deleting the banner branch or the onWillShowPopover call would have broken the
 /// only outcome AC-01/05/05b/10 actually promise ("shown the next time the Engineer opens the
