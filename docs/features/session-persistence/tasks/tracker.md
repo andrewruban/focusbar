@@ -236,3 +236,21 @@ round — all six are stage-2 hygiene/test-adequacy, same disposition as every p
 | R58 | F140 — named `previewReconcile` as a narrow, behavior-preserving exception in `sad.md`'s frozen-boundary list and added it to timer-core's `public-api.md` + `api-sync-report.md` (F6) | done |
 | R59 | F141 — dropped the stale `(:534)` line-number citation in the F130 comment, function-name citation only, per the file's own stated convention | done |
 | R60 | F142 — `wakeBeforeRestoreCompletesIsInertRestoreConfirmsAlone` now seeds a reconcilable snapshot BEFORE the early wake, making `hasCompletedRestore` the only thing stopping it; mutation-verified (`guard hasCompletedRestore || true` failed exactly this test, reverted) | done |
+
+## Review round 13 — 2026-08-08 (findings F143–F147)
+
+Follow-up tasks from `_review/review-2026-08-08-round13.md`. F134, F136, F140, F142 confirmed
+CLOSED; F135 and F141 PARTIAL — both round-12 fixes closed the specific instance cited without
+closing the underlying pattern, which is why F135 (a `@ObservationIgnored` completeness gap) has
+now recurred three times (F132 → F135 → F145) and F141 (a comment-truth fix) shipped a fresh
+stale citation in the very same sentence that fixed the last one. All 13 ACs trace end-to-end; no
+AC regressed. No stage-1 (AC-blocking) finding survived this round — all five are stage-2
+hygiene, same disposition as every prior round (fix now).
+
+| Task | Finding | Status |
+|---|---|---|
+| R61 | F143 — three fresh stale line-number citations from this round's own comment fixes (`:564`→`:562`, `:336`→`:349` in the coordinator; `:62-65`→`:72` in the test file); replace all with symbol-name citations | todo |
+| R62 | F144 — rewrite `SessionPersistenceCoordinator.swift:364-380` so it no longer narrates the rationale for the branch F134 deleted (the "OR current state" disjunction, the F64 "must still win" claim, "the `!= .idle` branch just below" — none still apply) | todo |
+| R63 | F145 — annotate `controller` and `SessionController.engine` `@ObservationIgnored` (third recurrence of the same criterion), and replace the miscounted "seven... non-UI stored properties" rationale with a rule that doesn't need recounting | todo |
+| R64 | F146 — qualify F134's replacement comment with its unstated precondition: the "nothing can move state off `.idle`" invariant holds only because `AppComposition` issues exactly one `restore()` per coordinator | todo |
+| R65 | F147 — bump `updated_at` in `timer-core/contracts/public-api.md` and `api-sync-report.md` to the date they were actually edited | todo |
