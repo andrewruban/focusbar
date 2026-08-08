@@ -413,7 +413,11 @@ struct SessionPersistenceLifecycleRaceTests {
     @Test("a second restore() call after a wake must not re-reconcile and re-write over it (round 14, F148)")
     func restoreCalledTwiceDoesNotReopenTheIdleClobberWindow() async throws {
         let clock = TestClock()
-        let controller = SessionController(clock: clock)
+        // A long tickInterval (precedent: caseCrossingTickDuringWakeReadSuppressesReconcile, :976)
+        // keeps the real-time tick loop from firing between the round-15 clock advance and the
+        // second restore() call — a stray tick would otherwise recompute the same 1140s the
+        // assertion below attributes to a missing guard (round 16, F157).
+        let controller = SessionController(clock: clock, tickInterval: .seconds(3600))
         let store = DelayedSessionStoring()
         let coordinator = SessionPersistenceCoordinator(store: store)
         coordinator.attach(to: controller)

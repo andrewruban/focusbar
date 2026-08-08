@@ -404,13 +404,6 @@ final class SessionPersistenceCoordinator {
                 await checkHistoryForDamage()
                 return
             }
-            // A `TimerStateCase(controller.state) != .idle` branch used to live here, needed when a
-            // racing wake's reconcile could leave `controller.state` non-idle before this line
-            // (review rounds 9-11, F103/F112/F124). `performWakeRealignment`'s own guard (round 11,
-            // F128) already made that unreachable during THIS call — removed rather than left dead
-            // (round 12, F134). Round 13 (F146) found the same window could reopen on a SECOND call
-            // to `restore()`; the guard at the top of this function (round 14, F148) closes that
-            // too, so no caller can reach this point except exactly once.
 
             let wasIdle: Bool
             if case .idle = snapshot.state { wasIdle = true } else { wasIdle = false }
