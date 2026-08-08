@@ -297,3 +297,14 @@ same disposition as every prior round (fix now).
 |---|---|---|
 | R74 | F156 — the dead-branch note at `:406-413` (rewritten by round 15's own F154 fix) asserted "no caller can reach this point except exactly once", false for two *overlapping* `restore()` calls: `hasCompletedRestore` is set by `defer` on return, not on entry, so both calls pass the top-of-function guard before either returns. No production call site issues a concurrent `restore()`, but the claim was an absolute invariant a future maintainer could build on — the ninth consecutive round in which a comment-truth fix shipped a fresh comment-truth defect, and the first empirically disproven. Rather than rewrite the block a fifth time, deleted it outright: it documented a branch removed in round 12 (F134), and the live precondition it kept trying to restate is already carried, enforced, at the guard itself (`:354-358`) | done |
 | R75 | F157 — `restoreCalledTwiceDoesNotReopenTheIdleClobberWindow` used the default 1s `tickInterval`, so after round 15's F155 clock advance, a stray real-time tick firing before the second `restore()` call's assertions could independently produce the same `.seconds(1140)` the assertion message attributes to a missing guard — a wall-clock-dependent flake with a misleading diagnosis under load. Set `tickInterval: .seconds(3600)`, the precedent already used for this exact reason in `caseCrossingTickDuringWakeReadSuppressesReconcile` (`:976`) | done |
+
+## Review round 17 — 2026-08-08 (finding F158)
+
+Follow-up task from `_review/review-2026-08-08-round17.md`. No stage-1 (AC-blocking) finding; both
+round-16 findings (F156, F157) confirmed CLOSED (F157 mutation-verified: with `restore()`'s guard
+deleted, the affected test fails at both assertions with the predicted values). One stage-2
+finding, disposed the same way as every prior round (fix now).
+
+| Task | Finding | Status |
+|---|---|---|
+| R76 | F158 — the `caseCrossingTickDuringWakeReadSuppressesReconcile` precedent comment added by R75 cited a line number (`:976`) that the same commit's own 4-line insertion shifted out from under before the commit landed — `:976` ended up pointing at the last line of that test's doc comment, not the `tickInterval` construct it meant. Violates the convention `SessionPersistenceCoordinator.swift:78-81` states explicitly (adopted after F57, F66): cite by function name only, never a line number, because a line number in a comment shifts on every edit to the comment itself. Deleted the `, :976` fragment; the function name is correct and greppable on its own | done |
