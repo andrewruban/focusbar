@@ -219,3 +219,20 @@ restore's read is no longer the first one issued.
 | R52 | F128 — `performWakeRealignment` gated on `hasCompletedRestore`; closes the AC-05 hole where a racing wake could reconcile-and-silently-overwrite an incompatible-version row before `restore()`'s own read ever saw it. Structurally retires F64/F103/F112's "wake before restore" scenario; their tests replaced by one pinning the new invariant. Every other wake test updated to run a fresh-install `restore()` first; the read handshake gained `atLeast:` to target the right read | done |
 | R53 | F129 — added the discriminating case-crossing-tick-during-wake-read test the round's own review specified; mutation-verified (temporarily reverted the counter split, confirmed only this new test fails, reverted back) | done |
 | R54 | F130, F131, F132 — corrected the F123 comment's order-independence argument to the real suspension-point reason; named `autoStartEnabled: false` as F121's point-1 premise; applied `@ObservationIgnored` to the coordinator's remaining six non-UI stored properties for consistency with `onDrainBegan`. F133 dismissed as moot — its target function was retired by R52's restructuring, not renamed | done |
+
+## Review round 12 — 2026-08-07 (findings F134–F136, F140–F142)
+
+Follow-up tasks from `_review/review-2026-08-07-round12.md`. F127–F131 and F133 confirmed CLOSED;
+F132 PARTIAL (its fix closed the round-11-enumerated list, not the underlying rationale — 4 more
+properties meet the same criterion). All 13 ACs trace end-to-end; AC-04 and AC-05, downgraded to
+PARTIAL in round 11, are restored to SATISFIED. No stage-1 (AC-blocking) finding survived this
+round — all six are stage-2 hygiene/test-adequacy, same disposition as every prior round (fix now).
+
+| Task | Finding | Status |
+|---|---|---|
+| R55 | F134 — delete (or explicitly retain with a corrected comment) the branch in `restore()` that F128's `hasCompletedRestore` guard made unreachable | todo |
+| R56 | F135 — annotate the 4 additional non-UI stored properties `@ObservationIgnored` (`consecutiveFailures`, `lastAttemptedSnapshot`, `undurableNotices`, `hasCompletedRestore`), or narrow F132's rationale so it no longer claims exhaustiveness it doesn't have | todo |
+| R57 | F136 — add an assertion on the persisted `store.savedSnapshots.last` to F127's regression test, so a write-target regression (persisting the stale pre-quit row instead of the Engineer's live snapshot) is actually caught | todo |
+| R58 | F140 — name `previewReconcile` as a narrow, behavior-preserving exception in `sad.md`'s frozen-boundary list and in timer-core's `public-api.md`/`api-sync-report.md` | todo |
+| R59 | F141 — replace the stale `(:534)` line-number citation in the F130 comment with a function-name citation, per the file's own stated convention | todo |
+| R60 | F142 — make `wakeBeforeRestoreCompletesIsInertRestoreConfirmsAlone`'s first block actually exercise the F128 guard (stub a reconcilable snapshot before the early wake), or narrow its doc comment to stop claiming it does | todo |
