@@ -273,3 +273,16 @@ block is trimmed rather than rewritten again.
 | R69 | F152 — `hasCompletedRestore`'s doc now qualifies "`pendingWrite` is nil for the whole of the read" with its real exception (`attach`'s closure can chain a write mid-read if the Engineer acts), instead of stating an unconditional premise `attach`'s own closure contradicts | done |
 | R70 | trim — `restore()`'s post-branch dead-code comment cut from 11 lines re-litigating three rounds of history to 6 lines stating the current, single true reason (F148's guard) | done |
 | R71 | F153 — restored `api-sync-report.md`'s `last_reconcile` to its true prior value; the F6/`previewReconcile` edit stays recorded in the findings table, not in a field that implies a reconcile check ran | done |
+
+## Review round 15 — 2026-08-08 (findings F154–F155)
+
+Follow-up tasks from `_review/review-2026-08-08-round15.md`. F148–F153 confirmed CLOSED (F148
+mutation-verified against the round-14 regression test). No stage-1 (AC-blocking) finding; both
+findings stage-2, same disposition as every prior round (fix now). Both reviewer subagent
+dispatches for round 15 failed on an account spend limit before producing a report; the trace was
+completed directly against the source instead (see the round-15 record's Reviewers row).
+
+| Task | Finding | Status |
+|---|---|---|
+| R72 | F154 — `restore()`'s pre-branch rationale (`:369-377`) cited the wrong guard for wake-inertness: F148's `hasCompletedRestore` guard (top of `restore()`) only blocks a *second* call, and was credited with protecting the *first* call's read window — a protection `performWakeRealignment`'s own, pre-existing guard (round 11, F128) already provided three rounds earlier. Corrected the citation to name F128's guard explicitly as distinct from F148's. While trimming this block, found and fixed the identical misattribution one paragraph below (`:410-416`, the dead-branch note): it credited F148 for why the removed branch was already dead in round 12 (F134), when F128 alone was the reason at that time — F148 only additionally closes the *second-call* reopening round 13 (F146) found. Split the note into both facts, correctly dated. Not raised as a separate finding in the round-15 record since it surfaced during the F154 fix itself, in the same block the resolution asked to trim further | done |
+| R73 | F155 — `restoreCalledTwiceDoesNotReopenTheIdleClobberWindow`'s state assertion didn't independently discriminate a guard removal (the clock never advanced between the wake and the second `restore()` call, so an un-guarded reconcile of the same stale stub against the same current time coincidentally reproduced the same 1200s value). Advanced the clock by 60s before the second call, so an un-guarded reconcile would now compute `.seconds(1140)` instead — both assertions in the test now genuinely discriminate | done |

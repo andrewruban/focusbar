@@ -367,17 +367,14 @@ final class SessionPersistenceCoordinator {
             }
 
             // The status item and popover are live while the read above was in flight, so the
-            // Engineer may have started a focus in that window. Applying the stored snapshot now
-            // would clobber it, and its own transition write is suppressed while this reconcile
-            // runs — losing it from memory AND disk (review F16). `userCommandGeneration > 0` is
-            // the sole signal: it also catches a start-then-cancel back to `.idle` inside this same
-            // window, indistinguishable from "nothing happened yet" by state alone (round 5, F54).
-            // Ticks never trip it — `origin == .timer` is excluded from the bump (`attach`'s
-            // closure, round 10, F112) — and a racing wake can't either, since `performWakeRealignment`
-            // cannot run until this call returns (the guard at the top of this function, round 14,
-            // F148) — so nothing else can move `controller.state` off `.idle` before this check
-            // runs. Full history: review ledger rounds 5, 6, 9, 10, 11 (F54, F64, F101, F103, F112,
-            // F128).
+            // Engineer may have started a focus in that window; applying the stored snapshot now
+            // would clobber it. `userCommandGeneration > 0` is the sole signal (review F16, round 5
+            // F54) — ticks never bump it (`origin == .timer` is excluded, round 10 F112), and a
+            // racing wake can't either: `performWakeRealignment` refuses to run until
+            // `hasCompletedRestore` is true, which this call has not yet set (its OWN guard, round
+            // 11 F128 — see that guard's doc; not this function's `hasCompletedRestore` guard above,
+            // round 14 F148, which only blocks a second call reaching THIS function — round 15,
+            // F154 corrected this citation after it named the wrong guard).
             if userCommandGeneration > 0 {
                 lastCase = TimerStateCase(controller.state)
                 // The snapshot just read may itself describe a focus that finished while the app
@@ -409,11 +406,11 @@ final class SessionPersistenceCoordinator {
             }
             // A `TimerStateCase(controller.state) != .idle` branch used to live here, needed when a
             // racing wake's reconcile could leave `controller.state` non-idle before this line
-            // (review rounds 9-11, F103/F112/F124/F128). The guard at the top of this function now
-            // makes every call past that guard genuinely first-and-only (round 14, F148), so the
-            // branch is structurally dead — removed rather than left dead (round 12, F134). If a
-            // future change reintroduces concurrent entry into this function, its regression test
-            // belongs here.
+            // (review rounds 9-11, F103/F112/F124). `performWakeRealignment`'s own guard (round 11,
+            // F128) already made that unreachable during THIS call — removed rather than left dead
+            // (round 12, F134). Round 13 (F146) found the same window could reopen on a SECOND call
+            // to `restore()`; the guard at the top of this function (round 14, F148) closes that
+            // too, so no caller can reach this point except exactly once.
 
             let wasIdle: Bool
             if case .idle = snapshot.state { wasIdle = true } else { wasIdle = false }

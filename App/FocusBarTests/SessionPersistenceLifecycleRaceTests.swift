@@ -441,18 +441,28 @@ struct SessionPersistenceLifecycleRaceTests {
         #expect(afterWake == .seconds(1200))
         let writesAfterWake = await store.savedSnapshots.count
 
+        // Advance the clock again before the second call (round 15, F155): the store double never
+        // mutates `stubbedSnapshot` on write, so without this a second, un-guarded reconcile of the
+        // same stale row against an UNCHANGED current time would coincidentally recompute the same
+        // 1200s value the wake already left behind — the state assertion below would pass whether
+        // or not the guard exists, leaving only the write-count assertion as real protection. With
+        // the clock moved, an un-guarded reconcile recomputes a smaller remaining value instead.
+        clock.advance(by: .seconds(60))
+
         // A second `restore()` call — `AppComposition` never issues one in production
         // (`FocusBarApp.swift`), but nothing before F148 stopped this call from re-reading the
-        // store's now-stale row (the test double never advances `stubbedSnapshot` on write, the
-        // same staleness a real disk row could exhibit before its own write lands) and
-        // re-reconciling over the wake's own settled state. It must now be an unconditional no-op.
+        // store's now-stale row and re-reconciling over the wake's own settled state. It must now
+        // be an unconditional no-op.
         await coordinator.restore()
 
         guard case .focus(let afterSecondRestore) = controller.state else {
             Issue.record("a second restore() call must not move the live session at all, got \(controller.state)")
             return
         }
-        #expect(afterSecondRestore == .seconds(1200), "a second restore() call must not move the live session")
+        #expect(afterSecondRestore == .seconds(1200), """
+            a second restore() call must not move the live session — an un-guarded reconcile of the \
+            stale stub against the now-later clock would compute .seconds(1140) instead
+            """)
         #expect(await store.savedSnapshots.count == writesAfterWake,
                 "a second restore() call must not write anything — hasCompletedRestore is already true")
         withExtendedLifetime(controller) {}
