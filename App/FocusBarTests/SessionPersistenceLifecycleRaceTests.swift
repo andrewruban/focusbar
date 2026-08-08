@@ -569,8 +569,11 @@ struct SessionPersistenceLifecycleRaceTests {
         // round 10, F123, restating the shared-budget error F88 was raised to correct): once both
         // flush and the wake resume from awaiting the start's write (slot #1), flush calls
         // `store.saveLiveSnapshot` directly, while the wake must first cross its OWN suspension
-        // point — `freshestSnapshotForWake()`'s `store.loadLiveSnapshot()` read (`:534`) — before it
-        // can even attempt a write. That extra hop means flush always reaches
+        // point — `freshestSnapshotForWake()`'s own `store.loadLiveSnapshot()` call — before it
+        // can even attempt a write. Cited by function name, never a line number — this file's own
+        // stated convention (`SessionPersistenceCoordinator.swift:62-65`); a bare `:534` here was
+        // already stale at the moment it was written (round 12, F141). That extra hop means flush
+        // always reaches
         // `applySnapshotWriteDelay` first, claiming slot #2 (SLOW, its payload the pre-wake
         // `controller.snapshot()` — the wake hasn't reconciled anything yet at this instant) while
         // the wake's write becomes slot #3 (instant, past `slowWrites: 2`). So under the mutation
