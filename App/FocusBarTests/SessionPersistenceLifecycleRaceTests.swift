@@ -410,6 +410,54 @@ struct SessionPersistenceLifecycleRaceTests {
         withExtendedLifetime(controller) {}
     }
 
+    @Test("a second restore() call after a wake must not re-reconcile and re-write over it (round 14, F148)")
+    func restoreCalledTwiceDoesNotReopenTheIdleClobberWindow() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        let store = DelayedSessionStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        await store.setStubbedSnapshot(
+            makeSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now)
+        )
+
+        // First call: the ordinary launch restore. `hasCompletedRestore` flips true on return.
+        await coordinator.restore()
+        guard case .focus = controller.state else {
+            Issue.record("first restore() must reconcile the retained session, got \(controller.state)")
+            return
+        }
+
+        // A wake settles the session further, entirely through the controlled-reconcile path —
+        // `userCommandGeneration` never moves, exactly the condition that used to leave `restore()`
+        // unable to tell a second call from its first (round 13, F146; round 14, F148).
+        clock.advance(by: .seconds(300))
+        await coordinator.realignAfterWake()
+        guard case .focus(let afterWake) = controller.state else {
+            Issue.record("the wake must reconcile the session, got \(controller.state)")
+            return
+        }
+        #expect(afterWake == .seconds(1200))
+        let writesAfterWake = await store.savedSnapshots.count
+
+        // A second `restore()` call — `AppComposition` never issues one in production
+        // (`FocusBarApp.swift`), but nothing before F148 stopped this call from re-reading the
+        // store's now-stale row (the test double never advances `stubbedSnapshot` on write, the
+        // same staleness a real disk row could exhibit before its own write lands) and
+        // re-reconciling over the wake's own settled state. It must now be an unconditional no-op.
+        await coordinator.restore()
+
+        guard case .focus(let afterSecondRestore) = controller.state else {
+            Issue.record("a second restore() call must not move the live session at all, got \(controller.state)")
+            return
+        }
+        #expect(afterSecondRestore == .seconds(1200), "a second restore() call must not move the live session")
+        #expect(await store.savedSnapshots.count == writesAfterWake,
+                "a second restore() call must not write anything — hasCompletedRestore is already true")
+        withExtendedLifetime(controller) {}
+    }
+
     /// F65 — `realignAfterWake` never drains `pendingWrite` before reading, unlike
     /// `flushBeforeExit`, which does for exactly this reason. A wake landing while a transition
     /// write is still outstanding can read a stored row that lags the engine and reconcile it,

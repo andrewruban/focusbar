@@ -30,11 +30,13 @@ final class SessionPersistenceCoordinator {
     /// `@ObservationIgnored`: written on every state change including same-case ticks — i.e. once
     /// per second while counting, more registrar traffic than `onDrainBegan` below — and no view
     /// reads it either. **The rule this type follows, stated once so it never needs recounting:**
-    /// every stored property is `@ObservationIgnored` unless a view reads it directly — today that
-    /// is `pendingNotice` alone (the popover's seam). Three rounds in a row (11 F132, 12 F135, 13
-    /// F145) each closed a specific enumerated list of properties without re-deriving it from this
-    /// rule, so the list itself kept going stale as new properties were added. Verify against the
-    /// rule, not against a count.
+    /// every **mutable** stored property is `@ObservationIgnored` unless a view reads it directly —
+    /// `let` properties (e.g. `store` above) are never instrumented by `@Observable` and need no
+    /// annotation. In this type the one view-read `var` is `pendingNotice` (the popover's seam); in
+    /// `SessionController` it is `state`. Three rounds in a row (11 F132, 12 F135, 13 F145) each
+    /// closed a specific enumerated list of properties without re-deriving it from this rule, so the
+    /// list itself kept going stale as new properties were added (round 14, F151). Verify against
+    /// the rule, not against a count.
     @ObservationIgnored
     private var lastCase: TimerStateCase?
 
@@ -203,13 +205,14 @@ final class SessionPersistenceCoordinator {
     /// path" without qualifying that one exception). Until the flag flips, the engine's `.idle` is
     /// merely its construction-time default, not a fact about what is actually retained on disk.
     ///
-    /// `pendingWrite` is `nil` for the whole of `restore()`'s disk read — it is only assigned once
-    /// `chainedThrowing` runs, which happens AFTER the read completes. So `flushBeforeExit()`
-    /// awaiting `pendingWrite` alone does not protect a ⌘Q that lands during the read itself: it
-    /// would find nothing to drain and write the engine's still-idle state straight over the
-    /// session actually retained on disk — the silent total loss spec N1 forbids (review
-    /// 2026-08-05 round 4, F45). `defer` guarantees this flips only once `restore()` genuinely
-    /// exits, which is exactly the boundary of the unsafe window.
+    /// `pendingWrite` is `nil` for the whole of `restore()`'s disk read **unless the Engineer acts
+    /// during it** — `attach`'s closure chains a write of its own the moment a command fires,
+    /// independent of `chainedThrowing`. In the ordinary case there is nothing yet for
+    /// `flushBeforeExit()` to drain: a ⌘Q landing during the read itself would find nothing to
+    /// drain and write the engine's still-idle state straight over the session actually retained on
+    /// disk — the silent total loss spec N1 forbids (review 2026-08-05 round 4, F45; round 14,
+    /// F152). `defer` guarantees this flag flips only once `restore()` genuinely exits, which is
+    /// exactly the boundary of the unsafe window.
     /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above for the rule.
     @ObservationIgnored
     private var hasCompletedRestore = false
@@ -349,6 +352,11 @@ final class SessionPersistenceCoordinator {
     /// same launch entrypoint. Call once, before the menu bar renders.
     func restore() async {
         guard let controller else { return }
+        // Enforced, not just documented (round 14, F148 — three rounds of stating this as a
+        // precondition let it stay unenforced). Every check below assumes exactly one caller ever
+        // reaches it: without this guard, a second call could read a disk row that lagged whatever
+        // a wake had already legitimately settled since the first call, and reconcile over it.
+        guard !hasCompletedRestore else { return }
         defer { hasCompletedRestore = true }
         do {
             guard let snapshot = try await store.loadLiveSnapshot() else {
@@ -361,27 +369,15 @@ final class SessionPersistenceCoordinator {
             // The status item and popover are live while the read above was in flight, so the
             // Engineer may have started a focus in that window. Applying the stored snapshot now
             // would clobber it, and its own transition write is suppressed while this reconcile
-            // runs — losing it from memory AND disk (review F16). The engine is only "idle by
-            // construction" until the first user action; once it is not, live input wins.
-            //
-            // Judged by `userCommandGeneration > 0` alone: a start-then-cancel inside the read
-            // window leaves the engine back at `.idle`, indistinguishable by state from "nothing
-            // has happened yet" — the counter catches that case (review round 5, F54; it replaced a
-            // `hasSeenLiveInput` flag that made the identical check, round 9, F101). A racing wake
-            // used to be a second way to leave `.idle` this counter alone couldn't see
-            // (`realignAfterWake`'s reconcile runs with `isApplyingControlledReconcile` true, which
-            // hides it from `attach`'s closure and so from both counters) — round 6, F64 required a
-            // state-based branch below to detect and defer to it. F128 (round 11) removed that need
-            // structurally instead: `performWakeRealignment` cannot run at all until this function
-            // returns (see its own doc), so no wake can move `controller.state` during this read.
-            // The counter alone is sufficient now; see the removed-branch note below for why.
-            //
-            // The COMMAND counter, not `owedWriteGeneration`: a timer tick owes a write without
-            // being Engineer action, and reading it as action here cost AC-01's confirmation
-            // (round 10, F112). A tick cannot leave the engine `.idle` — every tick-driven exit from
-            // a counting state lands on `.overtime`, `.breakRunning` or `.awaitingNext` — so a tick
-            // landing during this read cannot trip this branch either way; it simply falls through
-            // to the reconcile below, which is exactly what it should do.
+            // runs — losing it from memory AND disk (review F16). `userCommandGeneration > 0` is
+            // the sole signal: it also catches a start-then-cancel back to `.idle` inside this same
+            // window, indistinguishable from "nothing happened yet" by state alone (round 5, F54).
+            // Ticks never trip it — `origin == .timer` is excluded from the bump (`attach`'s
+            // closure, round 10, F112) — and a racing wake can't either, since `performWakeRealignment`
+            // cannot run until this call returns (the guard at the top of this function, round 14,
+            // F148) — so nothing else can move `controller.state` off `.idle` before this check
+            // runs. Full history: review ledger rounds 5, 6, 9, 10, 11 (F54, F64, F101, F103, F112,
+            // F128).
             if userCommandGeneration > 0 {
                 lastCase = TimerStateCase(controller.state)
                 // The snapshot just read may itself describe a focus that finished while the app
@@ -411,18 +407,13 @@ final class SessionPersistenceCoordinator {
                 await checkHistoryForDamage()
                 return
             }
-            // A `TimerStateCase(controller.state) != .idle` branch used to live here, for a
-            // controller left non-idle by a racing wake's controlled reconcile before this read
-            // completed (round 9, F103; round 10, F112/F113/F124). F128 (round 11) made that
-            // structurally unreachable: `performWakeRealignment`'s own `hasCompletedRestore` guard
-            // refuses to run at all until this function's `defer` above has fired — so nothing can
-            // move `controller.state` off `.idle` between entry and here except the
-            // `userCommandGeneration > 0` branch already handled above. That holds only for the
-            // single `restore()` call `AppComposition` issues per launch, one per fresh-attached
-            // controller (`FocusBarApp.swift`) — a second call on the same coordinator would reopen
-            // this window, since `hasCompletedRestore` is already `true` by then (round 13, F146).
-            // Removed rather than left dead (round 12, F134); if a future caller reintroduces a way
-            // to reconcile concurrently with `restore()`, its regression test belongs here.
+            // A `TimerStateCase(controller.state) != .idle` branch used to live here, needed when a
+            // racing wake's reconcile could leave `controller.state` non-idle before this line
+            // (review rounds 9-11, F103/F112/F124/F128). The guard at the top of this function now
+            // makes every call past that guard genuinely first-and-only (round 14, F148), so the
+            // branch is structurally dead — removed rather than left dead (round 12, F134). If a
+            // future change reintroduces concurrent entry into this function, its regression test
+            // belongs here.
 
             let wasIdle: Bool
             if case .idle = snapshot.state { wasIdle = true } else { wasIdle = false }
