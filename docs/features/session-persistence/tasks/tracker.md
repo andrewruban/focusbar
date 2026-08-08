@@ -230,9 +230,9 @@ round — all six are stage-2 hygiene/test-adequacy, same disposition as every p
 
 | Task | Finding | Status |
 |---|---|---|
-| R55 | F134 — delete (or explicitly retain with a corrected comment) the branch in `restore()` that F128's `hasCompletedRestore` guard made unreachable | todo |
-| R56 | F135 — annotate the 4 additional non-UI stored properties `@ObservationIgnored` (`consecutiveFailures`, `lastAttemptedSnapshot`, `undurableNotices`, `hasCompletedRestore`), or narrow F132's rationale so it no longer claims exhaustiveness it doesn't have | todo |
-| R57 | F136 — add an assertion on the persisted `store.savedSnapshots.last` to F127's regression test, so a write-target regression (persisting the stale pre-quit row instead of the Engineer's live snapshot) is actually caught | todo |
-| R58 | F140 — name `previewReconcile` as a narrow, behavior-preserving exception in `sad.md`'s frozen-boundary list and in timer-core's `public-api.md`/`api-sync-report.md` | todo |
-| R59 | F141 — replace the stale `(:534)` line-number citation in the F130 comment with a function-name citation, per the file's own stated convention | todo |
-| R60 | F142 — make `wakeBeforeRestoreCompletesIsInertRestoreConfirmsAlone`'s first block actually exercise the F128 guard (stub a reconcilable snapshot before the early wake), or narrow its doc comment to stop claiming it does | todo |
+| R55 | F134 — deleted the `restore()` branch F128's `hasCompletedRestore` guard made unreachable; left a comment pointing at F128 instead of the stale one | done |
+| R56 | F135 — annotated the 4 additional non-UI stored properties `@ObservationIgnored` (`consecutiveFailures`, `lastAttemptedSnapshot`, `undurableNotices`, `hasCompletedRestore`), verified via grep that no view reads any of them | done |
+| R57 | F136 — added an assertion on the persisted `store.savedSnapshots.last` (title) to F127's regression test; mutation-verified (`advancingTo: advanced` → `:snapshot` failed exactly this assertion, reverted) | done |
+| R58 | F140 — named `previewReconcile` as a narrow, behavior-preserving exception in `sad.md`'s frozen-boundary list and added it to timer-core's `public-api.md` + `api-sync-report.md` (F6) | done |
+| R59 | F141 — dropped the stale `(:534)` line-number citation in the F130 comment, function-name citation only, per the file's own stated convention | done |
+| R60 | F142 — `wakeBeforeRestoreCompletesIsInertRestoreConfirmsAlone` now seeds a reconcilable snapshot BEFORE the early wake, making `hasCompletedRestore` the only thing stopping it; mutation-verified (`guard hasCompletedRestore || true` failed exactly this test, reverted) | done |
