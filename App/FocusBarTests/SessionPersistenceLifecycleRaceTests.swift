@@ -365,10 +365,11 @@ struct SessionPersistenceLifecycleRaceTests {
     /// can no longer happen. That is a strictly stronger fix than the six rounds of bump-site tuning
     /// (F54, F64, F85, F91, F103, F112) that preceded it — it removes the race's precondition instead
     /// of teaching `restore()` to recognise its aftermath. This test pins the two halves of the new
-    /// invariant directly: an early wake attempt has NO effect (no state change, no write — the
-    /// inertness F128 relies on), and `restore()` then reconciles the very same retained snapshot and
-    /// delivers AC-01's confirmation entirely on its own, with no help from — or need to detect — a
-    /// wake that never ran.
+    /// invariant directly: an early wake attempt against a real, reconcilable retained row has NO
+    /// effect (no state change, no write — the inertness F128 relies on, and F128's `hasCompletedRestore`
+    /// guard specifically, not the pre-existing nil-snapshot guard — round 12, F142), and `restore()`
+    /// then reconciles that very same row and delivers AC-01's confirmation entirely on its own, with
+    /// no help from — or need to detect — a wake that never ran.
     @Test("a wake attempted before restore has completed is inert; restore() alone reconciles and confirms")
     func wakeBeforeRestoreCompletesIsInertRestoreConfirmsAlone() async throws {
         let clock = TestClock()
@@ -377,6 +378,15 @@ struct SessionPersistenceLifecycleRaceTests {
         let coordinator = SessionPersistenceCoordinator(store: store)
         coordinator.attach(to: controller)
 
+        // Seeded BEFORE the early wake, not after (round 12, F142) — with no snapshot yet stubbed,
+        // `freshestSnapshotForWake()` returns `nil` and the pre-existing `guard let snapshot else {
+        // return }` (SessionPersistenceCoordinator.swift) already no-ops identically whether or not
+        // the `hasCompletedRestore` guard exists, so that ordering couldn't tell the two apart. A
+        // real, reconcilable row makes `hasCompletedRestore` the ONLY thing stopping the wake here.
+        await store.setStubbedSnapshot(
+            makeSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now)
+        )
+
         // A wake fires before any restore has ever run — `hasCompletedRestore` is still false.
         await coordinator.realignAfterWake()
         if case .idle = controller.state {} else {
@@ -384,10 +394,7 @@ struct SessionPersistenceLifecycleRaceTests {
         }
         #expect(await store.savedSnapshots.isEmpty, "an early wake must not write anything either")
 
-        // The retained snapshot restore() will read — unrelated to (and untouched by) the inert wake.
-        await store.setStubbedSnapshot(
-            makeSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now)
-        )
+        // restore() reconciles the SAME retained snapshot the inert wake was denied.
         clock.advance(by: .seconds(300))
         await coordinator.restore()
 
