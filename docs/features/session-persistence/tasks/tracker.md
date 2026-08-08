@@ -254,3 +254,22 @@ hygiene, same disposition as every prior round (fix now).
 | R63 | F145 — annotated `controller` and `SessionController.engine` `@ObservationIgnored`; replaced every per-property "round N, FNNN" citation and the miscounted "seven" count with one stated rule ("`@ObservationIgnored` unless a view reads it directly") that doesn't need recounting | done |
 | R64 | F146 — F134's removal comment now states its precondition explicitly: the invariant holds because `AppComposition` issues exactly one `restore()` per coordinator, and a second call would reopen the window | done |
 | R65 | F147 — bumped `updated_at` in `timer-core/contracts/public-api.md` and `api-sync-report.md` to 2026-08-08, the date `previewReconcile`/row F6 were actually added | done |
+
+## Review round 14 — 2026-08-08 (findings F148–F153)
+
+Follow-up tasks from `_review/review-2026-08-08-round14.md`. F143, F144, F146, F147 confirmed
+CLOSED; F145 PARTIAL a fourth time (annotations closed, rule wording still wrong). All 13 ACs
+trace end-to-end; no AC regressed. No stage-1 (AC-blocking) finding survived this round — all six
+are stage-2, same disposition as every prior round (fix now), except this round also breaks the
+seven-consecutive-round comment-truth-recurrence pattern both reviewers flagged: F148 gets a
+structural fix (a guard) instead of a sixth comment patch, and `restore()`'s ~65-line rationale
+block is trimmed rather than rewritten again.
+
+| Task | Finding | Status |
+|---|---|---|
+| R66 | F148/F149 — added `guard !hasCompletedRestore else { return }` at the top of `restore()`, enforcing the once-per-coordinator precondition instead of only documenting it; resolves F149's stale unqualified claim as a side effect (mutation-verified: reverting the guard reintroduces the failure the new regression test `restoreCalledTwiceDoesNotReopenTheIdleClobberWindow` catches) | done |
+| R67 | F150 — rewrote `restore()`'s pre-branch rationale to cite the true reason a tick can't trip the counter branch (`origin == .timer` excluded from the bump) instead of an idle-ness non sequitur, and dropped the false "exactly what it should do" fall-through claim; also trimmed the block from ~24 lines to ~12 | done |
+| R68 | F151 — `@ObservationIgnored` rule now says "every **mutable** stored property" (excluding `let` properties like `store`/`tickInterval` from the rule's literal scope) and names each type's own view-read exemption (`pendingNotice` here, `state` in `SessionController`) instead of one shared example | done |
+| R69 | F152 — `hasCompletedRestore`'s doc now qualifies "`pendingWrite` is nil for the whole of the read" with its real exception (`attach`'s closure can chain a write mid-read if the Engineer acts), instead of stating an unconditional premise `attach`'s own closure contradicts | done |
+| R70 | trim — `restore()`'s post-branch dead-code comment cut from 11 lines re-litigating three rounds of history to 6 lines stating the current, single true reason (F148's guard) | done |
+| R71 | F153 — restored `api-sync-report.md`'s `last_reconcile` to its true prior value; the F6/`previewReconcile` edit stays recorded in the findings table, not in a field that implies a reconcile check ran | done |
