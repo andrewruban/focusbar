@@ -5,7 +5,46 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ## [Unreleased]
 
-- Next: `v0.2.0` — persistence & restore (trust gate, N1). Spec forthcoming under `docs/features/`.
+## [v0.2.0] — 2026-08-09 — "Session persistence"
+
+FocusBar stops being amnesiac: the trust gate (roadmap Month 2, N1 — "never lose a session"). Spec
+at `docs/features/session-persistence/`, full changelog at
+`docs/features/session-persistence/changelog.md`.
+
+**What:** a running or paused session survives quit, crash, and sleep/wake, restored via the frozen
+`timer-core` engine's `reconcile`; every completed focus is appended exactly once to a durable,
+indefinitely-retained history. Unreadable snapshots, damaged history records, and persistently
+failing writes surface as plain, dismissable notices rather than silent loss.
+
+### Added
+- `FocusData` SwiftPM package: SwiftData `SchemaV1` (`StoredLiveSnapshot`, `StoredFocusSession`),
+  `SessionStore` (atomic upsert + append, damaged-record isolation, notice-flag round-trip).
+- App-lifecycle wiring: launch/terminate/sleep/wake hooks, a write-detecting persistence coordinator
+  (0 writes/tick, ≤1 per real transition), and the four Engineer-facing notices (AC-01, AC-05,
+  AC-05b, AC-10).
+- 5 ADRs (App Sandbox first, one transactional store, `FocusData` package boundary,
+  case-comparison write detection, notices ride the state write); App Sandbox entitlement live from
+  this feature onward.
+- 86 + 24 `FocusCore`/`FocusData` unit/integration tests, 153 app-level tests across the full
+  restore-matrix (every `TimerState` × expired/not × clock-forward/backward × long-sleep) and
+  crash-injection set.
+
+### Fixed
+- N/A — first ship of this feature.
+
+### Migration Notes
+- None to run — `SchemaV1` creates its tables on first launch; there is no prior schema.
+
+### Deployment Notes
+- Runnable app, unchanged entrypoint. Verify: `make vet && make test`; a signed, sandboxed build
+  confirms AC-08 (`reports/2026-08/ac-08-sandbox-container-evidence.md`).
+
+### Rollback Plan
+- Revert the branch. The store is additive and lives only in the per-device App Sandbox container —
+  no shared or server-side state to unwind.
+
+**Acceptance criteria delivered:** AC-01, AC-02, AC-03, AC-04, AC-05, AC-05b, AC-06, AC-06b, AC-07,
+AC-08, AC-09, AC-09b, AC-10.
 
 ## [v0.1.0] — 2026-07-06 — "Menu-bar MVP"
 
