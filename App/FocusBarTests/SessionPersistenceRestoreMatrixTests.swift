@@ -215,12 +215,16 @@ struct SessionPersistenceCrashInjectionTests {
 
     /// AC-06's store-level backstop: `StoredFocusSession`'s `@Attribute(.unique) id` upserts, so a
     /// completed focus offered twice cannot become two rows. This is the mechanism only — it drives
-    /// `SessionStore` directly and never calls `restore()`. The AC-06 property *through* a restore
-    /// is pinned end-to-end by `repeatedWakesDoNotDuplicate` (`SessionPersistenceHistoryAndSleepTests`)
-    /// alone; this test's earlier name claimed that coverage and did not carry it (review round 19,
-    /// F166). The second-`restore()` case in `SessionPersistenceLifecycleRaceTests` was also cited
-    /// as an end-to-end pin, wrongly — it drives a test double, completes no focus, and never reads
-    /// history; it pins F148's second-call no-op guard, not AC-06 (review round 20, F170).
+    /// `SessionStore` directly and never calls `restore()`. The AC-06 property is pinned end-to-end
+    /// through the **wake** path by `repeatedWakesDoNotDuplicate` (`SessionPersistenceHistoryAndSleepTests`)
+    /// — its own `restore()` call is a fresh-install no-op that only sets `hasCompletedRestore`; the
+    /// dedupe it proves happens across two `realignAfterWake()` calls, not through `restore()` itself.
+    /// No test in this repo replays AC-06's *relaunch* scenario at the coordinator level; this test's
+    /// earlier name claimed that coverage and did not carry it (review round 19, F166). The
+    /// second-`restore()` case in `SessionPersistenceLifecycleRaceTests` was also cited as an
+    /// end-to-end pin, wrongly — it drives a test double, completes no focus, and never reads
+    /// history; it pins F148's second-call no-op guard, not AC-06 (review round 20, F170; the
+    /// restore-vs-wake distinction corrected review round 21, F176).
     @Test("the same completed focus offered twice yields one row — the unique-id backstop")
     func duplicateRecordCollapsesOnUniqueID() async throws {
         let (store, _) = try makeStore()

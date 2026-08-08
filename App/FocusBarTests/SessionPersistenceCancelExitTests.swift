@@ -20,6 +20,19 @@ struct SessionPersistenceCancelExitTests {
         let coordinator1 = SessionPersistenceCoordinator(store: store)
         coordinator1.attach(to: controller1)
         controller1.start(focusDuration: .seconds(1500), title: nil)
+        // Drain BEFORE cancelling and assert the row is `.focus`. `start` and `cancel` run
+        // back-to-back with no suspension point between them, so without this drain the start's
+        // chained write does not execute until later — and `performTransitionWrite` stamps
+        // `controller.snapshot()` *live*, by which time the engine is already idle. Undrained, the
+        // transition path would write idle twice and `.focus` never, so the row the assertions
+        // below read would not be an overwrite of anything — the "cancelled state is itself
+        // persisted" clause would hold vacuously (review round 21, F171).
+        await coordinator1.drainPendingOperations()
+        let afterStart = try await store.loadLiveSnapshot()
+        if case .focus = afterStart?.state {} else {
+            Issue.record("expected the start to have persisted .focus before cancelling, got \(String(describing: afterStart?.state))")
+        }
+
         controller1.cancel()
         // Drain deterministically instead of sleeping: the cancel's write is issued by `attach`'s
         // chained Task, which nothing here awaits, so a bare sleep only *hopes* the idle row has
@@ -28,12 +41,14 @@ struct SessionPersistenceCancelExitTests {
         // a false red against correct code (review round 19, F167).
         //
         // `drainPendingOperations()`, not `flushBeforeExit()`: the latter issues a write of its own
-        // once anything has ever been persisted (its own doc, `SessionPersistenceCoordinator.swift`
-        // point 2), so a test that drains via `flushBeforeExit` cannot tell whether the idle row it
-        // reads came from the cancel or from that follow-up write — this test would stay green even
-        // if the cancel itself persisted nothing (review round 20, F168). Draining alone isolates
-        // the cancel's own write, which is what AC-07's "a cancelled state is itself persisted"
-        // clause is about.
+        // once anything has ever been persisted (see `flushBeforeExit`'s own guard comment), so a
+        // test that drains via `flushBeforeExit` cannot tell whether the idle row it reads came
+        // from the cancel or from that follow-up write — this test would stay green even if the
+        // cancel itself persisted nothing (review round 20, F168). Draining alone isolates the
+        // cancel's own write, which is what AC-07's "a cancelled state is itself persisted" clause
+        // is about — and only isolates it because the row was already proven `.focus` above, so
+        // this drain's idle read is a genuine overwrite, not a manufactured one (review round 21,
+        // F171).
         await coordinator1.drainPendingOperations()
 
         // Exactly one live-snapshot row must exist — never a second, whatever the state — and it

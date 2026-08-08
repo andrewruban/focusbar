@@ -78,9 +78,11 @@ these are timing assertions using the language's own benchmarking facility.
   calls; then one case-crossing tick; assert exactly 1 call. (A count assertion, not a timed
   benchmark — included here because it is the NFR row spec §6 pairs with the latency ones.)
 - **Per-record storage growth ≤ 2 KB at a title of ≤ 200 characters** (spec §6) → scenario: insert one
-  `StoredFocusSession` at the 200-character title bound into the in-memory store; assert the row's
-  encoded size ≤ 2 KB (already computed analytically in `data-model.md`; this is the executable check
-  that keeps that arithmetic honest as the schema evolves).
+  `StoredFocusSession` at the 200-character title bound into the **on-disk measurement store**
+  (`StorageBudgetTests`, per `data-model.md`'s container-factory note — growth is meaningless
+  in-memory); assert the row's encoded size ≤ 2 KB (already computed analytically in
+  `data-model.md`; this is the executable check that keeps that arithmetic honest as the schema
+  evolves — review round 21, F174).
 
 ## CI placement
 

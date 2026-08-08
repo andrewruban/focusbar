@@ -12,7 +12,7 @@ func makeTestStoreContainer() throws -> ModelContainer {
 }
 
 /// A real on-disk container at `url` — for the cases where in-memory would measure the wrong
-/// thing (storage growth, write latency, durability across a reopen).
+/// thing (storage growth, write latency; review round 21, F174).
 func makeStoreContainer(at url: URL) throws -> ModelContainer {
     try makeContainer(configurations: ModelConfiguration(
         schema: Schema(versionedSchema: SchemaV1.self), url: url
@@ -22,9 +22,10 @@ func makeStoreContainer(at url: URL) throws -> ModelContainer {
 /// Defence in depth around `ModelContainer` construction. **This lock is not what fixed F29** —
 /// measured at 2 crashed runs in 25 with the lock in place, because SwiftData performs the store
 /// load outside the initializer, where a lock here cannot reach it. The gate's actual fix is
-/// `--no-parallel` in the Makefile's `test-packages` target (0 / 25). Kept because the builders
-/// below are now the single construction point either way, and a caller that runs them off the
-/// serial path should still not race.
+/// `--no-parallel` in the Makefile's `test-packages` target (0 / 25). Kept as defence in depth for
+/// a caller that runs off the serial path — but it is not a single construction point:
+/// `ScaffoldSmokeTests` and `WriteLatencyBenchmarkTests` construct `ModelContainer` inline,
+/// bypassing both this lock and `makeContainer` (review round 21, F175).
 private let containerCreationLock = NSLock()
 
 private func makeContainer(configurations config: ModelConfiguration) throws -> ModelContainer {
