@@ -213,9 +213,15 @@ struct SessionPersistenceCrashInjectionTests {
         #expect(try await store.loadLiveSnapshot() != nil)
     }
 
-    /// AC-06: the restore recognises an already-recorded completed focus and does not add a copy.
-    @Test("replaying the same restore twice over one store yields exactly one history row")
-    func restoringTwiceDoesNotDuplicate() async throws {
+    /// AC-06's store-level backstop: `StoredFocusSession`'s `@Attribute(.unique) id` upserts, so a
+    /// completed focus offered twice cannot become two rows. This is the mechanism only — it drives
+    /// `SessionStore` directly and never calls `restore()`. The AC-06 property *through* a restore
+    /// is pinned end-to-end by `repeatedWakesDoNotDuplicate`
+    /// (`SessionPersistenceHistoryAndSleepTests`) and by the second-`restore()` case in
+    /// `SessionPersistenceLifecycleRaceTests`; this test's earlier name claimed that coverage and
+    /// did not carry it (review round 19, F166).
+    @Test("the same completed focus offered twice yields one row — the unique-id backstop")
+    func duplicateRecordCollapsesOnUniqueID() async throws {
         let (store, _) = try makeStore()
         let session = makeFocusSession()
 
@@ -223,6 +229,6 @@ struct SessionPersistenceCrashInjectionTests {
         try await store.recordCompletedFocus(session, advancingTo: makeSnapshot())
 
         #expect(try await store.loadHistory().sessions.count == 1,
-                "a completed focus appears exactly once, however often a restore replays it")
+                "a completed focus appears exactly once, however often it is offered to the store")
     }
 }

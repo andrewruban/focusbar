@@ -10,8 +10,15 @@ import FocusData
 ///
 /// Measured scope: `restore()` against an already-open, pre-seeded 1000-record store — not
 /// launch-to-first-render through the real composition root. `ModelContainer` construction and
-/// migration-plan resolution (paid on the real launch path, `FocusBarApp.swift`) are outside this
-/// budget; that gap is tracked at `spec.md` §8 (F18) (review round 18, F159, F161).
+/// migration-plan resolution (paid on the real launch path, `AppComposition.makeStoreContainer`)
+/// are outside this budget and are **currently unmeasured and untracked**: a schema change that
+/// makes opening a 1000-record store expensive would blow the §6 budget in production without
+/// failing this test (review round 18, F161).
+///
+/// That is a *different* cost from `spec.md` §8's F18 item, which tracks the whole-history
+/// `loadHistory` decode — that one runs inside `restore()` via `checkHistoryForDamage`, so it is
+/// inside this timed window and *is* measured. Do not read F18 as covering the gap above
+/// (review round 19, F163).
 @MainActor
 @Suite("Restore latency (spec §6)", .serialized)
 struct RestoreLatencyTests {

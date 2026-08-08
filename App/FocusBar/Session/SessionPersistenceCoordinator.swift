@@ -613,11 +613,18 @@ final class SessionPersistenceCoordinator {
         }
     }
 
-    /// Durability at exit (flow 4, spec §6 / sad.md §5): the one write this coordinator
-    /// deliberately **awaits** rather than fire-and-forgets. `AppLifecycleObserver`'s
-    /// `applicationShouldTerminate` hook (wired in T11's composition root, where the real
-    /// `NSApplicationDelegate` lives) calls this and does not let the process exit until it
-    /// returns, so the final transition is durable before the process ends.
+    /// Durability at exit (`sad.md` §8 "Durability at exit", spec §6): the one write this
+    /// coordinator deliberately **awaits** rather than fire-and-forgets.
+    /// `AppDelegate.applicationShouldTerminate` → `AppComposition.terminate` calls this and
+    /// answers `.terminateLater`, holding the terminate reply until this returns **or**
+    /// `terminateFlushTimeout` elapses — whichever lands first, because `awaitWithTimeout`
+    /// abandons the loser rather than joining it (point 2 below states the same bound from the
+    /// loop's side; `CompositionPersistenceTests` pins the timeout half). So the final transition
+    /// is durable before the process ends *unless* that bound trips.
+    ///
+    /// Not `AppLifecycleObserver` — that type owns the wake notification only, no terminate hook
+    /// (review round 19, F162). `sad.md` §5/§8 still assign the hook there; that mismatch is the
+    /// deferred open question in `spec.md` §8, not a description of what ships.
     func flushBeforeExit() async {
         guard let controller else { return }
         // Drains any in-flight WAKE (its whole read+reconcile+write, F73) and any in-flight

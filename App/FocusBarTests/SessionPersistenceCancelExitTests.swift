@@ -20,9 +20,14 @@ struct SessionPersistenceCancelExitTests {
         let coordinator1 = SessionPersistenceCoordinator(store: store)
         coordinator1.attach(to: controller1)
         controller1.start(focusDuration: .seconds(1500), title: nil)
-        try await Task.sleep(for: .milliseconds(20))
         controller1.cancel()
-        try await Task.sleep(for: .milliseconds(20))
+        // Drain deterministically instead of sleeping: the cancel's write is issued by `attach`'s
+        // chained Task, which nothing here awaits, so a bare sleep only *hopes* the idle row has
+        // landed before the fetch and the relaunch below read it. Under the parallel suite run a
+        // slow 20 ms would read the stale `.focus` row and report "a stale session resurrected" —
+        // a false red against correct code (review round 19, F167). `flushBeforeExit()` is the
+        // same drain this file already uses below, for the same reason.
+        await coordinator1.flushBeforeExit()
 
         // Exactly one live-snapshot row must exist — never a second, whatever the state.
         let context = ModelContext(container)
