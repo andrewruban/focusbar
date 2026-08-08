@@ -2,7 +2,7 @@
 status: Draft
 owner: "Lib owner (FocusCore)"
 reviewers: ["Tech Lead", "PM"]
-updated_at: "2026-07-05"
+updated_at: "2026-08-08"
 feature_size: "M"
 surface: library-sdk
 derived_from:
