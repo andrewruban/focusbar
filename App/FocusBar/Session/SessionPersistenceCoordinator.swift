@@ -11,6 +11,10 @@ import FocusCore
 final class SessionPersistenceCoordinator {
 
     private let store: any SessionStoring
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc below for the rule (round 13,
+    /// F145: three rounds running had closed an enumerated list instead of this rule, leaving
+    /// properties like this one behind).
+    @ObservationIgnored
     private weak var controller: SessionController?
 
     /// The notice currently shown in the popover, or `nil`. Only one at a time — if several are
@@ -25,16 +29,18 @@ final class SessionPersistenceCoordinator {
     /// `.focus(remaining:)` changes its associated value every tick with no case change owed.
     /// `@ObservationIgnored`: written on every state change including same-case ticks — i.e. once
     /// per second while counting, more registrar traffic than `onDrainBegan` below — and no view
-    /// reads it either (round 11, F132: `onDrainBegan` was the only one of this type's seven
-    /// non-UI stored properties annotated, on a rationale that applies at least as strongly here).
+    /// reads it either. **The rule this type follows, stated once so it never needs recounting:**
+    /// every stored property is `@ObservationIgnored` unless a view reads it directly — today that
+    /// is `pendingNotice` alone (the popover's seam). Three rounds in a row (11 F132, 12 F135, 13
+    /// F145) each closed a specific enumerated list of properties without re-deriving it from this
+    /// rule, so the list itself kept going stale as new properties were added. Verify against the
+    /// rule, not against a count.
     @ObservationIgnored
     private var lastCase: TimerStateCase?
 
     /// Consecutive failed writes across **every** write path (transition, restore, wake, exit) —
     /// the AC-10 counter. Reset to zero on any success.
-    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above (round 11, F132; round
-    /// 12, F135 — the round-11 fix only annotated the six properties it happened to enumerate,
-    /// not every property meeting the same criterion).
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above for the rule.
     @ObservationIgnored
     private(set) var consecutiveFailures = 0
 
@@ -47,15 +53,13 @@ final class SessionPersistenceCoordinator {
     /// so while they are failing the stored row lags the engine, and reconciling it would revert
     /// the Engineer's running session (review 2026-08-05, F06). This keeps the anchor the engine
     /// actually reached, so a lagging store can never roll the session backwards.
-    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above (round 11, F132; round
-    /// 12, F135).
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above for the rule.
     @ObservationIgnored
     private var lastAttemptedSnapshot: Snapshot?
 
     /// Notices the store refused to persist. Shown for the remainder of this session so a broken
     /// store cannot also silence the warning about itself (ADR-0005; review F03).
-    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above (round 11, F132; round
-    /// 12, F135).
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above for the rule.
     @ObservationIgnored
     private var undurableNotices: Set<PendingNotice> = []
 
@@ -90,7 +94,7 @@ final class SessionPersistenceCoordinator {
     ///   either chain moved DURING that write — drains and writes again, until a full pass observes
     ///   neither chain move. That is what makes its final write always reflect whatever the chains
     ///   most recently settled to, without needing to literally be one of their links.
-    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above (round 11, F132).
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above for the rule.
     @ObservationIgnored
     private var pendingWrite: Task<Void, Never>?
 
@@ -206,8 +210,7 @@ final class SessionPersistenceCoordinator {
     /// session actually retained on disk — the silent total loss spec N1 forbids (review
     /// 2026-08-05 round 4, F45). `defer` guarantees this flips only once `restore()` genuinely
     /// exits, which is exactly the boundary of the unsafe window.
-    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above (round 11, F132; round
-    /// 12, F135).
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above for the rule.
     @ObservationIgnored
     private var hasCompletedRestore = false
 
@@ -227,7 +230,7 @@ final class SessionPersistenceCoordinator {
     /// keeps `controller.state` numerically correct regardless, which is what let this hide for a
     /// round, but flow 3's own write — the fresh anchor a subsequent crash would restore from —
     /// never happened (round 9, F91).
-    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above (round 11, F132).
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above for the rule.
     @ObservationIgnored
     private var owedWriteGeneration = 0
 
@@ -253,7 +256,7 @@ final class SessionPersistenceCoordinator {
     ///
     /// `restore()`'s start-then-cancel scenario (F54) is two COMMANDS (idle→focus, focus→idle),
     /// both owed, so both still bump this and the guard still fires.
-    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above (round 11, F132).
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above for the rule.
     @ObservationIgnored
     private var userCommandGeneration = 0
 
@@ -265,7 +268,7 @@ final class SessionPersistenceCoordinator {
     /// (which fires the hook) synchronously, before returning, so the check happens while this
     /// flag is still `true`; checking it later, inside the spawned `Task`, would race, since that
     /// `Task` only runs after the caller's synchronous block (and the flag reset) has finished.
-    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above (round 11, F132).
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above for the rule.
     @ObservationIgnored
     private var isApplyingControlledReconcile = false
 
@@ -520,7 +523,7 @@ final class SessionPersistenceCoordinator {
     /// wake's read has no equivalent of `restore()`'s `hasCompletedRestore` guard, so without this
     /// a ⌘Q landing during a wake's disk read persisted the un-realigned pre-wake state — the
     /// entire sleep interval silently lost on the next launch.
-    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above (round 11, F132).
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above for the rule.
     @ObservationIgnored
     private var pendingWake: Task<Void, Never>?
 

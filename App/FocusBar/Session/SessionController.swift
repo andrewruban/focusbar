@@ -14,6 +14,10 @@ final class SessionController {
     private(set) var state: TimerState
 
     /// The owned value-type engine. Private — callers drive it only through the wrappers below.
+    /// `@ObservationIgnored` — mutated on every command and every tick (i.e. once per second while
+    /// counting), and no view reads it directly; views observe `state` above instead (round 13,
+    /// F145 — see `SessionPersistenceCoordinator.lastCase`'s doc for the rule this follows).
+    @ObservationIgnored
     private var engine: TimerEngine
 
     /// The tick cadence while counting (spec §6 NFR ≤1s). Injectable so tests use a short interval.
