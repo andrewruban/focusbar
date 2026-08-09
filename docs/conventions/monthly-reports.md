@@ -43,11 +43,13 @@ per-area diff folders — an empty directory is not evidence, it is noise.
 **Do not create these by hand.** One command produces all three:
 
 ```bash
-./scripts/reports/create-monthly-report.sh <YYYY-MM> [FROM] [TO]
-# e.g.  ./scripts/reports/create-monthly-report.sh 2026-09 v0.2.0 HEAD
+make report                              # current month, since the last release tag
+make report MONTH=2026-09 FROM=v0.2.0    # explicit month / range
 ```
 
-`FROM` defaults to the previous release tag, `TO` to `HEAD`.
+(`make report` wraps `./scripts/reports/create-monthly-report.sh <YYYY-MM> [FROM] [TO]`, which you
+can also call directly.) `MONTH` defaults to the current month, `FROM` to the previous release tag,
+`TO` to `HEAD`.
 
 - `full-report.md` and `15-patch.md` are **seeded once and never overwritten** — safe to re-run.
 - `diffs/code.diff` is **always regenerated**, because a stale archived diff is worse than none.

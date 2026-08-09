@@ -165,9 +165,15 @@ lives outside it in `FocusData`. Adding a dependency on SwiftData to `FocusCore`
 This repo uses [SDD](.claude/sdd.local.md) — spec → design → tasks → implement → review → ship, with
 artifacts under `docs/features/<slug>/`. Settings live in [`.claude/sdd.local.md`](.claude/sdd.local.md).
 
-**After every feature ships, write that month's report** — see
-[`docs/conventions/monthly-reports.md`](docs/conventions/monthly-reports.md). Reports are the
-project's durable record of what shipped and why; they are not optional.
+**After every feature ships, write that month's report:**
+
+```bash
+make report      # scaffolds reports/<YYYY-MM>/ — the report, the patch map, the code diff
+```
+
+See [`docs/conventions/monthly-reports.md`](docs/conventions/monthly-reports.md). Reports are the
+project's durable record of what shipped and why; they are not optional. Safe to re-run — the prose
+files are never overwritten, only the diff is refreshed.
 
 ## Releases
 

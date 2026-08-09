@@ -49,7 +49,8 @@ same pass as the changelog and the PR, before or alongside opening the MR to `ma
 Scaffold it with the script; do not hand-roll the file set:
 
 ```bash
-./scripts/reports/create-monthly-report.sh <YYYY-MM> [FROM] [TO]
+make report                              # current month, since the last release tag
+make report MONTH=2026-09 FROM=v0.2.0    # explicit month / range
 ```
 
 That produces **exactly three files** — nothing else belongs in the month's folder unless it is a

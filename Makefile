@@ -16,7 +16,7 @@ TESTING_FLAGS := -Xswiftc -F -Xswiftc $(FW) \
                  -Xlinker -rpath -Xlinker $(FW) \
                  -Xlinker -rpath -Xlinker $(INTEROP)
 
-.PHONY: test test-packages test-app vet build run run-signed app-path
+.PHONY: test test-packages test-app vet build run run-signed app-path report
 
 # `test` is the gate. It must cover BOTH the SwiftPM packages and the app-level bundle
 # (App/FocusBarTests) — the app suite is where the persistence coordinator, the composition
@@ -63,6 +63,20 @@ PRODUCTS_DIR    = $(shell $(BUILD_SETTINGS) 2>/dev/null | grep -m1 " BUILT_PRODU
 
 app-path:
 	@echo "$(PRODUCTS_DIR)/FocusBar.app"
+
+# --- Monthly report ----------------------------------------------------------
+#
+# Scaffolds this month's three artifacts (report, patch map, code diff) — see
+# docs/conventions/monthly-reports.md. Defaults to the current month; override with
+# MONTH=YYYY-MM, and FROM/TO to pin the range (FROM defaults to the previous release tag).
+#
+#   make report                          # current month, since the last tag
+#   make report MONTH=2026-09 FROM=v0.2.0
+#
+# Safe to re-run: the report and patch map are never overwritten, only the diff is refreshed.
+MONTH ?= $(shell date +%Y-%m)
+report:
+	./scripts/reports/create-monthly-report.sh $(MONTH) $(FROM) $(TO)
 
 # Ordinary dev build. project.yml sets CODE_SIGNING_ALLOWED=NO, so App Sandbox is INACTIVE here
 # and the SwiftData store resolves OUTSIDE the container — fine for driving the timer, wrong for
