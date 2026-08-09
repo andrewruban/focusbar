@@ -1,0 +1,823 @@
+import Foundation
+import Observation
+import FocusCore
+
+/// The **only** path to the `SessionStoring` store (ADR-0004, sad.md §5) — every write, whether
+/// triggered by a transition, restore, wake, or exit, goes through this type. That is not
+/// tidiness: it is the component that counts *consecutive* write failures for AC-10, so a write
+/// that bypassed it would be a failure nothing counts.
+@MainActor
+@Observable
+final class SessionPersistenceCoordinator {
+
+    private let store: any SessionStoring
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc below for the rule (round 13,
+    /// F145: three rounds running had closed an enumerated list instead of this rule, leaving
+    /// properties like this one behind).
+    @ObservationIgnored
+    private weak var controller: SessionController?
+
+    /// The notice currently shown in the popover, or `nil`. Only one at a time — if several are
+    /// pending (spec AC-01/05/05b/10 can co-occur), a fixed priority order picks which one shows;
+    /// dismissing it re-queries so the next pending kind, if any, takes its place.
+    private(set) var pendingNotice: PendingNotice?
+
+    /// The order a notice is shown in when more than one is pending — most urgent first.
+    private static let noticePriority: [PendingNotice] = [.unrestorableState, .writeFailure, .damagedHistory, .restoreBanner]
+
+    /// The last state *case* observed — compared by case, never by payload, since
+    /// `.focus(remaining:)` changes its associated value every tick with no case change owed.
+    /// `@ObservationIgnored`: written on every state change including same-case ticks — i.e. once
+    /// per second while counting, more registrar traffic than `onDrainBegan` below — and no view
+    /// reads it either. **The rule this type follows, stated once so it never needs recounting:**
+    /// every **mutable** stored property is `@ObservationIgnored` unless a view reads it directly —
+    /// `let` properties (e.g. `store` above) are never instrumented by `@Observable` and need no
+    /// annotation. In this type the one view-read `var` is `pendingNotice` (the popover's seam); in
+    /// `SessionController` it is `state`. Three rounds in a row (11 F132, 12 F135, 13 F145) each
+    /// closed a specific enumerated list of properties without re-deriving it from this rule, so the
+    /// list itself kept going stale as new properties were added (round 14, F151). Verify against
+    /// the rule, not against a count.
+    @ObservationIgnored
+    private var lastCase: TimerStateCase?
+
+    /// Consecutive failed writes across **every** write path (transition, restore, wake, exit) —
+    /// the AC-10 counter. Reset to zero on any success.
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above for the rule.
+    @ObservationIgnored
+    private(set) var consecutiveFailures = 0
+
+    /// The most recent snapshot handed to the store, **whether or not that write landed**.
+    ///
+    /// Wake realignment must reconcile a snapshot whose `capturedAt` predates the sleep — that
+    /// anchor is what turns wall-clock elapsed into the advanced state (AC-02), and it is why wake
+    /// cannot simply reconcile `controller.snapshot()`, which stamps `capturedAt = now` and would
+    /// compute zero elapsed. Normally the stored row *is* that anchor. But writes are best-effort,
+    /// so while they are failing the stored row lags the engine, and reconciling it would revert
+    /// the Engineer's running session (review 2026-08-05, F06). This keeps the anchor the engine
+    /// actually reached, so a lagging store can never roll the session backwards.
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above for the rule.
+    @ObservationIgnored
+    private var lastAttemptedSnapshot: Snapshot?
+
+    /// Notices the store refused to persist. Shown for the remainder of this session so a broken
+    /// store cannot also silence the warning about itself (ADR-0005; review F03).
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above for the rule.
+    @ObservationIgnored
+    private var undurableNotices: Set<PendingNotice> = []
+
+    /// The tail of the serialized write chain: the transition path, restore's success path,
+    /// restore's unrestorable-reset path, and wake all link onto it, so those four writes stay
+    /// ordered and `flushBeforeExit()` has a single handle to await (F17).
+    ///
+    /// Restore and wake used to write off-chain, which made the ordering promise false for them:
+    /// ⌘Q during a launch restore returned without awaiting the write carrying the AC-01/AC-05
+    /// notice, so a notice ADR-0005 had deliberately made atomic could still be lost at exit
+    /// (review 2026-08-05 round 3, F39; the unrestorable-reset write was missed in that same pass
+    /// and closed separately, round 4, F46).
+    ///
+    /// **Two things stay off-chain, by design — cited by FUNCTION NAME, never a line number: this
+    /// list was wrong twice running (round 5, F57; round 6, F66) because a line number in a
+    /// comment shifts on every edit to the comment itself, including this one. Verify by grep, not
+    /// by trusting this text:**
+    /// - The three bare `setNoticePending` calls — `dismissNotice`, `checkHistoryForDamage`, and
+    ///   `queueNotice`'s durable attempt. None is snapshot-advancing. A lost `queueNotice` write
+    ///   degrades to `undurableNotices` and is still shown this session (ADR-0005); a lost
+    ///   `dismissNotice` clear is NOT covered by that fallback — it re-shows the dismissed banner
+    ///   next `refreshPendingNotice()`, which is F19's still-open gap (spec §8), not something this
+    ///   chain fixes.
+    /// - `flushBeforeExit`'s own write. Issued directly, never through `chainedThrowing` — a design
+    ///   choice, not a technical impossibility (round 9, F104: an earlier version of this note
+    ///   claimed it "cannot" link onto this chain because the drain "has already emptied both
+    ///   chains", which is false on both counts — `pendingWrite` is never reset to `nil` once
+    ///   anything has ever written, so nothing is ever "emptied", per this same file's own
+    ///   `drainPendingOperations()` doc; and the write COULD be wrapped in `chainedThrowing` exactly
+    ///   as `restore()`/`performWakeRealignment()` are). What actually keeps it ordered is
+    ///   `flushBeforeExit`'s own loop (round 9, F100): it drains both chains, writes, and — if
+    ///   either chain moved DURING that write — drains and writes again, until a full pass observes
+    ///   neither chain move. That is what makes its final write always reflect whatever the chains
+    ///   most recently settled to, without needing to literally be one of their links.
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above for the rule.
+    @ObservationIgnored
+    private var pendingWrite: Task<Void, Never>?
+
+    /// Fired synchronously at the very top of `drainPendingOperations()`, before it reads either
+    /// chain — lets a test act at the exact instant a drain begins instead of guessing with a
+    /// sleep. `internal`, not `private`: `@testable import` needs this visibility to set it;
+    /// production code never assigns it, so it is `nil` and a no-op there (review round 8, F81/F83
+    /// — both `DelayedSessionStoring`-based regression tests for this drain used to sequence on a
+    /// bare sleep, which could land before or after the drain had actually started).
+    ///
+    /// **Fires once per DRAIN, which since F100 can be several times per `flushBeforeExit()`** — that
+    /// function loops drain→write→re-drain until neither chain moves. A one-shot consumer (a
+    /// `CheckedContinuation` resumer, as both current tests use) must therefore clear this from
+    /// inside its own closure; a second `resume()` on one continuation traps rather than failing
+    /// cleanly (round 10, F125). Both call sites do.
+    ///
+    /// `@ObservationIgnored` — matching `SessionController.onStateChange`'s identical seam (round 9,
+    /// F106): without it, `@Observable`'s macro routes every read/write through the observation
+    /// registrar, issuing an `access(keyPath:)` on each drain for a property no view ever reads —
+    /// the popover observes `pendingNotice`, never this.
+    @ObservationIgnored
+    var onDrainBegan: (() -> Void)?
+
+    /// Awaits `pendingWrite` alone, looping until it stops changing — the change detector is
+    /// direct `Task` identity comparison (`Task` conforms to `Equatable`; an earlier version used
+    /// a hand-rolled generation counter on the false premise that `Task` has no such conformance —
+    /// round 8, F82). A single read-then-await releases the main actor for its duration, and a
+    /// real transition (a tick expiring a focus, say) firing in exactly that window chains a NEW
+    /// write the already-captured reference never sees — at exit, `flushBeforeExit` then advanced
+    /// the snapshot past a completed focus whose record write was left un-awaited, costing
+    /// AC-06b's "only ever a duplicate, never a record" guarantee (round 7, F72).
+    ///
+    /// Used by `performWakeRealignment` and, as the write half of `drainPendingOperations()`
+    /// below, by `flushBeforeExit`. **Never** by anything that is itself part of the WAKE chain —
+    /// see that function's doc for why.
+    private func drainPendingWrite() async {
+        var drained: Task<Void, Never>?
+        while let tail = pendingWrite, tail != drained {
+            drained = tail
+            await tail.value
+        }
+    }
+
+    /// Awaits `pendingWake` **and** `pendingWrite` together, looping until neither has anything new
+    /// to await — the same fix as `drainPendingWrite()`, extended to the wake chain (round 8, F80).
+    /// `flushBeforeExit` used to read `pendingWake` exactly once, so a wake starting DURING the
+    /// subsequent write-drain was never awaited — the same F73 data loss in the mirror ordering
+    /// (⌘Q first, wake second). Looping both, re-checking after every await, closes it: whichever
+    /// chain moved most recently is re-drained until a full pass observes no change on either.
+    ///
+    /// **Only safe for a caller outside both chains** — i.e. `flushBeforeExit`. `performWakeRealignment`
+    /// must never call this: by the time it runs, `pendingWake` already points to the very task
+    /// wrapping IT, so draining `pendingWake` there would await the currently-running task and
+    /// deadlock. That is why the wake path calls `drainPendingWrite()` alone.
+    ///
+    /// `internal`, not `private`: `@testable import` needs this visibility so a test can drain the
+    /// chained write a transition (e.g. `cancel()`) issued **without** also going through
+    /// `flushBeforeExit`, which issues a write of its own past its own guard once anything has ever
+    /// been persisted — a test that drains via `flushBeforeExit` cannot tell the transition's own
+    /// write from that follow-up write (review round 20, F168). **The only production caller is
+    /// `flushBeforeExit`** — `performWakeRealignment` deliberately calls `drainPendingWrite()`
+    /// instead, for the deadlock reason in the paragraph above (review round 21, F172).
+    func drainPendingOperations() async {
+        onDrainBegan?()
+        var drainedWake: Task<Void, Never>?
+        var drainedWrite: Task<Void, Never>?
+        while true {
+            if let tail = pendingWake, tail != drainedWake {
+                drainedWake = tail
+                await tail.value
+                continue   // the wake may have chained a write — re-check from the top
+            }
+            if let tail = pendingWrite, tail != drainedWrite {
+                // `pendingWrite` is never reset to `nil` once anything has ever written, so
+                // checking `pendingWrite != nil` alone spins forever after the first drain — it
+                // stays true even once fully drained. Compare against the tail actually drained,
+                // same as the wake branch above (self-caught while diagnosing a live 99%-CPU hang
+                // in this exact loop, round 8 follow-up).
+                await drainPendingWrite()
+                drainedWrite = pendingWrite
+                continue   // draining could itself have taken long enough for a new wake to start
+            }
+            break
+        }
+    }
+
+    /// Runs `operation` as the next link in the write chain, awaits it, and rethrows whatever it
+    /// threw — so callers keep their existing `do`/`catch` behaviour unchanged.
+    ///
+    /// The caller still waits for its own write exactly as before; the difference is that
+    /// `pendingWrite` refers to it for the duration, so a concurrent `flushBeforeExit()` drains it
+    /// instead of racing past. Assigning `pendingWrite` before the first `await` is what makes it
+    /// visible to a flush arriving immediately afterwards. The chain task itself never throws —
+    /// the error travels in a box — because `flushBeforeExit` awaits it and must not inherit a
+    /// failure that belongs to another caller.
+    private func chainedThrowing(_ operation: @escaping @MainActor () async throws -> Void) async throws {
+        let previous = pendingWrite
+        let box = ThrownError()
+        let task = Task { @MainActor in
+            await previous?.value
+            do { try await operation() } catch { box.error = error }
+        }
+        pendingWrite = task
+        await task.value
+        if let error = box.error { throw error }
+    }
+
+    /// True once `restore()` has returned — including the early "fresh install" and "live input
+    /// already won" returns, since `defer` fires on every exit path that reaches it. The one path
+    /// that does NOT reach it is `guard let controller else { return }`, which returns first: a
+    /// coordinator whose weak `controller` is already gone leaves this `false` forever, but that is
+    /// harmless, because `flushBeforeExit()` guards on that same weak reference and bails before
+    /// ever consulting this flag (round 5, F60 — a prior version of this comment said "by any
+    /// path" without qualifying that one exception). Until the flag flips, the engine's `.idle` is
+    /// merely its construction-time default, not a fact about what is actually retained on disk.
+    ///
+    /// `pendingWrite` is `nil` for the whole of `restore()`'s disk read **unless the Engineer acts
+    /// during it** — `attach`'s closure chains a write of its own the moment a command fires,
+    /// independent of `chainedThrowing`. In the ordinary case there is nothing yet for
+    /// `flushBeforeExit()` to drain: a ⌘Q landing during the read itself would find nothing to
+    /// drain and write the engine's still-idle state straight over the session actually retained on
+    /// disk — the silent total loss spec N1 forbids (review 2026-08-05 round 4, F45; round 14,
+    /// F152). `defer` guarantees this flag flips only once `restore()` genuinely exits, which is
+    /// exactly the boundary of the unsafe window.
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above for the rule.
+    @ObservationIgnored
+    private var hasCompletedRestore = false
+
+    /// Bumped every time `attach`'s closure sees a state change that OWES a write — a transition or
+    /// a completed session — whatever caused it, Engineer or timer. Never bumped by a controlled
+    /// `reconcile` (guarded out separately, see `isApplyingControlledReconcile`).
+    ///
+    /// **`performWakeRealignment`'s counter.** Its question is "was a write owed during my read?":
+    /// it snapshots this before the read and skips the reconcile if it moved, because reconciling
+    /// the row it read would revert whatever that write was about to persist — and a CASE-CROSSING
+    /// TICK owes a write just as much as a command does.
+    ///
+    /// Bumped only when something is actually owed, not unconditionally on every call — a ROUTINE
+    /// TICK (same case, nothing owed) used to bump it too, so a tick landing inside a wake's read
+    /// counted as "live input during this window" exactly as genuine action would, and the wake
+    /// bailed out silently on a timer firing, not an Engineer. The engine's own wall-clock `tick()`
+    /// keeps `controller.state` numerically correct regardless, which is what let this hide for a
+    /// round, but flow 3's own write — the fresh anchor a subsequent crash would restore from —
+    /// never happened (round 9, F91).
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above for the rule.
+    @ObservationIgnored
+    private var owedWriteGeneration = 0
+
+    /// Bumped on the subset of the above that the ENGINEER caused — `StateChangeOrigin.command`,
+    /// i.e. everything except the tick loop.
+    ///
+    /// **`restore()`'s counter.** Its question is different: "did the Engineer act during my read?"
+    /// — used to tell "nothing has happened yet" from "the Engineer already acted", so a session
+    /// started inside the read window is never clobbered by the stale row the read returned.
+    ///
+    /// Split from `owedWriteGeneration` because a timer tick answers the two questions differently
+    /// and one counter could only answer one of them (round 10, F112). With them merged, a
+    /// case-crossing tick (`.focus`→`.overtime`) firing between a racing wake's reconcile and a
+    /// late `restore()`'s read read as Engineer action, so `restore()` returned early and never
+    /// queued AC-01's confirmation — round 9's F103 recurring through a different door. Sixth round
+    /// this one variable's dual meaning produced a finding (F54, F64, F85, F91, F103, F112).
+    ///
+    /// A former one-shot `hasSeenLiveInput` flag was deleted in round 9 (F101) as pure redundancy —
+    /// it was set at the identical site as the counter's first increment, so
+    /// `hasSeenLiveInput ⟺ generation > 0` always held; the same argument round 8's F82 used to
+    /// delete a different generation counter. These two counters are NOT that kind of redundancy:
+    /// they genuinely diverge, on exactly the timer-driven transitions F112 is about.
+    ///
+    /// `restore()`'s start-then-cancel scenario (F54) is two COMMANDS (idle→focus, focus→idle),
+    /// both owed, so both still bump this and the guard still fires.
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above for the rule.
+    @ObservationIgnored
+    private var userCommandGeneration = 0
+
+    /// True while `restore()`/`realignAfterWake()` is driving `controller.reconcile(_:)` itself.
+    /// `reconcile` triggers the same `onStateChange` hook the ordinary transition-write path
+    /// (T6) listens on, and without this guard that path would fire a **second**, redundant
+    /// write for the very same state change restore/wake is already about to persist explicitly.
+    /// Checked synchronously inside the `onStateChange` closure — `reconcile` calls `refresh()`
+    /// (which fires the hook) synchronously, before returning, so the check happens while this
+    /// flag is still `true`; checking it later, inside the spawned `Task`, would race, since that
+    /// `Task` only runs after the caller's synchronous block (and the flag reset) has finished.
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above for the rule.
+    @ObservationIgnored
+    private var isApplyingControlledReconcile = false
+
+    init(store: any SessionStoring) {
+        self.store = store
+    }
+
+    /// Wires this coordinator to observe `controller`'s state changes. Called once, from the
+    /// composition root (T11).
+    func attach(to controller: SessionController) {
+        self.controller = controller
+        self.lastCase = TimerStateCase(controller.state)
+        controller.onStateChange = { [weak self] state, session, origin in
+            guard let self, !self.isApplyingControlledReconcile else { return }
+            // Decide synchronously whether anything is owed. A same-case tick with no emitted
+            // record owes nothing (spec §6: 0 writes per tick), and settling that here keeps the
+            // serialized chain below made of real writes only.
+            let currentCase = TimerStateCase(state)
+            let isTransition = currentCase != self.lastCase
+            self.lastCase = currentCase
+            guard isTransition || session != nil else { return }
+
+            // Everything reaching here owes a write — never a controlled reconcile, never a routine
+            // same-case tick (round 9, F91 — a tick used to bump this too, since the bump
+            // previously ran unconditionally above the guard).
+            self.owedWriteGeneration += 1
+            // ...but only a COMMAND is the Engineer acting. A case-crossing tick owes a write while
+            // being nobody's action, and `restore()` must not read it as "the Engineer already
+            // acted" (round 10, F112). See both counters' docs for the two questions they answer.
+            if origin == .command { self.userCommandGeneration += 1 }
+
+            // Writes are chained rather than fired independently, so they land in the order the
+            // transitions happened and so `flushBeforeExit()` has a single handle to await
+            // (review F17). Without this, the durability of a focus completed moments before ⌘Q
+            // rested on unspecified task ordering.
+            let previous = self.pendingWrite
+            self.pendingWrite = Task { @MainActor [weak self] in
+                await previous?.value
+                guard let self else { return }
+                await self.performTransitionWrite(emitting: session)
+            }
+        }
+    }
+
+    /// The write half of the transition path, once something is known to be owed.
+    private func performTransitionWrite(emitting session: FocusSession?) async {
+        guard let controller else { return }
+
+        // Stamped once and reused for both the write and the wake anchor, so the anchor records
+        // exactly what we tried to persist (F06).
+        let snapshot = controller.snapshot()
+        lastAttemptedSnapshot = snapshot
+        do {
+            if let session {
+                try await store.recordCompletedFocus(session, advancingTo: snapshot)
+            } else {
+                try await store.saveLiveSnapshot(snapshot)
+            }
+            consecutiveFailures = 0
+        } catch {
+            await recordWriteFailure()
+        }
+    }
+
+    /// Which snapshot wake should reconcile. The stored row is the normal answer — its `capturedAt`
+    /// predates the sleep, which is what makes the elapsed math right. But when writes have been
+    /// failing the store is known to be behind the engine, and applying it would silently revert a
+    /// running session (F06); in that case the last snapshot we *attempted* is the freshest
+    /// truthful anchor we hold.
+    private func freshestSnapshotForWake() async throws -> Snapshot? {
+        if consecutiveFailures > 0, let pending = lastAttemptedSnapshot {
+            return pending
+        }
+        return try await store.loadLiveSnapshot()
+    }
+
+    /// Restore on launch (flow 1) plus the damaged-history check (flow 5) — both triggered by the
+    /// same launch entrypoint. Call once, before the menu bar renders.
+    func restore() async {
+        guard let controller else { return }
+        // Enforced, not just documented (round 14, F148 — three rounds of stating this as a
+        // precondition let it stay unenforced). Every check below assumes exactly one caller ever
+        // reaches it: without this guard, a second call could read a disk row that lagged whatever
+        // a wake had already legitimately settled since the first call, and reconcile over it.
+        guard !hasCompletedRestore else { return }
+        defer { hasCompletedRestore = true }
+        do {
+            guard let snapshot = try await store.loadLiveSnapshot() else {
+                // Fresh install — nothing retained. Already idle by construction; unremarkable.
+                lastCase = TimerStateCase(controller.state)
+                await checkHistoryForDamage()
+                return
+            }
+
+            // The status item and popover are live while the read above was in flight, so the
+            // Engineer may have started a focus in that window; applying the stored snapshot now
+            // would clobber it. `userCommandGeneration > 0` is the sole signal (review F16, round 5
+            // F54) — ticks never bump it (`origin == .timer` is excluded, round 10 F112), and a
+            // racing wake can't either: `performWakeRealignment` refuses to run until
+            // `hasCompletedRestore` is true, which this call has not yet set (its OWN guard, round
+            // 11 F128 — see that guard's doc; not this function's `hasCompletedRestore` guard above,
+            // round 14 F148, which only blocks a second call reaching THIS function — round 15,
+            // F154 corrected this citation after it named the wrong guard).
+            if userCommandGeneration > 0 {
+                lastCase = TimerStateCase(controller.state)
+                // The snapshot just read may itself describe a focus that finished while the app
+                // was closed (AC-04: overtime off, planned length passed) — the Engineer's own
+                // command still wins the live session, but that completed focus is not covered by
+                // any other write path: the Engineer's own write, chained by `attach`'s closure the
+                // moment the command fired, overwrites the single retained row via
+                // `upsertSnapshotRow` with no trace of it. `previewReconcile` runs the engine's real
+                // `reconcile` against a scratch copy — the live controller is untouched — so this
+                // records exactly what `reconcile` says happened, per AC-09, without resurrecting it
+                // (review round 11, F127; a prior version of this branch returned unconditionally
+                // here, silently discarding that record forever).
+                if let emitted = controller.previewReconcile(snapshot) {
+                    let advanced = controller.snapshot()
+                    lastAttemptedSnapshot = advanced
+                    do {
+                        // On the chain, same as every other write path (F39/F46) — a ⌘Q racing this
+                        // write must drain it too, not just the Engineer's own transition write.
+                        try await chainedThrowing {
+                            try await self.store.recordCompletedFocus(emitted, advancingTo: advanced)
+                        }
+                        consecutiveFailures = 0
+                    } catch {
+                        await recordWriteFailure()
+                    }
+                }
+                await checkHistoryForDamage()
+                return
+            }
+
+            let wasIdle: Bool
+            if case .idle = snapshot.state { wasIdle = true } else { wasIdle = false }
+            // The spec's AC-05 bundles "corrupt bytes" and "written by an incompatible version"
+            // under one outcome. Corrupt bytes throw before we get here (SessionStore); a version
+            // mismatch is checked here so the right NOTICE is chosen — this inspects the input's
+            // version tag, not the state reconcile computes, so it does not violate AC-09's "never
+            // second-guess the engine's result".
+            let versionCompatible = snapshot.schemaVersion == TimerEngine.currentSchemaVersion
+
+            isApplyingControlledReconcile = true
+            let emitted = controller.reconcile(snapshot)
+            isApplyingControlledReconcile = false
+            lastCase = TimerStateCase(controller.state)
+
+            // The version tag is not the only way a snapshot can be unrestorable. The engine's
+            // validity gate also rejects a negative cycle tally or any negative duration
+            // (`Transitions.isValid`), and resets to idle when it does — CONTEXT.md's definition of
+            // an unrestorable snapshot is precisely "fails the engine's validity gate". Judging by
+            // the version tag alone announced "Resumed your focus session." for a session the
+            // engine had just discarded (review 2026-08-05 round 2, F22).
+            //
+            // This reads the engine's *result* rather than re-deriving validity, so AC-09 still
+            // holds — the app never second-guesses reconcile, it only reports what reconcile did. A
+            // valid snapshot never lands on `.idle` unless it was already idle, so this detects the
+            // reset exactly, without firing on any legitimate restore.
+            let engineDiscardedTheSession: Bool
+            if case .idle = controller.state, !wasIdle, emitted == nil {
+                engineDiscardedTheSession = true
+            } else {
+                engineDiscardedTheSession = false
+            }
+
+            // Decided BEFORE the write, so the notice can ride inside it. sad.md §6 flow 1:
+            // "Record any completed focus, advance the snapshot, and mark the restore banner
+            // pending — one transaction." Announcing the restore in a second write would let a
+            // hard kill land between the two and lose the banner (ADR-0005; review F07).
+            let noticeOwed: PendingNotice?
+            if !versionCompatible || engineDiscardedTheSession {
+                noticeOwed = .unrestorableState
+            } else {
+                noticeOwed = wasIdle ? nil : .restoreBanner
+            }
+
+            let advanced = controller.snapshot()
+            lastAttemptedSnapshot = advanced
+            do {
+                // On the chain (F39), so ⌘Q mid-restore drains this write instead of racing it.
+                try await chainedThrowing {
+                    if let emitted {
+                        try await self.store.recordCompletedFocus(
+                            emitted, advancingTo: advanced, markingPending: noticeOwed
+                        )
+                    } else {
+                        try await self.store.saveLiveSnapshot(advanced, markingPending: noticeOwed)
+                    }
+                }
+                consecutiveFailures = 0
+            } catch {
+                await recordWriteFailure()
+                // The write that was carrying the notice never landed. The atomicity guarantee is
+                // about the *success* path, so falling back here loses nothing — but it has to go
+                // through `queueNotice`, which degrades to memory when the store refuses. A bare
+                // `try? setNoticePending` wrote the notice nowhere and remembered it nowhere, so on
+                // an unwritable volume the Engineer was told nothing at all, breaking AC-01's
+                // "never discarded unseen" (review 2026-08-05 round 2, F23).
+                if let noticeOwed { await queueNotice(noticeOwed) }
+            }
+        } catch {
+            // An unreadable snapshot (SessionStoreError from FocusData, or any other load
+            // failure) — the engine is already idle by construction; nothing to reconcile.
+            lastCase = TimerStateCase(controller.state)
+            // Replace the unreadable row with the engine's (idle) state, carrying the notice in
+            // that same write. Two reasons, both AC-05: the notice must appear "once per
+            // unrestorable snapshot, not once per launch" — leaving the bad bytes in place
+            // re-queued it on every later launch after the Engineer dismissed it — and the
+            // notice's own copy ("was reset") has to be true of the store, not just of the
+            // in-memory engine (review 2026-08-05, F04).
+            do {
+                // On the chain (F46), same as the restore success and wake writes (F39) — without
+                // this, ⌘Q while this write was in flight lost the "couldn't be restored" notice
+                // ADR-0005 made atomic, exactly the failure F39 described for the happy path.
+                try await chainedThrowing {
+                    try await self.store.saveLiveSnapshot(
+                        controller.snapshot(), markingPending: .unrestorableState
+                    )
+                }
+                consecutiveFailures = 0
+            } catch {
+                await recordWriteFailure()
+                // Same reasoning as the branch above (F23): the notice must survive a store that
+                // cannot record it, since that store is exactly the one the Engineer needs warning
+                // about. AC-05's notice is owed whether or not the reset write landed.
+                await queueNotice(.unrestorableState)
+            }
+        }
+        await checkHistoryForDamage()
+    }
+
+    /// The tail of the wake-operation chain — the whole read→reconcile→write of
+    /// `realignAfterWake()`, not just its write. `flushBeforeExit()` awaits this FIRST (F73): a
+    /// wake's read has no equivalent of `restore()`'s `hasCompletedRestore` guard, so without this
+    /// a ⌘Q landing during a wake's disk read persisted the un-realigned pre-wake state — the
+    /// entire sleep interval silently lost on the next launch.
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above for the rule.
+    @ObservationIgnored
+    private var pendingWake: Task<Void, Never>?
+
+    /// Wake realignment (flow 3, spec AC-02/AC-09b) — identical read → reconcile → apply
+    /// sequence to `restore()`, but deliberately silent: no notice is ever queued, however many
+    /// times the Mac wakes (CONTEXT.md's Restore-vs-wake-alignment distinction). A backward clock
+    /// (AC-09b) needs no special handling here — the engine's own elapsed-clamp already preserves
+    /// the session; this simply doesn't get in its way.
+    ///
+    /// A thin, chaining wrapper around `performWakeRealignment()` — chained the same way
+    /// transition writes are, so two wakes landing close together never run their reads
+    /// concurrently, and exposed as `pendingWake` so `flushBeforeExit()` has something to await
+    /// for the WHOLE operation, not only its final write (F73).
+    func realignAfterWake() async {
+        let previous = pendingWake
+        let task = Task { @MainActor [weak self] in
+            await previous?.value
+            await self?.performWakeRealignment()
+        }
+        pendingWake = task
+        await task.value
+    }
+
+    private func performWakeRealignment() async {
+        guard let controller else { return }
+
+        // Defer entirely to `restore()` while it hasn't yet completed. Reconciling and writing
+        // here can otherwise race ahead of a launch `restore()`'s own still-in-flight read: for an
+        // incompatible-version row, this call's `reconcile` correctly resets it to idle and writes
+        // that fresh, valid row back — silently, per AC-02 — before `restore()`'s read (which can
+        // sample the row at completion) ever sees the bytes that made it unrestorable. `restore()`
+        // then reads back a valid idle row and concludes nothing was wrong, permanently losing
+        // AC-05's notice along with the only evidence that would have proven it necessary (review
+        // round 11, F128). Nothing is lost by waiting: `restore()`'s own reconcile computes the
+        // identical elapsed-since-`capturedAt` math this call would, on the same retained row, so a
+        // wake landing in this narrow window is fully subsumed by the restore that is already
+        // about to run — only the double-write's ability to clobber `restore()`'s evidence is
+        // removed.
+        guard hasCompletedRestore else { return }
+
+        // Drain any in-flight transition write before reading, mirroring `flushBeforeExit` — for
+        // the identical reason (F17): the stored row lags the engine while a write is merely
+        // outstanding, not only while writes are failing. Without this, a wake landing mid-write
+        // could read the stale pre-write row and reconcile it, silently reverting the Engineer's
+        // own action in memory (the F06 failure mode on the in-flight branch rather than the
+        // failing one — review round 6, F65). A single await is not enough (F72), same reasoning
+        // as `flushBeforeExit`. WRITE-only, never the combined drain: `pendingWake` already points
+        // to the task wrapping this very call, so draining it here would deadlock (F80's doc).
+        await drainPendingWrite()
+
+        // The READ is deliberately outside the write's `do`. Folding it in fed a failed
+        // `loadLiveSnapshot()` to `recordWriteFailure()`, so an unreadable snapshot at wake told the
+        // Engineer "this session currently can't be saved" while writes were perfectly healthy —
+        // the same conflation F08 fixed for the history read. It also compounded: the counter it
+        // wrongly incremented is what `freshestSnapshotForWake` branches on, so a read-only failure
+        // permanently switched wake to the in-memory anchor and ignored a healthy stored row from
+        // then on (review 2026-08-05 round 2, F24). A read that fails at wake simply means there is
+        // nothing to realign against; no AC covers it and no counter should move.
+        let generationBeforeRead = owedWriteGeneration
+        let snapshot: Snapshot?
+        do {
+            snapshot = try await freshestSnapshotForWake()
+        } catch {
+            return
+        }
+        guard let snapshot else { return }
+
+        // Anything that owed a write during the read above must win over the pre-sleep snapshot just
+        // read — the same F16/F54 shape `restore()` already guards, on the wake path (round 8, F85).
+        // `restore()` can additionally check "is the engine idle right now", but wake's read commonly
+        // starts with a session already running, so only the generation moving proves something
+        // happened DURING this specific window.
+        //
+        // The OWED-WRITE counter, not `userCommandGeneration`: unlike `restore()`, this call must
+        // also yield to a case-crossing TICK, because reconciling the row it read would revert the
+        // transition that tick just made and drop the write it owes (round 10, F112 — the two
+        // callers ask different questions of the same event; see both counters' docs).
+        guard owedWriteGeneration == generationBeforeRead else { return }
+
+        do {
+            isApplyingControlledReconcile = true
+            let emitted = controller.reconcile(snapshot)
+            isApplyingControlledReconcile = false
+            lastCase = TimerStateCase(controller.state)
+
+            let advanced = controller.snapshot()
+            lastAttemptedSnapshot = advanced
+            // On the chain (F39) for the same reason restore is: a wake write must not be racing
+            // an exit flush or a transition write the Engineer started right after waking.
+            try await chainedThrowing {
+                if let emitted {
+                    try await self.store.recordCompletedFocus(emitted, advancingTo: advanced)
+                } else {
+                    try await self.store.saveLiveSnapshot(advanced)
+                }
+            }
+            consecutiveFailures = 0
+        } catch {
+            // No AC covers a load failure specifically at wake (as opposed to launch); treated as
+            // an ordinary write-path failure feeding the AC-10 counter.
+            await recordWriteFailure()
+        }
+    }
+
+    /// Durability at exit (`sad.md` §8 "Durability at exit", spec §6): the one write this
+    /// coordinator deliberately **awaits** rather than fire-and-forgets.
+    /// `AppDelegate.applicationShouldTerminate` → `AppComposition.terminate` calls this and
+    /// answers `.terminateLater`, holding the terminate reply until this returns **or**
+    /// `terminateFlushTimeout` elapses — whichever lands first, because `awaitWithTimeout`
+    /// abandons the loser rather than joining it (point 2 below states the same bound from the
+    /// loop's side; `CompositionPersistenceTests` pins the timeout half). So the final transition
+    /// is durable before the process ends *unless* that bound trips.
+    ///
+    /// Not `AppLifecycleObserver` — that type owns the wake notification only, no terminate hook
+    /// (review round 19, F162). `sad.md` §5/§8 still assign the hook there; that mismatch is the
+    /// deferred open question in `spec.md` §8, not a description of what ships.
+    func flushBeforeExit() async {
+        guard let controller else { return }
+        // Drains any in-flight WAKE (its whole read+reconcile+write, F73) and any in-flight
+        // TRANSITION write (F17), looping until neither has anything new to await (F72, F80): a
+        // wake's read has nothing on `pendingWrite` for its duration — the same unsafe window F45
+        // identified for `restore()` — and a single read of either chain missed work that arrived
+        // while this function was awaiting the other one.
+        //
+        // The write below is ALSO a real `await`, so it opens the identical window one statement
+        // later: something (most concretely a wake) can start while THIS write is in flight, and
+        // a single write-then-return would persist whatever `controller.snapshot()` was BEFORE
+        // that arrival — the same loss, just narrower (round 9, F100; a prior version of this
+        // comment called that residual "materially smaller… a single fast store call, not a disk
+        // read", which is false: `FocusBarApp.swift`'s `terminateFlushTimeout` exists precisely
+        // because this call has no bound and a stuck volume is a more common failure moment AT
+        // QUIT than at launch — up to 5 s, not negligible). So the whole drain-then-write is
+        // looped: after the write, if either chain moved DURING it, the write's own result is
+        // stale and must be superseded — drain again (folding in whatever just arrived) and issue
+        // a fresh write against the now-settled state.
+        //
+        // **Why the unbounded loop terminates.** An earlier version of this note claimed "nothing
+        // keeps injecting new work into a coordinator whose controller only this function is driving
+        // at this point in the app's lifecycle". Both clauses are false (round 10, F121):
+        // `SessionController`'s tick loop is still live for the whole of the flush — a quit does not
+        // stop it — and the wake observer is still installed, which is precisely the premise of this
+        // function's own regression tests. The real bound is two-part:
+        //  1. The supply of chain-moving events is finite — CONDITIONAL on `autoStartEnabled: false`
+        //     (`AppSettings.mvpDefaults`, `SessionController.swift`): a same-case tick owes no write
+        //     and moves neither chain (see `attach`'s closure), so only CASE-CROSSING ticks re-arm
+        //     the loop, and a segment sequence can cross a finite number of boundaries without a new
+        //     command (`.focus`→`.overtime` once, a focus expiring once, a break ending once) — ONLY
+        //     because nothing auto-chains into the next segment (round 11, F131: an earlier version
+        //     of this point omitted that condition; with auto-start on, `settleFocusBoundary` and
+        //     `completeBreak`, `Packages/FocusCore/Sources/FocusCore/Engine/Transitions.swift`, chain
+        //     focus↔break indefinitely, and point 1 alone would not bound the loop). Wakes are
+        //     external OS events, not something this loop generates.
+        //  2. `AppComposition.terminate` races this entire call against `terminateFlushTimeout`
+        //     using `awaitWithTimeout`, which ABANDONS the loser rather than joining it — so even a
+        //     pathologically re-armed loop cannot delay `reply(true)` past that bound, and the app
+        //     stays quittable. That is the guarantee the app actually rests on; point 1 is why it is
+        //     not normally needed.
+        await drainPendingOperations()
+
+        // Guard 2 of F45's fix (the composition root supplies guard 1: awaiting the launch restore's
+        // own Task before ever calling this). Even so, defend here: a flush landing before
+        // `restore()` has completed AND before any real transition has happened has no grounds to
+        // believe `.idle` is true — `restore()` may still be mid-read, about to apply something else
+        // entirely. Writing here would race ahead of that and silently discard it.
+        //
+        // Checked ONCE, outside the loop, which is what it always effectively was: it used to sit
+        // inside, reading as per-iteration protection, but the write below sets `lastAttemptedSnapshot`
+        // unconditionally, so from the second iteration onward the condition was trivially true and
+        // the guard could never fire (round 10, F126). Note this still runs AFTER the first drain, not
+        // before it — returning here must not abandon an in-flight wake or transition write, so the
+        // drain is not something to skip on the way out.
+        guard hasCompletedRestore || lastAttemptedSnapshot != nil else { return }
+
+        while true {
+            let wakeBeforeWrite = pendingWake
+            let writeBeforeWrite = pendingWrite
+            do {
+                let snapshot = controller.snapshot()
+                lastAttemptedSnapshot = snapshot
+                try await store.saveLiveSnapshot(snapshot)
+                consecutiveFailures = 0
+            } catch {
+                await recordWriteFailure()
+            }
+            if pendingWake == wakeBeforeWrite && pendingWrite == writeBeforeWrite { return }
+            // Either chain moved during the write, so its result is stale: fold in whatever arrived
+            // and write again against the settled state.
+            await drainPendingOperations()
+        }
+    }
+
+    /// Told at composition time that the store is the in-memory fallback: writes will succeed but
+    /// nothing survives quit, so the write-failure counter can never notice. Warn immediately
+    /// instead — AC-10's "never silently presents an unsaved session as a protected one" (F02).
+    func markStoreNotDurable() {
+        undurableNotices.insert(.writeFailure)
+        pendingNotice = .writeFailure
+    }
+
+    /// Re-reads which notices are pending and picks the one to show, by priority. Called when the
+    /// popover is about to open (spec AC-01/05/05b/10: "the next popover open").
+    ///
+    /// Merges the durable flags with `undurableNotices` — notices the store refused to accept. A
+    /// store too broken to record the write-failure notice is exactly the store the Engineer most
+    /// needs warning about, so those are still shown, just not across a relaunch (ADR-0005's
+    /// "degrade to in-memory for this session").
+    func refreshPendingNotice() async {
+        let durable = (try? await store.pendingNotices()) ?? []
+        let pending = durable.union(undurableNotices)
+        pendingNotice = Self.noticePriority.first { pending.contains($0) }
+    }
+
+    /// Durably clears the currently shown notice, then re-checks for another pending one.
+    ///
+    /// `undurableNotices.remove(notice)` only clears the in-memory **degradation** flag — the one
+    /// `queueNotice` sets when the store itself refused to persist the notice. For a notice that
+    /// WAS durably stored, `try?` here silently drops a failed clear-write, and
+    /// `refreshPendingNotice()` then re-reads the store, finds the flag still set, and re-shows the
+    /// same banner: dismissal is non-functional in exactly that case, not merely non-durable. A
+    /// comment here once claimed the opposite — that dismissal always survives in memory even when
+    /// the durable clear fails — which is F19's *proposed* resolution, still open in spec §8, not
+    /// what this code does (review 2026-08-05 round 4, F50).
+    func dismissNotice() async {
+        guard let notice = pendingNotice else { return }
+        undurableNotices.remove(notice)
+        try? await store.setNoticePending(notice, false)
+        await refreshPendingNotice()
+    }
+
+    /// AC-05b: a damaged history row is excluded, never all-or-nothing — this only queues the
+    /// notice; it never blocks or alters the snapshot's own restore outcome above.
+    private func checkHistoryForDamage() async {
+        do {
+            let result = try await store.loadHistory()
+            if result.hadDamagedRecords {
+                try await store.setNoticePending(.damagedHistory, true)
+            }
+        } catch {
+            // A history READ failure is not a write failure. Feeding it to the AC-10 counter told
+            // the Engineer "this session currently can't be saved" while writes were perfectly
+            // healthy — false, and it masks the real damaged-history story (review F08). The AC-10
+            // counter stays confined to the four write paths sad.md §8 names.
+            await noteHistoryUnreadable()
+        }
+    }
+
+    /// AC-10: from the second consecutive failure onward, tell the Engineer the session cannot be
+    /// saved. Two things this must survive (review F03): the notice write can itself fail on the
+    /// very store that is failing, so it degrades to memory (ADR-0005); and it is re-attempted on
+    /// every later failure, not only the second, so a store that recovers still ends up durable.
+    private func recordWriteFailure() async {
+        consecutiveFailures += 1
+        guard consecutiveFailures >= 2 else { return }
+        await queueNotice(.writeFailure)
+    }
+
+    /// A history that cannot be read is reported as damaged history — the honest message — and
+    /// never as a write failure.
+    private func noteHistoryUnreadable() async {
+        await queueNotice(.damagedHistory)
+    }
+
+    /// Mark a notice pending durably if the store will take it, in memory if it will not.
+    private func queueNotice(_ notice: PendingNotice) async {
+        do {
+            try await store.setNoticePending(notice, true)
+            undurableNotices.remove(notice)
+        } catch {
+            undurableNotices.insert(notice)
+        }
+        if pendingNotice == nil || Self.rank(notice) < Self.rank(pendingNotice!) {
+            pendingNotice = notice
+        }
+    }
+
+    private static func rank(_ notice: PendingNotice) -> Int {
+        noticePriority.firstIndex(of: notice) ?? noticePriority.count
+    }
+}
+
+/// Carries an error out of the write chain's non-throwing `Task` back to the caller that owned it.
+/// `@MainActor` throughout, so a plain reference type is sufficient.
+@MainActor
+private final class ThrownError {
+    var error: Error?
+}
+
+/// The case-only view of `TimerState` — the transition-detection comparator. Deliberately
+/// discards every associated value (`remaining`, `elapsed`, …), which is what keeps a same-case
+/// tick from ever looking like a transition.
+enum TimerStateCase: Equatable {
+    case idle, focus, overtime, breakRunning, paused, awaitingNext
+
+    init(_ state: TimerState) {
+        switch state {
+        case .idle: self = .idle
+        case .focus: self = .focus
+        case .overtime: self = .overtime
+        case .breakRunning: self = .breakRunning
+        case .paused: self = .paused
+        case .awaitingNext: self = .awaitingNext
+        }
+    }
+}

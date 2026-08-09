@@ -15,6 +15,14 @@ final class MenuBarController {
     private let controller: SessionController
     private let popover: NSPopover
 
+    /// Called just before the popover opens (session-persistence, T12). `NSPopover` keeps its
+    /// hosted SwiftUI content alive across show/close cycles, so `.task`/`.onAppear` on that
+    /// content is not a reliable "the popover is about to open" signal for anything after the
+    /// first open — this explicit hook is. Fire-and-forget is acceptable: the pending-notice read
+    /// is ~0.2 ms (T3's benchmark) and the banner updates reactively via `@Observable` the moment
+    /// it resolves, well before the Engineer can react to the popover appearing.
+    var onWillShowPopover: (() -> Void)?
+
     init(controller: SessionController, statusBar: NSStatusBar = .system) {
         self.controller = controller
         self.statusItem = statusBar.statusItem(withLength: NSStatusItem.variableLength)
@@ -33,6 +41,17 @@ final class MenuBarController {
 
     /// True once `setPopoverContent` has hosted a SwiftUI view via `NSHostingController`.
     var isPopoverHosted: Bool { popover.contentViewController is NSHostingController<AnyView> }
+
+    /// Fitting height of the currently hosted popover content, or `nil` if nothing is hosted.
+    ///
+    /// Exists so a test can tell WHICH content is installed: the content is type-erased through
+    /// `AnyView`, so the persistence-aware `PopoverView` and the plain one are indistinguishable by
+    /// type — but only the former can render a notice banner, and that shows up as height.
+    var popoverContentHeight: CGFloat? {
+        guard let content = popover.contentViewController else { return nil }
+        content.view.layoutSubtreeIfNeeded()
+        return content.view.fittingSize.height
+    }
 
     /// Push the current state's monospaced attributed title (T5) onto the status-item button, plus a
     /// basic VoiceOver label/value so the timer is accessible (sad §8).
@@ -67,6 +86,7 @@ final class MenuBarController {
         if popover.isShown {
             popover.performClose(nil)
         } else {
+            onWillShowPopover?()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         }
     }

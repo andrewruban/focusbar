@@ -67,3 +67,10 @@ fastlane/test_output
 # SDD per-developer settings & worktrees
 .claude/*.local.md
 .worktrees/
+
+# macOS
+.DS_Store
+
+# Claude Code local tool config (machine-specific; sdd.local.md holds the shared settings)
+.claude/settings.json
+.claude/settings.local.json

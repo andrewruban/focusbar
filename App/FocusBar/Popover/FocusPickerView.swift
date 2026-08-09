@@ -28,8 +28,31 @@ enum ValidatedDuration: Equatable {
 @MainActor
 @Observable
 final class FocusPickerModel {
+
+    /// spec §6 — "Focus-title length: ≤ 200 characters, **enforced at input**; never truncated at
+    /// save". Input is the only enforcement point: the store deliberately does not police length,
+    /// because doing so turned a long title into a *lost* completed focus (review 2026-08-05, F01).
+    static let maxTitleLength = 200
+
     var customMinutes: String = ""
     var errorMessage: String?
+
+    /// The optional task title. Capped on assignment so the bound holds however the field is
+    /// driven — typing, paste, or a programmatic set. Assigning inside `didSet` does not re-enter
+    /// it, so this settles in one pass.
+    var title: String = "" {
+        didSet {
+            if title.count > Self.maxTitleLength {
+                title = String(title.prefix(Self.maxTitleLength))
+            }
+        }
+    }
+
+    /// What actually reaches the engine: trimmed, with empty meaning "no title".
+    var titleOrNil: String? {
+        let trimmed = title.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? nil : trimmed
+    }
 
     func commit(onStart: (Duration) -> Void) {
         switch FocusDurationValidator.validate(customMinutes) {
@@ -59,7 +82,6 @@ struct FocusPickerView: View {
     let onStart: (Duration, String?) -> Void
 
     @State private var model = FocusPickerModel()
-    @State private var title: String = ""
 
     private let quickPicks: [Int] = [15, 25, 45, 60]
 
@@ -71,20 +93,20 @@ struct FocusPickerView: View {
             HStack {
                 ForEach(quickPicks, id: \.self) { minutes in
                     Button("\(minutes)m") {
-                        model.startQuickPick(.seconds(Double(minutes) * 60)) { onStart($0, titleOrNil) }
+                        model.startQuickPick(.seconds(Double(minutes) * 60)) { onStart($0, model.titleOrNil) }
                     }
                     .buttonStyle(.bordered)
                 }
             }
 
-            TextField("Task (optional)", text: $title)
+            TextField("Task (optional)", text: $model.title)
                 .textFieldStyle(.roundedBorder)
 
             HStack {
                 TextField("Custom minutes", text: $model.customMinutes)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 110)
-                Button("Start") { model.commit { onStart($0, titleOrNil) } }
+                Button("Start") { model.commit { onStart($0, model.titleOrNil) } }
                     .buttonStyle(.borderedProminent)
             }
 
@@ -97,8 +119,4 @@ struct FocusPickerView: View {
         .padding(12)
     }
 
-    private var titleOrNil: String? {
-        let trimmed = title.trimmingCharacters(in: .whitespaces)
-        return trimmed.isEmpty ? nil : trimmed
-    }
 }

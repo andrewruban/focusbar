@@ -1,0 +1,54 @@
+---
+status: Draft
+owner: "Tech Lead"
+updated_at: "2026-08-08"
+feature_size: "M"
+---
+
+# Review (round 17) — session-persistence — 2026-08-08
+
+**Verdict: CHANGES REQUESTED**
+
+| | |
+|---|---|
+| Scope | `git diff 08e8179..HEAD` — the round-16 fix delta (`69a0b01` F156/F157), 3 files, +16/−8: `SessionPersistenceCoordinator.swift` (7 comment lines deleted, no executable line), `SessionPersistenceLifecycleRaceTests.swift` (one `SessionController` construct + a 4-line comment), `tasks/tracker.md` (R74/R75). Read against the whole feature diff `git diff 6d5870ec4de7e29cf339e25576fe0a22c4727d15..HEAD` (66 files, +8932/−68) |
+| Reviewers | One clean-context `sdd:reviewer` dispatch (opus, effort high). It read `spec.md` §4/§5, `sad.md` §6 + `target_surfaces`, `data-model.md`, `contracts/`, ADR-0001–0005, `test-plan.md`, `tasks.json` and the round-13/14/15/16 records itself — no paraphrase from this context |
+| Gate | `make vet` exit 0 (both SwiftPM packages). `make test` exit 0 — FocusCore **86 tests / 15 suites**, FocusData **24 tests / 4 suites**, app bundle `** TEST SUCCEEDED **`; the reviewer's independent `xcodebuild` re-run without `-quiet` counted **153 tests in 32 suites**, 7.6 s. Dispatcher re-ran `make vet` and `make test` separately from the reviewer (serialised, to keep two `xcodebuild` runs off the same DerivedData) — both exit 0, same counts |
+| Dispatcher cross-checks | Independently, before reading the reviewer's report: confirmed the coordinator hunk removes only `//` lines and that the deletion site reads cleanly (`return }` `:406` → one blank `:407` → `let wasIdle` `:408`); confirmed `SessionController.init(clock:tickInterval:)` defaults to `.seconds(1)` (`SessionController.swift:54`) and that `syncTickLoop` sleeps on **real** time *before* its first `tick()` (`:160-166`), so 3600 s closes F157's window rather than widening it; re-derived the §4/§5 baseline from `spec.md` (13 ACs, 6 US, every US carrying ≥1 AC). Independently found the citation drift that became F158 and verified it at source: `:976` is the last line of the precedent's doc comment, `func` is `:978`, the construct meant is `:980`. After the report: verified the convention it invokes really is written down at `SessionPersistenceCoordinator.swift:78-81` |
+
+## Round-16 closure verdicts
+
+| # | Verdict | Note |
+|---|---|---|
+| F156 | **CLOSED by deletion; nothing load-bearing lost** | The dead-branch note is gone rather than rewritten a fifth time. The reviewer confirmed the deletion leaves no orphan: repo-wide grep for `F134` / "dead branch" outside `_review/` and `tracker.md` returns nothing, and the one surviving `F146` reference (`SessionPersistenceLifecycleRaceTests.swift:438`) is about the second-call reopening the test still covers, not the removed branch. No surviving comment in the file depended on the deleted block's context — `:369-377`, `:380-389`, `:410-414` and `:422-432` are each self-contained, and `:369-377`'s claims were re-verified independently (the `.command` gate at `:304`; `performWakeRealignment`'s own guard at `:550` with its F128-citing doc at `:538-549`; `hasCompletedRestore` flipping only in the `defer` at `:360`). |
+| F157 | **CLOSED, mutation-proven not to weaken the test** | `tickInterval: .seconds(3600)` removes the flake at its source: the loop sleeps on real time and sleeps *before* the first tick, so there is no fire-immediately path, `TestClock` is manual-advance only, and `DelayedSessionStoring`'s delays are `.zero` in this test. It does **not** weaken the AC-01/AC-07 regression — verified by mutation rather than argument: with the guard `guard !hasCompletedRestore else { return }` deleted from `restore()` in a scratchpad copy, the test fails at **both** assertions with the predicted values (`:466` `afterSecondRestore → 1140.0 seconds` vs `.seconds(1200)`; `:470` write-count). No assertion in the test draws its value from a `tick()` — every asserted value comes from a `reconcile`. |
+
+## AC coverage
+
+**No AC regression, and the full set still reaches code + test.** The coordinator hunk is comment-only — asserted, not assumed: filtering the hunk for non-`//` added/removed lines yields the empty set. The only executable change in the delta is one test's `SessionController` construct. No change to `spec.md`, `sad.md`, `data-model.md`, `contracts/`, or `tasks.json`.
+
+Re-traced independently rather than carried forward from round 16: **all 13 ACs** (AC-01, 02, 03, 04, 05, 05b, 06, 06b, 07, 09, 09b, 10 and AC-08) reach `tasks.json`, production code, and a discriminating test on the single `desktop-app` surface — e.g. AC-01 → `SessionPersistenceCoordinatorTests.swift:153` + the notice-riding write at `SessionPersistenceCoordinator.swift:444-462`; AC-04 → `SessionPersistenceCoordinatorTests.swift:195` + the `previewReconcile` branch (`:390-403`); AC-06/06b → the atomic `recordCompletedFocus(_:advancingTo:)` + `SessionPersistenceRestoreMatrixTests.swift:187/202/217` and `SessionStoreTests.swift:285/316`; AC-09b → `SessionPersistenceRestoreMatrixTests.swift:69` + the engine's own clamp, with the coordinator correctly not intervening; AC-10 → `recordWriteFailure` (`:755-759`) + `SessionPersistenceWriteFailureTests.swift` and the delivery seam tests. AC-08 is entitlement-only (`App/FocusBar/FocusBar.entitlements`, `project.yml:39`) with the documented manual evidence in `reports/2026-08/ac-08-sandbox-container-evidence.md` plus the leak guard `CompositionDegradedStoreTests.swift:43`, exactly as `sad.md:242` and the test plan say. **All six user stories** (US-01→AC-01/04/09, US-02→AC-03/06b, US-03→AC-02/09b, US-04→AC-05/10, US-05→AC-05b/06/07, US-06→AC-08) have ≥1 AC and a §6 flow; US-06/AC-08 correctly has none (OS boundary, `sad.md:227-229`). No AC carries `added-by-fix`. Nothing dropped out of the chain.
+
+## Findings (one, stage 2 — non-blocking on AC)
+
+- **[F158, low]** `App/FocusBarTests/SessionPersistenceLifecycleRaceTests.swift:416` — the new comment cites its precedent as `caseCrossingTickDuringWakeReadSuppressesReconcile, :976`, and `:976` is the wrong line: it is the **last line of that test's doc comment** ("…dropping the write flow 3 owes."). `@Test` is `:977`, `func` is `:978`, and the `SessionController(clock: clock, tickInterval: .seconds(3600))` construct the citation actually means is `:980`. The drift was self-inflicted — `:976` was correct when written, and the same commit's own 4-line insertion at `:416` shifted the target out from under it before the commit landed. This breaks a convention the repo wrote down explicitly, for exactly this failure mode: `SessionPersistenceCoordinator.swift:78-81` — *"cited by FUNCTION NAME, never a line number: this list was wrong twice running (round 5, F57; round 6, F66) because a line number in a comment shifts on every edit to the comment itself, including this one. Verify by grep, not by trusting this text."* Concrete failure scenario: one added sentence in that doc block shifts the target another line and the citation drifts further, silently — nothing in the gate checks a line number inside a comment. AC-01/AC-07 regression coverage is unaffected. Found independently by the dispatcher and by the reviewer.
+
+### Noted for the record — no fix
+
+- `SessionPersistenceCoordinator.swift:355-358` — with the dead-branch note gone, the guard's own doc is the sole carrier of the precondition, and it reads *"Enforced, not just documented … Every check below assumes exactly one caller ever reaches it."* Strictly, the guard at `:359` does not enforce that against two **overlapping** `restore()` calls: `hasCompletedRestore` is set by `defer` on return (`:360`) and the guard is read before the first suspension (`:362`), so both calls pass — the mechanism round 16 demonstrated empirically for F156. Unlike F156's *"no caller can reach this point except exactly once"*, this sentence states what the checks **assume**, not that concurrency is excluded, so it is not false; and the sole production call site (`FocusBarApp.swift:85`) issues exactly one non-concurrent `restore()`. This block has produced a comment-truth defect in rounds 12, 13, 14 and 15 — a tenth edit has worse expected value than the residual ambiguity. Accepted as-is, deliberately.
+- Same-class flake sweep, cleared. Every `clock.advance` in `SessionPersistenceLifecycleRaceTests.swift` and the wake suites was scanned for F157's shape (*advance the clock while a counting state is live, then assert a pre-advance value*). `restoreCalledTwiceDoesNotReopenTheIdleClobberWindow` was the only instance — everywhere else the advance precedes the `start`/`reconcile` that sets the anchor, so a stray real-time tick against the frozen `TestClock` recomputes the asserted value and is a no-op (e.g. `:843`→`:857`; `SessionPersistenceWakeSafetyTests.swift:47-71`).
+- Tracker check: `tasks/tracker.md` R74/R75 describe what `69a0b01` actually did, including the honest reason for deleting rather than rewriting. Two cosmetic line-range slips carried in from the round-16 record (the deleted block was `:407-413`, not `:406-413`; the guard doc is `:355-358`, `:354` being `guard let controller`). Not misleading; no action.
+
+## Meta-observation
+
+Round 16 broke the pattern it named. For nine consecutive rounds a comment-truth fix commit had shipped a fresh comment-truth defect in the same block; round 16 stopped rewriting the block and deleted it, and this round the deletion holds clean — no orphan, no dependent comment, nothing load-bearing lost. F158 is not a recurrence of that pattern: it is in a *different* file, it is a citation-form violation rather than a false claim, and its fix is a deletion too. Worth noting that both of this round's dispositions — round 16's and F158's — resolve by removing text rather than adding a corrected claim. That is the shape that has actually closed findings in this feature.
+
+## Resolution
+
+Resolved with the user via `AskUserQuestion` (2026-08-08):
+
+- **F158 → fix now.** Delete the `, :976` fragment from the comment at `SessionPersistenceLifecycleRaceTests.swift:416`. The function name stays and is greppable on its own, which is precisely what `SessionPersistenceCoordinator.swift:78-81` prescribes. Deletion-only: unlike a rewrite it introduces no new claim that can be wrong on re-read. The reviewer recommended folding this into the next edit that touches the test instead; the user chose to close it now rather than ship a citation that is already wrong and will drift further.
+
+## Gate
+
+**CHANGES REQUESTED** — F158 returns to `implement`. It is not AC-blocking: all 13 ACs and all six user stories remain covered end-to-end on the `desktop-app` surface, both round-16 findings are closed (F157 mutation-proven), and `make vet` + `make test` are green. The fix is a 6-character deletion inside a comment. Re-review the changed line afterwards.

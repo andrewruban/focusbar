@@ -1,0 +1,360 @@
+import Testing
+import Foundation
+import AppKit
+import SwiftUI
+import FocusCore
+import FocusData
+@testable import FocusBar
+
+/// Models a suspended operation that stays suspended until explicitly cancelled — the opposite of
+/// a bare `withCheckedContinuation { _ in }`, whose continuation nothing can ever resume, which
+/// leaks the awaiting `Task` (and its continuation) for the life of the process even after
+/// `.cancel()` is called on it (round 6, F70: a `Task.cancel()` only flips `isCancelled`; nothing
+/// resumes a continuation unless something reacts to that flip).
+private actor CancellableLatch {
+    private var continuation: CheckedContinuation<Void, Never>?
+    /// Set by whichever of `cancel()` / `awaitCancellation()` runs first, so the other can tell a
+    /// cancel already happened rather than assuming a continuation is still waiting to be stored.
+    /// Without this: `cancel()` racing ahead of `awaitCancellation()` installing its continuation
+    /// resumes nothing (there is nothing to resume yet), the continuation installed moments later
+    /// is never resumed, and the awaiting `Task` hangs until the suite's `.timeLimit` — a lost
+    /// wakeup, round 7 F75. It survived on scheduling luck (≥30 ms elapsing before the cancel) in
+    /// the shape rounds 2, 4 and 5 each removed elsewhere.
+    private var isCancelled = false
+
+    func awaitCancellation() async {
+        if isCancelled { return }
+        await withCheckedContinuation { continuation = $0 }
+    }
+    func cancel() {
+        isCancelled = true
+        continuation?.resume()
+        continuation = nil
+    }
+}
+
+/// T11 — proves the composition-root wiring end to end: a real (non-mock) SessionStore, a real
+/// coordinator, restore before the UI renders, and the existing Observation-driven title sync
+/// (MenuBarController.observeState) picking up the restored state with no extra glue.
+/// `.timeLimit` because several cases below await a continuation `AppComposition.terminate`'s
+/// reply closure resumes; if that seam ever regresses to never replying, the case must time out
+/// and fail rather than hang the gate (mirrors `SessionPersistenceLifecycleRaceTests.swift`, F44).
+@MainActor
+@Suite("Composition — persistence wiring", .timeLimit(.minutes(1)))
+struct CompositionPersistenceTests {
+
+    @Test("restoring a non-idle session updates both the controller and the menu-bar title, via the real store")
+    func restoreFlowsThroughToTheMenuBarTitle() async throws {
+        let container = try makeTestContainer()
+        let store = SessionStore(container: container)
+        // Seed a retained live session, as if a previous run quit mid-focus.
+        try await store.saveLiveSnapshot(makeSnapshot(
+            state: .focus(remaining: .seconds(1500)),
+            capturedAt: Date()
+        ))
+
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: SystemClock())
+        let coordinator = AppComposition.makePersistence(controller: controller, store: store)
+
+        #expect(menuBar.statusItem.button?.attributedTitle.string.contains("Ready") == true, "starts idle before restore runs")
+
+        await coordinator.restore()
+
+        if case .focus = controller.state {} else {
+            Issue.record("expected the real store's retained snapshot to have restored .focus")
+        }
+        // MenuBarController's existing withObservationTracking hook (menu-bar-mvp) must have
+        // already re-synced the title with no code added here — proving restore integrates with
+        // the pre-existing UI wiring rather than needing its own sync call.
+        #expect(menuBar.statusItem.button?.attributedTitle.string.contains("Ready") == false)
+    }
+
+    /// The launch wiring itself — everything `AppDelegate` does after building the menu bar.
+    ///
+    /// This used to live inline in `applicationDidFinishLaunching`, where no test could reach it;
+    /// once R18 made the delegate skip that block under the test harness, the wake observer, the
+    /// notice-aware popover swap, the `onWillShowPopover` hook and the launch restore were executed
+    /// by nothing at all, and deleting any of them kept the whole gate green (review 2026-08-05
+    /// round 3, F34). `wirePersistence` exists so the delegate holds only the guard and one call,
+    /// and the wiring is asserted here.
+    @Test("wirePersistence installs the notice-aware popover, the refresh hook, the wake observer and restores")
+    func wirePersistenceInstallsTheWholeLaunchWiring() async throws {
+        let container = try makeTestContainer()
+        let store = SessionStore(container: container)
+        let clock = TestClock()
+        // A retained non-idle session plus a pending notice: launch must restore the one and be
+        // able to show the other.
+        try await store.saveLiveSnapshot(
+            makeSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now),
+            markingPending: .restoreBanner
+        )
+
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
+        // A private center, not NSWorkspace.shared.notificationCenter: that channel is
+        // process-global, and another suite posting a wake notification to simulate one would
+        // otherwise fire this test's coordinator too (review 2026-08-05 round 4, F51).
+        let notificationCenter = NotificationCenter()
+        let wiring = AppComposition.wirePersistence(
+            controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
+            notificationCenter: notificationCenter
+        )
+        await wiring.restored.value
+
+        // 1. The launch restore ran — and landed on the retained session's real remaining time.
+        guard case .focus(let afterRestore) = controller.state else {
+            Issue.record("launch wiring must restore the retained session, got \(controller.state)")
+            return
+        }
+        #expect(afterRestore == .seconds(1500))
+
+        // 2. The wake observer is live — AC-02's only production wake wiring. Driven through the
+        //    real notification it subscribes to, and asserted by the elapsed time it must realign:
+        //    a "still .focus" check would pass even with no observer at all, since restore already
+        //    left it in .focus.
+        clock.advance(by: .seconds(300))
+        notificationCenter.post(
+            name: NSWorkspace.didWakeNotification, object: nil
+        )
+        try await Task.sleep(for: .milliseconds(80))
+        guard case .focus(let afterWake) = controller.state else {
+            Issue.record("a wake must realign, not lose, the session — got \(controller.state)")
+            return
+        }
+        #expect(afterWake == .seconds(1200),
+                "the wake observer must realign the session across the elapsed sleep (AC-02)")
+
+        // 3. The refresh hook is installed. Nothing else populates `pendingNotice`, so the restore
+        //    banner reaching the coordinator IS the proof that opening the popover refreshes it.
+        let hook = try #require(menuBar.onWillShowPopover, "onWillShowPopover must be wired")
+        #expect(wiring.coordinator.pendingNotice == nil, "nothing is shown until the popover opens")
+        hook()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(wiring.coordinator.pendingNotice == .restoreBanner,
+                "the pre-open hook must refresh the notice the launch restore queued")
+
+        // 4. The hosted content is the notice-aware PopoverView. Measured by render height with the
+        //    notice now pending: the plain PopoverView has no banner branch at all, so it cannot
+        //    grow. This is what fails if the swap at wirePersistence is deleted.
+        let hosted = try #require(menuBar.popoverContentHeight)
+        let plain = NSHostingView(rootView: PopoverView(controller: controller))
+        plain.layout()
+        #expect(hosted > plain.fittingSize.height,
+                "the popover must have been swapped for the persistence-aware one that renders the banner")
+
+        // 5. And dismissing clears it, so the banner is not permanent.
+        await wiring.coordinator.dismissNotice()
+        #expect(wiring.coordinator.pendingNotice == nil)
+    }
+
+    /// F47 — `applicationShouldTerminate` was executed by no test, so replacing `.terminateLater`
+    /// with `.terminateNow` (dropping the final snapshot) or deleting the reply call (hanging every
+    /// quit) both left the app-bundle gate green. `AppComposition.terminate` is the extracted,
+    /// testable seam. It also carries F45's guard 1: awaiting the launch restore's own `Task`
+    /// before ever flushing, so a ⌘Q landing during the restore's disk read cannot race ahead of it.
+    ///
+    /// F55 — the previous version of this test asserted `replyCount == 0` immediately after calling
+    /// `terminate` (true regardless of guard 1, since the spawned Task provably hasn't run yet) and
+    /// then `replyCount == 1` after a fixed sleep — every assertion held even with guard 1 deleted,
+    /// because `flushBeforeExit`'s OWN guard also declines to write during the read window, so
+    /// "idle never landed" was equally true whether or not restore was awaited. The fix here is to
+    /// capture `controller.state` INSIDE the reply closure, at the moment of reply: guard 1 present
+    /// means the reply cannot fire until restore's reconcile has run, so state must be `.focus`; with
+    /// guard 1 gone, the reply fires while the engine is still at its construction-time `.idle`.
+    ///
+    /// F58 — sequencing was a bare sleep with the read+write's combined delay plus ~80 ms of margin;
+    /// on a loaded host the reply could land after the assertion. The reply closure now resumes a
+    /// continuation instead, so the test waits for the actual event, not a guess at its timing.
+    @Test("terminate awaits the launch restore, then the flush, before replying — exactly once")
+    func terminateAwaitsRestoreThenFlushesBeforeReplyingOnce() async throws {
+        let clock = TestClock()
+        // Only the FIRST snapshot write (the restore's own) is slow; a later flush write, if one
+        // happens, would otherwise mask whether ordering was actually enforced.
+        let store = DelayedSessionStoring(
+            loadDelay: .milliseconds(100), writeDelay: .milliseconds(100), slowWrites: 1
+        )
+        await store.setStubbedSnapshot(
+            makeSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: clock.now)
+        )
+
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
+        // A private center (F51/F59): the shared NSWorkspace one is process-global, and this test's
+        // wiring must not be reachable from any other suite's post.
+        let notificationCenter = NotificationCenter()
+        let wiring = AppComposition.wirePersistence(
+            controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
+            notificationCenter: notificationCenter
+        )
+
+        var replyCount = 0
+        var repliedWith: Bool?
+        var stateAtReply: TimerState?
+        var outcome: NSApplication.TerminateReply?
+
+        // `terminate` itself returns synchronously (captured into `outcome` before the first
+        // suspension below); the reply fires later, asynchronously — the reply closure resumes
+        // this continuation directly the moment it runs, so the test waits for the actual event
+        // rather than guessing at its timing with a sleep (F58).
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            outcome = AppComposition.terminate(coordinator: wiring.coordinator, awaiting: wiring.restored) { success in
+                replyCount += 1
+                repliedWith = success
+                // Captured AT the moment of reply — this is what F55 needed: with guard 1 present
+                // the reply cannot fire before restore's reconcile has run, so this must be
+                // `.focus`; with guard 1 removed it would be `.idle`, the engine's untouched
+                // construction-time default.
+                stateAtReply = controller.state
+                continuation.resume()
+            }
+        }
+
+        #expect(outcome == .terminateLater)
+        #expect(replyCount == 1, "reply must fire exactly once")
+        #expect(repliedWith == true)
+        if case .focus = stateAtReply {} else {
+            Issue.record("""
+                the reply must not fire until the launch restore has actually settled the \
+                session; got \(String(describing: stateAtReply)) — idle here means the flush \
+                raced ahead of restore's own reconcile
+                """)
+        }
+
+        // And the retained session's real state — never idle — is what ended up durable.
+        let idleWrites = await store.savedSnapshots.filter {
+            if case .idle = $0.state { return true }
+            return false
+        }
+        #expect(idleWrites.isEmpty, "terminate must never let idle land over the restored session")
+        withExtendedLifetime(controller) {}
+    }
+
+    /// F56 — `terminate` used to await the launch restore unconditionally. If the store read never
+    /// settles (a locked or stalled volume, a damaged container — the kind of failure Swift's
+    /// cooperative cancellation cannot interrupt), the app could never be quit. `restoreTimeout`
+    /// bounds the wait; this drives it with a restore `Task` that never completes and a short
+    /// timeout, and requires the reply to land anyway.
+    @Test("terminate falls through to the flush if the launch restore never settles")
+    func terminateFallsThroughWhenRestoreNeverSettles() async throws {
+        let clock = TestClock()
+        let store = DelayedSessionStoring()
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
+        let notificationCenter = NotificationCenter()
+        let wiring = AppComposition.wirePersistence(
+            controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
+            notificationCenter: notificationCenter
+        )
+
+        // Models a stuck read: suspended until this test cancels it below.
+        let latch = CancellableLatch()
+        let stuckRestore = Task<Void, Never> {
+            await withTaskCancellationHandler {
+                await latch.awaitCancellation()
+            } onCancel: {
+                Task { await latch.cancel() }
+            }
+        }
+
+        var replyCount = 0
+        var outcome: NSApplication.TerminateReply?
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            outcome = AppComposition.terminate(
+                coordinator: wiring.coordinator, awaiting: stuckRestore, restoreTimeout: .milliseconds(30)
+            ) { _ in
+                replyCount += 1
+                continuation.resume()
+            }
+        }
+
+        #expect(outcome == .terminateLater)
+        #expect(replyCount == 1, "a stuck restore must not make quitting impossible")
+        // Genuinely reclaims the Task (via CancellableLatch), not merely flipping isCancelled.
+        stuckRestore.cancel()
+        await stuckRestore.value
+        withExtendedLifetime(controller) {}
+    }
+
+    /// F68 — `restoreTimeout` (F56) bounded only the launch READ; `flushBeforeExit()`, called
+    /// immediately after, made the same class of blocking SwiftData call with no bound at all. On a
+    /// locked or stalled volume at QUIT — the more common failure moment than at launch — the app
+    /// was still unquittable, the exact defect F56 was raised to prevent, one line later (review
+    /// 2026-08-06 round 6, F68). Drives it with a write that never settles and a short
+    /// `flushTimeout`, and requires the reply to land anyway.
+    @Test("terminate replies even if the exit flush's own write never settles")
+    func terminateRepliesWhenFlushWriteNeverSettles() async throws {
+        let clock = TestClock()
+        // The write never completes within any bound this test could wait for. Its abandoned
+        // Task.sleep(3600s) — and the flush Task racing it in awaitWithTimeout — outlive this test
+        // case (round 7, F77): unlike CancellableLatch's continuation (F70/F75), Task.sleep DOES
+        // respond to cancellation in principle, but nothing here holds a handle to cancel it, since
+        // it is buried inside the coordinator's own write path. Left as an accepted, bounded leak
+        // (resolves on its own within the hour, holds no real resource) rather than threaded
+        // through the production API purely to make a test tidier.
+        let store = DelayedSessionStoring(writeDelay: .seconds(3600))
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
+        let notificationCenter = NotificationCenter()
+        let wiring = AppComposition.wirePersistence(
+            controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
+            notificationCenter: notificationCenter
+        )
+        await wiring.restored.value
+
+        // A real transition so flushBeforeExit's guard lets the write through.
+        controller.start(focusDuration: .seconds(1500), title: nil)
+        // The handshake, not a guessed sleep (round 7, F77) — the idiom rounds 2 and 4 standardised.
+        await store.waitUntilWriteBegins()
+
+        var replyCount = 0
+        var outcome: NSApplication.TerminateReply?
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            outcome = AppComposition.terminate(
+                coordinator: wiring.coordinator, awaiting: nil,
+                restoreTimeout: .milliseconds(30), flushTimeout: .milliseconds(30)
+            ) { _ in
+                replyCount += 1
+                continuation.resume()
+            }
+        }
+
+        #expect(outcome == .terminateLater)
+        #expect(replyCount == 1, "a stuck exit-flush write must not make quitting impossible")
+        withExtendedLifetime(controller) {}
+    }
+
+    /// F75 — `cancel()` arriving before `awaitCancellation()` has installed its continuation used
+    /// to resume nothing (there was nothing to resume yet); the continuation installed moments
+    /// later then hung forever. Forces exactly that ordering — `cancel()` completes BEFORE
+    /// `awaitCancellation()` is ever called — and requires the latter to still return.
+    @Test("CancellableLatch's awaitCancellation returns immediately if cancel already happened")
+    func cancellableLatchHandlesCancelBeforeAwait() async throws {
+        let latch = CancellableLatch()
+        await latch.cancel()          // cancelled before anyone is waiting
+        await latch.awaitCancellation() // must not hang
+    }
+
+    @Test("terminate returns .terminateNow and never replies when there is no persistence coordinator")
+    func terminateWithNoCoordinatorReturnsTerminateNow() async throws {
+        var replyCount = 0
+        let outcome = AppComposition.terminate(coordinator: nil, awaiting: nil) { _ in replyCount += 1 }
+        #expect(outcome == .terminateNow)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(replyCount == 0, "terminateNow must never be paired with a reply call")
+    }
+
+    @Test("makePersistence wires the coordinator to observe the given controller")
+    func makePersistenceWiresObservation() async throws {
+        let container = try makeTestContainer()
+        let store = SessionStore(container: container)
+        let (controller, _) = AppComposition.makeMenuBar(clock: TestClock())
+        // Held for the duration of the test — the coordinator's onStateChange closure captures
+        // it [weak self]; discarding the only strong reference deallocates it immediately and
+        // silently no-ops every subsequent write, exactly as it would in production if
+        // AppDelegate didn't retain it (this is why AppDelegate stores it in a property).
+        let coordinator = AppComposition.makePersistence(controller: controller, store: store)
+        _ = coordinator
+
+        controller.start(focusDuration: .seconds(1500), title: nil)
+        try await Task.sleep(for: .milliseconds(100))
+
+        let restored = try await store.loadLiveSnapshot()
+        #expect(restored != nil, "starting a focus through the wired controller must persist via the real store")
+    }
+}

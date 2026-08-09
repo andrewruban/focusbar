@@ -9,19 +9,94 @@
 DEVDIR   := $(shell xcode-select -p)
 FW       := $(DEVDIR)/Library/Developer/Frameworks
 INTEROP  := $(DEVDIR)/Library/Developer/usr/lib
-PKG      := Packages/FocusCore
+PKGS     := Packages/FocusCore Packages/FocusData
 
 TESTING_FLAGS := -Xswiftc -F -Xswiftc $(FW) \
                  -Xlinker -F -Xlinker $(FW) \
                  -Xlinker -rpath -Xlinker $(FW) \
                  -Xlinker -rpath -Xlinker $(INTEROP)
 
-.PHONY: test vet build
+.PHONY: test test-packages test-app vet build run run-signed app-path report
 
-test:
-	swift test --package-path $(PKG) $(TESTING_FLAGS)
+# `test` is the gate. It must cover BOTH the SwiftPM packages and the app-level bundle
+# (App/FocusBarTests) — the app suite is where the persistence coordinator, the composition
+# root and the popover seam are tested, and a package-only gate silently ignores every one
+# of them.
+test: test-packages test-app
+
+# `--no-parallel` is load-bearing, not caution. SwiftData/Core Data cannot load persistent
+# stores concurrently from a cold model: with parallel cases the FocusData bundle died with
+# EXC_BAD_ACCESS in `addPersistentStoreWithType: → createTablesForEntities: →
+# createTriggersForEntities: → _generateTriggerSQL → -[__NSDictionaryM setObject:forKey:]`,
+# making the gate fail spuriously (review 2026-08-05 round 2, F29).
+#
+# Measured on this repo: parallel 1 crash / 12 runs; parallel + a lock around ModelContainer
+# construction still 2 / 25 (the fault is in the store load, which SwiftData does outside the
+# initializer, so serializing construction does not reach it); `--no-parallel` 0 / 25.
+# The whole package suite runs in ~1 s serially, so there is nothing to buy back here.
+test-packages:
+	$(foreach pkg,$(PKGS),swift test --package-path $(pkg) --no-parallel $(TESTING_FLAGS) &&) true
+
+# The app target is an Xcode bundle.unit-test (project.yml), so it runs through xcodebuild,
+# not SwiftPM. The project is generated from project.yml, so regenerate before testing to
+# pick up any newly added test file.
+test-app:
+	xcodegen generate
+	set -o pipefail; xcodebuild test \
+	  -project FocusBar.xcodeproj -scheme FocusBar \
+	  -destination 'platform=macOS' -quiet
 
 vet:
-	swift build --package-path $(PKG)
+	$(foreach pkg,$(PKGS),swift build --package-path $(pkg) &&) true
 
 build: vet
+
+# --- Running the app by hand -------------------------------------------------
+#
+# FocusBar is a menu-bar agent (LSUIElement): no Dock icon, no window. After `run`,
+# look for the timer glyph at the top-right of the screen. Quit with ⌘Q or `pkill -x FocusBar`.
+
+# Where xcodebuild puts the product, for each of the two configurations below. Queried rather
+# than hardcoded — DerivedData paths contain a per-checkout hash.
+BUILD_SETTINGS := xcodebuild -project FocusBar.xcodeproj -scheme FocusBar -showBuildSettings
+PRODUCTS_DIR    = $(shell $(BUILD_SETTINGS) 2>/dev/null | grep -m1 " BUILT_PRODUCTS_DIR" | awk '{print $$3}')
+
+app-path:
+	@echo "$(PRODUCTS_DIR)/FocusBar.app"
+
+# --- Monthly report ----------------------------------------------------------
+#
+# Scaffolds this month's three artifacts (report, patch map, code diff) — see
+# docs/conventions/monthly-reports.md. Defaults to the current month; override with
+# MONTH=YYYY-MM, and FROM/TO to pin the range (FROM defaults to the previous release tag).
+#
+#   make report                          # current month, since the last tag
+#   make report MONTH=2026-09 FROM=v0.2.0
+#
+# Safe to re-run: the report and patch map are never overwritten, only the diff is refreshed.
+MONTH ?= $(shell date +%Y-%m)
+report:
+	./scripts/reports/create-monthly-report.sh $(MONTH) $(FROM) $(TO)
+
+# Ordinary dev build. project.yml sets CODE_SIGNING_ALLOWED=NO, so App Sandbox is INACTIVE here
+# and the SwiftData store resolves OUTSIDE the container — fine for driving the timer, wrong for
+# verifying AC-08. Use `run-signed` for that.
+run:
+	xcodegen generate
+	xcodebuild build -project FocusBar.xcodeproj -scheme FocusBar \
+	  -destination 'platform=macOS' -configuration Debug -quiet
+	@pkill -x FocusBar 2>/dev/null || true
+	open "$(PRODUCTS_DIR)/FocusBar.app"
+	@echo "launched — look for the timer glyph in the menu bar (no Dock icon, no window)"
+
+# Ad-hoc SIGNED build. App Sandbox only takes effect on a signed binary, so this is the only way
+# to exercise the real container path the shipped app uses (spec AC-08). Evidence + method:
+# reports/2026-08/ac-08-sandbox-container-evidence.md
+run-signed:
+	xcodegen generate
+	xcodebuild build -project FocusBar.xcodeproj -scheme FocusBar \
+	  -destination 'platform=macOS' -configuration Debug -quiet \
+	  CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=-
+	@pkill -x FocusBar 2>/dev/null || true
+	open "$(PRODUCTS_DIR)/FocusBar.app"
+	@echo "launched (signed + sandboxed) — store lives in ~/Library/Containers/com.focusbar.app/"

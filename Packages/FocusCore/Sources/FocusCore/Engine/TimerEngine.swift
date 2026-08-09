@@ -271,6 +271,18 @@ public struct TimerEngine {
         }
     }
 
+    /// Reports what `reconcile` WOULD emit for `snapshot`, without applying it to `self` — runs the
+    /// real `reconcile` against a scratch copy (a struct copy keeps the same `clock` reference, so
+    /// the elapsed-time math is identical) and discards the copy. AC-09 still holds: this is the
+    /// engine's own answer, not a re-derivation of it — it is simply never applied to the live state.
+    /// Lets a caller recover a retained snapshot's own completed-focus record (AC-04) without
+    /// clobbering a live session that has since moved on for an unrelated reason (session-persistence
+    /// review round 11, F127).
+    public func previewReconcile(_ snapshot: Snapshot) -> FocusSession? {
+        var scratch = self
+        return scratch.reconcile(snapshot)
+    }
+
     // MARK: Serialization out
 
     /// Produce a serializable snapshot of the current state, stamping `capturedAt = clock.now`.

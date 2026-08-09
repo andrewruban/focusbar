@@ -2,7 +2,7 @@
 status: Draft
 owner: "Lib owner (FocusCore)"
 reviewers: ["Tech Lead", "PM"]
-updated_at: "2026-07-05"
+updated_at: "2026-08-08"
 feature_size: "M"
 surface: library-sdk
 derived_from:
@@ -235,6 +235,13 @@ public struct TimerEngine {
     public mutating func startNext() throws                                  // awaitingNext → (AC-04/05/07)
     public mutating func cancel()                                            // → idle    (AC-18)
     public mutating func reconcile(_ snapshot: Snapshot) -> FocusSession?    // restore   (AC-10/10b/11/14)
+
+    /// Non-mutating preview of `reconcile(_:)` — runs it against a scratch value-copy (`var scratch =
+    /// self`) and returns whatever it would have emitted, without applying it to `self`. Added by
+    /// `session-persistence` (review round 12, F140) so `restore()` can discover a completed focus in
+    /// a snapshot it must not apply live (the Engineer's own concurrent command already won the live
+    /// session) — adds no new engine behaviour, since it only re-runs the existing `reconcile`.
+    public func previewReconcile(_ snapshot: Snapshot) -> FocusSession?
 
     // ── Serialization out ───────────────────────────────────────────────
     /// Produce a serializable snapshot of the current state (stamps `capturedAt = clock.now`).

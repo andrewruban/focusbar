@@ -298,3 +298,26 @@ presents an unsaved session as a protected one.
       them. Default now: make the completed-record write and the live-snapshot advance a single
       atomic unit, so the ambiguous window cannot occur; the fallback is an app-side identity stored
       alongside the record. Engine changes are excluded (§3). — owner: Tech Lead, due: before sdd:design
+- [ ] Launch decodes and validates the **entire** completed-focus history just to compute the
+      AC-05b damaged-records `Bool` (`SessionStore.loadHistory` on the launch path), which
+      contradicts `sad.md` §7's claim that restore cost is independent of history size. Deferred
+      from review 2026-08-05 (F18); revisit alongside the ≤500 ms @ 1000-records NFR measurement.
+      — owner: Tech Lead, due: before `v0.2.0`
+- [ ] A notice dismissal whose durable clear fails is invisible to the Engineer — the banner
+      re-renders and Dismiss appears to do nothing. Deferred from review 2026-08-05 (F19); the
+      likely resolution is clearing the notice in memory even when the durable write fails, so
+      dismissal is at worst not durable rather than not functional. — owner: Tech Lead, due: before
+      `v0.2.0`
+- [ ] `AppLifecycleObserver` owns only the wake hook, while `sad.md` §5 assigns it launch,
+      terminate, sleep and wake. Deferred from review 2026-08-05 (F20) — owner: Tech Lead, due:
+      before `v0.2.0`. Restated round 5 (F63): launch and terminate no longer ship inline in
+      `AppDelegate` as this item originally said — both moved to `AppComposition.wirePersistence`
+      / `AppComposition.terminate` (round 4, R22). The open question is unchanged (decide whether
+      `AppLifecycleObserver` absorbs them, or `sad.md` §5 is amended to match the shipped split
+      across `AppComposition` + `AppLifecycleObserver`), only its premise needed correcting.
+- [x] ~~The coordinator allocates one unstructured `Task` per tick even when the transition check
+      owes no write (the early-out is decided asynchronously).~~ Deferred from review 2026-08-05
+      (F21), but **already resolved** by the same round's R8: the `onStateChange` closure now
+      decides `isTransition || session != nil` synchronously and allocates nothing on a no-op tick,
+      so only a real transition creates a `Task` — which is by design. Closed at review round 2
+      (F33), 2026-08-05; no work outstanding.

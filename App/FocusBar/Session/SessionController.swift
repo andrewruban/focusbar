@@ -14,6 +14,11 @@ final class SessionController {
     private(set) var state: TimerState
 
     /// The owned value-type engine. Private — callers drive it only through the wrappers below.
+    /// `@ObservationIgnored` — mutated on every command and every tick (i.e. once per second while
+    /// counting), and no view reads it directly; views observe `state` above instead (round 13,
+    /// F145 — see `SessionPersistenceCoordinator.lastCase`'s doc for the rule this follows; in this
+    /// type the one view-read property the rule exempts is `state`, not `pendingNotice`).
+    @ObservationIgnored
     private var engine: TimerEngine
 
     /// The tick cadence while counting (spec §6 NFR ≤1s). Injectable so tests use a short interval.
@@ -22,6 +27,29 @@ final class SessionController {
     /// The async tick loop (ADR-0002). Non-nil **only** while a segment is counting; cancelled and
     /// released the instant the state stops counting, so no wakeup is retained (the 0-idle-cost NFR).
     @ObservationIgnored private var tickTask: Task<Void, Never>?
+
+    /// Where a state change originated. The persistence coordinator has to tell an Engineer-issued
+    /// command from a routine timer tick, because its two callers ask two DIFFERENT questions of
+    /// the same event: `performWakeRealignment` asks "was a write owed during my read?" (a
+    /// case-crossing tick owes one) while `restore()` asks "did the Engineer act during my read?"
+    /// (a tick is not the Engineer). One counter answering both produced six rounds of findings —
+    /// see `SessionPersistenceCoordinator.owedWriteGeneration` / `userCommandGeneration`
+    /// (review 2026-08-06 round 10, F112).
+    ///
+    /// Only these two cases exist: a controlled `reconcile` is filtered out earlier by the
+    /// coordinator's `isApplyingControlledReconcile` flag, so it never reaches an origin check.
+    enum StateChangeOrigin {
+        /// An Engineer-issued command — every `SessionController` method except `tick()`.
+        case command
+        /// The tick loop firing. Advances state truthfully, but nobody asked it to.
+        case timer
+    }
+
+    /// The persistence observation seam (session-persistence, T6): called after every `refresh()`
+    /// with the new state, any record the triggering command emitted, and where the change came
+    /// from. `nil` by default so existing call sites/tests need no change;
+    /// `SessionPersistenceCoordinator.attach(to:)` sets it.
+    @ObservationIgnored var onStateChange: ((TimerState, FocusSession?, StateChangeOrigin) -> Void)?
 
     init(clock: any Clock, tickInterval: Duration = .seconds(1)) {
         let engine = TimerEngine(clock: clock)
@@ -76,18 +104,45 @@ final class SessionController {
     /// The commands valid in the current state — the popover (T8) renders only these (AC-04).
     var validActions: Set<SessionAction> { SessionAction.validActions(for: state) }
 
-    @discardableResult func tick() -> FocusSession? { defer { refresh() }; return engine.tick() }
-    @discardableResult func endFocus() -> FocusSession? { defer { refresh() }; return engine.endFocus() }
-    @discardableResult func finishOvertime() -> FocusSession? { defer { refresh() }; return engine.finishOvertime() }
-    @discardableResult func convertToBreak() -> FocusSession? { defer { refresh() }; return engine.convertToBreak() }
+    /// The one timer-driven entry point — `origin: .timer`, so the persistence coordinator does not
+    /// mistake a tick for Engineer input (F112). Every other command defaults to `.command`.
+    @discardableResult func tick() -> FocusSession? { let e = engine.tick(); refresh(emitting: e, origin: .timer); return e }
+    @discardableResult func endFocus() -> FocusSession? { let e = engine.endFocus(); refresh(emitting: e); return e }
+    @discardableResult func finishOvertime() -> FocusSession? { let e = engine.finishOvertime(); refresh(emitting: e); return e }
+    @discardableResult func convertToBreak() -> FocusSession? { let e = engine.convertToBreak(); refresh(emitting: e); return e }
+
+    // MARK: Persistence seam (session-persistence)
+
+    /// A serializable snapshot of the current engine state — the persistence coordinator's write
+    /// payload. Read-only passthrough; the controller never persists anything itself.
+    func snapshot() -> Snapshot { engine.snapshot() }
+
+    /// Apply a retained snapshot through the engine's `reconcile` — the sole restore/wake-alignment
+    /// entry point (AC-09: the engine is the authority; the app never recomputes or overrides).
+    @discardableResult func reconcile(_ snapshot: Snapshot) -> FocusSession? {
+        let emitted = engine.reconcile(snapshot)
+        refresh(emitting: emitted)
+        return emitted
+    }
+
+    /// Reports what `reconcile` would emit for `snapshot` WITHOUT applying it — the live session is
+    /// left entirely untouched, no `refresh()` fires. Used by `restore()`'s live-input branch to
+    /// recover a retained snapshot's own completed-focus record (AC-04) even when the Engineer's own
+    /// action, not this snapshot, is what wins the live session (session-persistence, F127).
+    func previewReconcile(_ snapshot: Snapshot) -> FocusSession? {
+        engine.previewReconcile(snapshot)
+    }
 
     // MARK: Tick-loop gating
 
     /// Re-read the engine's state and re-gate the tick loop. Every command funnels through here, so
     /// the loop is (re)started or cancelled exactly when the state crosses the counting boundary.
-    private func refresh() {
+    /// `emitting` carries any record the triggering command produced, forwarded to the persistence
+    /// observer alongside the new state.
+    private func refresh(emitting session: FocusSession? = nil, origin: StateChangeOrigin = .command) {
         state = engine.state
         syncTickLoop()
+        onStateChange?(state, session, origin)
     }
 
     private var isCounting: Bool {

@@ -1,5 +1,7 @@
 import AppKit
+import SwiftData
 import FocusCore
+import FocusData
 
 /// App-wide launch configuration. The MVP is a **menu-bar-only agent** (spec §8): `.accessory`
 /// activation policy + `LSUIElement` in `Info.plist` ⇒ a status-item presence with no Dock icon
@@ -20,16 +22,235 @@ enum AppComposition {
         menuBar.setPopoverContent(PopoverView(controller: controller))
         return (controller, menuBar)
     }
+
+    /// Wires the persistence coordinator (session-persistence) to observe `controller`. Split
+    /// from `makeMenuBar` so tests can inject any `SessionStoring` — a real `SessionStore` or a
+    /// double — without needing a real on-disk container.
+    ///
+    /// `storeIsDurable: false` means the app fell back to an in-memory container: writes will all
+    /// *succeed* while nothing survives quit, so the coordinator is told up front to warn the
+    /// Engineer rather than let a doomed session look protected (AC-10; review F02).
+    @MainActor
+    static func makePersistence(
+        controller: SessionController,
+        store: any SessionStoring,
+        storeIsDurable: Bool = true
+    ) -> SessionPersistenceCoordinator {
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+        if !storeIsDurable { coordinator.markStoreNotDurable() }
+        return coordinator
+    }
+
+    /// Everything the launch wiring produces, so the caller can retain it (and a test can assert it).
+    struct PersistenceWiring {
+        let coordinator: SessionPersistenceCoordinator
+        let lifecycleObserver: AppLifecycleObserver
+        /// The launch restore, exposed so a test can await it instead of sleeping.
+        let restored: Task<Void, Never>
+    }
+
+    /// The whole launch wiring: coordinator, wake observer, the notice-aware popover swap, the
+    /// pre-open refresh hook, and the launch restore.
+    ///
+    /// Extracted from `AppDelegate.applicationDidFinishLaunching` because nothing could reach it
+    /// there. Once the delegate began skipping that block under the test harness, this wiring was
+    /// executed by no test at all — deleting the wake observer, the popover swap, the hook or the
+    /// restore left the entire gate green (review 2026-08-05 round 3, F34). The delegate now keeps
+    /// only its guard and one call to this.
+    @MainActor
+    static func wirePersistence(
+        controller: SessionController,
+        menuBar: MenuBarController,
+        store: any SessionStoring,
+        storeIsDurable: Bool,
+        notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter
+    ) -> PersistenceWiring {
+        let coordinator = makePersistence(
+            controller: controller, store: store, storeIsDurable: storeIsDurable
+        )
+        let observer = AppLifecycleObserver(coordinator: coordinator, notificationCenter: notificationCenter)
+
+        // Swap in the notice-aware popover content now that the coordinator exists (makeMenuBar
+        // built the plain, persistence-unaware content first — it has no coordinator to give it).
+        menuBar.setPopoverContent(PopoverView(controller: controller, persistence: coordinator))
+        menuBar.onWillShowPopover = { [weak coordinator] in
+            guard let coordinator else { return }
+            Task { @MainActor in await coordinator.refreshPendingNotice() }
+        }
+
+        // Restore before the Engineer can interact with the popover. MenuBarController's existing
+        // Observation hook (menu-bar-mvp ADR-0003) re-syncs the title automatically once
+        // `reconcile` changes `controller.state` inside `restore()` — no extra glue needed here.
+        let restored = Task { @MainActor in await coordinator.restore() }
+
+        return PersistenceWiring(
+            coordinator: coordinator, lifecycleObserver: observer, restored: restored
+        )
+    }
+
+    /// How long `terminate` waits for the launch restore before proceeding to flush anyway.
+    ///
+    /// SwiftData's underlying read is a blocking I/O call Swift's cooperative cancellation cannot
+    /// interrupt, so a locked or stalled volume can leave `restore()` suspended indefinitely.
+    /// Before this bound, `terminate` awaited it unconditionally — a stuck read made the app
+    /// unquittable, and macOS would report "cancelled logout" at shutdown (review round 5, F56).
+    /// Chosen well above the §6 restore budget (≤500 ms @ 1000 records) so a healthy, merely slow
+    /// launch is never affected.
+    static let terminateRestoreTimeout: Duration = .seconds(5)
+
+    /// How long `terminate` waits for `flushBeforeExit()` — including its drain of both the
+    /// `pendingWrite` and `pendingWake` chains, and its own final write, looped until neither
+    /// chain moves during that write (round 9, F100) — before replying anyway.
+    ///
+    /// `restoreTimeout` alone only bounded the launch READ; `flushBeforeExit()`, called
+    /// immediately after, makes the identical class of blocking SwiftData call with no bound at
+    /// all — and a stuck volume is a more common failure moment AT QUIT than at launch. Without
+    /// this, the app was still unquittable on exactly the failure F56 was raised to prevent, one
+    /// line later (review round 6, F68). Same 10×-over-budget reasoning as `terminateRestoreTimeout`.
+    ///
+    /// **The two bounds are sequential, not shared** (round 7, F78): `terminate` awaits
+    /// `restoreTimeout` fully, THEN separately awaits `flushTimeout`, so a volume stuck at both
+    /// steps delays `reply(true)` by up to their SUM — 10 s at the current values, not 5 s. That
+    /// composite figure, not either constant in isolation, is what actually bounds how long a
+    /// "cancelled logout" (F56) can be observed to hang for.
+    static let terminateFlushTimeout: Duration = .seconds(5)
+
+    /// Races `task` against `timeout`, returning as soon as either finishes — WITHOUT waiting for
+    /// the loser to actually complete. That distinction is the whole point: `withTaskGroup` joins
+    /// every child task before returning, so cancelling the slow side there still blocks until it
+    /// finishes, which a non-cooperating stuck read never does. Two unstructured `Task`s racing to
+    /// resume one continuation once each returns the instant the winner resumes; the loser is
+    /// abandoned, not awaited.
+    @MainActor
+    private static func awaitWithTimeout(_ task: Task<Void, Never>?, timeout: Duration) async {
+        guard let task else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let latch = ResumeOnce(continuation)
+            Task { @MainActor in
+                await task.value
+                latch.resume()
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: timeout)
+                latch.resume()
+            }
+        }
+    }
+
+    /// Durability at exit (sad.md §5/§8, spec §6): block termination until the final snapshot is
+    /// durable, and never let a ⌘Q race ahead of an in-flight launch restore.
+    ///
+    /// Extracted from `AppDelegate.applicationShouldTerminate` because nothing could reach it
+    /// there — no test constructs `AppDelegate`, so replacing `.terminateLater` with
+    /// `.terminateNow`, or deleting the reply call, left the whole gate green while silently
+    /// dropping the final snapshot or hanging every quit forever (review 2026-08-05 round 4, F47).
+    ///
+    /// `restored` is `wirePersistence`'s launch-restore handle, awaited FIRST (bounded by
+    /// `restoreTimeout`, F56): `flushBeforeExit()` drains both write chains, but NEITHER is
+    /// populated for the whole of `restore()`'s disk read — so a ⌘Q landing during that read found
+    /// nothing to wait for and flushed the engine's still-idle state over whatever `restore()` was
+    /// about to apply. (Said "only drains `pendingWrite`" until round 10's F111; that has been
+    /// untrue since round 8 taught the drain to await `pendingWake` too — round 9's F104 corrected
+    /// the same claim one function above this one and missed this copy. The F45 argument the
+    /// sentence supports is unaffected; only its premise was stale.)
+    /// (F45's guard 1 — genuinely load-bearing, confirmed by mutation in
+    /// `CompositionPersistenceTests`, not merely defence-in-depth as an earlier round claimed,
+    /// round 5 F55; the coordinator's own `hasCompletedRestore` check is guard 2). The flush itself
+    /// is then bounded by `flushTimeout` (F68) — wrapped as its own `Task` so `awaitWithTimeout` can
+    /// race it exactly as it races `restored`.
+    @MainActor
+    static func terminate(
+        coordinator: SessionPersistenceCoordinator?,
+        awaiting restored: Task<Void, Never>?,
+        restoreTimeout: Duration = terminateRestoreTimeout,
+        flushTimeout: Duration = terminateFlushTimeout,
+        reply: @escaping @MainActor (Bool) -> Void
+    ) -> NSApplication.TerminateReply {
+        guard let coordinator else { return .terminateNow }
+        Task { @MainActor in
+            await awaitWithTimeout(restored, timeout: restoreTimeout)
+            let flush = Task { @MainActor in await coordinator.flushBeforeExit() }
+            await awaitWithTimeout(flush, timeout: flushTimeout)
+            reply(true)
+        }
+        return .terminateLater
+    }
+
+    /// A `ModelContainer` plus whether it is the real on-disk one.
+    struct ResolvedStore {
+        let container: ModelContainer
+        /// `false` when the on-disk container could not be opened and this is the in-memory
+        /// fallback — nothing written to it survives the process.
+        let isDurable: Bool
+    }
+
+    /// The production `ModelContainer` — resolves inside the App Sandbox container (ADR-0001),
+    /// no explicit URL needed. If store creation itself fails (a corrupt container directory,
+    /// disk full at first launch), degrade to an in-memory container so the app still launches
+    /// rather than crashing at startup — the ADR-0005 "degrade to in-memory for this session"
+    /// fallback, applied at its widest point.
+    ///
+    /// The degradation is **reported**, never silent: an in-memory container accepts every write,
+    /// so nothing downstream could otherwise tell that the Engineer's sessions are being discarded.
+    /// Throws only if even the in-memory container cannot be built, which the caller handles —
+    /// architecture-map §Conventions forbids `fatalError` on a recoverable path.
+    ///
+    /// `url` exists so tests can exercise this resolution without writing where the app would.
+    /// Production passes `nil` and keeps SwiftData's default, sandbox-relative location — the
+    /// AC-08 property that there is no explicit path is unchanged. A test that let the default
+    /// apply wrote a real session store to `~/Library/Application Support/default.store` on the
+    /// unsandboxed test host, i.e. outside any container and in a user-visible, shared-by-default
+    /// location — the exact thing AC-08 forbids (review 2026-08-05 round 2, F27).
+    static func makeStoreContainer(url: URL? = nil) throws -> ResolvedStore {
+        let schema = Schema(versionedSchema: SchemaV1.self)
+        let onDisk: ModelContainer? = if let url {
+            try? ModelContainer(
+                for: schema,
+                migrationPlan: SessionSchemaMigrationPlan.self,
+                configurations: ModelConfiguration(schema: schema, url: url)
+            )
+        } else {
+            try? ModelContainer(for: schema, migrationPlan: SessionSchemaMigrationPlan.self)
+        }
+        if let onDisk {
+            return ResolvedStore(container: onDisk, isDurable: true)
+        }
+        let inMemory = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let fallback = try ModelContainer(
+            for: schema, migrationPlan: SessionSchemaMigrationPlan.self, configurations: inMemory
+        )
+        return ResolvedStore(container: fallback, isDurable: false)
+    }
+}
+
+/// Resumes a continuation at most once, from whichever of two racing `Task`s gets there first.
+@MainActor
+private final class ResumeOnce {
+    private var continuation: CheckedContinuation<Void, Never>?
+    init(_ continuation: CheckedContinuation<Void, Never>) { self.continuation = continuation }
+    func resume() {
+        guard let continuation else { return }
+        self.continuation = nil
+        continuation.resume()
+    }
 }
 
 /// Composition root and app lifecycle owner. Holds the single `SessionController` +
 /// `MenuBarController` for the app's lifetime; the popover hosts `PopoverView` bound to that same
-/// controller, closing the focus → overtime → break → next loop end-to-end.
+/// controller, closing the focus → overtime → break → next loop end-to-end. session-persistence
+/// adds the store, the coordinator, and the sleep/wake/terminate lifecycle hooks.
 @main
 final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var controller: SessionController?
     private var menuBar: MenuBarController?
+    private var persistenceCoordinator: SessionPersistenceCoordinator?
+    private var lifecycleObserver: AppLifecycleObserver?
+    /// The launch restore's own handle, retained so `applicationShouldTerminate` can await it
+    /// before ever flushing (F45's guard 1) — discarding it, as before, left a ⌘Q free to race the
+    /// restore's disk read.
+    private var launchRestoreTask: Task<Void, Never>?
 
     static func main() {
         let app = NSApplication.shared
@@ -39,9 +260,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         app.run()
     }
 
+    /// True when this process is hosting the unit-test bundle rather than serving an Engineer.
+    ///
+    /// `App/FocusBarTests` is a hosted bundle, so `xcodebuild test` launches this app and runs
+    /// this delegate. Unsandboxed under the test harness, the production store then resolved to
+    /// SwiftData's default location and `make test` wrote a real session store to
+    /// `~/Library/Application Support/default.store` — outside any container, in a user-visible
+    /// path shared with every other app that takes the default (review 2026-08-05 round 2, F27).
+    /// The shipped app is signed and sandboxed, so it never resolved there; this is a
+    /// test-harness artifact, but it is still session data written where AC-08 says none goes.
+    /// Only the harness-set environment variable. `NSClassFromString("XCTestCase") != nil` was also
+    /// checked here, but that is a property of the loaded image rather than of the harness: were
+    /// XCTest ever present in a shipped process, the app would launch with no store, no restore and
+    /// no exit flush — and could not say so, because `markStoreNotDurable` and the AC-10 notice sit
+    /// inside the block being skipped. `xcodebuild test` always sets this variable, so the extra
+    /// clause bought nothing (review 2026-08-05 round 3, F41).
+    private static var isRunningUnitTests: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: SystemClock())
         self.controller = controller
         self.menuBar = menuBar
+
+        // The tests construct their own controllers, coordinators and stores; the host app's
+        // instance would only race them for the store while writing where it should not.
+        guard !Self.isRunningUnitTests else { return }
+
+        // If even the in-memory fallback cannot be built the process cannot persist anything at
+        // all; the timer still runs, so launch the menu bar without persistence rather than crash.
+        guard let resolved = try? AppComposition.makeStoreContainer() else { return }
+        let wiring = AppComposition.wirePersistence(
+            controller: controller,
+            menuBar: menuBar,
+            store: SessionStore(container: resolved.container),
+            storeIsDurable: resolved.isDurable
+        )
+        self.persistenceCoordinator = wiring.coordinator
+        self.lifecycleObserver = wiring.lifecycleObserver
+        self.launchRestoreTask = wiring.restored
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        AppComposition.terminate(coordinator: persistenceCoordinator, awaiting: launchRestoreTask) { success in
+            NSApp.reply(toApplicationShouldTerminate: success)
+        }
     }
 }

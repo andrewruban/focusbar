@@ -1,7 +1,7 @@
 ---
 status: Draft
 owner: "Lib owner (FocusCore)"
-updated_at: "2026-07-05"
+updated_at: "2026-08-08"
 contract: public-api.md
 surface: library-sdk
 last_reconcile: "2026-07-05 — data-model.md gained Snapshot.capturedAt; F1 closed"
@@ -81,6 +81,7 @@ interactively with the owner before writing — recorded in `public-api.md` §0.
 | **F4** | note | `Paused` struct introduced to hold frozen `remaining` + `segment` so `resume` restores focus-vs-break (AC-06/20) and a paused snapshot restores time-invariantly (AC-10b). No named data-model entity. | **Accept** — internal representation of the `.paused` case; fully AC-traced. |
 | **F5** | med | `updateSettings(_:)` is needed to deliver a **live** `autoStartEnabled` (read at each terminal boundary, AC-15/AC-10b) and the next segment's latched-5, but **no §6 flow shows mid-session settings delivery** into a parameter-free `tick`. | **Save-as-OQ → owner `sequences`**, due before finalize. Recommended: add a short "settings delivered live" flow (host → engine), *or* confirm the engine holds settings from `start` + `updateSettings`. Contract includes the method now (marked ⚠). |
 | **F5b** | low | `snapshot()` producer: Flow 2 shows the host *loading* the last snapshot but no flow shows the engine *producing* it, though §3 (persistence stores "the live snapshot") + ADR-0004 (engine owns it) require a producer. | **Accept** — clear consequence of ADR-0004; a `snapshot()` accessor is the minimal producer. Optional: `sequences` add the persist arrow. |
+| **F6** | note | `previewReconcile(_:) -> FocusSession?` added by `session-persistence` (not this feature) after this contract was written — a non-mutating wrapper around `reconcile(_:)` over a scratch value-copy, so `restore()` can discover a completed focus in a snapshot it must not apply live. Flagged by `session-persistence`'s own review (round 12, F140): the addition breached this doc's "frozen, consumed only through `snapshot()`/`reconcile()`" framing without updating it. | **Fixed (contract) →** added to `public-api.md` §2 with its own doc comment. Adds no new engine behaviour (it only re-invokes the existing `reconcile`), so no AC re-trace needed — recorded here for the cross-feature paper trail. |
 
 **Reconcile note (2026-07-05):** F1 (the core signature↔model gap) was closed by the owner-authorized
 one-row addition of `Snapshot.capturedAt` to `data-model.md` — the model's own prose (future-timestamp
