@@ -3,36 +3,19 @@
 > **Version:** `v0.2.0` — Session persistence · **Range:** `v0.1.0..77a1293` (branch `sdd/session-persistence`)
 > The full month's code changes, archived as raw diffs alongside this file.
 
-The patch itself is **not inlined here** — at 6 751 lines it would drown the document. It lives as
-two generated artifacts in [`diffs/`](diffs/), and this file is the map to them: what changed per
+The patch itself is **not inlined here** — at 6 751 lines it would drown the document. It lives at
+[`diffs/code.diff`](diffs/code.diff) (384 KB), and this file is the map to it: what changed per
 area, and which hunks are worth reading.
-
-## The artifacts
-
-| File | Scope | Size |
-|---|---|---|
-| [`diffs/code.diff`](diffs/code.diff) | source only — `App/`, `Packages/`, `project.yml`, `Makefile` | 6 751 lines / 359 KB |
-| [`diffs/full.diff`](diffs/full.diff) | everything, incl. all SDD artifacts and 22 review records | 31 028 lines / 1.8 MB |
-
-`code.diff` is the one to read. `full.diff` exists because the month's SDD paper trail — the spec
-revisions, the ADRs, and especially the 22 review records — *is* part of what happened, and a
-source-only diff silently drops it.
 
 ## How to (re)generate
 
 ```bash
-# Source-only (the useful one)
-git diff v0.1.0..HEAD -- App Packages project.yml Makefile > reports/2026-08/diffs/code.diff
-
-# Everything
-git diff v0.1.0..HEAD > reports/2026-08/diffs/full.diff
-
-# Mailbox-format series (one patch per commit), for archival / re-apply
-git format-patch v0.1.0..HEAD -o reports/2026-08/diffs/series/
+./scripts/reports/create-monthly-report.sh 2026-08 v0.1.0 HEAD
 ```
 
-Substitute the next tag for `HEAD` once `v0.2.0` is actually tagged — this range currently ends at
-the branch head because the merge has not happened (see the report's §9).
+Re-running never touches this file or the report — only the diff is refreshed. Substitute the tag
+for `HEAD` once `v0.2.0` is actually tagged; the range currently ends at the branch head because the
+merge has not happened (see the report's §9).
 
 ## What changed, per area
 

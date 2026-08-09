@@ -104,9 +104,8 @@ NSStatusItem ◀── MenuBarController                     │
 > *production file* is represented at least in outline; the bulk of what is not shown is test code
 > (3 883 lines) and the repetitive parts of `SessionPersistenceCoordinator`.
 >
-> **The complete diff is archived**: [`../diffs/code.diff`](../diffs/code.diff) (6 751 lines, source
-> only) and [`../diffs/full.diff`](../diffs/full.diff) (31 028 lines — including every SDD artifact
-> and all 22 review records), mapped hunk-by-hunk in [`../15-patch.md`](../15-patch.md).
+> **The complete diff is archived** at [`../diffs/code.diff`](../diffs/code.diff) (6 751 lines,
+> every source change this month), mapped hunk-by-hunk in [`../15-patch.md`](../15-patch.md).
 
 ### 5.1 The sandbox boundary, made concrete (ADR-0001)
 
@@ -996,7 +995,8 @@ Unlike Month 1, this report is written **before** the merge, not after:
 | Feature branch | `sdd/session-persistence`, head `77a1293` |
 | Feature commit range | `429b64c..77a1293` — 102 commits vs `main`; 51 `SDD-Task` trailers |
 | Code diff since `v0.1.0` | 43 files, **+6 306 / −19** (`App`, `Packages`, `project.yml`, `Makefile`) |
-| **Archived patch** | [`../diffs/code.diff`](../diffs/code.diff) (6 751 lines, source only) · [`../diffs/full.diff`](../diffs/full.diff) (31 028 lines, everything) · mapped in [`../15-patch.md`](../15-patch.md) |
+| **Archived patch** | [`../diffs/code.diff`](../diffs/code.diff) (6 751 lines) · mapped in [`../15-patch.md`](../15-patch.md) |
+| Regenerate all of the above | `./scripts/reports/create-monthly-report.sh 2026-08 v0.1.0 HEAD` |
 | New package | `Packages/FocusData` — 309 LOC production, 588 LOC tests |
 | Core addition | `SessionStoring` port (75 LOC) + `previewReconcile` (12 LOC in `TimerEngine`) — state machine untouched |
 | App additions | `SessionPersistenceCoordinator` 823 LOC, `AppLifecycleObserver` 40, `NoticeBannerView` 39 |
@@ -1015,7 +1015,7 @@ Unlike Month 1, this report is written **before** the merge, not after:
 **Owed / open — carried into September:**
 
 - **The on-screen e2e click-through smoke run** (§8) — owed since Month 1, still not cleared. This is now the longest-standing debt in the project.
-- **The dogfood KPI is unmet.** Spec §7 targets *0 self-reported lost or duplicated sessions across ≥ 7 consecutive days of daily use immediately before the `v0.2.0` tag*, logged in `reports/2026-08/work-log.md`. **That file does not exist and the dogfood window has not been run.** The tag should not go out until it has — this is the one KPI that tests the feature the way the Engineer will actually meet it.
+- **The dogfood KPI is unmet.** Spec §7 targets *0 self-reported lost or duplicated sessions across ≥ 7 consecutive days of daily use immediately before the `v0.2.0` tag*, logged as it happens. **The window has not been run** — the feature was built and reviewed over roughly one week and has not yet been lived with. The tag should not go out until 7 consecutive days are logged; merging the PR first is fine, since the window can run against `main`. This is the one KPI that tests the feature the way the Engineer will actually meet it — real sleeps, real quits, real crashes, across real days — and it is the only one the test suite structurally cannot stand in for.
 - **Spec §8 open questions, all still open:**
   - **F18** — launch decodes and validates the **entire** history just to compute the AC-05b damaged-records `Bool`, contradicting `sad.md` §7's claim that restore cost is independent of history size. At 1000 records the measured cost is 14 ms, so it is not urgent — but the claim in the SAD is currently false.
   - **F19** — a notice dismissal whose durable clear fails is invisible: the banner re-renders and Dismiss appears to do nothing. Likely fix: clear in memory even when the durable write fails.

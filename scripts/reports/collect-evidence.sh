@@ -85,11 +85,13 @@ diff_area() {
   git diff "$FROM..$TO" -- "$@" > "$DIR/diffs/$name.diff"
   echo "write $DIR/diffs/$name.diff ($(grep -c '^diff --git' "$DIR/diffs/$name.diff" || true) files)"
 }
+# Per-area breakdowns only. `code.diff` and `full.diff` — the two ARCHIVED artifacts the report's
+# §5/§10 link — are owned by create-monthly-report.sh (already run above), so they are not
+# regenerated here with a different scope under the same names.
 diff_area core   Packages/FocusCore
 diff_area app    App project.yml
-diff_area docs   docs CHANGELOG.md ROADMAP.md README.md
+diff_area docs   docs CHANGELOG.md ROADMAP.md README.md CLAUDE.md
 diff_area devops .github scripts Makefile
-diff_area full   .
 
 # -- 5. tests ------------------------------------------------------------------
 CORE_LOG="$DIR/test-results/focuscore-swift-test.txt"
@@ -141,10 +143,11 @@ else
 fi
 
 echo
-echo "== done. Manual steps remaining (ROADMAP.md workflow):"
-echo "   - step 3: update CHANGELOG.md (Added / Changed / Fixed / Removed)"
-echo "   - annotate notable hunks in 09-code-changes.md; paste commit-list.txt into 14-evidence-index.md"
-echo "   - steps 7-10: diagrams, fill report sections, build+notarize DMG, tag"
+echo "== done. Manual steps remaining (docs/conventions/monthly-reports.md):"
+echo "   - update CHANGELOG.md (Added / Changed / Fixed / Removed)"
+echo "   - fill reports/$MONTH/exports/full-report.md — §5 coverage numbers from diffs/stat.txt"
+echo "   - fill reports/$MONTH/15-patch.md — stat table + notable hunks"
+echo "   - §8 must state what was run against the REAL app vs what was deferred, with the reason"
 if [[ "$FAILURES" -ne 0 ]]; then
   echo "   ⚠ some test runs FAILED — logs in $DIR/test-results/ record the real state"
   exit 1

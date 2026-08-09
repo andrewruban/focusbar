@@ -22,33 +22,63 @@ and the release, not to the feature.
 
 ## Where it goes
 
+### The canonical artifact set — three files
+
+Every month produces **the same three files, no more**. `2026-08` is the reference implementation.
+
 ```
-reports/<YYYY-MM>/exports/full-report.md      ← the report; the narrative record
-reports/<YYYY-MM>/15-patch.md                 ← the patch map: per-area stats + notable hunks
-reports/<YYYY-MM>/diffs/code.diff             ← the archived source diff  (REQUIRED)
-reports/<YYYY-MM>/diffs/full.diff             ← everything, incl. SDD artifacts + review records
-reports/<YYYY-MM>/<other evidence>.md         ← standalone evidence (e.g. an AC verification run)
+reports/<YYYY-MM>/
+├── exports/full-report.md     the report — what we did, 11 sections
+├── 15-patch.md               the patch info — per-area stats + notable hunks
+└── diffs/code.diff           the code changes — raw git diff of the month
 ```
 
-**The archived diff is required, not optional.** The report's §5 embeds *curated* code — the hunks
-that carry a decision — which is typically 10–20 % of what changed. That is the right thing for
-reading, and the wrong thing for the record: a year later the question is often "what exactly
-changed in that month", and `git diff <prev-tag>..<tag>` stops being convenient once the tags are
-buried. Generate the diff at ship time and commit it:
+Anything else in the folder is a **standalone evidence file**, added only when a specific claim
+needs backing (e.g. `ac-08-sandbox-container-evidence.md`, which records a verification run that
+would not otherwise be reproducible). Do not scaffold empty `test-results/`, `diagrams/`, or
+per-area diff folders — an empty directory is not evidence, it is noise.
+
+### Generating it
+
+**Do not create these by hand.** One command produces all three:
 
 ```bash
-git diff <prev-tag>..HEAD -- App Packages project.yml Makefile > reports/<YYYY-MM>/diffs/code.diff
-git diff <prev-tag>..HEAD                                       > reports/<YYYY-MM>/diffs/full.diff
+./scripts/reports/create-monthly-report.sh <YYYY-MM> [FROM] [TO]
+# e.g.  ./scripts/reports/create-monthly-report.sh 2026-09 v0.2.0 HEAD
 ```
 
-Do **not** paste thousands of diff lines into `full-report.md` — it destroys the document's
-readability. `15-patch.md` is the bridge: it carries the per-area stat table and a "notable hunks"
-list pointing into the `.diff` files.
+`FROM` defaults to the previous release tag, `TO` to `HEAD`.
 
-`scripts/reports/create-monthly-report.sh <YYYY-MM>` scaffolds 15 numbered section files plus
-`work-log.md` and evidence subfolders. It is **optional** — a drafting aid. The committed end state
-is the single consolidated `exports/full-report.md`, which is what both `2026-07` and `2026-08` look
-like. Use the script if the blank page is hard; delete the scaffolding when you consolidate.
+- `full-report.md` and `15-patch.md` are **seeded once and never overwritten** — safe to re-run.
+- `diffs/code.diff` is **always regenerated**, because a stale archived diff is worse than none.
+- `15-patch.md`'s per-area stat table is **auto-filled** from `git diff --shortstat` at scaffold
+  time, so the numbers start correct.
+
+Re-run it freely as the month progresses, and once more at ship time so the archived diff matches
+what actually shipped. The report skeleton carries the section-by-section bar as inline comments,
+so filling it in is transcription plus judgement, not archaeology.
+
+The diff is scoped to `App/`, `Packages/`, `project.yml`, `Makefile` — the project's own source.
+It deliberately excludes `reports/`, since an unscoped diff would archive the previous run's own
+output and compound on every regeneration (measured: 31 k → 69 k lines in one re-run).
+
+### Why the archived diff is required
+
+The report's §5 embeds *curated* code — the hunks that carry a decision — which is typically
+10–20 % of what changed (2026-08: 637 of 6 306 lines). That is the right ratio for reading and the
+wrong one for the record. A year later the question is often *"what exactly changed that month"*,
+and `git diff <prev-tag>..<tag>` stops being convenient once the tags are buried under a rewritten
+history, a squashed merge, or a repo move. The diff is cheap to store and impossible to reconstruct
+faithfully later — so it is committed, not left to git archaeology.
+
+Do **not** paste thousands of diff lines into `full-report.md`; it destroys the document's
+readability. `15-patch.md` is the bridge: the per-area stat table plus a "notable hunks" list
+pointing into the `.diff` files.
+
+> **Note on history.** Before 2026-08 the scaffold emitted 15 numbered section files that were
+> meant to be consolidated by hand. Neither month kept them — both consolidated to a single
+> `exports/full-report.md` — so the script now generates that shape directly. If you find a
+> `NN-*.md` file in an old month, it is a relic, not the convention.
 
 ## What it must contain
 
