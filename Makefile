@@ -78,25 +78,27 @@ MONTH ?= $(shell date +%Y-%m)
 report:
 	./scripts/reports/create-monthly-report.sh $(MONTH) $(FROM) $(TO)
 
-# Ordinary dev build. project.yml sets CODE_SIGNING_ALLOWED=NO, so App Sandbox is INACTIVE here
-# and the SwiftData store resolves OUTSIDE the container — fine for driving the timer, wrong for
-# verifying AC-08. Use `run-signed` for that.
+# `run` builds AD-HOC SIGNED, deliberately — do not "simplify" this to a plain build.
+#
+# project.yml sets CODE_SIGNING_ALLOWED=NO, and App Sandbox only takes effect on a SIGNED binary.
+# An unsigned launch therefore has no container, so SwiftData resolves its default location and the
+# app writes a real session store to ~/Library/Application Support/default.store — outside any
+# sandbox, in a user-visible path shared with every other app that takes the default. That is
+# precisely what AC-08 forbids, and `CompositionDegradedStoreTests.testRunWritesNoStoreToTheDefault‐
+# Location` fails the gate when it happens (the F27 guard). An unsigned `run` target broke `make
+# test` exactly this way the day it was added.
+#
+# Signing also makes `run` match what actually ships, which is what you want to be driving by hand.
 run:
-	xcodegen generate
-	xcodebuild build -project FocusBar.xcodeproj -scheme FocusBar \
-	  -destination 'platform=macOS' -configuration Debug -quiet
-	@pkill -x FocusBar 2>/dev/null || true
-	open "$(PRODUCTS_DIR)/FocusBar.app"
-	@echo "launched — look for the timer glyph in the menu bar (no Dock icon, no window)"
-
-# Ad-hoc SIGNED build. App Sandbox only takes effect on a signed binary, so this is the only way
-# to exercise the real container path the shipped app uses (spec AC-08). Evidence + method:
-# reports/2026-08/ac-08-sandbox-container-evidence.md
-run-signed:
 	xcodegen generate
 	xcodebuild build -project FocusBar.xcodeproj -scheme FocusBar \
 	  -destination 'platform=macOS' -configuration Debug -quiet \
 	  CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=-
 	@pkill -x FocusBar 2>/dev/null || true
 	open "$(PRODUCTS_DIR)/FocusBar.app"
-	@echo "launched (signed + sandboxed) — store lives in ~/Library/Containers/com.focusbar.app/"
+	@echo "launched (signed + sandboxed) — look for the timer glyph in the menu bar"
+	@echo "store: ~/Library/Containers/com.focusbar.app/Data/Library/Application Support/"
+
+# Kept as the explicit name the AC-08 evidence doc refers to
+# (reports/2026-08/ac-08-sandbox-container-evidence.md). Same thing as `run`.
+run-signed: run

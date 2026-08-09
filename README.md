@@ -121,19 +121,22 @@ sqlite3 "$STORE" "SELECT ZSNAPSHOTDATA FROM ZSTOREDLIVESNAPSHOT;"
 sqlite3 "$STORE" "SELECT COUNT(*) FROM ZSTOREDFOCUSSESSION;"
 ```
 
-> **Note:** `make run` produces an *unsigned* build, so App Sandbox is inactive and the store
-> resolves outside the container. To exercise the real sandboxed path — the one AC-08 is about —
-> use `make run-signed` below.
-
-### Signed / sandboxed build
+### Why `make run` signs the build
 
 `project.yml` sets `CODE_SIGNING_ALLOWED: NO` for ordinary dev builds, and **App Sandbox only takes
-effect on a signed binary**. To verify the sandbox boundary:
+effect on a signed binary** — so `make run` overrides that and builds ad-hoc signed. This is not
+ceremony:
+
+- An **unsigned** launch has no container, so SwiftData resolves its default location and the app
+  writes a real session store to `~/Library/Application Support/default.store` — outside any
+  sandbox, in a path shared with every other app that takes the default. AC-08 forbids exactly this,
+  and `CompositionDegradedStoreTests` fails the gate when it finds one.
+- Signed, it matches what actually ships, which is what you want to be driving by hand.
+
+`make run-signed` is the same target under the name the AC-08 evidence doc uses. To check the
+entitlement directly:
 
 ```bash
-make run-signed
-
-# Confirm the sandbox entitlement is live (and that no network entitlement is present)
 codesign -d --entitlements - --xml "$(make -s app-path)" | tr '<' '\n' | grep -A1 sandbox
 # → key>com.apple.security.app-sandbox
 ```
