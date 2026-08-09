@@ -99,7 +99,42 @@ NSStatusItem ◀── MenuBarController                     │
 
 ## 5. Code — curated key sources
 
-### 5.1 `SessionStoring` — the port, and why the write is one call (ADR-0002/0003)
+> **Coverage — read this before assuming you're seeing everything.** This section embeds **637 of
+> the month's 6 306 changed source lines (~10 %)** — the hunks that carry a decision. Every changed
+> *production file* is represented at least in outline; the bulk of what is not shown is test code
+> (3 883 lines) and the repetitive parts of `SessionPersistenceCoordinator`.
+>
+> **The complete diff is archived**: [`../diffs/code.diff`](../diffs/code.diff) (6 751 lines, source
+> only) and [`../diffs/full.diff`](../diffs/full.diff) (31 028 lines — including every SDD artifact
+> and all 22 review records), mapped hunk-by-hunk in [`../15-patch.md`](../15-patch.md).
+
+### 5.1 The sandbox boundary, made concrete (ADR-0001)
+
+The month's first commit, before any code that could write anything. Three lines of entitlement plus one line of build wiring — and the reason it comes first is that retrofitting a container boundary after data exists means migrating that data.
+
+```xml
+<!-- App/FocusBar/FocusBar.entitlements -->
+<dict>
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+</dict>
+```
+
+```yaml
+# project.yml — the new package, and the entitlement that activates the container
+packages:
+  FocusData:
+    path: Packages/FocusData
+targets:
+  FocusBar:
+    settings:
+      base:
+        CODE_SIGN_ENTITLEMENTS: App/FocusBar/FocusBar.entitlements
+```
+
+Note what is *absent* and deliberately so: no `com.apple.security.network.*`, no `files.user-selected`, no `files.downloads`. Spec §6.1 commits to N4 (no network) and to "never written to a shared or user-visible location"; the absence of those keys is what makes that enforceable rather than merely intended.
+
+### 5.2 `SessionStoring` — the port, and why the write is one call (ADR-0002/0003)
 
 The signature that carries the whole exactly-once guarantee. Note `recordCompletedFocus(_:advancingTo:)` is deliberately **not** two calls.
 
@@ -156,9 +191,50 @@ public enum PendingNotice: Sendable, Hashable, CaseIterable {
 }
 ```
 
-### 5.2 `StoredLiveSnapshot` — the singleton row (AC-07) + co-located notices (ADR-0005)
+### 5.3 `SchemaV1` and the two models — the whole data layer
 
-SwiftData has no singleton-table constraint, so AC-07 is enforced by a **fixed UUID** every write upserts onto.
+The schema is deliberately two tables and nothing else, with an empty migration stage list: this is the first version, so there is nothing to migrate *from*, and `SchemaV1` is never edited in place once shipped.
+
+```swift
+// Packages/FocusData/Sources/FocusData/Schema/SchemaV1.swift
+/// The feature's first and only schema version — there is nothing to migrate FROM. Promoted
+/// verbatim from docs/features/session-persistence/migrations/01_create_schemav1.up.swift (T2).
+public enum SchemaV1: VersionedSchema {
+    public static var versionIdentifier: Schema.Version { Schema.Version(1, 0, 0) }
+    public static var models: [any PersistentModel.Type] {
+        [StoredLiveSnapshot.self, StoredFocusSession.self]
+    }
+}
+
+/// The migration plan. SchemaV1 is the first version, so the stage list is empty. A future
+/// SchemaV2 adds itself here as a new stage; SchemaV1 is never edited in place
+/// (docs/adr/0003, sad.md §8).
+public enum SessionSchemaMigrationPlan: SchemaMigrationPlan {
+    public static var schemas: [any VersionedSchema.Type] { [SchemaV1.self] }
+    public static var stages: [MigrationStage] { [] }
+}
+```
+
+The history row — flat `Double` columns rather than an encoded blob, because unlike the live snapshot these are queried and aggregated by Month 5's worklog:
+
+```swift
+// Packages/FocusData/Sources/FocusData/Schema/StoredFocusSession.swift
+/// One completed focus, appended and never mutated. The three durations are stored as separate
+/// flat columns (not an encoded blob) because the Month-5 worklog aggregates over them.
+@Model
+public final class StoredFocusSession {
+    @Attribute(.unique) public var id: UUID
+    public var plannedSeconds: Double
+    public var actualSeconds: Double
+    public var overtimeSeconds: Double
+    public var title: String?
+    public var completedAt: Date
+}
+```
+
+`@Attribute(.unique)` on `id` is load-bearing for AC-06: it is what makes re-recording an already-stored completion an upsert rather than a second row, so exactly-once survives even the path ADR-0002's single transaction does not cover.
+
+And the live-session row — SwiftData has no singleton-table constraint, so AC-07 is enforced by a **fixed UUID** every write upserts onto:
 
 ```swift
 // Packages/FocusData/Sources/FocusData/Schema/StoredLiveSnapshot.swift
@@ -194,7 +270,7 @@ public final class StoredLiveSnapshot {
 }
 ```
 
-### 5.3 `SessionStore` — the atomic write, and damaged-row isolation (AC-05b/AC-06b)
+### 5.4 `SessionStore` — the atomic write, and damaged-row isolation (AC-05b/AC-06b)
 
 The `recordCompletedFocus` body is the whole ADR-0002 guarantee in six lines: insert, upsert, **one** `save()`.
 
@@ -305,7 +381,76 @@ extension StoredFocusSession {
 }
 ```
 
-### 5.4 `SessionPersistenceCoordinator` — write detection (ADR-0004) and the 0-writes-per-tick rule
+### 5.5 The engine's only change — `previewReconcile` (12 lines)
+
+§4 claims the frozen state machine was not modified. This is the entirety of what *was* added to it, and it is worth reading precisely because it touches the core:
+
+```swift
+// Packages/FocusCore/Sources/FocusCore/Engine/TimerEngine.swift
+    /// Reports what `reconcile` WOULD emit for `snapshot`, without applying it to `self` — runs the
+    /// real `reconcile` against a scratch copy (a struct copy keeps the same `clock` reference, so
+    /// the elapsed-time math is identical) and discards the copy. AC-09 still holds: this is the
+    /// engine's own answer, not a re-derivation of it — it is simply never applied to the live state.
+    /// Lets a caller recover a retained snapshot's own completed-focus record (AC-04) without
+    /// clobbering a live session that has since moved on for an unrelated reason (session-persistence
+    /// review round 11, F127).
+    public func previewReconcile(_ snapshot: Snapshot) -> FocusSession? {
+        var scratch = self
+        return scratch.reconcile(snapshot)
+    }
+```
+
+`TimerEngine` being a **struct** is what makes this safe: `var scratch = self` is a value copy, so running the real `reconcile` on it cannot touch live state. No new reconciliation logic was written — which is the only way to add this without violating AC-09.
+
+### 5.6 `SessionController` — the observation seam, and one counter that had to become two
+
+Small diff, load-bearing. The coordinator needs to distinguish *the Engineer acted* from *a timer tick fired*, because its two callers ask different questions of the same event:
+
+```swift
+// App/FocusBar/Session/SessionController.swift
+    /// Where a state change originated. The persistence coordinator has to tell an Engineer-issued
+    /// command from a routine timer tick, because its two callers ask two DIFFERENT questions of
+    /// the same event: `performWakeRealignment` asks "was a write owed during my read?" (a
+    /// case-crossing tick owes one) while `restore()` asks "did the Engineer act during my read?"
+    /// (a tick is not the Engineer). One counter answering both produced six rounds of findings —
+    /// see `SessionPersistenceCoordinator.owedWriteGeneration` / `userCommandGeneration`
+    /// (review 2026-08-06 round 10, F112).
+    enum StateChangeOrigin {
+        /// An Engineer-issued command — every `SessionController` method except `tick()`.
+        case command
+        /// The tick loop firing. Advances state truthfully, but nobody asked it to.
+        case timer
+    }
+
+    /// The persistence observation seam (session-persistence, T6): called after every `refresh()`
+    /// with the new state, any record the triggering command emitted, and where the change came
+    /// from. `nil` by default so existing call sites/tests need no change;
+    /// `SessionPersistenceCoordinator.attach(to:)` sets it.
+    @ObservationIgnored var onStateChange: ((TimerState, FocusSession?, StateChangeOrigin) -> Void)?
+
+    /// The one timer-driven entry point — `origin: .timer`, so the persistence coordinator does not
+    /// mistake a tick for Engineer input (F112). Every other command defaults to `.command`.
+    @discardableResult func tick() -> FocusSession? { let e = engine.tick(); refresh(emitting: e, origin: .timer); return e }
+    @discardableResult func endFocus() -> FocusSession? { let e = engine.endFocus(); refresh(emitting: e); return e }
+
+    /// Apply a retained snapshot through the engine's `reconcile` — the sole restore/wake-alignment
+    /// entry point (AC-09: the engine is the authority; the app never recomputes or overrides).
+    @discardableResult func reconcile(_ snapshot: Snapshot) -> FocusSession? {
+        let emitted = engine.reconcile(snapshot)
+        refresh(emitting: emitted)
+        return emitted
+    }
+
+    private func refresh(emitting session: FocusSession? = nil, origin: StateChangeOrigin = .command) {
+        state = engine.state
+        syncTickLoop()
+        onStateChange?(state, session, origin)
+    }
+```
+
+Note the `tick()` rewrite: `v0.1.0`'s version was `defer { refresh() }; return engine.tick()`, which discarded the emitted record. Persistence needs that record — it is the completed focus — so every command now captures it and forwards it to the seam.
+
+### 5.7 `SessionPersistenceCoordinator` — write detection (ADR-0004) and the 0-writes-per-tick rule
 
 The synchronous decision at the top of the state-change closure is what keeps the serialized chain made of **real writes only**.
 
@@ -395,7 +540,7 @@ The wake anchor — a subtle correctness point found in review (F06). Wake canno
     }
 ```
 
-### 5.5 `restore()` — the engine is the authority (AC-09), and the launch race (AC-04)
+### 5.8 `restore()` — the engine is the authority (AC-09), and the launch race (AC-04)
 
 The status item is live while the launch read is in flight, so the Engineer can start a focus in that window. The fix keeps their command *and* still records what `reconcile` says happened while the app was closed:
 
@@ -437,7 +582,7 @@ The status item is live while the launch read is in flight, so the Engineer can 
                 ...
 ```
 
-### 5.6 `flushBeforeExit()` — durability at ⌘Q
+### 5.9 `flushBeforeExit()` — durability at ⌘Q
 
 The single hardest piece in the feature, and the one that consumed the most review rounds. A quit must not return before every in-flight write *and* any wake that started during them has landed:
 
@@ -478,7 +623,137 @@ The single hardest piece in the feature, and the one that consumed the most revi
 
 The termination argument for that unbounded loop is documented in-file and rests on two parts: the supply of chain-moving events is finite **conditional on `autoStartEnabled: false`** (round 11, F131 — with auto-start on, focus↔break chains indefinitely), and independently, `AppComposition.terminate` races the whole call against a 5 s timeout that **abandons** the loser rather than joining it, so the app always stays quittable.
 
-### 5.7 Composition root — bounded lifecycle, and why the wiring is extracted
+### 5.10 `AppLifecycleObserver` — the wake hook (AC-02), and a test-isolation bug
+
+AC-02's entire entry point is 40 lines. Two details are review scar tissue:
+
+```swift
+// App/FocusBar/System/AppLifecycleObserver.swift
+/// Turns macOS lifecycle notifications into calls on the persistence coordinator (sad.md §5).
+/// Wake only — there is no sleep hook. Launch and terminate are wired in
+/// `AppComposition.wirePersistence` / `AppComposition.terminate`, not here (review round 18, F160).
+@MainActor
+final class AppLifecycleObserver {
+    private let coordinator: SessionPersistenceCoordinator
+    /// Safe to touch from `deinit` (nonisolated by Swift's rules): both are only ever read there,
+    /// at teardown, never written concurrently with the `@MainActor` init path.
+    nonisolated(unsafe) private let notificationCenter: NotificationCenter
+    nonisolated(unsafe) private var wakeObserver: NSObjectProtocol?
+
+    /// `notificationCenter` defaults to the real system channel wake notifications arrive on in
+    /// production. It exists as a parameter so a test can inject a private `NotificationCenter()`
+    /// instead: `NSWorkspace.shared.notificationCenter` is process-global, and two suites posting a
+    /// wake notification to simulate one meant one suite's post could fire `realignAfterWake()` on
+    /// another suite's live coordinator (review 2026-08-05 round 4, F51).
+    init(
+        coordinator: SessionPersistenceCoordinator,
+        notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter
+    ) {
+        self.coordinator = coordinator
+        self.notificationCenter = notificationCenter
+        wakeObserver = notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            Task { @MainActor in await self.coordinator.realignAfterWake() }
+        }
+    }
+
+    deinit {
+        if let wakeObserver { notificationCenter.removeObserver(wakeObserver) }
+    }
+}
+```
+
+**There is no sleep hook, deliberately.** Sleep needs no work: the last transition already persisted the session, and wake reconciles from wall-clock elapsed regardless of how the machine got there. A sleep hook would be a write with nothing new to write.
+
+### 5.11 `NoticeBannerView` — what the Engineer actually sees
+
+Four acceptance criteria (AC-01, AC-05, AC-05b, AC-10) terminate in this 39-line view. The copy is the deliverable — the spec asks for notices that are *plain and non-alarming*:
+
+```swift
+// App/FocusBar/Popover/NoticeBannerView.swift
+/// Renders one queued pending notice (ADR-0005) with a dismiss action. Reuses the popover's
+/// existing SwiftUI style (`ControlsView`'s bordered-button convention) — no new component
+/// library or design language introduced (architecture-map.md §Frontend).
+struct NoticeBannerView: View {
+    let notice: PendingNotice
+    let onDismiss: () -> Void
+
+    /// The copy for each notice kind (spec AC-01/05/05b/10) — a pure function, unit-tested
+    /// directly, mirroring `TitleFormatter`'s state-to-text convention.
+    static func text(for notice: PendingNotice) -> String {
+        switch notice {
+        case .restoreBanner:
+            return "Resumed your focus session."
+        case .unrestorableState:
+            return "Your previous session couldn't be restored and was reset."
+        case .damagedHistory:
+            return "Some records in your history couldn't be read."
+        case .writeFailure:
+            return "This session currently can't be saved."
+        }
+    }
+}
+```
+
+Four sentences, no exclamation marks, no error codes, no "Oops". The unrestorable-state copy says what happened *and* what the app did about it ("and was reset"), which is AC-05's requirement that the Engineer is "never left silently wondering."
+
+Getting it on screen at the right moment needs two more small pieces. The popover renders the banner only when a coordinator is supplied, so the persistence-unaware popover built at launch still works:
+
+```swift
+// App/FocusBar/Popover/PopoverView.swift
+/// session-persistence (T12): when a `persistence` coordinator is supplied, renders its
+/// `pendingNotice` if set — refreshed by `MenuBarController.onWillShowPopover` just before each
+/// popover open, per spec AC-01/05/05b/10's "the next popover open".
+    var persistence: SessionPersistenceCoordinator?
+    ...
+            if let persistence, let notice = persistence.pendingNotice {
+                NoticeBannerView(notice: notice) {
+                    Task { await persistence.dismissNotice() }
+                }
+            }
+```
+
+…and the "just before each open" signal turns out not to be available from SwiftUI at all:
+
+```swift
+// App/FocusBar/MenuBar/MenuBarController.swift
+    /// Called just before the popover opens (session-persistence, T12). `NSPopover` keeps its
+    /// hosted SwiftUI content alive across show/close cycles, so `.task`/`.onAppear` on that
+    /// content is not a reliable "the popover is about to open" signal for anything after the
+    /// first open — this explicit hook is. Fire-and-forget is acceptable: the pending-notice read
+    /// is ~0.2 ms (T3's benchmark) and the banner updates reactively via `@Observable` the moment
+    /// it resolves, well before the Engineer can react to the popover appearing.
+    var onWillShowPopover: (() -> Void)?
+```
+
+### 5.12 The title bound — enforced at input, deliberately not at save
+
+The §6 NFR reads *"≤ 200 characters, enforced at input; never truncated at save."* That wording is not stylistic; it is the direct consequence of F01, where the store treated a long title as a corrupt record and **lost a completed focus**. The enforcement therefore lives here and nowhere else:
+
+```swift
+// App/FocusBar/Popover/FocusPickerView.swift
+    /// spec §6 — "Focus-title length: ≤ 200 characters, **enforced at input**; never truncated at
+    /// save". Input is the only enforcement point: the store deliberately does not police length,
+    /// because doing so turned a long title into a *lost* completed focus (review 2026-08-05, F01).
+    static let maxTitleLength = 200
+
+    /// The optional task title. Capped on assignment so the bound holds however the field is
+    /// driven — typing, paste, or a programmatic set. Assigning inside `didSet` does not re-enter
+    /// it, so this settles in one pass.
+    var title: String = "" {
+        didSet {
+            if title.count > Self.maxTitleLength {
+                title = String(title.prefix(Self.maxTitleLength))
+            }
+        }
+    }
+```
+
+Capping in `didSet` rather than on the `TextField` binding is what makes paste and programmatic assignment obey the bound too — a `TextField`-only guard would let both straight through.
+
+### 5.13 Composition root — bounded lifecycle, and why the wiring is extracted
 
 ```swift
 // App/FocusBar/FocusBarApp.swift
@@ -519,6 +794,114 @@ The termination argument for that unbounded loop is documented in-file and rests
     /// steps delays `reply(true)` by up to their SUM — 10 s at the current values, not 5 s.
     static let terminateFlushTimeout: Duration = .seconds(5)
 ```
+
+### 5.14 Tests — the one that took four rounds
+
+3 883 lines of app tests shipped this month; this is the 106-line suite that matters most, because rounds 19, 20, 21 and 22 all turned on it. Read the comments rather than the assertions — each one records a way this test was previously *green and worthless*:
+
+```swift
+// App/FocusBarTests/SessionPersistenceCancelExitTests.swift
+@Test("cancelling overwrites the single live-snapshot row to idle; a real relaunch reads it back with no resurrected timer (AC-07)")
+func cancelThenRelaunchReadsIdleBack() async throws {
+    let container = try makeTestContainer()
+    let store = SessionStore(container: container)
+
+    // "Session 1": start a focus, then cancel it.
+    let clock1 = TestClock()
+    let controller1 = SessionController(clock: clock1)
+    let coordinator1 = SessionPersistenceCoordinator(store: store)
+    coordinator1.attach(to: controller1)
+    controller1.start(focusDuration: .seconds(1500), title: nil)
+    // Drain BEFORE cancelling and assert the row is `.focus`. `start` and `cancel` run
+    // back-to-back with no suspension point between them, so without this drain the start's
+    // chained write does not execute until later — and `performTransitionWrite` stamps
+    // `controller.snapshot()` *live*, by which time the engine is already idle. Undrained, the
+    // transition path would write idle twice and `.focus` never, so the row the assertions
+    // below read would not be an overwrite of anything — the "cancelled state is itself
+    // persisted" clause would hold vacuously (review round 21, F171).
+    await coordinator1.drainPendingOperations()
+    let afterStart = try await store.loadLiveSnapshot()
+    if case .focus = afterStart?.state {} else {
+        Issue.record("expected the start to have persisted .focus before cancelling, got \(String(describing: afterStart?.state))")
+    }
+
+    controller1.cancel()
+    // Drain deterministically instead of sleeping: the cancel's write is issued by `attach`'s
+    // chained Task, which nothing here awaits, so a bare sleep only *hopes* the idle row has
+    // landed before the fetch and the relaunch below read it. Under the parallel suite run a
+    // slow 20 ms would read the stale `.focus` row and report "a stale session resurrected" —
+    // a false red against correct code (review round 19, F167).
+    //
+    // `drainPendingOperations()`, not `flushBeforeExit()`: the latter issues a write of its own
+    // once anything has ever been persisted (see `flushBeforeExit`'s own guard comment), so a
+    // test that drains via `flushBeforeExit` cannot tell whether the idle row it reads came
+    // from the cancel or from that follow-up write — this test would stay green even if the
+    // cancel itself persisted nothing (review round 20, F168). Draining alone isolates the
+    // cancel's own write, which is what AC-07's "a cancelled state is itself persisted" clause
+    // is about — and only isolates it because the row was already proven `.focus` above, so
+    // this drain's idle read is a genuine overwrite, not a manufactured one (review round 21,
+    // F171).
+    await coordinator1.drainPendingOperations()
+
+    // Exactly one live-snapshot row must exist — never a second, whatever the state — and it
+    // must already read idle from the cancel's own write, before any exit flush runs.
+    let context = ModelContext(container)
+    let rows = try context.fetch(FetchDescriptor<StoredLiveSnapshot>())
+    #expect(rows.count == 1)
+    let persisted = try await store.loadLiveSnapshot()
+    if case .idle = persisted?.state {} else {
+        Issue.record("expected the cancel to persist idle by itself, got \(String(describing: persisted?.state))")
+    }
+
+    // "Relaunch": a fresh controller + coordinator sharing the same real store.
+    let clock2 = TestClock()
+    let controller2 = SessionController(clock: clock2)
+    let coordinator2 = SessionPersistenceCoordinator(store: store)
+    coordinator2.attach(to: controller2)
+    await coordinator2.restore()
+
+    if case .idle = controller2.state {} else {
+        Issue.record("expected idle after relaunch, got \(controller2.state) — a stale session resurrected")
+    }
+}
+```
+
+Three separate ways this test was previously green without proving anything:
+
+1. **Vacuously** — the row was never `.focus` to begin with, so "cancel overwrote it to idle" described an overwrite that never happened (F171).
+2. **By someone else's write** — draining via `flushBeforeExit()` meant the idle row could have come from the flush's own follow-up write rather than the cancel (F168).
+3. **Flakily** — a bare `sleep` raced the chained write, producing a false red against correct code under parallel runs (F167).
+
+And the companion test, which shows the same discipline applied to ordering — note *why* it requires two writes rather than one:
+
+```swift
+@Test("flushBeforeExit awaits the write's completion before returning")
+func flushBeforeExitAwaitsCompletion() async throws {
+    let controller = SessionController(clock: TestClock())
+    // Only the transition write lingers; a possible follow-up write from the flush itself is
+    // instant, so the flush cannot pass this test simply by being slow itself.
+    let store = DelayedSessionStoring(writeDelay: .milliseconds(80), slowWrites: 1)
+    let coordinator = SessionPersistenceCoordinator(store: store)
+    coordinator.attach(to: controller)
+    controller.start(focusDuration: .seconds(1500), title: nil)
+
+    // Act once the transition write is genuinely in flight — no sleep-and-hope.
+    await store.waitUntilWriteBegins()
+
+    await coordinator.flushBeforeExit()
+
+    // Two, not one: flush always issues its own follow-up write once the transition write's
+    // `lastAttemptedSnapshot` clears its guard, and that second write is fast regardless of
+    // whether the FIRST (the one this test is actually about) was awaited — so "at least one
+    // write landed" is satisfied by flush's own write alone and proves nothing about ordering.
+    // Requiring both is what a dropped `await pendingWrite?.value` fails.
+    let completedWrites = await store.completedWrites
+    #expect(completedWrites >= 2,
+            "flushBeforeExit must not return until the PRIOR outstanding write has actually landed")
+}
+```
+
+`waitUntilWriteBegins()` replacing a sleep is the general fix: **every timing-sensitive test in this feature synchronises on an explicit handshake, never on a duration.** The `onDrainBegan` hook on the coordinator exists for exactly this reason.
 
 ---
 
@@ -612,7 +995,8 @@ Unlike Month 1, this report is written **before** the merge, not after:
 | Milestone | `v0.2.0` — Session persistence (**untagged**) |
 | Feature branch | `sdd/session-persistence`, head `77a1293` |
 | Feature commit range | `429b64c..77a1293` — 102 commits vs `main`; 51 `SDD-Task` trailers |
-| Code diff since `v0.1.0` | 43 files, **+6 270 / −19** (`App`, `Packages`, `project.yml`, `Makefile`) |
+| Code diff since `v0.1.0` | 43 files, **+6 306 / −19** (`App`, `Packages`, `project.yml`, `Makefile`) |
+| **Archived patch** | [`../diffs/code.diff`](../diffs/code.diff) (6 751 lines, source only) · [`../diffs/full.diff`](../diffs/full.diff) (31 028 lines, everything) · mapped in [`../15-patch.md`](../15-patch.md) |
 | New package | `Packages/FocusData` — 309 LOC production, 588 LOC tests |
 | Core addition | `SessionStoring` port (75 LOC) + `previewReconcile` (12 LOC in `TimerEngine`) — state machine untouched |
 | App additions | `SessionPersistenceCoordinator` 823 LOC, `AppLifecycleObserver` 40, `NoticeBannerView` 39 |

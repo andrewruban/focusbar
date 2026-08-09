@@ -23,9 +23,27 @@ and the release, not to the feature.
 ## Where it goes
 
 ```
-reports/<YYYY-MM>/exports/full-report.md      ← the report; this single file IS the month's record
+reports/<YYYY-MM>/exports/full-report.md      ← the report; the narrative record
+reports/<YYYY-MM>/15-patch.md                 ← the patch map: per-area stats + notable hunks
+reports/<YYYY-MM>/diffs/code.diff             ← the archived source diff  (REQUIRED)
+reports/<YYYY-MM>/diffs/full.diff             ← everything, incl. SDD artifacts + review records
 reports/<YYYY-MM>/<other evidence>.md         ← standalone evidence (e.g. an AC verification run)
 ```
+
+**The archived diff is required, not optional.** The report's §5 embeds *curated* code — the hunks
+that carry a decision — which is typically 10–20 % of what changed. That is the right thing for
+reading, and the wrong thing for the record: a year later the question is often "what exactly
+changed in that month", and `git diff <prev-tag>..<tag>` stops being convenient once the tags are
+buried. Generate the diff at ship time and commit it:
+
+```bash
+git diff <prev-tag>..HEAD -- App Packages project.yml Makefile > reports/<YYYY-MM>/diffs/code.diff
+git diff <prev-tag>..HEAD                                       > reports/<YYYY-MM>/diffs/full.diff
+```
+
+Do **not** paste thousands of diff lines into `full-report.md` — it destroys the document's
+readability. `15-patch.md` is the bridge: it carries the per-area stat table and a "notable hunks"
+list pointing into the `.diff` files.
 
 `scripts/reports/create-monthly-report.sh <YYYY-MM>` scaffolds 15 numbered section files plus
 `work-log.md` and evidence subfolders. It is **optional** — a drafting aid. The committed end state
@@ -60,6 +78,21 @@ the most valuable part: they record *why* the shape is what it is.
 
 This is what distinguishes the report from the changelog. The changelog tells a user what they can
 now do. The report tells a future engineer why the code looks like that.
+
+**Curation is not an excuse for gaps.** §5 selects, but it must not leave a *category* unrepresented.
+Before calling it done, check that each of these appears somewhere:
+
+- every **new module or package**, at least its shape;
+- any change to a **frozen or shared component** — these get shown in full, however small, precisely
+  because they cross a boundary the project promised not to cross casually;
+- the **user-facing surface** — the view, the copy, the thing the user actually meets;
+- at least one **real test**, with its comments (Month 1 and Month 2 both make this the closing
+  subsection);
+- the **build/config** change that turned the feature on.
+
+State the coverage honestly at the top of §5 — "embeds ~900 of 6 306 changed lines" — and link the
+archived diff for the rest. A reader who cannot tell whether they are seeing everything will assume
+they are, and be wrong.
 
 ## Rules that keep it honest
 
