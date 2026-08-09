@@ -40,7 +40,12 @@ per-area diff folders — an empty directory is not evidence, it is noise.
 
 ### Generating it
 
-**Do not create these by hand.** One command produces all three:
+**With Claude Code**, say *"create a report"* — the `monthly-report` skill
+(`.claude/skills/monthly-report/SKILL.md`) scaffolds the artifacts, gathers the evidence itself
+(re-runs the gate, extracts the measured NFR figures, reads the review records, computes diff
+coverage), drafts all eleven sections, and closes by stating what is still owed.
+
+**By hand**, one command produces all three:
 
 ```bash
 make report                              # current month, since the last release tag

@@ -46,7 +46,13 @@ merging to `main` is always a human decision.
 **Every month that ships a feature gets a technical report, written as part of shipping — in the
 same pass as the changelog and the PR, before or alongside opening the MR to `main`.**
 
-Scaffold it with the script; do not hand-roll the file set:
+**When the user says "create a report" (or similar), invoke the `monthly-report` skill** —
+`.claude/skills/monthly-report/SKILL.md`. It scaffolds the artifacts *and* fills them with measured
+evidence. Do not just run the scaffold and call it done: it produces two empty skeletons, and a
+report is not created until §5 embeds real code, §6 carries measured numbers, and §8 separates what
+was run against the real app from what was deferred.
+
+The scaffold alone, if you need it directly:
 
 ```bash
 make report                              # current month, since the last release tag
