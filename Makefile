@@ -16,7 +16,7 @@ TESTING_FLAGS := -Xswiftc -F -Xswiftc $(FW) \
                  -Xlinker -rpath -Xlinker $(FW) \
                  -Xlinker -rpath -Xlinker $(INTEROP)
 
-.PHONY: test test-packages test-app vet build
+.PHONY: test test-packages test-app vet build run run-signed app-path
 
 # `test` is the gate. It must cover BOTH the SwiftPM packages and the app-level bundle
 # (App/FocusBarTests) — the app suite is where the persistence coordinator, the composition
@@ -50,3 +50,39 @@ vet:
 	$(foreach pkg,$(PKGS),swift build --package-path $(pkg) &&) true
 
 build: vet
+
+# --- Running the app by hand -------------------------------------------------
+#
+# FocusBar is a menu-bar agent (LSUIElement): no Dock icon, no window. After `run`,
+# look for the timer glyph at the top-right of the screen. Quit with ⌘Q or `pkill -x FocusBar`.
+
+# Where xcodebuild puts the product, for each of the two configurations below. Queried rather
+# than hardcoded — DerivedData paths contain a per-checkout hash.
+BUILD_SETTINGS := xcodebuild -project FocusBar.xcodeproj -scheme FocusBar -showBuildSettings
+PRODUCTS_DIR    = $(shell $(BUILD_SETTINGS) 2>/dev/null | grep -m1 " BUILT_PRODUCTS_DIR" | awk '{print $$3}')
+
+app-path:
+	@echo "$(PRODUCTS_DIR)/FocusBar.app"
+
+# Ordinary dev build. project.yml sets CODE_SIGNING_ALLOWED=NO, so App Sandbox is INACTIVE here
+# and the SwiftData store resolves OUTSIDE the container — fine for driving the timer, wrong for
+# verifying AC-08. Use `run-signed` for that.
+run:
+	xcodegen generate
+	xcodebuild build -project FocusBar.xcodeproj -scheme FocusBar \
+	  -destination 'platform=macOS' -configuration Debug -quiet
+	@pkill -x FocusBar 2>/dev/null || true
+	open "$(PRODUCTS_DIR)/FocusBar.app"
+	@echo "launched — look for the timer glyph in the menu bar (no Dock icon, no window)"
+
+# Ad-hoc SIGNED build. App Sandbox only takes effect on a signed binary, so this is the only way
+# to exercise the real container path the shipped app uses (spec AC-08). Evidence + method:
+# reports/2026-08/ac-08-sandbox-container-evidence.md
+run-signed:
+	xcodegen generate
+	xcodebuild build -project FocusBar.xcodeproj -scheme FocusBar \
+	  -destination 'platform=macOS' -configuration Debug -quiet \
+	  CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=-
+	@pkill -x FocusBar 2>/dev/null || true
+	open "$(PRODUCTS_DIR)/FocusBar.app"
+	@echo "launched (signed + sandboxed) — store lives in ~/Library/Containers/com.focusbar.app/"

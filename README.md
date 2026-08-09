@@ -1,2 +1,180 @@
-# focusbar
-FocusBar/pomodoro-timer for engineers
+# FocusBar
+
+A macOS menu-bar pomodoro timer for engineers — with **overtime as a first-class state** (it keeps
+counting past zero instead of hard-stopping) and a durable, truthful record of the work you actually
+did.
+
+No Dock icon, no main window, no network, no account. Everything lives on-device inside the app's
+sandbox container.
+
+---
+
+## Requirements
+
+| Tool | Why | Install |
+|---|---|---|
+| macOS 14+ | deployment target | — |
+| Xcode (full install, not just CLT) | the app target + `xcodebuild test` | App Store |
+| [XcodeGen](https://github.com/yonaskolb/XcodeGen) | `FocusBar.xcodeproj` is generated from `project.yml` and is **not** committed | `brew install xcodegen` |
+
+Swift 6, SwiftUI + AppKit, SwiftData. Two local SwiftPM packages (`Packages/FocusCore`,
+`Packages/FocusData`) — no third-party dependencies.
+
+---
+
+## Quick start
+
+```bash
+# 1. Generate the Xcode project (required — the .xcodeproj is not in git)
+xcodegen generate
+
+# 2. Compile-check both packages
+make vet
+
+# 3. Run the full test gate (packages + app bundle)
+make test
+
+# 4. Build and launch the app
+make run
+```
+
+---
+
+## Testing
+
+`make test` is **the gate** — it must be green before anything ships. It covers both the SwiftPM
+packages and the app-level bundle; a package-only run silently ignores the persistence coordinator,
+the composition root, and the popover seam, which is where most of the app's behaviour lives.
+
+```bash
+make test            # everything: packages + app  (the gate)
+make test-packages   # FocusCore + FocusData only  (~1 s)
+make test-app        # App/FocusBarTests only      (~10 s)
+make vet             # compile-check, no tests
+```
+
+Current: **263 tests** — 86 `FocusCore` + 24 `FocusData` + 153 app-level, across 51 suites.
+
+### Running one suite or one test
+
+```bash
+# One app suite
+xcodebuild test -project FocusBar.xcodeproj -scheme FocusBar \
+  -destination 'platform=macOS' \
+  -only-testing:FocusBarTests/RestoreLatencyTests
+
+# One package suite (Swift Testing filter, regex on the test name)
+swift test --package-path Packages/FocusData --no-parallel \
+  --filter "upsert"
+```
+
+`--no-parallel` on the packages is load-bearing, not caution: SwiftData cannot load persistent
+stores concurrently from a cold model, and parallel cases crashed the `FocusData` bundle 1 run in
+12. See the comment in the [Makefile](Makefile) for the measurements.
+
+### Seeing the NFR numbers
+
+The performance tests print their measurements, which `-quiet` hides. Drop the flag to see them:
+
+```bash
+swift test --package-path Packages/FocusData --no-parallel 2>&1 | grep -E "p50|per-record"
+# SessionStore.recordCompletedFocus: p50=0.37ms p95=0.59ms (budget: ≤50ms)
+# per-record: 413 bytes retained, 3318 bytes including journal
+
+xcodebuild test -project FocusBar.xcodeproj -scheme FocusBar \
+  -destination 'platform=macOS' \
+  -only-testing:FocusBarTests/RestoreLatencyTests 2>&1 | grep "restore with"
+# restore with 1000 stored records: 14 ms (budget: ≤500 ms)
+```
+
+---
+
+## Running the app by hand
+
+```bash
+make run
+```
+
+FocusBar is a **menu-bar agent**: it has no Dock icon and no window. Look for the timer glyph in the
+menu bar at the top-right of the screen; left-click it to open the popover.
+
+To drive a session: click the menu-bar item → pick a length (quick-pick or custom minutes) → **Start**.
+From there the popover shows only the commands valid in the current state — Pause/Resume, End Early,
+Finish (in overtime), Convert to Break, Start Next, Stop.
+
+To quit: **⌘Q** with the popover focused, or `pkill -x FocusBar`.
+
+### Verifying persistence by hand
+
+The interesting behaviour is that a session survives quitting. Start a focus, quit, relaunch — the
+timer comes back advanced by the real elapsed time, and the popover shows a "session resumed" notice.
+
+You can inspect the store directly:
+
+```bash
+STORE=~/Library/Containers/com.focusbar.app/Data/Library/Application\ Support/default.store
+
+# The single live-session row (AC-07: there is never more than one)
+sqlite3 "$STORE" "SELECT ZSNAPSHOTDATA FROM ZSTOREDLIVESNAPSHOT;"
+
+# The completed-focus history
+sqlite3 "$STORE" "SELECT COUNT(*) FROM ZSTOREDFOCUSSESSION;"
+```
+
+> **Note:** `make run` produces an *unsigned* build, so App Sandbox is inactive and the store
+> resolves outside the container. To exercise the real sandboxed path — the one AC-08 is about —
+> use `make run-signed` below.
+
+### Signed / sandboxed build
+
+`project.yml` sets `CODE_SIGNING_ALLOWED: NO` for ordinary dev builds, and **App Sandbox only takes
+effect on a signed binary**. To verify the sandbox boundary:
+
+```bash
+make run-signed
+
+# Confirm the sandbox entitlement is live (and that no network entitlement is present)
+codesign -d --entitlements - --xml "$(make -s app-path)" | tr '<' '\n' | grep -A1 sandbox
+# → key>com.apple.security.app-sandbox
+```
+
+Full evidence and method: [`reports/2026-08/ac-08-sandbox-container-evidence.md`](reports/2026-08/ac-08-sandbox-container-evidence.md).
+
+---
+
+## Layout
+
+```
+App/FocusBar/          menu-bar surface, composition root, persistence coordinator
+App/FocusBarTests/     app-level unit + integration tests (153)
+Packages/FocusCore/    headless engine — state machine, reconcile, ports. No AppKit, no SwiftData.
+Packages/FocusData/    SwiftData adapter — SchemaV1, SessionStore
+docs/features/<slug>/  per-feature SDD artifacts: spec, sad, ADRs, data-model, tasks, reviews
+docs/architecture-map.md
+reports/<YYYY-MM>/     monthly technical reports (see below)
+project.yml            XcodeGen source of truth — edit this, never the .xcodeproj
+```
+
+`FocusCore` is frozen with respect to storage: it defines the `SessionStoring` port, and the adapter
+lives outside it in `FocusData`. Adding a dependency on SwiftData to `FocusCore` breaks that boundary.
+
+---
+
+## Development workflow
+
+This repo uses [SDD](.claude/sdd.local.md) — spec → design → tasks → implement → review → ship, with
+artifacts under `docs/features/<slug>/`. Settings live in [`.claude/sdd.local.md`](.claude/sdd.local.md).
+
+**After every feature ships, write that month's report** — see
+[`docs/conventions/monthly-reports.md`](docs/conventions/monthly-reports.md). Reports are the
+project's durable record of what shipped and why; they are not optional.
+
+## Releases
+
+See [CHANGELOG.md](CHANGELOG.md).
+
+| Version | Milestone |
+|---|---|
+| `v0.2.0` | Session persistence — the trust gate (durable sessions, restore, exactly-once history) |
+| `v0.1.0` | Menu-bar MVP — the first clickable build |
+| `v0.0.1` | Timer core & project foundation |
