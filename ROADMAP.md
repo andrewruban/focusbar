@@ -137,17 +137,26 @@ Legend for per-month blocks: **Core** = `FocusCore` engine; **App** = SwiftUI/Ap
 - **Evidence:** migration files, restore-matrix test report, `diffs/persistence.diff`, relaunch demo log, `v0.2.0` tag.
 - **Expected report volume:** ✅ ≥15pp.
 
-### Month 3 — `v0.3.0` — Presets, intervals, focus intent
+### Month 3 — `v0.3.0` — Presets & durable settings
+
+> **Scope narrowed 2026-08-15** (during `specify`): focus intent + recent-tasks autocomplete moved to
+> Month 4. It is a second data entity with its own history-capping rule — effectively a second feature
+> — and it pairs naturally with Month 4's post-session note, which is also per-session text. Month 2
+> shipped one new store and took 22 review rounds; this month deliberately carries one.
 
 - **Goal:** the configurable daily loop.
-- **Features:** 3 presets (Deep Work 50/10 default, Classic 25/5/15, Sprint 15/3); per-session duration overrides; `SettingsStore`; focus-intent field with recent-tasks autocomplete (capped local history).
-- **Core:** none — feed chosen durations/settings into the engine's `AppSettings` value.
-- **App:** settings screen, preset picker, intent field + autocomplete popover.
-- **Persistence:** `AppSettings` + recent-tasks list (SwiftData); migration v2.
-- **Tests:** settings persistence + live-apply, preset→duration mapping, autocomplete cap.
+- **Features:** 3 presets (Deep Work 50/10/30 threshold 3 — default; Classic 25/5/15 threshold 4; Sprint 15/3/15 threshold 4); one-shot per-session duration override; `SettingsStore`. Presets are immutable four-number templates; editing puts the user in a derived `Custom` state. Overtime + auto-start are independent toggles that survive a preset switch.
+- **Core:** none — the frozen contract's `AppSettings` / `updateSettings` already exist; wire them (nothing calls `updateSettings` today).
+- **App:** separate settings window (⌘,) — the app's first real window — plus preset picker.
+- **Persistence:** `AppSettings` (SwiftData); migration v2 — the store's first-ever schema change.
+- **Tests:** settings persistence + next-segment application, preset→duration mapping, one-shot override never latching into later segments, migration on a seeded ≥1000-record store.
 - **Docs:** `user-guide/presets.md`, `docs/features/settings-presets/`.
 - **Evidence:** `diffs/settings.diff`, settings tests, `v0.3.0` tag.
 - **Expected report volume:** ✅ ≥15pp.
+
+### Month 4 — additionally carried in from Month 3
+
+- **Focus intent** (F5 / R11): optional single-line task name before start, with autocomplete from a capped local history of recent tasks — pairs with the post-session note already scheduled below.
 
 ### Month 4 — `v0.4.0` — Notifications, sound, session flow
 
