@@ -966,9 +966,10 @@ Beyond green tests, the real app was built **signed and sandboxed** (dev builds 
 
 ---
 
-## 9. Release status — **not yet shipped**
+## 9. Release status — **merged, untagged**
 
-Unlike Month 1, this report is written **before** the merge, not after:
+Updated 2026-08-15 — corrected after this section was written pre-merge and left unrevised past the
+actual merge. What actually happened:
 
 | Step | State |
 |---|---|
@@ -976,14 +977,21 @@ Unlike Month 1, this report is written **before** the merge, not after:
 | Review | ✅ PASS at round 22 |
 | Gate (`make vet && make test`) | ✅ green, exit 0 |
 | Changelog | ✅ `docs/features/session-persistence/changelog.md` + root `CHANGELOG.md` `[v0.2.0]` |
-| PR | ⏳ **prepared, not opened** |
-| Merge to `main` | ⏳ not done |
-| Tag `v0.2.0` | ⏳ not done |
+| PR | ✅ opened and merged — **PR #2**, `andrewruban/sdd/session-persistence` → `main` |
+| Merge to `main` | ✅ done — `ff2bb85`, 2026-08-09; `main` is even with `origin/main` |
+| Tag `v0.2.0` | ⏳ **still not done — intentionally held** |
 
-**Blocking detail for whoever opens the PR:** local `main` is **20 commits ahead of `origin/main`** — the entire spec/clarify/design/data-model/tasks phase was committed directly to local `main` and never pushed. `sdd/session-persistence` branches off that unpushed `main`, so `git push origin main` must happen **first** or the PR will show 122 commits of unrelated-looking history.
+**Why the tag is still open.** Spec §7's KPI is *0 self-reported lost or duplicated sessions across
+≥7 consecutive days of daily use immediately before the `v0.2.0` tag, logged as it happens*. That
+window has not been run — no dogfood log exists in the repo as of this writing, six days after the
+merge. The original blocking detail (`main` unpushed relative to `origin/main`) resolved itself at
+merge time and no longer applies. Tagging `v0.2.0` before the window closes, or logging nothing and
+tagging anyway, would both make this report's own §11 KPI claim false; the honest state is: **shipped
+to `main`, KPI window not started, tag pending it.**
 
 - **Migration:** none to run — `SchemaV1` creates its tables on first launch; there is no prior schema.
-- **Rollback:** revert the branch. The store is additive and per-device (App Sandbox container) — no shared or server-side state to unwind.
+- **Rollback:** revert the branch. The store is additive and per-device (App Sandbox container) — no
+  shared or server-side state to unwind.
 
 ---
 
@@ -991,8 +999,8 @@ Unlike Month 1, this report is written **before** the merge, not after:
 
 | Item | Value |
 |------|-------|
-| Milestone | `v0.2.0` — Session persistence (**untagged**) |
-| Feature branch | `sdd/session-persistence`, head `77a1293` |
+| Milestone | `v0.2.0` — Session persistence (**merged, untagged** — held on the dogfood KPI window, §9) |
+| Feature branch | `sdd/session-persistence`, head `77a1293`, merged via PR #2 at `ff2bb85` (2026-08-09) |
 | Feature commit range | `429b64c..77a1293` — 102 commits vs `main`; 51 `SDD-Task` trailers |
 | Code diff since `v0.1.0` | 43 files, **+6 306 / −19** (`App`, `Packages`, `project.yml`, `Makefile`) |
 | **Archived patch** | [`../diffs/code.diff`](../diffs/code.diff) (6 751 lines) · mapped in [`../15-patch.md`](../15-patch.md) |
