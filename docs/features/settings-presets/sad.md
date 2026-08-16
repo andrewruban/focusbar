@@ -15,27 +15,31 @@ target_surfaces: []  # filled in §4 — subset of: backend-service | web-fronte
 
 ## 1. Introduction and goals
 
-<!-- 🎯 Why: durable memory of «what + the three dominant qualities + who cares». A year from
-     now nobody recalls which three qualities were critical for this system.
-     📋 Write: 1 ¶ intent + 3 lines of top-3 quality goals + a stakeholders table.
-     ¶4 is the override slot — critic `Override` resolutions emit «Decision override: <headline>
-     — rationale: <reason>» bullets here so downstream skills see the deliberate choice. -->
-
-**Intent.** <One paragraph from spec §2 Goals — what we're building and for whom.>
+**Intent.** FocusBar's Engineer has a hardcoded, amnesiac working rhythm today — six settings
+assembled fresh from an in-memory defaults helper on every launch, with only a one-off focus-length
+override that never persists. This feature gives the Engineer three named rhythm presets (Deep Work —
+the default — Classic, Sprint) plus durable rhythm settings tunable to their own numbers, edited in the
+app's first real window, with changes taking effect from the next segment and stated visibly rather
+than left for the Engineer to infer.
 
 **Top-3 quality goals (1-liners; full scenarios in §10):**
 
-1. <e.g. "Availability under partial failure of a downstream module">
-2. <e.g. "Read performance for the dashboard under data-scale growth">
-3. <e.g. "Recoverability with <30 min RTO">
+1. Durability under restart — a chosen rhythm survives quit/relaunch exactly like session history
+   already does (spec §6: load ≤ 50 ms; launch-to-correct-state ≤ 500 ms at ≥1000 records, store-open
+   included).
+2. Correctness under interruption — a rhythm change never corrupts a segment already running; the
+   frozen engine's latching contract (5 of 6 fields latched, auto-start read live) is respected exactly
+   (spec AC-06/07/09).
+3. Honest failure reporting — a rhythm that can't be saved, or a history that can't be opened, is
+   reported as what actually failed rather than misattributed to session loss (spec AC-10/11).
 
 **Stakeholders.**
 
 | Role | Interest | Sign-off owner? |
 |---|---|---|
-| <author role from glossary> | <feature usage> | No |
-| <consumer role from glossary> | <read usage> | No |
+| Engineer | Sets/edits the rhythm, switches presets, expects it to persist and to behave predictably mid-session | No |
 | Tech Lead | SAD approval | Yes |
+| Security Lead | Reviewed spec §6.1 (verdict: N/A — no new authz boundary, no new PII) | No |
 
 <!-- Decision overrides (¶4) — populated by the critic resolution loop, empty otherwise. -->
 
