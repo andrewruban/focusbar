@@ -4,7 +4,7 @@ owner: "Andrii R"
 reviewers: ["Tech Lead", "Security Lead"]
 updated_at: "2026-08-16"
 feature_size: "M"
-target_surfaces: []  # filled in §4 — subset of: backend-service | web-frontend | mobile-app | desktop-app | cli | worker | library-sdk. Read (never re-derived) by api/sequences/tasks/plan-tests/review → _shared/surfaces.md
+target_surfaces: [desktop-app]  # subset of: backend-service | web-frontend | mobile-app | desktop-app | cli | worker | library-sdk. Read (never re-derived) by api/sequences/tasks/plan-tests/review → _shared/surfaces.md
 ---
 
 # Software Architecture Document — <slug>
@@ -103,17 +103,35 @@ C4Context
 
 ## 4. Solution strategy
 
-<!-- 🎯 Why: the 3–4 STRATEGIC PILLARS every ADR grows from. Without §4 each ADR looks random —
-     there's no umbrella. ⭐ The densest section — the blast-radius gate fires almost always here
-     (decisions are irreversible + multi-module).
-     📋 Write: 3–4 choices; each a heading + 2–3 sentences of rationale.
-     📌 «Store content as a table of typed blocks» is a pillar — ADR-0001 grows from it. -->
-
 **Top strategic choices (the seeds for ADRs):**
 
-1. **<e.g. Module isolation through events>** — <2–3 sentences citing quality goals + constraints>.
-2. **<e.g. Single-store persistence>** — <2–3 sentences>.
-3. **<e.g. Server-rendered read side>** — <2–3 sentences>.
+1. **Target surface: `desktop-app` (single surface)** — FocusBar is one macOS deployable with no
+   server, web, or mobile component; this feature adds a new window inside the same app, not a new
+   deployable. `target_surfaces: [desktop-app]`; §5 draws exactly one C4 container for it. No genuine
+   alternative — the whole product is already `desktop-app` — so this doesn't cross the blast-radius
+   gate and stays inline.
+
+2. **Settings-window construction: SwiftUI content hosted in a plain `NSWindow`** (**ADR-0001**) — a
+   new `SettingsWindowController` (AppKit) owns the `NSWindow`; its content view controller is
+   `NSHostingController<AnyView>` wrapping a SwiftUI `SettingsView`, exactly mirroring how
+   `MenuBarController` already hosts `PopoverView` inside the existing `NSPopover`. SwiftUI's built-in
+   `Settings` scene is architecturally unavailable — the app bootstraps through a bare
+   `AppDelegate.main()`, not a SwiftUI `App`/`Scene` graph — so it was never a legitimate option here,
+   only a strawman.
+
+3. **Settings persistence: extend the existing `SessionPersistenceCoordinator`** (**ADR-0002**) —
+   resolves spec §8 OQ-1. `CLAUDE.md` states the coordinator is the *only* path to the store; a second
+   coordinator type touching the same physical store would read as two paths to one store, which the
+   project's own architecture boundary forbids without an explicit override. The coordinator gains a
+   settings write path and a **separate** consecutive-failure counter from the session one, so a
+   failing settings write can never reset or be masked by session-write accounting (and vice versa).
+
+4. **Module integration, concurrency, and cache — mirror `SessionStoring`/`SessionStore` exactly.**
+   `SettingsStoring` is a plain `async throws` port with no events or queue; `SettingsStore` is an
+   `actor` (Swift's built-in write serialization, matching `SessionStore`); no cache tier — the six
+   values are held in memory by a settings-aware controller, the same way `SessionController` holds
+   live engine state. None of these are genuine alternatives — they follow directly from the
+   ports-and-adapters convention `CLAUDE.md` already mandates, so none crosses the blast-radius gate.
 
 Each tactical decision in later sections should trace to one of these seeds. Tactical decisions that *contradict* a strategic choice are red flags — surface them in §11.
 
