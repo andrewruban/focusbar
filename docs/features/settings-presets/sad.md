@@ -232,21 +232,15 @@ sequenceDiagram
 
 ## 8. Crosscutting concepts
 
-<!-- 🎯 Why: CROSS-CUTTING PATTERNS spanning several modules: logging, errors, authorization, ID
-     strategy, events, caching. ⭐ The second-densest section. A pattern inside one module is NOT
-     here; a project-wide convention belongs in the convention file.
-     📋 Write: a table — concept / convention / where defined. One row per concept.
-     📌 e.g. «sortable time-based IDs generated in the app layer» as a default from the convention file. -->
-
 | Concept | Convention | Where defined |
 |---|---|---|
-| Logging | <e.g. structured, fields `module=<name>`> | <convention file §X or here> |
-| Authentication | <e.g. token-based via middleware> | <convention file §X> |
-| Error handling | <e.g. domain sentinel → ports error mapping → JSON> | <convention file §X> |
-| ID strategy | <e.g. sortable time-based ID in the app layer> | <convention file §X> |
-| Internationalisation | <e.g. N/A, single language> | — |
-| Observability | <e.g. tracing on the request boundary> | — |
-| Events | <module-specific patterns, if any> | <here> |
+| Logging | No structured logging framework; failures surface as in-app notices, not log lines | `SessionPersistenceCoordinator`'s notice mechanism |
+| Authentication | N/A — single local human role, no login | spec §6.1 |
+| Error handling | Domain sentinel error (`SettingsStoreError`-style, mirroring `SessionStoreError`) → coordinator catches, counts failures on its own counter (ADR-0002), surfaces a plain-language notice | mirrors `SessionPersistenceCoordinator` |
+| ID strategy | Singleton row — settings has exactly one row per device, same fixed-UUID pattern as `StoredLiveSnapshot` | new `SessionStoreIdentifiers`-style constant |
+| Internationalisation | N/A, single language (English UI strings) | — |
+| Observability | No telemetry; spec §7 KPIs are measured by dogfood self-report + the test suite, not instrumentation | spec §7 |
+| Events | N/A — no event bus; direct `async`/`await` calls only (§4) | §4 |
 
 ## 9. Architecture decisions
 
