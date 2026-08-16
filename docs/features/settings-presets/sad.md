@@ -148,7 +148,7 @@ Packages/FocusCore/Sources/FocusCore/
   Ports/SettingsStoring.swift        <new port — mirrors SessionStoring>
 Packages/FocusData/Sources/FocusData/
   SettingsStore.swift                <new adapter — mirrors SessionStore, an actor>
-  Schema/SchemaV2.swift              <new — adds the settings @Model, first migration stage>
+  Schema/SchemaV2.swift              <new — adds the settings @Model, first migration stage — ADR-0003>
 App/FocusBar/Settings/               <new — mirrors App/FocusBar/Session/>
   SettingsController.swift           <holds current rhythm in memory, main-actor>
   SettingsWindowController.swift     <AppKit NSWindow owner — ADR-0001>
@@ -212,11 +212,11 @@ sequenceDiagram
     Engineer->>App: Opens settings, edits focus duration, closes window
     App->>Data: Coordinator commits the new rhythm
     Data-->>App: Write succeeds
+    App->>Core: updateSettings(newRhythm) — replaces live settings, no transition, no emit
     App-->>Engineer: Settings window states "applies from next segment"
-    Note over Core: Running focus continues unaffected — the engine never re-reads AppSettings mid-segment
-    Core->>Core: Focus segment completes on its original latched values
-    App->>Core: startNext() calls updateSettings with the new stored rhythm
-    Core-->>App: Next segment opens on the new values
+    Note over Core: Running focus continues unaffected — the latched 5 apply only at the next segment
+    Core->>Core: Focus segment completes on its original latched values (tick / finishOvertime)
+    Core->>Core: The next segment (or an auto-start chain) latches from the now-updated live settings
 ```
 
 ## 7. Deployment view
@@ -237,6 +237,7 @@ sequenceDiagram
 | Internationalisation | N/A, single language (English UI strings) | — |
 | Observability | No telemetry; spec §7 KPIs are measured by dogfood self-report + the test suite, not instrumentation | spec §7 |
 | Events | N/A — no event bus; direct `async`/`await` calls only (§4) | §4 |
+| Validation | A value read back from storage validates against the same rule the settings window enforces on input; a failure falls back to Deep Work's four numbers plus a notice, never a silently latched corrupted value (AC-04b) | spec §6.1, AC-04b |
 
 ## 9. Architecture decisions
 
@@ -251,12 +252,15 @@ ADR files live under `docs/features/settings-presets/adr/NNNN-<title>.md`.
 ## 10. Quality requirements
 
 **QG-1. Durability under restart**
-- **When:** the Engineer quits and reopens FocusBar after choosing or editing a rhythm.
-- **Then:** the same rhythm and toggle states are offered with no re-entry required (spec AC-02).
-  Load ≤ 50 ms; launch-to-correct-menu-bar-state ≤ 500 ms at ≥1000 stored records, **including**
-  opening and bringing the store up to date (spec §6).
-- **How verify:** a launch-path benchmark against an on-disk store seeded with ≥1000 records, same
-  harness as the Month 2 write benchmark.
+- **When:** the Engineer quits and reopens FocusBar after choosing or editing a rhythm, or edits a
+  rhythm while the app is running.
+- **Then:** the same rhythm and toggle states are offered with no re-entry required (spec AC-02). A
+  rhythm change commits at p95 ≤ 50 ms; load at launch p95 ≤ 50 ms; launch-to-correct-menu-bar-state
+  ≤ 500 ms at ≥1000 stored records, **including** opening and bringing the store up to date; a running
+  timer tick never causes a settings write — 0, asserted in tests (spec §6).
+- **How verify:** a save/load benchmark over ≥100 iterations, same harness as the Month 2 write
+  benchmark; a launch-path benchmark against an on-disk store seeded with ≥1000 records; a test
+  asserting zero store-write calls across a tick-driven countdown.
 
 **QG-2. Correctness under interruption**
 - **When:** a rhythm duration, the long-break threshold, or the overtime toggle changes while a focus
@@ -269,13 +273,17 @@ ADR files live under `docs/features/settings-presets/adr/NNNN-<title>.md`.
   integration suite against the real coordinator and a real SwiftData container.
 
 **QG-3. Honest failure reporting**
-- **When:** a settings write fails, or the store cannot be opened or migrated on launch.
+- **When:** a settings write fails; the store cannot be opened or migrated on launch; or a value read
+  back from storage fails the same validation the settings window enforces on input.
 - **Then:** the Engineer sees a message naming the actual failure — "rhythm not saved" is never
-  confused with "session unprotected" (spec AC-10), and "history could not be opened" is never
-  confused with a fresh install (spec AC-11).
-- **How verify:** fault-injection tests against the coordinator (a forced write failure, a forced
-  container-open failure) asserting the correct, distinct notice fires each time and the other notice
-  class stays silent.
+  confused with "session unprotected" (spec AC-10), "history could not be opened" is never confused
+  with a fresh install (spec AC-11), and a corrupted stored value falls back to Deep Work's four numbers
+  with its own distinct notice, never silently latched into a running segment (spec AC-04b). An
+  existing ≥1000-record store either finishes upgrading within ≤ 2000 ms or is reported as a failure —
+  never a silent, indefinite hang (spec §6).
+- **How verify:** fault-injection tests against the coordinator — a forced write failure, a forced
+  container-open failure, a forced upgrade-timeout, and a seeded corrupt-value read — each asserting the
+  correct, distinct notice fires and every other notice class stays silent.
 
 **Carried as unmeasured (spec §6, honestly — not silently dropped):** settings-window first paint
 (≤ 200 ms target) and the accessibility pass have no reference machine or checklist defined yet;
@@ -286,7 +294,8 @@ ADR files live under `docs/features/settings-presets/adr/NNNN-<title>.md`.
 | Risk / debt | Severity | Mitigation | Owner |
 |---|---|---|---|
 | `NSHostingController<AnyView>` inside a *window* (not a popover) is unverified territory — window-level keyboard focus and the activation-policy interaction (no Dock icon today) have no precedent in this app | Medium | Manual click-through + VoiceOver pass once ADR-0001 ships, before AC-01b is called done — the same click-through debt Month 1/2 already carry | App owner |
-| Package tests run `--no-parallel` as a guard against a concurrent SwiftData store-load crash (F29); `SettingsStore` must reuse the exact test-harness skip (`AppDelegate.isRunningUnitTests`) `SessionStore` already relies on | Medium | Build `SettingsStore` test setup from `Support/StoreContainers.swift`, not a new container-creation path | App owner |
+| Package tests run `--no-parallel` as a guard against a concurrent SwiftData store-load crash (F29); `SettingsStore`'s tests (it lives in the `FocusData` package, which cannot see the app target) must follow this guard | Medium | Build `SettingsStore` test setup from `Packages/FocusData/Tests/FocusDataTests/Support/Builders.swift`, the package-side precedent — not the app target's `Support/StoreContainers.swift` | Backend owner |
+| The app-target settings controller/window has its own, separate test-harness risk: it must respect `AppDelegate.isRunningUnitTests`, the same skip `SessionController`'s app-level wiring already relies on, or CI store access leaks into unit test runs | Medium | Wire the new settings composition-root code through the same `isRunningUnitTests` guard `applicationDidFinishLaunching` already uses | App owner |
 | A failed `SchemaV1`→`V2` migration falls back to an in-memory container today (existing `try? ModelContainer(...)`); AC-11 requires this reported distinctly from a write failure — new coordinator logic, not yet written | Medium | `tasks` must carry an explicit task for the AC-11 notice path, verified by the §10 QG-3 fault-injection test | Backend owner |
 | Settings-window first-paint and accessibility targets are unmeasured (spec §6, §10) — no reference machine or VoiceOver checklist exists | Low | `tasks` pins both before implementation closes | Tech Lead |
 | Open architectural decision: where the "applies from the next segment" statement is shown (settings window / popover / both) | Open question | Resolve before `sdd:tasks`; default — inline note in the settings window, popover unchanged (spec §8 OQ-2) | PM |
