@@ -254,29 +254,36 @@ ADR files live under `docs/features/settings-presets/adr/NNNN-<title>.md`.
 
 ## 10. Quality requirements
 
-<!-- 🎯 Why: the QUALITY TREE — take a goal from §1 and break it into concrete leaves: tests,
-     metrics, configs, drills. ⭐ Without §10, §1 is a manifesto. With §10 each declaration maps
-     to something PROVABLE.
-     📋 Write: per §1 goal — When / Then / How-verify. Numbers from spec §6 NFR VERBATIM (don't
-     round ≤250ms to ≤300ms — that's a critic F6 hit).
-     📌 e.g. «p95 ≤ 500 ms on a block update, verified by a 100 req/s load test». -->
+**QG-1. Durability under restart**
+- **When:** the Engineer quits and reopens FocusBar after choosing or editing a rhythm.
+- **Then:** the same rhythm and toggle states are offered with no re-entry required (spec AC-02).
+  Load ≤ 50 ms; launch-to-correct-menu-bar-state ≤ 500 ms at ≥1000 stored records, **including**
+  opening and bringing the store up to date (spec §6).
+- **How verify:** a launch-path benchmark against an on-disk store seeded with ≥1000 records, same
+  harness as the Month 2 write benchmark.
 
-Each top-3 goal from §1 expanded into a full scenario:
+**QG-2. Correctness under interruption**
+- **When:** a rhythm duration, the long-break threshold, or the overtime toggle changes while a focus
+  is already running.
+- **Then:** the running segment completes on its original latched values; auto-start — the one field
+  the engine reads live — applies only at the three defined terminal boundaries, never at an early end,
+  a convert-to-break, or a relaunch (spec AC-06/AC-07).
+- **How verify:** the restore-and-rhythm scenario matrix — every timer state × interrupted/not ×
+  rhythm-changed-while-closed combination (spec §7 KPI target: 100% pass), asserted in the app-level
+  integration suite against the real coordinator and a real SwiftData container.
 
-**QG-1. <quality attribute>**
-- **When:** <trigger condition>
-- **Then:** <expected behaviour with numbers from spec §6 NFR>
-- **How verify:** <test / chaos drill / load test / metric>
+**QG-3. Honest failure reporting**
+- **When:** a settings write fails, or the store cannot be opened or migrated on launch.
+- **Then:** the Engineer sees a message naming the actual failure — "rhythm not saved" is never
+  confused with "session unprotected" (spec AC-10), and "history could not be opened" is never
+  confused with a fresh install (spec AC-11).
+- **How verify:** fault-injection tests against the coordinator (a forced write failure, a forced
+  container-open failure) asserting the correct, distinct notice fires each time and the other notice
+  class stays silent.
 
-**QG-2. <quality attribute>**
-- **When:** <trigger>
-- **Then:** <expected>
-- **How verify:** <how>
-
-**QG-3. <quality attribute>**
-- **When:** <trigger>
-- **Then:** <expected>
-- **How verify:** <how>
+**Carried as unmeasured (spec §6, honestly — not silently dropped):** settings-window first paint
+(≤ 200 ms target) and the accessibility pass have no reference machine or checklist defined yet;
+`tasks` must pin both before either row can be measured.
 
 ## 11. Risks and technical debt
 
