@@ -185,31 +185,43 @@ C4Container
 
 ## 6. Runtime view
 
-<!-- 🎯 Why: the RUNTIME FLOW of 1–2 critical scenarios — who talks to whom, when, in what order.
-     Without §6, §5 is just boxes with no life.
-     📋 Write: a Mermaid sequenceDiagram. Participants are names from §5 (don't invent new ones).
-     Messages are semantic («saves a draft»), NO HTTP verbs / paths / status codes — endpoint-level
-     sequences arrive at the `api` stage.
-     📌 e.g. «author → web: composes draft → web → content API: save». Seed the primary flow(s) here;
-     the `sequences` stage then covers every §5 AC (no cap). Never N/A for M+; XS/S keeps ≥1 happy-path flow. -->
-
-**Critical flow 1: <flow name>**
+**Critical flow 1: switch preset and close the window (happy path)**
 
 ```mermaid
 sequenceDiagram
-    actor Actor
-    participant Web
-    participant Service
-    participant Store
-    Actor->>Web: <action>
-    Web->>Service: <call>
-    Service->>Store: <write>
-    Store-->>Service: ok
-    Service-->>Web: result
-    Web-->>Actor: confirmation
+    actor Engineer
+    participant App as App/FocusBar
+    participant Data as FocusData
+
+    Engineer->>App: Opens settings window
+    App-->>Engineer: Shows current rhythm + active preset
+    Engineer->>App: Selects "Deep Work" preset
+    App->>App: Adopts preset's four numbers (in-memory, staged)
+    Engineer->>App: Closes settings window
+    App->>Data: Coordinator commits the staged rhythm (commit-on-close)
+    Data-->>App: Write succeeds
+    App-->>Engineer: Window closes; rhythm is now durable
 ```
 
-**Critical flow 2: <e.g. async event propagation>** — <if applicable, otherwise N/A>.
+**Critical flow 2: rhythm changed while a focus is running (AC-06 — the cross-context edge)**
+
+```mermaid
+sequenceDiagram
+    actor Engineer
+    participant App as App/FocusBar
+    participant Core as FocusCore
+    participant Data as FocusData
+
+    Note over Core: A focus is already running — 5 of 6 settings latched at segment entry
+    Engineer->>App: Opens settings, edits focus duration, closes window
+    App->>Data: Coordinator commits the new rhythm
+    Data-->>App: Write succeeds
+    App-->>Engineer: Settings window states "applies from next segment"
+    Note over Core: Running focus continues unaffected — the engine never re-reads AppSettings mid-segment
+    Core->>Core: Focus segment completes on its original latched values
+    App->>Core: startNext() calls updateSettings with the new stored rhythm
+    Core-->>App: Next segment opens on the new values
+```
 
 ## 7. Deployment view
 
