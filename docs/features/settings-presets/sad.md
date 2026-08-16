@@ -287,22 +287,27 @@ ADR files live under `docs/features/settings-presets/adr/NNNN-<title>.md`.
 
 ## 11. Risks and technical debt
 
-<!-- 🎯 Why: ⭐ collects EVERYTHING that can break — not only the technical. Without §11 risks get
-     discussed at standups and lost; debt lives only in the head of whoever accepted it.
-     📋 Write: a risk/debt table — severity — mitigation — owner. Accepted debt in its own block.
-     📌 The first risk is often a product risk, not a technical one. That's normal. -->
-
-<!-- Severity literals: Low / Medium / High for regular risks; "Open question" for rows created by
-     a Save-as-OQ resolution during the Socratic walk (see references/socratic.md). -->
-
 | Risk / debt | Severity | Mitigation | Owner |
 |---|---|---|---|
-| <e.g. Worker lag may reach hours during a downstream outage> | Medium | <alert >10 min, on-call playbook, retry backoff> | <DevOps> |
-| <e.g. No event-schema versioning in v1> | Medium | <ADR-NNNN planned for v2, tolerate unknown fields> | <Backend> |
-| Open architectural decision: <decision-headline> | Open question | Resolve before <stage trigger or YYYY-MM-DD>; <inline rationale from the Save-as-OQ> | <owner> |
+| `NSHostingController<AnyView>` inside a *window* (not a popover) is unverified territory — window-level keyboard focus and the activation-policy interaction (no Dock icon today) have no precedent in this app | Medium | Manual click-through + VoiceOver pass once ADR-0001 ships, before AC-01b is called done — the same click-through debt Month 1/2 already carry | App owner |
+| Package tests run `--no-parallel` as a guard against a concurrent SwiftData store-load crash (F29); `SettingsStore` must reuse the exact test-harness skip (`AppDelegate.isRunningUnitTests`) `SessionStore` already relies on | Medium | Build `SettingsStore` test setup from `Support/StoreContainers.swift`, not a new container-creation path | App owner |
+| A failed `SchemaV1`→`V2` migration falls back to an in-memory container today (existing `try? ModelContainer(...)`); AC-11 requires this reported distinctly from a write failure — new coordinator logic, not yet written | Medium | `tasks` must carry an explicit task for the AC-11 notice path, verified by the §10 QG-3 fault-injection test | Backend owner |
+| Settings-window first-paint and accessibility targets are unmeasured (spec §6, §10) — no reference machine or VoiceOver checklist exists | Low | `tasks` pins both before implementation closes | Tech Lead |
+| Open architectural decision: where the "applies from the next segment" statement is shown (settings window / popover / both) | Open question | Resolve before `sdd:tasks`; default — inline note in the settings window, popover unchanged (spec §8 OQ-2) | PM |
+| Open architectural decision: is Custom purely derived from the four columns, or is a marker stored | Open question | Resolve before `sdd:data-model` — the very next stage; ADR-0003's typed-columns shape adds no stored flag, which naturally reinforces the spec's own "purely derived" default (spec §8 OQ-3) | Tech Lead |
+| Open architectural decision: does switching preset mid-cycle recompute the long-break threshold, and cycle-position visibility stays out of scope | Open question | Revisit when the cycle-position display is scheduled (spec §8 OQ-4) | PM |
+| Open architectural decision: confirm the `ROADMAP.md` Month 3/4 amendment reads correctly | Open question | Resolve before `sdd:tasks` (spec §8, last row) | Andrii R |
+
+*Spec §8 OQ-1 (does a failed settings write share the session consecutive-failure budget) is now
+**closed** by ADR-0002 — settings failures get their own counter, independent of session-write
+accounting. Not carried forward as a risk.*
 
 **Accepted debt (acceptable in v1, plan to fix later):**
-- <e.g. the entity is immutable / unversioned — OK for v1, may need audit versioning in v2>
+- `SchemaV1`→`V2` is this store's first-ever migration, with zero prior in-repo precedent for a
+  migration stage; kept deliberately simple (additive typed columns, ADR-0003) to bound that risk. The
+  *next* migration (Month 4+) will be the first with real precedent to follow.
+- No settings-window UI regression/visual test tier exists yet — deferred to `plan-tests`, the same
+  debt class Month 1/2's monthly reports already document for the popover.
 
 ## 12. Glossary
 
