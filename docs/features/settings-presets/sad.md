@@ -69,37 +69,36 @@ than left for the Engineer to infer.
 
 ## 3. Context and scope
 
-<!-- 🎯 Why: draws the SYSTEM BOUNDARY — who talks to it from outside, where the trust zone ends.
-     Without §3, §5 and §8 (authorization) blur — unclear what's «inside» vs «outside».
-     📋 Write: 2–3 sentences of business context + an external-systems table + a C4Context block.
-     📌 «External: none (deliberate, no third-party in v1)» is itself a decision worth stating.
-     Trust boundary — the line past which you don't trust data without checking it.
-     Never N/A — greenfield still draws the planned actors + external systems. -->
+FocusBar is a single-user macOS menu-bar app with no server and no network calls (v1 plan N4). This
+feature lets the Engineer — the app's one human role — pick a named working rhythm or tune their own,
+and have it survive quit/relaunch; the durable rhythm feeds directly into the existing, frozen
+`TimerEngine` as its `AppSettings` input. There is no external system this feature talks to — the
+sandboxed on-device store is the only persistence boundary, already established by
+`session-persistence`.
 
-<Business context in 2–3 sentences. What the system does for whom.>
-
-<!-- brownfield: <one-line scan summary> (or «N/A — greenfield repo» if no source existed) -->
+<!-- brownfield: FocusBar today is one deployable macOS app (App/FocusBar) built on two internal Swift
+     packages (FocusCore engine, FocusData SwiftData adapter); no server, no network, no external
+     systems — session-persistence already established the on-device SwiftData store this feature
+     extends. -->
 
 **External systems (in / out):**
 
 | Actor or system | Type | Interaction |
 |---|---|---|
-| <author role> | Person | <what they do> |
-| <external service> | System (internal/external) | <interaction> |
-| <identity provider> | System (external) | <provides auth tokens> |
+| Engineer | Person | Opens the settings window, picks a preset or edits rhythm durations, runs focus/break sessions |
+| *(none)* | — | External: **none, deliberately** — local-only app, no network, no third-party service (v1 plan N4) |
 
-**C4 Context (L1):** <!-- syntax → references/c4-mermaid-syntax.md. Real names, no <placeholder> stubs. -->
+**C4 Context (L1):**
 
 ```mermaid
 C4Context
-    title <feature> — System Context
+    title settings-presets — System Context
 
-    Person(actor, "<Actor role>", "<intent>")
-    System(app, "<Our system>", "<one-sentence description>")
-    System_Ext(ext, "<External system>", "<one-sentence description>")
+    Person(engineer, "Engineer", "runs focus sessions from the menu bar; sets/edits their working rhythm")
 
-    Rel(actor, app, "<interaction>", "<protocol>")
-    Rel(app, ext, "<interaction>", "<protocol>")
+    System(app, "FocusBar", "macOS menu-bar deep-work timer — durable rhythm settings + three presets")
+
+    Rel(engineer, app, "Opens settings, picks a preset or edits durations; runs focus/break sessions", "local UI")
 ```
 
 ## 4. Solution strategy
