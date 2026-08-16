@@ -311,13 +311,21 @@ accounting. Not carried forward as a risk.*
 
 ## 12. Glossary
 
-<!-- 🎯 Why: ⭐ the DOMAIN GLOSSARY that ends arguments a year later («checkpoint — weekly or
-     biweekly? quarter — calendar or fiscal?»).
-     📋 Write: a term / meaning table. Business + technical terms mixed.
-     📌 e.g. «Lesson | a unit inside a course made of blocks (text, video)». -->
+<!-- Auto-extracted from docs/features/settings-presets/CONTEXT.md — full definitions there;
+     this table is the SAD-local quick reference. No new domain terms surfaced during design that
+     aren't already in CONTEXT.md — every new name this stage introduced (SettingsStoring,
+     SettingsStore, StoredSettings, SettingsWindowController) is a code-level type name, not
+     domain vocabulary, so it stays out of the glossary by design. -->
 
 | Term | Meaning |
 |---|---|
-| <e.g. domain object A> | <its meaning in this domain> |
-| <e.g. domain object B> | <its meaning> |
-| <e.g. domain invariant name> | <the rule, in plain language> |
+| Engineer | The single local human user of FocusBar; the only role in the system (no accounts, no login). |
+| Rhythm settings | The six values the engine consumes as `AppSettings` — four durations/threshold + two toggles. |
+| Preset | One of three immutable, named rhythm templates (Deep Work, Classic, Sprint), carrying four numbers only. |
+| Behaviour toggles | Overtime-enabled and auto-start-enabled — independent of any preset, survive a preset switch untouched. |
+| Active preset | The named preset whose four numbers the current rhythm still matches exactly; derived, never stored. |
+| Custom | The state when the four numbers match no preset; not a fourth preset, has no values of its own. |
+| One-shot override | A pre-start focus-duration pick that applies to one focus only and never rewrites the stored rhythm. |
+| Next-segment application | The rule that a rhythm change never alters a running segment; auto-start is the one exception, landing at the next terminal boundary instead. |
+| Commit-on-close | The durability boundary: settings-window edits become durable together when the window closes, not per keystroke. |
+| Settings window | The app's first real window (⌘,), hosting rhythm editing and preset selection — separate from the popover. |
