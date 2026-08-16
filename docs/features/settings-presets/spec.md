@@ -2,7 +2,7 @@
 status: Draft
 owner: "Andrii R"
 reviewers: ["Tech Lead", "Security Lead"]
-updated_at: "2026-08-15"
+updated_at: "2026-08-16"
 feature_size: "M"
 ---
 
@@ -140,8 +140,20 @@ choices being bound to a rhythm
 
 **Given** an Engineer with no session running
 **When** the Engineer selects a named preset
-**Then** the system adopts that preset's four rhythm numbers, shows that preset as the active one, and
-leaves the overtime and auto-start toggles exactly as they were
+**Then** the system adopts that preset's four rhythm numbers immediately, shows that preset as the
+active one, and leaves the overtime and auto-start toggles exactly as they were. Selecting a preset is
+always available, including while a session is running — AC-06 governs that case, since adopting a
+preset's four numbers is the same kind of change as editing them by hand
+
+### AC-01b (US-01) — happy path (opening the settings surface)
+
+**Given** an Engineer using FocusBar with no window currently visible — the app has no Dock icon and no
+main window
+**When** the Engineer invokes the settings command
+**Then** a single settings window opens and takes keyboard focus, ready for the Engineer to type into
+it; invoking the command again while it is already open brings that same window forward rather than
+opening a second one, and closing it returns the app to ordinary menu-bar-only operation with any
+commit-on-close edits already in force
 
 ### AC-02 (US-02) — happy path
 
@@ -154,8 +166,10 @@ with no re-entry required
 
 **Given** an Engineer editing a duration in the settings window
 **When** the Engineer enters an empty, zero, negative, non-numeric or non-finite value
-**Then** the system refuses the value, explains in plain language that a positive length is required, and
-keeps the previously stored rhythm intact
+**Then** the system refuses the value inline, explains in plain language that a positive length is
+required, and keeps the previously stored rhythm intact — a duration is never rejected for being too
+large, only for being non-positive, matching the picker `menu-bar-mvp` already ships; fractional minutes
+are accepted, same as that picker
 
 ### AC-04 (US-03) — domain invariant violation
 
@@ -163,7 +177,17 @@ keeps the previously stored rhythm intact
 **When** the Engineer enters a value below one
 **Then** the system blocks it and states plainly that at least one focus must precede a long break —
 naming the rule rather than silently clamping, because a threshold of zero would make every break a long
-one
+one. The threshold is a whole number with no upper bound — only "at least one" is enforced, mirroring the
+durations' floor-only validation
+
+### AC-04b (US-03) — domain invariant (a corrupted stored value is never latched)
+
+**Given** a rhythm value read back from durable storage at launch that fails the same rule the settings
+window enforces on input — non-positive, non-finite, or a threshold below one
+**Then** the system falls back to the Deep Work preset's four numbers, shows a notice explaining that
+part of the saved rhythm could not be used, and never carries the corrupted value into a running
+segment — the same floor-only validation applies whether the value came from the Engineer's typing or
+from storage
 
 ### AC-05 (US-04) — happy path
 
@@ -175,10 +199,12 @@ being on that preset
 ### AC-06 (US-06) — cross-context (the engine owns the running segment)
 
 **Given** an Engineer with a focus already running
-**When** the Engineer changes any rhythm duration or the long-break threshold
+**When** the Engineer changes any rhythm duration, the long-break threshold, or the overtime toggle —
+whether by hand or by **selecting a different named preset**, which changes the same four numbers at
+once — all five sit in the same frozen-at-entry group the engine latches when a segment begins
 **Then** the running segment continues to completion on the values it started with, the change is stated
-as applying from the next segment, and the record written for that segment reflects the values it
-actually ran on
+as applying from the next segment, and the completed-session record written for that segment reflects
+the values it actually ran on
 
 ### AC-07 (US-08) — domain invariant (auto-start is stated distinctly)
 
@@ -197,8 +223,9 @@ the Engineer regardless of the toggle
 **When** the Engineer starts a single focus at a different length using the pre-start picker
 **Then** that length applies to that focus only; **every later segment in the same cycle uses the stored
 rhythm**, the stored rhythm itself is unchanged, and the next focus is offered the stored focus duration
-again. The record for the overridden focus correctly reports the overridden length as what was planned —
-it is what the Engineer chose for that focus — but no *subsequent* record may inherit it
+again. The completed-session record for the overridden focus correctly reports the overridden length as
+what was planned — it is what the Engineer chose for that focus — but no *subsequent* record may inherit
+it
 
 ### AC-09 (US-06) — cross-context edge (a session restored across a rhythm change)
 
@@ -224,14 +251,19 @@ be read as session loss, nor mask one
 **When** the stored history cannot be opened or brought up to date on launch
 **Then** the system reports **that the history could not be opened and has not been discarded** — a
 message distinct from the existing warning that the current session may not be saved, which is what the
-Engineer is shown today and which misattributes a history-access failure to session durability
+Engineer is shown today and which misattributes a history-access failure to session durability. The app
+does not block: a focus can still be started and the rhythm can still be edited, running in memory for
+that launch exactly as AC-10 already lets a session continue after a failed write — nothing new is
+durable until a future launch opens the store successfully
 
 ### AC-12 (US-02) — authorization / access boundary
 
 **Given** an Engineer's stored rhythm on a shared Mac
 **When** any other account, application, or process on the machine attempts to read it
-**Then** the rhythm is unreadable to them — it lives only in FocusBar's own private per-device area, is
-never placed in a shared or user-visible location, and is never transmitted off the device
+**Then** the rhythm is unreadable to them — it lives in the **same durable store, behind the same App
+Sandbox container, that already holds the Engineer's session history** since `session-persistence`; this
+feature adds no second storage location and no separate access boundary, is never placed in a shared or
+user-visible location, and is never transmitted off the device
 
 ## 6. Non-functional requirements
 
@@ -242,8 +274,8 @@ never placed in a shared or user-visible location, and is never transmitted off 
 | Launch to correct menu-bar state, store holding ≥1000 records, **including** opening and bringing the store up to date | ≤ 500 ms | benchmark on the real launch path — the measurement boundary must include store opening, closing the Month 2 gap where it sat outside the budget |
 | Bringing an existing ≥1000-record store up to date on first launch after upgrade | ≤ 2000 ms, or reported as a failure | one-off upgrade benchmark against a seeded store |
 | Writes caused by a timer tick | 0 | asserted in tests, unchanged from Month 2 |
-| Settings window first paint | ≤ 200 ms from invocation | manual measurement on the reference machine |
-| Accessibility | every control reachable and operable by keyboard alone, and labelled for VoiceOver | manual pass against the real app |
+| Settings window first paint | ≤ 200 ms from invocation | **unmeasured** — neither "the reference machine" nor "invocation" (⌘, keypress vs. window-controller init) is pinned yet; `design`/`tasks` must fix both before this row can be measured |
+| Accessibility | every control reachable and operable by keyboard alone, and labelled for VoiceOver | **unmeasured** — no pass checklist exists yet; `design`/`tasks` must define one before this row can be measured |
 
 ## 6.1 Security / privacy
 
@@ -252,8 +284,10 @@ never placed in a shared or user-visible location, and is never transmitted off 
 - **Personal data touched:** none new. The four rhythm numbers and two booleans are preferences, not
   personal data; no name, account, or free text is added by this feature.
 - **AuthZ/AuthN impact:** none — FocusBar has a single local human role and no login. The only boundary
-  is the operating system's per-account, per-application isolation, which this feature inherits by
-  storing settings in the same private area as session history and adding no new location.
+  is the operating system's per-account, per-application isolation, which this feature inherits **by
+  design** rather than by accident: rhythm settings are stored in the same durable store, behind the same
+  App Sandbox container, as the session history `session-persistence` already protects. No second store,
+  no second boundary, no separate entitlement.
 - **Abuse cases:**
   - Another local account reads the rhythm: denied by per-account isolation — the file is not reachable
     from another account's context.
@@ -289,9 +323,11 @@ never placed in a shared or user-visible location, and is never transmitted off 
       settings write resets the count and hides real session-write failures, while a failed one diverts
       wake-time realignment onto an in-memory anchor. Default now: settings failures are counted and
       surfaced separately from session-durability failures. — owner: Tech Lead, due: before `sdd:design`
-- [ ] What exactly does the settings window show while a session is running on older values (AC-09)?
-      Default now: an inline note naming the values in force for the current segment, shown only while
-      they differ. — owner: PM, due: before `sdd:tasks`
+- [ ] Where exactly does the "applies from the next segment" statement live, for both an in-progress
+      edit (AC-06, AC-07) and a session restored across a rhythm change (AC-09) — the settings window,
+      the popover, or both? Default now: an inline note in the settings window naming the values in
+      force for the current segment, shown only while they differ; the popover is unchanged. — owner:
+      PM, due: before `sdd:tasks`
 - [ ] Is Custom purely derived by comparing the four numbers, or is a marker stored? Default now: purely
       derived — nothing extra is stored, so a stored label can never disagree with the numbers. —
       owner: Tech Lead, due: before `sdd:data-model`

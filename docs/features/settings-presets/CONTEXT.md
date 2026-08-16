@@ -62,12 +62,23 @@
 
 - **Next-segment application** — the rule governing when a rhythm-settings change becomes visible:
   a change **never alters a segment already running**, and takes effect at the start of the next
-  segment. It follows from the engine latching five of the six settings at segment entry, so the
-  running segment is arithmetically fixed the moment it starts. The **exception is
-  auto-start-enabled**, which the engine reads live at each terminal boundary and which therefore
-  takes effect immediately — the UI must not claim otherwise for that one field. Because competitors
-  apply this rule silently, the visible statement of it is this feature's differentiator, not a
-  footnote.
+  segment. It follows from the engine latching five of the six settings at segment entry — focus
+  duration, short-break duration, long-break duration, the long-break threshold, and overtime-enabled —
+  so the running segment is arithmetically fixed the moment it starts. The **exception is
+  auto-start-enabled**, which the engine reads live and which therefore takes effect at the next
+  **terminal boundary** — a focus running out with overtime off, an overtime being finished, or a break
+  running out — never at ending a focus early, converting to a break, or a relaunch. That boundary is
+  sooner than "the next segment" but is not "immediate": the UI must name the boundary, not claim the
+  toggle applies instantly. Because competitors apply the next-segment rule silently, the visible
+  statement of it is this feature's differentiator, not a footnote.
+
+- **Commit-on-close** — the durability boundary for a rhythm edit: fields in the settings window are
+  validated inline as the Engineer types (an invalid value is refused immediately and never accepted
+  into the staged values), but the accumulated valid edits become durable together **when the settings
+  window closes**, not on every keystroke — the same pattern `FocusPickerModel` already uses for the
+  one-shot focus-length field (Month 1). "The previously stored rhythm" in AC-03/AC-04 means the rhythm
+  as of the last commit-on-close, not a value written mid-edit. AC-10's "the change cannot be made
+  durable" refers to this one write, triggered by closing the window — not to a write per field.
 
 - **Settings window** — the separate macOS window (⌘,) that hosts rhythm-settings editing and preset
   selection. FocusBar is a menu-bar agent with no main window and no Dock icon, so this is the app's
