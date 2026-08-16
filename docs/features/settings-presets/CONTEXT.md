@@ -1,3 +1,8 @@
+---
+status: Living
+updated_at: "2026-08-16"
+---
+
 # CONTEXT — settings-presets (feature-scoped glossary)
 
 > Feature-scoped terms for `settings-presets`. Project-wide engine terms (`TimerEngine`, `Snapshot`,
