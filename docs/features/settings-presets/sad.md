@@ -137,49 +137,50 @@ Each tactical decision in later sections should trace to one of these seeds. Tac
 
 ## 5. Building block view
 
-<!-- 🎯 Why: INTERNAL DECOMPOSITION — modules, containers, datastores. The static topology: who
-     may talk to whom. Without §5, §6 (the flows) has no vocabulary of participants.
-     📋 Write: 1 ¶ on the style (layered / hexagonal / clean / event-driven) + a folder tree + a
-     C4Container block.
-     📌 Draw ONE Container per declared `target_surface` (frontmatter): a fullstack
-     [backend-service, web-frontend] = a backend-API container + a web/SPA container; a
-     [backend-service, mobile-app] = the API + the mobile app. The Container(web, …) line below is
-     just one surface's container — swap/add per what was declared in §4. → _shared/surfaces.md
-     📌 e.g. «web app, content API, media worker, datastore, object store, CDN». -->
-
-<One paragraph: layered / hexagonal / clean / event-driven, and why.>
+FocusBar already follows strict ports-and-adapters layering, enforced by `CLAUDE.md`'s architecture
+boundaries: `FocusCore` (the domain engine, frozen public API, no persistence imports), `FocusData`
+(the only place SwiftData appears outside the app target), and `App/FocusBar` (the surface +
+composition root, confining engine access to the main actor and store access to one coordinator). This
+feature adds exactly one new port (`SettingsStoring` in `FocusCore/Ports/`), one new adapter
+(`SettingsStore` in `FocusData/`), one new `@Model` in a `SchemaV2`, and new App-target code — no new
+module, no change to the layering style.
 
 **Internal decomposition:**
 
 ```
-<e.g. modules/<feature>/>
-├── domain/       <entities + sentinel errors>
-├── app/          <use cases / services>
-├── infra/        <repository + integration impl>
-├── ports/        <handlers, DTOs, error mapping>
-└── wiring        <self-wiring entry point>
+Packages/FocusCore/Sources/FocusCore/
+  Ports/SettingsStoring.swift        <new port — mirrors SessionStoring>
+Packages/FocusData/Sources/FocusData/
+  SettingsStore.swift                <new adapter — mirrors SessionStore, an actor>
+  Schema/SchemaV2.swift              <new — adds the settings @Model, first migration stage>
+App/FocusBar/Settings/               <new — mirrors App/FocusBar/Session/>
+  SettingsController.swift           <holds current rhythm in memory, main-actor>
+  SettingsWindowController.swift     <AppKit NSWindow owner — ADR-0001>
+  SettingsView.swift                 <SwiftUI content hosted via NSHostingController<AnyView>>
+App/FocusBar/Session/
+  SessionPersistenceCoordinator.swift <extended, not replaced — ADR-0002>
 ```
 
-**C4 Container (L2):** <!-- syntax → references/c4-mermaid-syntax.md. Real names, no <placeholder> stubs. ONE Container per declared target_surface (frontmatter); the web container below is one example surface. -->
+**C4 Container (L2):**
 
 ```mermaid
 C4Container
-    title <feature> — Containers
+    title settings-presets — Containers
 
-    Person(actor, "<Actor>")
+    Person(engineer, "Engineer")
 
-    Container_Boundary(app, "<Our system>") {
-        Container(web, "<Web/UI>", "<technology>", "<purpose>")
-        Container(api, "<API/handler>", "<technology>", "<purpose>")
-        ContainerDb(db, "<Datastore>", "<technology>", "<purpose>")
+    Container_Boundary(app, "FocusBar (desktop-app)") {
+        Container(appTarget, "App/FocusBar", "Swift 6, SwiftUI + AppKit", "Menu-bar surface + settings window + composition root; SessionPersistenceCoordinator is the sole write seam")
+        Container(core, "FocusCore", "Swift 6 package", "Frozen domain engine — TimerEngine, AppSettings, SettingsStoring port")
+        Container(data, "FocusData", "Swift 6 package, SwiftData", "SessionStore + new SettingsStore adapters; the only place SwiftData appears outside the app target")
     }
 
-    System_Ext(ext, "<External>", "<purpose>")
+    ContainerDb(store, "App Sandbox store", "SwiftData / SQLite", "Session history + live snapshot + (new) rhythm settings — one physical store")
 
-    Rel(actor, web, "<interaction>", "<protocol>")
-    Rel(web, api, "<calls>")
-    Rel(api, db, "<reads/writes>", "<driver>")
-    Rel(api, ext, "<emits>", "<protocol>")
+    Rel(engineer, appTarget, "Opens settings, picks a preset, edits rhythm, runs sessions", "local UI")
+    Rel(appTarget, core, "Calls TimerEngine.start/updateSettings; reads AppSettings", "in-process")
+    Rel(appTarget, data, "Coordinator calls SettingsStoring + SessionStoring", "in-process, async/await")
+    Rel(data, store, "Reads/writes settings row + session rows + live snapshot", "SwiftData")
 ```
 
 ## 6. Runtime view
