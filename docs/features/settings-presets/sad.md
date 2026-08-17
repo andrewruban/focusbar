@@ -196,7 +196,7 @@ sequenceDiagram
     Engineer->>App: Closes settings window
     App->>Data: Coordinator commits the staged rhythm (commit-on-close)
     Data-->>App: Write succeeds
-    App-->>Engineer: Window closes; rhythm is now durable
+    App-->>Engineer: Window closes — rhythm is now durable
 ```
 
 **Critical flow 2: rhythm changed while a focus is running (AC-06 — the cross-context edge)**
@@ -218,6 +218,144 @@ sequenceDiagram
     Core->>Core: Focus segment completes on its original latched values (tick / finishOvertime)
     Core->>Core: The next segment (or an auto-start chain) latches from the now-updated live settings
 ```
+
+### Editing settings — validation, Custom, and a write failure
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as <user>
+    participant UI as <ui>
+    participant S as <service>
+    participant D as <data-store>
+
+    Note over U,UI: Precondition: the settings window is open
+    U->>UI: Enters a duration or threshold value
+    alt invalid duration (empty, zero, negative, non-numeric, non-finite)
+        UI-->>U: Refuses inline, explains a positive length is required — previously stored rhythm stays intact
+    else invalid long-break threshold (below 1)
+        UI-->>U: Blocks, states at least one focus must precede a long break
+    else valid edit — the four numbers now match no preset
+        UI->>UI: Shows the rhythm as Custom (derived by comparison, nothing extra stored)
+    end
+    opt Engineer returns to a named preset from Custom
+        U->>UI: Selects a preset
+        UI->>UI: Adopts that preset's four numbers — shown as active again
+    end
+    U->>UI: Closes the settings window
+    UI->>S: Commit the staged rhythm (commit-on-close)
+    S->>D: Write settings row
+    alt write succeeds
+        D-->>S: ok
+        S-->>UI: durable
+        UI-->>U: Window closes — rhythm is durable
+    else write fails
+        D-->>S: failure
+        S-->>UI: settings write failed
+        UI-->>U: "Rhythm not saved" — distinct from any session-unprotected warning
+    end
+    Note over U,D: Postcondition: either the new rhythm is durable, or the Engineer was told plainly it wasn't
+```
+
+### Launch — restore the rhythm, handle store and value failures
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as <user>
+    participant UI as <ui>
+    participant S as <service>
+    participant D as <data-store>
+
+    Note over U,S: Trigger: the Engineer launches FocusBar after a previous quit
+    UI->>S: Request the stored rhythm
+    S->>D: Open the store and read the settings row
+    alt store opens, value reads clean
+        D-->>S: rhythm + toggle states
+        S-->>UI: same rhythm and toggles as when the app closed
+        UI-->>U: No re-entry required
+    else a stored value fails validation (corrupted)
+        D-->>S: an out-of-range or non-finite field
+        S->>S: Falls back to Deep Work's four numbers
+        S-->>UI: fallback rhythm + a notice naming what could not be used
+        UI-->>U: Shown the fallback and told part of the saved rhythm could not be used
+    else the store cannot be opened or migrated
+        D-->>S: open or migration failure
+        S-->>UI: "history could not be opened, not discarded" — distinct from a save-failure warning
+        UI-->>U: Told plainly — the app keeps running in memory for this launch
+    end
+    Note over U,D: Postcondition: the Engineer always sees an accurate account of what happened to their rhythm
+```
+
+### Auto-start toggle changes while a focus is running
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as <user>
+    participant UI as <ui>
+    participant S as <service>
+
+    Note over S: A focus is already running
+    U->>UI: Opens settings, turns the auto-start toggle on, closes the window
+    UI->>S: Commit the toggle change
+    S-->>UI: durable
+    UI-->>U: Stated distinctly from "applies next segment" — this lands at the next terminal boundary, sooner
+    Note over S: The running focus continues unaffected — ending early or converting to a break are never such boundaries
+    S->>S: Focus reaches its own terminal boundary (completes overtime-off, or the Engineer finishes an overtime)
+    S->>S: Reads the now-current toggle live — auto-start on skips waiting, opens the next segment immediately
+    Note over U,S: Postcondition: the toggle changed behaviour at the next terminal boundary, never mid-segment
+```
+
+### A restored session crosses a rhythm change
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as <user>
+    participant UI as <ui>
+    participant S as <service>
+    participant D as <data-store>
+
+    Note over U,S: Trigger: the Engineer changed rhythm while a focus was interrupted (quit mid-focus, or the app was closed), then reopens FocusBar
+    UI->>S: Launch restore
+    S->>D: Read the interrupted session and the current stored rhythm
+    D-->>S: the segment's original durations/threshold and the newer stored rhythm
+    S->>S: Restores the segment on the durations and threshold it began with, not the newer ones
+    S-->>UI: restored state plus which values differ from the current stored rhythm
+    UI-->>U: Shown which values the restored session is running on, wherever they differ — auto-start is never listed among them
+    Note over U,S: Postcondition: the interrupted segment finishes on its original values — only the next segment sees the new rhythm
+```
+
+### Run one focus at a different length — one-shot override
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as <user>
+    participant UI as <ui>
+    participant S as <service>
+    participant D as <data-store>
+
+    Note over U,S: Precondition: the stored rhythm has a 50-minute focus
+    U->>UI: Starts a focus at a different length from the pre-start picker
+    UI->>S: Start focus with the overridden length
+    S->>S: Applies the override to this focus only
+    S-->>UI: focus running at the overridden length
+    Note over S: The stored rhythm itself is never rewritten
+    S->>S: Focus completes
+    S->>D: Persist the completed-session record with the overridden length as planned
+    D-->>S: ok
+    U->>UI: Starts the next focus
+    UI->>S: Start focus
+    S-->>UI: offered the stored focus duration again — the override did not carry forward
+    Note over U,D: Postcondition: exactly one record carries the overridden length — every later segment uses the stored rhythm
+```
+
+**Non-runtime — AC-12 (authorization / access boundary):** not a call flow. The rhythm's unreadability to
+another account/process is an OS App Sandbox property, enforced before any of this feature's code runs
+— the same boundary `session-persistence` already relies on for session history. No sequence diagram
+applies.
 
 ## 7. Deployment view
 
