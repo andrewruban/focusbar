@@ -137,6 +137,76 @@ import FocusCore
     }
 }
 
+/// T10 — which restored-segment values differ from the current stored rhythm (AC-09).
+@MainActor
+@Suite struct SessionControllerRestoredDifferencesTests {
+
+    private func makeStoredRhythm(
+        focusDuration: Duration = .seconds(3000),
+        shortBreakDuration: Duration = .seconds(600),
+        longBreakDuration: Duration = .seconds(1800),
+        focusesBeforeLongBreak: Int = 3,
+        overtimeEnabled: Bool = true,
+        autoStartEnabled: Bool = false
+    ) -> AppSettings {
+        AppSettings(
+            focusDuration: focusDuration, shortBreakDuration: shortBreakDuration,
+            longBreakDuration: longBreakDuration, focusesBeforeLongBreak: focusesBeforeLongBreak,
+            overtimeEnabled: overtimeEnabled, autoStartEnabled: autoStartEnabled
+        )
+    }
+
+    @Test("a restored session's values that match the current stored rhythm exactly report no differences")
+    func matchingValuesReportNoDifferences() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        sut.start(focusDuration: .seconds(1500), title: nil) // mvpDefaults latched values
+
+        let stored = makeStoredRhythm(
+            focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
+            longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4, overtimeEnabled: true
+        )
+        #expect(sut.restoredValuesDiffering(fromStoredRhythm: stored).isEmpty)
+    }
+
+    @Test("exactly the fields that differ from the stored rhythm are reported, nothing else")
+    func exactDifferencesAreReported() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        sut.start(focusDuration: .seconds(1500), title: nil) // latched: 1500/300/900/4/overtime=true
+
+        // Stored rhythm changed while interrupted: focus duration and threshold moved, the rest stayed.
+        let stored = makeStoredRhythm(
+            focusDuration: .seconds(3000), shortBreakDuration: .seconds(300),
+            longBreakDuration: .seconds(900), focusesBeforeLongBreak: 3, overtimeEnabled: true
+        )
+        let diffs = sut.restoredValuesDiffering(fromStoredRhythm: stored)
+        #expect(diffs == [.focusDuration, .focusesBeforeLongBreak])
+    }
+
+    @Test("auto-start is never included, even when it differs — it was never frozen into the interrupted session")
+    func autoStartNeverIncluded() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        sut.start(focusDuration: .seconds(1500), title: nil) // mvpDefaults: autoStart false
+
+        let stored = makeStoredRhythm(
+            focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
+            longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4, overtimeEnabled: true,
+            autoStartEnabled: true // differs, but must never appear in the result
+        )
+        #expect(sut.restoredValuesDiffering(fromStoredRhythm: stored).isEmpty)
+    }
+
+    @Test("no session active: no differences are ever reported")
+    func idleReportsNoDifferences() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+
+        #expect(sut.restoredValuesDiffering(fromStoredRhythm: makeStoredRhythm()).isEmpty)
+    }
+}
+
 /// T10 — host-drive integration: drive the real `SessionController` (real engine + injected Clock)
 /// across a full session and assert the quality goals the per-task units can't cover alone —
 /// cadence (AC-05/06), the overtime indicator (AC-02), the 0-wakeup guarantee (AC-06 / ADR-0002),

@@ -169,6 +169,22 @@ final class SessionController {
         lastAppliedSettings = settings
     }
 
+    /// Which of a restored/active segment's latched values differ from the current stored rhythm
+    /// (T10, AC-09) — a rhythm changed while the session was interrupted lands here. Auto-start is
+    /// deliberately never a candidate: it is never frozen into a segment (public-api.md §1.7), so
+    /// there is nothing latched to compare it against.
+    func restoredValuesDiffering(fromStoredRhythm storedRhythm: AppSettings) -> Set<RestoredRhythmField> {
+        guard hasActiveSegment else { return [] }
+        let latched = snapshot().latched
+        var diffs: Set<RestoredRhythmField> = []
+        if latched.focusDuration != storedRhythm.focusDuration { diffs.insert(.focusDuration) }
+        if latched.shortBreakDuration != storedRhythm.shortBreakDuration { diffs.insert(.shortBreakDuration) }
+        if latched.longBreakDuration != storedRhythm.longBreakDuration { diffs.insert(.longBreakDuration) }
+        if latched.focusesBeforeLongBreak != storedRhythm.focusesBeforeLongBreak { diffs.insert(.focusesBeforeLongBreak) }
+        if latched.overtimeEnabled != storedRhythm.overtimeEnabled { diffs.insert(.overtimeEnabled) }
+        return diffs
+    }
+
     // MARK: Persistence seam (session-persistence)
 
     /// A serializable snapshot of the current engine state — the persistence coordinator's write
@@ -247,6 +263,13 @@ enum SessionAction: Hashable, CaseIterable {
         case .awaitingNext:  return [.startNext, .stop]
         }
     }
+}
+
+/// One of the five values a segment can latch at entry (AC-09) — the candidates
+/// `SessionController.restoredValuesDiffering(fromStoredRhythm:)` compares. Auto-start is
+/// deliberately absent: it is never latched (public-api.md §1.7).
+enum RestoredRhythmField: Hashable, CaseIterable {
+    case focusDuration, shortBreakDuration, longBreakDuration, focusesBeforeLongBreak, overtimeEnabled
 }
 
 extension AppSettings {
