@@ -86,7 +86,8 @@ enum AppComposition {
         settingsStore: (any SettingsStoring)? = nil,
         storeIsDurable: Bool,
         notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
-        coordinator existingCoordinator: SessionPersistenceCoordinator? = nil
+        coordinator existingCoordinator: SessionPersistenceCoordinator? = nil,
+        restoreTask existingRestoreTask: Task<Void, Never>? = nil
     ) async -> PersistenceWiring {
         let coordinator = existingCoordinator ?? makePersistence(
             controller: controller, store: store, settingsStore: settingsStore, storeIsDurable: storeIsDurable
@@ -104,7 +105,13 @@ enum AppComposition {
         // Restore before the Engineer can interact with the popover. MenuBarController's existing
         // Observation hook (menu-bar-mvp ADR-0003) re-syncs the title automatically once
         // `reconcile` changes `controller.state` inside `restore()` — no extra glue needed here.
-        let restored = Task { @MainActor in await coordinator.restore() }
+        //
+        // `existingRestoreTask` (review round 2, G5): the caller builds and publishes this task
+        // synchronously, mirroring `existingCoordinator`'s own F10 fix — this function's remaining
+        // work (loading settings, building `SettingsController`) is `async`, so building the task
+        // HERE instead would leave `launchRestoreTask` unset in the caller for the whole of that
+        // work, the same "terminate sees nil" race F10 closed, just narrower.
+        let restored = existingRestoreTask ?? Task { @MainActor in await coordinator.restore() }
 
         // T14: load the stored rhythm (AC-02) and seed `controller`'s one-shot-override baseline
         // (T11) — a fresh install or a nil `settingsStore` both degrade to Deep Work, handled
@@ -400,6 +407,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             storeIsDurable: resolved.isDurable
         )
         self.persistenceCoordinator = coordinator
+        // The restore task itself is ALSO built and published synchronously here, before any
+        // `await` — not only inside `wirePersistence` once it eventually returns (review round 2,
+        // G5): `wirePersistence` is `async` (it awaits the settings-load read), so a ⌘Q landing
+        // during that read used to still find `launchRestoreTask == nil`, a narrower version of the
+        // same race F10 closed for the coordinator above.
+        let restoreTask = Task { @MainActor in await coordinator.restore() }
+        self.launchRestoreTask = restoreTask
         Task { @MainActor in
             let wiring = await AppComposition.wirePersistence(
                 controller: controller,
@@ -407,10 +421,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 store: sessionStore,
                 settingsStore: settingsStore,
                 storeIsDurable: resolved.isDurable,
-                coordinator: coordinator
+                coordinator: coordinator,
+                restoreTask: restoreTask
             )
             self.lifecycleObserver = wiring.lifecycleObserver
-            self.launchRestoreTask = wiring.restored
             self.settingsController = wiring.settingsController
             self.settingsWindowController = wiring.settingsWindowController
 

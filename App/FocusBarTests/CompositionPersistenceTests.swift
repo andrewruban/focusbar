@@ -369,6 +369,38 @@ struct CompositionPersistenceTests {
         )
     }
 
+    /// G5 (review round 2) — `wirePersistence` used to build its OWN restore `Task` internally and
+    /// only publish it to the caller once the whole (async) function returned — including the
+    /// settings-load `await` after the restore task's creation. A ⌘Q landing in that narrower window
+    /// (after the coordinator was published per F10, but before `wirePersistence` itself returned)
+    /// still saw `launchRestoreTask == nil` in `applicationShouldTerminate`, skipping the restore
+    /// wait. The fix mirrors F10's own pattern: the caller builds the restore `Task` synchronously,
+    /// publishes it immediately, and hands it to `wirePersistence(restoreTask:)` to reuse — this
+    /// proves that reuse, exactly as F10's test proves coordinator reuse.
+    @Test("wirePersistence(restoreTask:) uses the pre-built restore task instead of constructing a second one (review round 2, G5)")
+    func wirePersistenceReusesThePreBuiltRestoreTask() async throws {
+        let container = try makeTestContainer()
+        let store = SessionStore(container: container)
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
+        let notificationCenter = NotificationCenter()
+        let preBuiltCoordinator = AppComposition.makePersistence(controller: controller, store: store)
+
+        // Mirrors what `applicationDidFinishLaunching` now does: build + publish the restore task
+        // synchronously, BEFORE any `await` — including `wirePersistence`'s own settings-load await.
+        let preBuiltRestoreTask = Task { @MainActor in await preBuiltCoordinator.restore() }
+
+        let wiring = await AppComposition.wirePersistence(
+            controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
+            notificationCenter: notificationCenter, coordinator: preBuiltCoordinator,
+            restoreTask: preBuiltRestoreTask
+        )
+
+        #expect(
+            wiring.restored == preBuiltRestoreTask,
+            "wirePersistence(restoreTask:) must reuse the caller's task, not silently build a second one"
+        )
+    }
+
     /// F12 — `SettingsWindowController.windowWillClose` used to spawn an unstructured `Task` with a
     /// discarded handle for the commit-on-close write. `terminate` had nothing to await, so a
     /// close-settings-then-⌘Q sequence could quit before the write ever ran. The fix retains the
