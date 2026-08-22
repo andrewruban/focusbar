@@ -308,7 +308,12 @@ user-visible location, and is never transmitted off the device
   self-reported cases of a rhythm or toggle not surviving a restart across ≥7 consecutive days of daily
   use logged before the `v0.3.0` tag.
 - **Restore-and-rhythm scenario matrix** — baseline: 0 scenarios covered; target: 100% pass across every
-  timer state × interrupted/not × rhythm-changed-while-closed combination.
+  timer state × interrupted/not × rhythm-changed-while-closed combination. **Measured status (review
+  2026-08-22, F17):** the interrupted half is the genuine full cross-product — 12/12 (6 states ×
+  changed/unchanged), `SettingsRestoreMatrixTests`. The not-interrupted half currently only exercises
+  `.focus` — 1 of 6 states — via `SessionControllerSettingsForwardingTests` /
+  `SessionControllerRestoredDifferencesTests`; broadening it to the other five states is open work, not
+  yet "100%".
 - **"My change didn't apply" confusion** — baseline: unmeasured; target: 0 dogfood log entries where the
   Engineer expected a change to affect the running segment, confirming the visible statement of timing
   does its job.

@@ -22,3 +22,17 @@
 | T15 | NFR benchmarks + scenario matrix + fault injection | tests | Tech Lead | L | T14 | done |
 
 **Total:** 15 tasks, ~16–17 person-days (S≈0.5, M≈1, L≈2), fitting the `.size` M / 1–2 sprint budget.
+
+## Known incomplete, despite `done` above (review 2026-08-22, F18)
+
+`done` above means "the task's code + automated tests landed," not "every DoD line is checked." Two
+manual-pass DoD items were never actually run and cannot be automated:
+
+- **T12** — "Manual click-through once merged" (window-level keyboard focus + no-Dock-icon check,
+  `tasks/T12-settings-window-controller.md`), feeding spec §6's **Settings window first paint
+  (≤200 ms)** row, still `unmeasured`.
+- **T13** — "Manual VoiceOver pass once merged" (`tasks/T13-settings-view.md`), feeding spec §6's
+  **Accessibility** row, still `unmeasured`.
+
+Owner: Andrii R. Due: before the next ship of this feature (or explicitly re-deferred with a new
+due date at that time) — not silently carried as `done`.

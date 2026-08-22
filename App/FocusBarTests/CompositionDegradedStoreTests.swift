@@ -87,6 +87,10 @@ struct CompositionDegradedStoreTests {
         controller.start(focusDuration: .seconds(1500), title: nil)
         try await Task.sleep(for: .milliseconds(30))
         #expect(coordinator.consecutiveFailures == 0, "the in-memory store does not fail writes")
+        // AC-11's "does not block" clause (review 2026-08-22, F9): a degraded store must not
+        // prevent the Engineer from actually using the app. Asserted explicitly here, not just
+        // implied by `start` not crashing.
+        #expect(controller.state == .focus(remaining: .seconds(1500)), "focus must still start against a degraded store")
 
         await coordinator.refreshPendingNotice()
         // T8 misattribution fix: the truth is that the history could not be opened and has not
@@ -94,6 +98,19 @@ struct CompositionDegradedStoreTests {
         #expect(coordinator.pendingNotice == .historyUnavailable,
                 "history that could not be opened must be reported as such, not as a session-write failure")
         #expect(NoticeBannerView.text(for: .historyUnavailable) != NoticeBannerView.text(for: .writeFailure))
+
+        // The rhythm can still be edited in-memory, too — a `SettingsController` commit against
+        // the same degraded coordinator must not block or throw (F9).
+        let settingsController = SettingsController(loaded: AppSettings(
+            focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
+            longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4,
+            overtimeEnabled: true, autoStartEnabled: false
+        ))
+        settingsController.onCommit = { [weak coordinator] settings in await coordinator?.commitSettings(settings) }
+        settingsController.selectPreset(.sprint)
+        await settingsController.commitOnClose()
+        #expect(settingsController.focusDuration == RhythmPreset.sprint.focusDuration, "editing the rhythm in-memory must not be blocked by a degraded store")
+
         withExtendedLifetime(controller) {}
     }
 

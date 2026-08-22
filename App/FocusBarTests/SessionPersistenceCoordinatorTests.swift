@@ -86,16 +86,26 @@ actor SpySettingsStoring: SettingsStoring {
     private(set) var savedSettings: [AppSettings] = []
     var stubbedSettings: AppSettings?
     var shouldThrowOnWrite = false
+    var shouldThrowOnRead = false
+    /// Artificial delay before `saveSettings` records the write — lets a test observe the write
+    /// still in flight (review 2026-08-22, F12's close-commit race).
+    var writeDelay: Duration = .zero
 
     struct Failure: Error {}
 
-    func loadSettings() async throws -> AppSettings? { stubbedSettings }
+    func loadSettings() async throws -> AppSettings? {
+        if shouldThrowOnRead { throw Failure() }
+        return stubbedSettings
+    }
     func saveSettings(_ settings: AppSettings) async throws {
+        if writeDelay > .zero { try? await Task.sleep(for: writeDelay) }
         if shouldThrowOnWrite { throw Failure() }
         savedSettings.append(settings)
     }
 
     func setShouldThrowOnWrite(_ value: Bool) { shouldThrowOnWrite = value }
+    func setShouldThrowOnRead(_ value: Bool) { shouldThrowOnRead = value }
+    func setWriteDelay(_ value: Duration) { writeDelay = value }
 }
 
 @MainActor
@@ -462,6 +472,29 @@ struct SessionPersistenceCoordinatorSettingsWriteTests {
         await coordinator.commitSettings(makeAppSettings())
         #expect(coordinator.consecutiveSettingsWriteFailures == 0)
     }
+
+    @Test("a settings write that succeeds against a non-durable (in-memory-fallback) store still warns the Engineer, even after the launch notice was dismissed (review 2026-08-22, F14)")
+    func settingsWriteIntoNonDurableStoreReassertsWarningAfterDismissal() async throws {
+        let store = SpySessionStoring()
+        let settingsStore = SpySettingsStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+        coordinator.markStoreNotDurable()
+        #expect(coordinator.pendingNotice == .historyUnavailable)
+
+        // The Engineer dismisses the launch-time warning — a plausible action, since it looks
+        // like a one-time notice about history rather than an ongoing rhythm-loss risk.
+        await coordinator.dismissNotice()
+        #expect(coordinator.pendingNotice == nil)
+
+        // A settings write against the same undurable store "succeeds" (the in-memory container
+        // accepts everything) — but the rhythm just saved is exactly as doomed as before dismissal.
+        await coordinator.commitSettings(makeAppSettings())
+
+        #expect(
+            coordinator.pendingNotice == .historyUnavailable,
+            "a write into a non-durable store must re-warn, not silently report success"
+        )
+    }
 }
 
 @MainActor
@@ -554,6 +587,21 @@ struct SessionPersistenceCoordinatorSettingsRestoreTests {
         #expect(loaded.focusesBeforeLongBreak == RhythmPreset.deepWork.focusesBeforeLongBreak)
         #expect(loaded.focusDuration == .seconds(1500), "the valid duration fields are untouched")
     }
+
+    @Test("a settings read that THROWS against an open store falls back to Deep Work with a notice — distinct from the silent fresh-install path (review 2026-08-22, F4)")
+    func throwingReadFallsBackWithNotice() async throws {
+        let settingsStore = SpySettingsStoring()
+        await settingsStore.setShouldThrowOnRead(true)
+        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), settingsStore: settingsStore)
+
+        let loaded = await coordinator.loadSettingsAtLaunch()
+
+        #expect(loaded.focusDuration == RhythmPreset.deepWork.focusDuration)
+        #expect(
+            coordinator.pendingNotice == .corruptedSettings,
+            "a throw against an open store is a real fault and must not be silently presented as a working, empty app"
+        )
+    }
 }
 
 @MainActor
@@ -593,11 +641,14 @@ struct SettingsPresetsFaultInjectionTests {
         .settingsWriteFailure, .corruptedSettings, .historyUnavailable,
     ]
 
-    private func assertOnly(_ expected: PendingNotice, firesOn coordinator: SessionPersistenceCoordinator) {
+    private func assertOnly(_ expected: PendingNotice, firesOn coordinator: SessionPersistenceCoordinator) async {
         #expect(coordinator.pendingNotice == expected)
-        for other in Self.allNoticeClasses where other != expected {
-            #expect(coordinator.pendingNotice != other, "\(other) must stay silent when \(expected) is the one that fired")
-        }
+        // The real underlying SET, not just the single value `pendingNotice` surfaces by priority
+        // (review 2026-08-22, F8) — checking `pendingNotice != other` for every other class is
+        // tautological once `pendingNotice == expected` already holds, since it is one nullable
+        // field; this instead proves no OTHER class quietly fired alongside the one that won.
+        let fired = await coordinator.allPendingNotices
+        #expect(fired == [expected], "exactly \(expected) must be pending — got \(fired)")
     }
 
     @Test("a forced settings-write failure fires .settingsWriteFailure alone")
@@ -613,7 +664,7 @@ struct SettingsPresetsFaultInjectionTests {
         ))
         await coordinator.refreshPendingNotice()
 
-        assertOnly(.settingsWriteFailure, firesOn: coordinator)
+        await assertOnly(.settingsWriteFailure, firesOn: coordinator)
     }
 
     @Test("a forced container-open failure fires .historyUnavailable alone")
@@ -625,7 +676,7 @@ struct SettingsPresetsFaultInjectionTests {
         )
         await coordinator.refreshPendingNotice()
 
-        assertOnly(.historyUnavailable, firesOn: coordinator)
+        await assertOnly(.historyUnavailable, firesOn: coordinator)
         withExtendedLifetime(controller) {}
     }
 
@@ -650,7 +701,7 @@ struct SettingsPresetsFaultInjectionTests {
         )
         await coordinator.refreshPendingNotice()
 
-        assertOnly(.historyUnavailable, firesOn: coordinator)
+        await assertOnly(.historyUnavailable, firesOn: coordinator)
         withExtendedLifetime(controller) {}
     }
 
@@ -670,6 +721,6 @@ struct SettingsPresetsFaultInjectionTests {
         _ = await coordinator.loadSettingsAtLaunch()
         await coordinator.refreshPendingNotice()
 
-        assertOnly(.corruptedSettings, firesOn: coordinator)
+        await assertOnly(.corruptedSettings, firesOn: coordinator)
     }
 }

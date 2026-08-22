@@ -69,7 +69,11 @@ final class SessionController {
     /// defaults only if nothing has ever been applied yet (a controller used standalone, e.g. in
     /// a test that never seeds a rhythm) — production always seeds this at launch (T14). A
     /// non-positive duration is guarded in the picker (T7); should one slip through, the engine
-    /// throws (AC-07) and the caught error leaves the state unchanged.
+    /// throws (AC-07) and the caught error leaves the state unchanged. `engine.updateSettings(base)`
+    /// immediately after `start` un-latches the override from the engine's *live* settings — the
+    /// current segment already froze the overridden duration at `start`, but without this call the
+    /// override would keep feeding `startNext()`/auto-start for the rest of the cycle (review
+    /// 2026-08-22, F1).
     func start(focusDuration: Duration, title: String?) {
         let base = lastAppliedSettings ?? .mvpDefaults(focusDuration: focusDuration)
         let settings = AppSettings(
@@ -81,6 +85,7 @@ final class SessionController {
             autoStartEnabled: base.autoStartEnabled
         )
         try? engine.start(settings: settings, title: title)
+        engine.updateSettings(base)
         refresh()
     }
 
@@ -130,18 +135,47 @@ final class SessionController {
     /// True while the running segment's latched values (duration/threshold/overtime) differ from
     /// what was last committed — AC-06's "applies from the next segment" note shows only while
     /// this is true. `false` whenever no segment is active.
-    private(set) var hasPendingSegmentRhythmChange = false
+    ///
+    /// A **computed** property, re-evaluated against the live latched values on every read, rather
+    /// than a flag written once inside `applyCommittedSettings` and never revisited: the stored-flag
+    /// shape left the note showing forever once set, because nothing re-checked it once the next
+    /// segment actually latched the new values and the difference it described had genuinely
+    /// resolved (review 2026-08-22, F2). Computing it fresh each time is self-clearing: once
+    /// `snapshot().latched` catches up to `lastAppliedSettings`, this returns `false` with no extra
+    /// bookkeeping.
+    var hasPendingSegmentRhythmChange: Bool {
+        guard hasActiveSegment, let applied = lastAppliedSettings else { return false }
+        let latched = snapshot().latched
+        return applied.focusDuration != latched.focusDuration ||
+            applied.shortBreakDuration != latched.shortBreakDuration ||
+            applied.longBreakDuration != latched.longBreakDuration ||
+            applied.focusesBeforeLongBreak != latched.focusesBeforeLongBreak ||
+            applied.overtimeEnabled != latched.overtimeEnabled
+    }
 
-    /// True while the just-committed auto-start value differs from what was previously in effect
-    /// during an active segment — AC-07's "applies at the next boundary" note, worded distinctly
-    /// from the segment-rhythm one above. `false` whenever no segment is active.
-    private(set) var hasPendingAutoStartChange = false
+    /// True while the just-committed auto-start value differs from the value that was in effect
+    /// when the CURRENT segment started — AC-07's "applies at the next boundary" note. `false`
+    /// whenever no segment is active. Same self-clearing shape as `hasPendingSegmentRhythmChange`
+    /// above (F2): computed against `autoStartInEffectAtSegmentStart`, which `refresh()` re-captures
+    /// every time a new segment starts, rather than a flag frozen at commit time.
+    var hasPendingAutoStartChange: Bool {
+        guard hasActiveSegment, let baseline = autoStartInEffectAtSegmentStart, let applied = lastAppliedSettings else {
+            return false
+        }
+        return applied.autoStartEnabled != baseline
+    }
 
-    /// The most recently forwarded rhythm, so a later commit can tell whether auto-start actually
-    /// flipped — the engine never exposes its own live auto-start value back (it is deliberately
-    /// not part of `Snapshot`/`LatchedSettings`, AC-07/public-api.md §1.7), so this controller is
-    /// the only place that can know.
-    @ObservationIgnored private var lastAppliedSettings: AppSettings?
+    /// The most recently forwarded rhythm (i.e. the current stored/committed rhythm) — read by
+    /// both pending-note computations above and exposed to the settings UI so its AC-09
+    /// "differs from the stored rhythm" comparison always tracks the live committed value instead
+    /// of a value snapshotted once at launch (review 2026-08-22, F3). NOT `@ObservationIgnored`:
+    /// unlike `engine`, this one IS meant to be read by a view.
+    private(set) var lastAppliedSettings: AppSettings?
+
+    /// The auto-start value in effect when the currently active segment began — the baseline
+    /// `hasPendingAutoStartChange` compares the latest commit against. `nil` whenever no segment is
+    /// active; re-captured by `refresh()` at the instant a new segment starts.
+    @ObservationIgnored private var autoStartInEffectAtSegmentStart: Bool?
 
     /// Whether a segment is currently active — counting or paused. `.idle` has nothing latched to
     /// compare against (a commit there simply becomes tomorrow's starting point, no note owed);
@@ -159,26 +193,13 @@ final class SessionController {
     /// record it eventually emits still reflects the values it actually ran on.
     func applyCommittedSettings(_ settings: AppSettings) {
         engine.updateSettings(settings)
-
-        guard hasActiveSegment else {
-            hasPendingSegmentRhythmChange = false
-            hasPendingAutoStartChange = false
-            lastAppliedSettings = settings
-            return
-        }
-
-        let latched = snapshot().latched
-        hasPendingSegmentRhythmChange =
-            settings.focusDuration != latched.focusDuration ||
-            settings.shortBreakDuration != latched.shortBreakDuration ||
-            settings.longBreakDuration != latched.longBreakDuration ||
-            settings.focusesBeforeLongBreak != latched.focusesBeforeLongBreak ||
-            settings.overtimeEnabled != latched.overtimeEnabled
-
-        if let previous = lastAppliedSettings {
-            hasPendingAutoStartChange = settings.autoStartEnabled != previous.autoStartEnabled
-        } else {
-            hasPendingAutoStartChange = false
+        if hasActiveSegment && autoStartInEffectAtSegmentStart == nil {
+            // A segment started before any rhythm was ever committed (a controller used
+            // standalone, never seeded via `applyCommittedSettings` before `start` — production
+            // always commits at launch first, per `wirePersistence`'s own guarantee). Treat THIS
+            // commit as the segment's own baseline retroactively, so it does not spuriously flag
+            // itself as "pending" — only a LATER commit that changes auto-start again should.
+            autoStartInEffectAtSegmentStart = settings.autoStartEnabled
         }
         lastAppliedSettings = settings
     }
@@ -228,7 +249,16 @@ final class SessionController {
     /// `emitting` carries any record the triggering command produced, forwarded to the persistence
     /// observer alongside the new state.
     private func refresh(emitting session: FocusSession? = nil, origin: StateChangeOrigin = .command) {
+        let wasActive = hasActiveSegment
         state = engine.state
+        if !wasActive && hasActiveSegment {
+            // A new segment just started: whatever is currently committed becomes its baseline,
+            // so `hasPendingAutoStartChange` starts this segment clear and only flips once a LATER
+            // commit changes auto-start again.
+            autoStartInEffectAtSegmentStart = lastAppliedSettings?.autoStartEnabled
+        } else if !hasActiveSegment {
+            autoStartInEffectAtSegmentStart = nil
+        }
         syncTickLoop()
         onStateChange?(state, session, origin)
     }

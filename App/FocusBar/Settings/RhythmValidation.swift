@@ -7,14 +7,27 @@ import FocusCore
 enum RhythmDurationValidator {
     static let errorMessage = "a positive length is required"
 
+    /// Mirrors `FocusData.SettingsStore.safeDuration`'s ceiling: `Duration.seconds(_:)` traps on a
+    /// value whose `Int64` seconds conversion overflows. That read-path guard only protects a value
+    /// coming back FROM storage — this Engineer-typed-minutes path had no equivalent, so a large
+    /// enough input (`minutes * 60` overflowing) crashed the app outright, and a value just under
+    /// the overflow line was accepted, persisted, then read back as `.zero` and reported as a
+    /// *corrupted* rhythm the Engineer never corrupted (review 2026-08-22, F11).
+    private static let maxSeconds: Double = 1e15
+
     /// AC-03: raw field text — empty / zero / negative / non-numeric / non-finite are all this one
-    /// message; fractional minutes accepted; never rejected for being too large.
+    /// message; fractional minutes accepted; rejected only past the shared overflow ceiling, never
+    /// for merely being large.
     static func validate(_ text: String) -> ValidatedDuration {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         guard let minutes = Double(trimmed), minutes.isFinite, minutes > 0 else {
             return .invalid(errorMessage)
         }
-        return .valid(.seconds(minutes * 60))
+        let seconds = minutes * 60
+        guard seconds.isFinite, seconds < maxSeconds else {
+            return .invalid(errorMessage)
+        }
+        return .valid(.seconds(seconds))
     }
 
     /// AC-04b: a duration read back from storage, already in seconds — no text parsing, same floor.

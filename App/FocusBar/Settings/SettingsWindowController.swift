@@ -41,11 +41,17 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    /// The close-commit's own handle, retained (not fire-and-forget) so `AppComposition.terminate`
+    /// can await it before `flushBeforeExit()` — previously discarded, so a close-settings-then-⌘Q
+    /// could quit before this write ever ran, silently losing the edit (review 2026-08-22, F12).
+    private(set) var pendingCloseCommit: Task<Void, Never>?
+
     /// Commit-on-close (AC-01b: "closing it returns the app to ordinary menu-bar-only operation
     /// with any commit-on-close edits already in force"). Detached, since `windowWillClose` itself
-    /// is synchronous and `commitOnClose()` is not.
+    /// is synchronous and `commitOnClose()` is not — but the handle is kept, unlike a bare
+    /// fire-and-forget `Task`, precisely so quit-time code has something to wait on.
     func windowWillClose(_ notification: Notification) {
-        Task { @MainActor [settingsController] in
+        pendingCloseCommit = Task { @MainActor [settingsController] in
             await settingsController.commitOnClose()
         }
     }

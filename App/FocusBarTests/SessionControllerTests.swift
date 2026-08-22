@@ -135,6 +135,68 @@ import FocusCore
         #expect(!sut.hasPendingSegmentRhythmChange)
         #expect(!sut.hasPendingAutoStartChange)
     }
+
+    @Test("the completed record reflects the values the segment actually ran on, not a mid-segment commit (AC-06, review 2026-08-22, F5)")
+    func completedRecordReflectsValuesActuallyRunOn() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        sut.start(focusDuration: .seconds(1500), title: nil) // mvpDefaults: overtime on
+
+        // A commit mid-segment must never retroactively change what the ALREADY-RUNNING segment
+        // reports as planned — only what the NEXT one latches.
+        sut.applyCommittedSettings(makeCommitted(focusDuration: .seconds(3000)))
+
+        for _ in 0..<1500 { clock.advance(by: .seconds(1)) }
+        let recorded = sut.tick() // crosses zero; overtime on (mvpDefaults) enters overtime, not a completion
+        #expect(recorded == nil, "overtime-on must not emit yet")
+        let overtimeRecord = sut.finishOvertime()
+
+        #expect(
+            overtimeRecord?.planned == .seconds(1500),
+            "the completed record must reflect the 1500s the segment actually latched at start, not the 3000s committed mid-segment"
+        )
+    }
+
+    @Test("the next-segment note clears across the convert-to-break boundary too, not only a fresh start (review 2026-08-22, F6)")
+    func nextSegmentNoteClearsAcrossConvertToBreak() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        sut.start(focusDuration: .seconds(1500), title: nil) // mvpDefaults: overtime on, 5m short break
+
+        sut.applyCommittedSettings(makeCommitted(shortBreakDuration: .seconds(120)))
+        #expect(sut.hasPendingSegmentRhythmChange)
+
+        for _ in 0..<1500 { clock.advance(by: .seconds(1)) }
+        _ = sut.tick() // crosses zero into overtime (mvpDefaults: overtime on)
+        guard case .overtime = sut.state else { Issue.record("expected overtime, got \(sut.state)"); return }
+        sut.convertToBreak() // AC-07's other boundary — converts straight into the break, latching the new short-break value
+
+        #expect(
+            !sut.hasPendingSegmentRhythmChange,
+            "convert-to-break is a boundary too — the note must clear here exactly as it does after a fresh start"
+        )
+    }
+
+    @Test("the next-segment note clears once the boundary actually crosses and the new segment latches the committed values (review 2026-08-22, F2)")
+    func nextSegmentNoteSelfClearsAtTheBoundary() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        sut.applyCommittedSettings(makeCommitted(focusDuration: .seconds(1500), overtimeEnabled: false))
+        sut.start(focusDuration: .seconds(1500), title: nil)
+
+        sut.applyCommittedSettings(makeCommitted(focusDuration: .seconds(600), overtimeEnabled: false))
+        #expect(sut.hasPendingSegmentRhythmChange, "the note must appear the instant a mid-segment commit changes the latched duration")
+
+        // Leave the current (still-1500s) segment and open a fresh focus — the next segment of
+        // the cycle — proving the note is gone once it has genuinely latched the 600s commit.
+        sut.cancel()
+        sut.start(focusDuration: .seconds(600), title: nil)
+
+        #expect(
+            !sut.hasPendingSegmentRhythmChange,
+            "once the next segment actually latched the committed value, the note must clear on its own — not stay stuck showing a change that already landed"
+        )
+    }
 }
 
 /// T10 — which restored-segment values differ from the current stored rhythm (AC-09).
@@ -263,6 +325,31 @@ import FocusCore
         // The stored rhythm itself was never rewritten by the override.
         sut.start(focusDuration: stored.focusDuration, title: nil) // the picker offers the stored duration again
         #expect(sut.state == .focus(remaining: stored.focusDuration))
+    }
+
+    @Test("a one-shot override does not leak into the auto-started focus later in the same cycle (review 2026-08-22, F1)")
+    func overrideDoesNotLeakIntoAutoStartedFocus() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        // overtimeEnabled: false so the focus completes automatically at zero;
+        // autoStartEnabled: true so the cycle chains focus → break → focus with no Engineer input.
+        let stored = makeStoredRhythm()
+        sut.applyCommittedSettings(stored)
+
+        sut.start(focusDuration: .seconds(600), title: nil) // one-shot override, shorter than stored
+        for _ in 0..<600 { clock.advance(by: .seconds(1)) }
+        _ = sut.tick()
+        guard case .breakRunning(_, let breakRemaining) = sut.state else {
+            Issue.record("expected the focus to auto-complete into a running break, got \(sut.state)"); return
+        }
+
+        for _ in 0..<Int(breakRemaining.components.seconds) { clock.advance(by: .seconds(1)) }
+        _ = sut.tick()
+
+        #expect(
+            sut.state == .focus(remaining: stored.focusDuration),
+            "the cycle's next focus must use the stored duration, not the one-shot override from earlier in the cycle"
+        )
     }
 }
 

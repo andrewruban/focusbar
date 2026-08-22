@@ -40,13 +40,16 @@ struct SettingsWindowControllerTests {
         #expect(first === second, "a second invocation must reuse the same NSWindow instance, never open a second one")
     }
 
-    @Test("the window is key-able so it can take keyboard focus on open")
-    func windowCanBecomeKey() {
+    @Test("show() actually takes keyboard focus, not merely a window that COULD (review 2026-08-22, F19)")
+    func windowBecomesKeyOnShow() {
         let sut = SettingsWindowController(settingsController: makeSettingsController()) {
             AnyView(EmptyView())
         }
         sut.show()
-        #expect(sut.window?.canBecomeKey == true)
+        // `canBecomeKey` is a static property of any titled NSWindow and stays true even if
+        // `show()` never called `makeKeyAndOrderFront` — `isKeyWindow` is the actual outcome AC-01b
+        // requires ("taking focus"), not merely the window's own eligibility to receive it.
+        #expect(sut.window?.isKeyWindow == true)
         #expect(sut.window?.isVisible == true)
     }
 

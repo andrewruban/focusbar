@@ -73,6 +73,11 @@ enum AppComposition {
     /// after `makeMenuBar` — before the Engineer can plausibly interact with either the popover or
     /// the settings command — the same "loads before it can be acted on" guarantee the session
     /// restore below already gives, not a claim that the status item's own creation blocks on it.
+    ///
+    /// `coordinator`, when supplied, is used as-is instead of building a new one from `store` /
+    /// `settingsStore` — the caller has already constructed it synchronously and published it
+    /// (F10 below); tests that have no such pre-built coordinator omit it and fall back to the
+    /// original build-it-here behaviour.
     @MainActor
     static func wirePersistence(
         controller: SessionController,
@@ -80,9 +85,10 @@ enum AppComposition {
         store: any SessionStoring,
         settingsStore: (any SettingsStoring)? = nil,
         storeIsDurable: Bool,
-        notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter
+        notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
+        coordinator existingCoordinator: SessionPersistenceCoordinator? = nil
     ) async -> PersistenceWiring {
-        let coordinator = makePersistence(
+        let coordinator = existingCoordinator ?? makePersistence(
             controller: controller, store: store, settingsStore: settingsStore, storeIsDurable: storeIsDurable
         )
         let observer = AppLifecycleObserver(coordinator: coordinator, notificationCenter: notificationCenter)
@@ -200,6 +206,7 @@ enum AppComposition {
     static func terminate(
         coordinator: SessionPersistenceCoordinator?,
         awaiting restored: Task<Void, Never>?,
+        awaitingSettingsCommit settingsCommit: Task<Void, Never>? = nil,
         restoreTimeout: Duration = terminateRestoreTimeout,
         flushTimeout: Duration = terminateFlushTimeout,
         reply: @escaping @MainActor (Bool) -> Void
@@ -207,6 +214,10 @@ enum AppComposition {
         guard let coordinator else { return .terminateNow }
         Task { @MainActor in
             await awaitWithTimeout(restored, timeout: restoreTimeout)
+            // The settings window's close-commit (F12) races the same way the launch restore does
+            // (F45/F56 above) — bounded by the same restore timeout rather than a third constant,
+            // since it is the same class of "a stuck volume must not hang quit forever" bound.
+            await awaitWithTimeout(settingsCommit, timeout: restoreTimeout)
             let flush = Task { @MainActor in await coordinator.flushBeforeExit() }
             await awaitWithTimeout(flush, timeout: flushTimeout)
             reply(true)
@@ -370,15 +381,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // before `SettingsController` exists), so the rest of launch wiring runs inside a Task —
         // the menu bar above is already up, and this still lands before the Engineer can
         // plausibly act (the same "before it can be acted on" guarantee `restore()` already has).
+        //
+        // The coordinator itself is built and published to `persistenceCoordinator` synchronously,
+        // BEFORE the Task below and its first `await`: `applicationShouldTerminate` guards on
+        // `persistenceCoordinator == nil` to decide whether there is anything to flush, and a
+        // build-then-publish-later ordering left a window — a ⌘Q landing between launch and the
+        // Task's first suspension — where that guard saw `nil` and returned `.terminateNow`
+        // immediately, skipping both the restore wait and `flushBeforeExit()` (review 2026-08-22,
+        // F10). Publishing first closes it: the guard sees a real coordinator throughout.
+        let sessionStore = SessionStore(container: resolved.container)
+        let settingsStore = SettingsStore(container: resolved.container)
+        let coordinator = AppComposition.makePersistence(
+            controller: controller, store: sessionStore, settingsStore: settingsStore,
+            storeIsDurable: resolved.isDurable
+        )
+        self.persistenceCoordinator = coordinator
         Task { @MainActor in
             let wiring = await AppComposition.wirePersistence(
                 controller: controller,
                 menuBar: menuBar,
-                store: SessionStore(container: resolved.container),
-                settingsStore: SettingsStore(container: resolved.container),
-                storeIsDurable: resolved.isDurable
+                store: sessionStore,
+                settingsStore: settingsStore,
+                storeIsDurable: resolved.isDurable,
+                coordinator: coordinator
             )
-            self.persistenceCoordinator = wiring.coordinator
             self.lifecycleObserver = wiring.lifecycleObserver
             self.launchRestoreTask = wiring.restored
             self.settingsController = wiring.settingsController
@@ -393,7 +419,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        AppComposition.terminate(coordinator: persistenceCoordinator, awaiting: launchRestoreTask) { success in
+        AppComposition.terminate(
+            coordinator: persistenceCoordinator,
+            awaiting: launchRestoreTask,
+            awaitingSettingsCommit: settingsWindowController?.pendingCloseCommit
+        ) { success in
             NSApp.reply(toApplicationShouldTerminate: success)
         }
     }

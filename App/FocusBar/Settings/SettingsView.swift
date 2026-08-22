@@ -115,8 +115,12 @@ extension RestoredRhythmField {
 struct SettingsView: View {
     @State private var model: SettingsFormModel
     let sessionController: SessionController
-    /// The stored rhythm at launch, for AC-09's "differs from the stored rhythm" comparison — a
-    /// snapshot taken once, not the live staged edits (those are what's being compared TO).
+    /// Fallback only, used before `sessionController.lastAppliedSettings` is ever set (it never
+    /// actually is by the time this view can render — launch always seeds it first — but this
+    /// keeps the comparison total). The live comparison target is
+    /// `sessionController.lastAppliedSettings`, the current stored/committed rhythm — comparing
+    /// against a value captured once at launch went stale the moment any edit committed in the
+    /// same run (review 2026-08-22, F3).
     let storedRhythmAtLaunch: AppSettings
 
     init(settingsController: SettingsController, sessionController: SessionController, storedRhythmAtLaunch: AppSettings) {
@@ -158,8 +162,7 @@ struct SettingsView: View {
                 Button(preset.displayName) { model.selectPreset(preset) }
                     .buttonStyle(.bordered)
             }
-        }
-        .overlay(alignment: .trailing) {
+            Spacer()
             Text(activeRhythmLabel)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -206,7 +209,8 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var restoredDifferencesNote: some View {
-        let diffs = sessionController.restoredValuesDiffering(fromStoredRhythm: storedRhythmAtLaunch)
+        let currentStoredRhythm = sessionController.lastAppliedSettings ?? storedRhythmAtLaunch
+        let diffs = sessionController.restoredValuesDiffering(fromStoredRhythm: currentStoredRhythm)
         if !diffs.isEmpty {
             let names = RestoredRhythmField.allCases.filter(diffs.contains).map(\.displayName).joined(separator: ", ")
             Text("This session is running on its own \(names) — set before your rhythm last changed.")

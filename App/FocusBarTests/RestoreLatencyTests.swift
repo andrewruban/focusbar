@@ -141,7 +141,7 @@ struct RestoreLatencyTests {
         if resolved.isDurable {
             #expect(elapsedMs <= 2000,
                     "spec §6 budgets ≤2000 ms for the upgrade at ≥1000 records; measured \(Int(elapsedMs)) ms")
-            // The migration must be genuinely durable — a StoredSettings row now round-trips.
+            // The migration must be genuinely durable — a StoredSettings row now round-trips...
             let settingsStore = SettingsStore(container: resolved.container)
             try await settingsStore.saveSettings(AppSettings(
                 focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
@@ -149,10 +149,26 @@ struct RestoreLatencyTests {
                 overtimeEnabled: true, autoStartEnabled: false
             ))
             #expect(try await settingsStore.loadSettings() != nil)
+            // ...and, separately, the 1000 PRE-EXISTING records the migration was supposed to
+            // carry forward must actually still be there — a new row round-tripping proves only
+            // that the fresh SchemaV2 tables work, not that the upgrade preserved history (review
+            // 2026-08-22, F13).
+            let migratedStore = SessionStore(container: resolved.container)
+            let history = try await migratedStore.loadHistory()
+            #expect(history.sessions.count == 1000,
+                    "the migration must preserve every pre-existing record, not just accept new writes")
         } else {
-            // A migration that failed or overran its budget must be reported as AC-11's failure,
-            // not hang or silently discard the history — the in-memory-fallback path already
-            // proven by CompositionDegradedStoreTests to queue `.historyUnavailable`.
+            // A `resolved.isDurable == false` here means the migration itself failed or overran
+            // its budget — a genuine defect, not an accepted contingency this test should pass
+            // through quietly (review 2026-08-22, F13: the previous shape treated this branch as
+            // a passing outcome). Flag it as a failure; the notice check below is a secondary
+            // assertion that the failure is at least reported honestly (AC-11), not what makes
+            // this branch acceptable.
+            Issue.record("""
+                SchemaV1 -> SchemaV2 migration did not produce a durable container at 1000 \
+                records (elapsed \(Int(elapsedMs)) ms) — this is a migration failure, not an \
+                accepted degraded mode.
+                """)
             let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
             let wiring = await AppComposition.wirePersistence(
                 controller: controller, menuBar: menuBar,

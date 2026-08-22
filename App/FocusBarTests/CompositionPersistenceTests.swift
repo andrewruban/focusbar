@@ -339,6 +339,78 @@ struct CompositionPersistenceTests {
         #expect(replyCount == 0, "terminateNow must never be paired with a reply call")
     }
 
+    /// F10 — `applicationDidFinishLaunching` used to publish `persistenceCoordinator` only after
+    /// `wirePersistence` fully resolved, including its `await` of the settings-load read. A ⌘Q
+    /// landing in that window found `persistenceCoordinator == nil` and `applicationShouldTerminate`
+    /// returned `.terminateNow` immediately — skipping the restore wait AND `flushBeforeExit()`. The
+    /// fix publishes a synchronously-built coordinator to `wirePersistence(coordinator:)` and
+    /// `terminate` before any `await`; this proves `terminate` sees the SAME coordinator instance
+    /// `wirePersistence` goes on to fully wire, and that `wirePersistence(coordinator:)` does not
+    /// build a second, different one.
+    @Test("wirePersistence(coordinator:) uses the pre-built coordinator instead of constructing a second one (review 2026-08-22, F10)")
+    func wirePersistenceReusesThePreBuiltCoordinator() async throws {
+        let container = try makeTestContainer()
+        let store = SessionStore(container: container)
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
+        let notificationCenter = NotificationCenter()
+
+        // Mirrors what `applicationDidFinishLaunching` now does: build + publish synchronously,
+        // BEFORE any `await`.
+        let preBuilt = AppComposition.makePersistence(controller: controller, store: store)
+
+        let wiring = await AppComposition.wirePersistence(
+            controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
+            notificationCenter: notificationCenter, coordinator: preBuilt
+        )
+
+        #expect(
+            wiring.coordinator === preBuilt,
+            "wirePersistence(coordinator:) must reuse the caller's instance, not silently build a second one"
+        )
+    }
+
+    /// F12 — `SettingsWindowController.windowWillClose` used to spawn an unstructured `Task` with a
+    /// discarded handle for the commit-on-close write. `terminate` had nothing to await, so a
+    /// close-settings-then-⌘Q sequence could quit before the write ever ran. The fix retains the
+    /// handle as `pendingCloseCommit` and threads it into `terminate(awaitingSettingsCommit:)`; this
+    /// drives a slow settings write, closes the window, and requires `terminate` not to reply until
+    /// that write has actually landed.
+    @Test("terminate awaits an in-flight settings close-commit before replying (review 2026-08-22, F12)")
+    func terminateAwaitsSettingsCloseCommitBeforeReplying() async throws {
+        let clock = TestClock()
+        let store = SessionStore(container: try makeTestContainer())
+        let settingsStore = SpySettingsStoring()
+        await settingsStore.setWriteDelay(.milliseconds(100))
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
+        let notificationCenter = NotificationCenter()
+        let wiring = await AppComposition.wirePersistence(
+            controller: controller, menuBar: menuBar, store: store, settingsStore: settingsStore,
+            storeIsDurable: true, notificationCenter: notificationCenter
+        )
+
+        let windowController = wiring.settingsWindowController
+        windowController.show() // realize the window so windowWillClose has something to close
+        windowController.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+        let closeCommit = windowController.pendingCloseCommit
+        #expect(closeCommit != nil, "the close must have produced a retained handle to await")
+
+        var replyCount = 0
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            _ = AppComposition.terminate(
+                coordinator: wiring.coordinator, awaiting: wiring.restored,
+                awaitingSettingsCommit: closeCommit
+            ) { _ in
+                replyCount += 1
+                continuation.resume()
+            }
+        }
+
+        #expect(replyCount == 1)
+        let saved = await settingsStore.savedSettings
+        #expect(saved.count == 1, "the close-commit write must have landed before terminate replied")
+        withExtendedLifetime(controller) {}
+    }
+
     @Test("makePersistence wires the coordinator to observe the given controller")
     func makePersistenceWiresObservation() async throws {
         let container = try makeTestContainer()
@@ -375,7 +447,8 @@ struct CompositionSettingsWiringTests {
         )
         try await settingsStore.saveSettings(stored)
 
-        let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
+        let clock = TestClock()
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
         let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar,
             store: SessionStore(container: container), settingsStore: settingsStore,
@@ -385,12 +458,23 @@ struct CompositionSettingsWiringTests {
         #expect(wiring.settingsController.focusDuration == stored.focusDuration)
         #expect(wiring.settingsController.overtimeEnabled == false)
         // T11's one-shot-override baseline was seeded too — a start() with an override still
-        // carries the stored rhythm's other five values.
-        controller.start(focusDuration: .seconds(120), title: nil)
-        if case .focus(let remaining) = controller.state {
-            #expect(remaining == .seconds(120))
-        } else {
-            Issue.record("expected .focus")
+        // carries the stored rhythm's other five values. `remaining == .seconds(120)` alone only
+        // echoes the input back; it holds even if `applyCommittedSettings(loadedRhythm)` were
+        // deleted from `wirePersistence` entirely, since `start`'s own `mvpDefaults` fallback also
+        // seeds `focusDuration` from its argument (review 2026-08-22, F21). Driving the override to
+        // completion and checking `overtimeEnabled` — false in `stored`, true in `mvpDefaults` — is
+        // what actually distinguishes "seeded from the stored rhythm" from "seeded from the
+        // fallback", the same technique `SessionControllerOneShotOverrideTests` uses.
+        controller.start(focusDuration: .seconds(120), title: nil) // a one-shot override
+        clock.advance(by: .seconds(120))
+        controller.tick()
+        switch controller.state {
+        case .overtime:
+            Issue.record("overtimeEnabled: false from the stored rhythm must govern — seeing overtime means the one-shot-override baseline was never actually seeded from wirePersistence's loaded rhythm")
+        case .breakRunning:
+            break // expected: overtime off completes the focus, autoStart on (stored) chains into the break
+        default:
+            Issue.record("expected the focus to complete into a running break, got \(controller.state)")
         }
     }
 

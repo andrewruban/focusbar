@@ -302,6 +302,17 @@ final class SessionPersistenceCoordinator {
         self.settingsStore = settingsStore
     }
 
+    /// The fixed MVP numbers offered when no stored rhythm can be used — a fresh install, a
+    /// genuinely corrupted row, or a launch-read that threw (AC-04b).
+    private static let deepWorkFallback = AppSettings(
+        focusDuration: RhythmPreset.deepWork.focusDuration,
+        shortBreakDuration: RhythmPreset.deepWork.shortBreakDuration,
+        longBreakDuration: RhythmPreset.deepWork.longBreakDuration,
+        focusesBeforeLongBreak: RhythmPreset.deepWork.focusesBeforeLongBreak,
+        overtimeEnabled: true,
+        autoStartEnabled: false
+    )
+
     /// Settings launch-restore (T7, AC-02/AC-04b). No row (fresh install) offers Deep Work's
     /// numbers with no notice (data-model.md: "no seed row... read exactly like nothing stored
     /// yet", same fallback value AC-04b uses for a genuinely corrupted row, two distinct causes
@@ -310,16 +321,24 @@ final class SessionPersistenceCoordinator {
     /// other fields, and both behaviour toggles, are never touched — and queues
     /// `.corruptedSettings`. A fully valid row is offered back unchanged (AC-02).
     func loadSettingsAtLaunch() async -> AppSettings {
-        guard let settingsStore, let loaded = try? await settingsStore.loadSettings() else {
-            return AppSettings(
-                focusDuration: RhythmPreset.deepWork.focusDuration,
-                shortBreakDuration: RhythmPreset.deepWork.shortBreakDuration,
-                longBreakDuration: RhythmPreset.deepWork.longBreakDuration,
-                focusesBeforeLongBreak: RhythmPreset.deepWork.focusesBeforeLongBreak,
-                overtimeEnabled: true,
-                autoStartEnabled: false
-            )
+        guard let settingsStore else { return Self.deepWorkFallback }
+
+        // A THROW here is a genuinely broken read against an open store — distinct from `loaded ==
+        // nil`, the ordinary "no row yet" fresh-install case (data-model.md: both fall back to the
+        // same Deep Work numbers, but only the throw is a fault worth telling the Engineer about).
+        // Collapsing both into one `try?` silently presented a broken read exactly as a working,
+        // empty app — the outcome spec §2 forbids (review 2026-08-22, F4).
+        let loaded: AppSettings?
+        do {
+            loaded = try await settingsStore.loadSettings()
+        } catch {
+            loaded = nil
+            undurableNotices.insert(.corruptedSettings)
+            if pendingNotice == nil || Self.rank(.corruptedSettings) < Self.rank(pendingNotice!) {
+                pendingNotice = .corruptedSettings
+            }
         }
+        guard let loaded else { return Self.deepWorkFallback }
 
         var anyFieldInvalid = false
         let focusDuration = Self.validatedOrDeepWorkFallback(loaded.focusDuration, deepWork: RhythmPreset.deepWork.focusDuration, invalid: &anyFieldInvalid)
@@ -372,7 +391,19 @@ final class SessionPersistenceCoordinator {
             try await settingsStore.saveSettings(settings)
             consecutiveSettingsWriteFailures = 0
             undurableNotices.remove(.settingsWriteFailure)
-            if pendingNotice == .settingsWriteFailure { await refreshPendingNotice() }
+            // A "successful" write into a non-durable (in-memory-fallback) store discards the
+            // rhythm just as surely as a thrown error would — `markStoreNotDurable()`'s own
+            // `.historyUnavailable` notice only speaks to history, and if the Engineer already
+            // dismissed it once, staying silent here would let every later commit vanish with no
+            // warning (review 2026-08-22, F14). Re-assert it on every such write.
+            if !isStoreDurable {
+                undurableNotices.insert(.historyUnavailable)
+                if pendingNotice == nil || Self.rank(.historyUnavailable) < Self.rank(pendingNotice!) {
+                    pendingNotice = .historyUnavailable
+                }
+            } else if pendingNotice == .settingsWriteFailure {
+                await refreshPendingNotice()
+            }
         } catch {
             consecutiveSettingsWriteFailures += 1
             undurableNotices.insert(.settingsWriteFailure)
@@ -812,9 +843,15 @@ final class SessionPersistenceCoordinator {
     /// failed/overran its budget) and has NOT been discarded — not that the current session may
     /// not be saved, which is what the pre-fix code told the Engineer.
     func markStoreNotDurable() {
+        isStoreDurable = false
         undurableNotices.insert(.historyUnavailable)
         pendingNotice = .historyUnavailable
     }
+
+    /// Set once at composition time by `markStoreNotDurable()`; read by `commitSettings` so a
+    /// settings write into the fallback container re-warns instead of reporting a clean success
+    /// (F14 above).
+    private var isStoreDurable = true
 
     /// Re-reads which notices are pending and picks the one to show, by priority. Called when the
     /// popover is about to open (spec AC-01/05/05b/10: "the next popover open").
@@ -824,9 +861,21 @@ final class SessionPersistenceCoordinator {
     /// needs warning about, so those are still shown, just not across a relaunch (ADR-0005's
     /// "degrade to in-memory for this session").
     func refreshPendingNotice() async {
-        let durable = (try? await store.pendingNotices()) ?? []
-        let pending = durable.union(undurableNotices)
+        let pending = await allPendingNotices
         pendingNotice = Self.noticePriority.first { pending.contains($0) }
+    }
+
+    /// Every notice currently pending, durable and in-memory together — not just the one
+    /// `pendingNotice` surfaces by priority. `pendingNotice` is a single nullable field, so a test
+    /// that only checks it against every OTHER class is tautological the moment the first
+    /// `== expected` assertion holds (review 2026-08-22, F8): this exposes the real underlying set,
+    /// which can genuinely hold more than one member even though only its highest-priority entry is
+    /// ever shown.
+    var allPendingNotices: Set<PendingNotice> {
+        get async {
+            let durable = (try? await store.pendingNotices()) ?? []
+            return durable.union(undurableNotices)
+        }
     }
 
     /// Durably clears the currently shown notice, then re-checks for another pending one.

@@ -30,6 +30,12 @@ struct RhythmDurationValidatorTests {
         }
     }
 
+    @Test("an input past Duration's Int64-seconds overflow ceiling is rejected, not accepted-then-crashing (review 2026-08-22, F11)")
+    func overflowingMinutesRejectedNotCrashed() {
+        // 1e30 minutes reproduced a real trap in `Duration.seconds(_:)` before this guard existed.
+        #expect(RhythmDurationValidator.validate("1e30") == .invalid(RhythmDurationValidator.errorMessage))
+    }
+
     @Test("a valid stored duration in seconds round-trips")
     func validStoredSeconds() {
         #expect(RhythmDurationValidator.validate(storedSeconds: 1500) == .valid(.seconds(1500)))

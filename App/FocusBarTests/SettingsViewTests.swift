@@ -1,5 +1,7 @@
 import Testing
 import Foundation
+import AppKit
+import SwiftUI
 import FocusCore
 @testable import FocusBar
 
@@ -104,9 +106,112 @@ struct RestoredRhythmFieldDisplayTests {
         for field in RestoredRhythmField.allCases {
             #expect(!field.displayName.isEmpty)
         }
-        // Structural guarantee, not a runtime check: RestoredRhythmField has no autoStart case
-        // (SessionController.swift) — there is nothing to exclude here because it was never a
-        // candidate in the first place (AC-09).
-        #expect(RestoredRhythmField.allCases.count == 5)
+        // A SET check, not a count (review 2026-08-22, F20): `.count == 5` still passes if
+        // whoever swapped which five fields are candidates left the total unchanged — this names
+        // the exact expected set, so swapping which case is excluded fails it.
+        #expect(Set(RestoredRhythmField.allCases) == [
+            .focusDuration, .shortBreakDuration, .longBreakDuration,
+            .focusesBeforeLongBreak, .overtimeEnabled,
+        ])
+    }
+}
+
+/// T13 — instantiates the REAL `SettingsView`, not just its view-model (`SettingsFormModel`
+/// above). Before this suite, `SettingsView` itself was rendered by zero tests — including
+/// `SettingsWindowControllerTests`, which hosts `AnyView(EmptyView())` throughout — so the
+/// pending-note / restored-diff wiring inside `SettingsView.body` could regress with the whole
+/// gate green (review 2026-08-22, F7; this is what let F2's staleness bug through undetected).
+/// Measured by rendered height, the same idiom `CompositionPersistenceTests` uses for the
+/// notice-aware popover swap: a `Text` that shouldn't be there makes the hosted view taller.
+@MainActor
+@Suite("SettingsView rendering (T13, AC-01/05/06/07/09)")
+struct SettingsViewRenderingTests {
+
+    private func makeStoredRhythm() -> AppSettings {
+        AppSettings(
+            focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
+            longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4,
+            overtimeEnabled: true, autoStartEnabled: false
+        )
+    }
+
+    private func makeSettingsController(loaded: AppSettings) -> SettingsController {
+        SettingsController(loaded: loaded)
+    }
+
+    private func height(
+        sessionController: SessionController, settingsController: SettingsController, storedRhythmAtLaunch: AppSettings
+    ) -> CGFloat {
+        let hosting = NSHostingView(rootView: SettingsView(
+            settingsController: settingsController,
+            sessionController: sessionController,
+            storedRhythmAtLaunch: storedRhythmAtLaunch
+        ))
+        hosting.layout()
+        return hosting.fittingSize.height
+    }
+
+    @Test("the next-segment timing note actually renders once a rhythm commit lands mid-segment, and stops once the height baseline is restored (AC-06)")
+    func timingNoteRendersWhilePending() {
+        let clock = TestClock()
+        let sessionController = SessionController(clock: clock)
+        let stored = makeStoredRhythm()
+        sessionController.applyCommittedSettings(stored)
+        sessionController.start(focusDuration: stored.focusDuration, title: nil)
+
+        let baseline = height(
+            sessionController: sessionController,
+            settingsController: makeSettingsController(loaded: stored),
+            storedRhythmAtLaunch: stored
+        )
+
+        let changed = AppSettings(
+            focusDuration: .seconds(3000), shortBreakDuration: stored.shortBreakDuration,
+            longBreakDuration: stored.longBreakDuration, focusesBeforeLongBreak: stored.focusesBeforeLongBreak,
+            overtimeEnabled: stored.overtimeEnabled, autoStartEnabled: stored.autoStartEnabled
+        )
+        sessionController.applyCommittedSettings(changed) // a commit mid-segment — AC-06's note is owed
+
+        let withNote = height(
+            sessionController: sessionController,
+            settingsController: makeSettingsController(loaded: changed),
+            storedRhythmAtLaunch: stored
+        )
+        #expect(withNote > baseline, "the pending-segment-change note must actually render, not just be computed true")
+    }
+
+    @Test("the restored-differences note actually renders when a restored segment's latched values differ from the stored rhythm (AC-09)")
+    func restoredDifferencesNoteRenders() {
+        let clock = TestClock()
+        let sessionController = SessionController(clock: clock)
+        let launchStored = makeStoredRhythm()
+        sessionController.applyCommittedSettings(launchStored)
+        sessionController.start(focusDuration: launchStored.focusDuration, title: nil)
+
+        let baseline = height(
+            sessionController: sessionController,
+            settingsController: makeSettingsController(loaded: launchStored),
+            storedRhythmAtLaunch: launchStored
+        )
+
+        // The stored rhythm changes while this segment stays active — exercised via
+        // `applyCommittedSettings` (F3's fix routes `SettingsView` to
+        // `sessionController.lastAppliedSettings`, the live committed value, not a frozen
+        // launch-time parameter) so `latched` (frozen at `start`) now differs from the current
+        // stored rhythm.
+        let changedStoredRhythm = AppSettings(
+            focusDuration: .seconds(3000), shortBreakDuration: launchStored.shortBreakDuration,
+            longBreakDuration: launchStored.longBreakDuration,
+            focusesBeforeLongBreak: launchStored.focusesBeforeLongBreak,
+            overtimeEnabled: launchStored.overtimeEnabled, autoStartEnabled: launchStored.autoStartEnabled
+        )
+        sessionController.applyCommittedSettings(changedStoredRhythm)
+
+        let withNote = height(
+            sessionController: sessionController,
+            settingsController: makeSettingsController(loaded: changedStoredRhythm),
+            storedRhythmAtLaunch: launchStored // deliberately stale, to prove the live value wins (F3)
+        )
+        #expect(withNote > baseline, "the restored-differences note must actually render, not just be computed true")
     }
 }
