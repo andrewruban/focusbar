@@ -850,7 +850,9 @@ final class SessionPersistenceCoordinator {
 
     /// Set once at composition time by `markStoreNotDurable()`; read by `commitSettings` so a
     /// settings write into the fallback container re-warns instead of reporting a clean success
-    /// (F14 above).
+    /// (F14 above). `@ObservationIgnored` — no view reads it directly; see `lastCase`'s doc above
+    /// for the rule this follows (review round 2, G10: this property had drifted from it).
+    @ObservationIgnored
     private var isStoreDurable = true
 
     /// Re-reads which notices are pending and picks the one to show, by priority. Called when the

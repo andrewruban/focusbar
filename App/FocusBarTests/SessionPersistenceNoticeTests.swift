@@ -84,7 +84,7 @@ struct SessionPersistenceNoticeTests {
 @Suite("NoticeBannerView — copy per notice kind")
 struct NoticeBannerViewTests {
 
-    @Test("each of the four notice kinds has distinct, non-empty copy")
+    @Test("every notice kind has distinct, non-empty copy (review round 2, G15: PendingNotice has grown past four cases)")
     func distinctCopyPerKind() {
         let texts = PendingNotice.allCases.map { NoticeBannerView.text(for: $0) }
         #expect(Set(texts).count == PendingNotice.allCases.count, "every kind must have distinct copy")

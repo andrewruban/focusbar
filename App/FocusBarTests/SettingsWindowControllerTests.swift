@@ -69,6 +69,32 @@ struct SettingsWindowControllerTests {
         #expect(commitCount == 1)
     }
 
+    @Test("typed-but-never-committed field text does not reach commit-on-close (review round 2, G14)")
+    func unsubmittedFieldTextIsNotCommitted() async throws {
+        let settingsController = makeSettingsController()
+        let model = SettingsFormModel(controller: settingsController)
+        var committed: AppSettings?
+        settingsController.onCommit = { committed = $0 }
+        let sut = SettingsWindowController(settingsController: settingsController) {
+            AnyView(EmptyView())
+        }
+        sut.show()
+
+        // Typed, but `onCommit`/`commitFocusText()` never fires — the field's own `TextField`
+        // commits on Return, not on every keystroke or on focus loss, so this text never reaches
+        // `SettingsController.stagedSettings` at all (CONTEXT.md "Commit-on-close" scopes closing to
+        // the ACCUMULATED STAGED edits, not raw field text).
+        model.focusText = "99"
+
+        sut.window?.performClose(nil)
+        try await Task.sleep(for: .milliseconds(50))
+
+        #expect(
+            committed?.focusDuration == .seconds(1500),
+            "unsubmitted text must not silently become the committed rhythm — only an explicit commitFocusText() stages it"
+        )
+    }
+
     @Test("the app's activation policy (no Dock icon) is unaffected by the window opening or closing")
     func activationPolicyUnaffected() {
         let app = NSApplication.shared

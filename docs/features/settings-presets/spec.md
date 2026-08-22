@@ -326,19 +326,23 @@ user-visible location, and is never transmitted off the device
 
 ## 8. Open questions
 
-- [ ] Does a failed settings write consume the same consecutive-failure budget that warns the Engineer
+- [x] Does a failed settings write consume the same consecutive-failure budget that warns the Engineer
       their session is unprotected? Sharing it breaks the warning in both directions — a successful
       settings write resets the count and hides real session-write failures, while a failed one diverts
       wake-time realignment onto an in-memory anchor. Default now: settings failures are counted and
-      surfaced separately from session-durability failures. — owner: Tech Lead, due: before `sdd:design`
+      surfaced separately from session-durability failures. — owner: Tech Lead, due: before `sdd:design`.
+      **Closed** by ADR-0002 (review round 2, G16): `consecutiveSettingsWriteFailures` is fully
+      independent of the session counter.
 - [ ] Where exactly does the "applies from the next segment" statement live, for both an in-progress
       edit (AC-06, AC-07) and a session restored across a rhythm change (AC-09) — the settings window,
       the popover, or both? Default now: an inline note in the settings window naming the values in
       force for the current segment, shown only while they differ; the popover is unchanged. — owner:
       PM, due: before `sdd:tasks`
-- [ ] Is Custom purely derived by comparing the four numbers, or is a marker stored? Default now: purely
+- [x] Is Custom purely derived by comparing the four numbers, or is a marker stored? Default now: purely
       derived — nothing extra is stored, so a stored label can never disagree with the numbers. —
-      owner: Tech Lead, due: before `sdd:data-model`
+      owner: Tech Lead, due: before `sdd:data-model`. **Closed** by ADR-0003's typed-columns shape and
+      `data-model.md`'s "What is deliberately not a stored entity" (review round 2, G16): no marker
+      exists; `ActiveRhythm` is a pure computation.
 - [ ] Does switching preset mid-cycle recompute whether the next break is long? Default now: yes — the
       threshold applies from the next segment like every other rhythm number. **Making progress toward a
       long break visible is explicitly NOT part of this feature** — it is the cycle-position display the
@@ -347,7 +351,8 @@ user-visible location, and is never transmitted off the device
       that display ships, a long break appearing or disappearing after a preset switch will look
       arbitrary to the Engineer. — owner: PM, due: revisit when the cycle-position display is scheduled
 
-- [ ] `ROADMAP.md` Months 3 and 4 were amended in this pass to move focus-intent out of `v0.3.0`; the
+- [x] `ROADMAP.md` Months 3 and 4 were amended in this pass to move focus-intent out of `v0.3.0`; the
       Month 4 entry now carries it as an addition rather than as part of its original scope. Confirm the
       amendment reads correctly before the month's work starts. — owner: Andrii R, due: before
-      `sdd:tasks`
+      `sdd:tasks`. **Confirmed** (review round 2, G16): `ROADMAP.md`'s Month 3/4 sections read
+      correctly as amended.

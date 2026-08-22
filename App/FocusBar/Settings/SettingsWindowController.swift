@@ -44,12 +44,27 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// The close-commit's own handle, retained (not fire-and-forget) so `AppComposition.terminate`
     /// can await it before `flushBeforeExit()` — previously discarded, so a close-settings-then-⌘Q
     /// could quit before this write ever ran, silently losing the edit (review 2026-08-22, F12).
+    ///
+    /// **The durability boundary is the window CLOSING, not the app quitting** (CONTEXT.md
+    /// "Commit-on-close"; AC-01b) — `terminate` awaits this handle only once `windowWillClose` has
+    /// actually produced one. A ⌘Q while the settings window is STILL OPEN commits nothing: staged,
+    /// uncommitted edits in an open window are discarded at quit exactly as AC-01b implies by
+    /// scoping "commit-on-close edits" to the close action, never to quit. This is a deliberate
+    /// consequence of the boundary, not an oversight (review round 2, G13 — flagged as an
+    /// undocumented hole; documented here rather than changed, since forcing a commit from
+    /// `terminate` would let staged-but-not-yet-validated field text bypass the window's own
+    /// AC-03/AC-04 inline validation).
     private(set) var pendingCloseCommit: Task<Void, Never>?
 
     /// Commit-on-close (AC-01b: "closing it returns the app to ordinary menu-bar-only operation
     /// with any commit-on-close edits already in force"). Detached, since `windowWillClose` itself
     /// is synchronous and `commitOnClose()` is not — but the handle is kept, unlike a bare
     /// fire-and-forget `Task`, precisely so quit-time code has something to wait on.
+    ///
+    /// AppKit delivers this once per genuine close (there is one window, reused rather than
+    /// recreated — `show()`'s `isReleasedWhenClosed = false`), so overwriting any prior handle here
+    /// is safe: by the time a SECOND close could occur, the window was reopened via `show()` first,
+    /// meaning the Engineer already saw whatever the first close committed.
     func windowWillClose(_ notification: Notification) {
         pendingCloseCommit = Task { @MainActor [settingsController] in
             await settingsController.commitOnClose()
