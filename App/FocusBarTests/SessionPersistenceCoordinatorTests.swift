@@ -1,7 +1,9 @@
 import Testing
 import Foundation
 import AppKit
+import SwiftData
 import FocusCore
+import FocusData
 @testable import FocusBar
 
 /// A call-recording double for SessionStoring — proves what the coordinator does, not what a
@@ -459,5 +461,97 @@ struct SessionPersistenceCoordinatorSettingsWriteTests {
         await settingsStore.setShouldThrowOnWrite(false)
         await coordinator.commitSettings(makeAppSettings())
         #expect(coordinator.consecutiveSettingsWriteFailures == 0)
+    }
+}
+
+@MainActor
+@Suite("SessionPersistenceCoordinator — settings launch-restore (T7, AC-02/AC-04b)")
+struct SessionPersistenceCoordinatorSettingsRestoreTests {
+
+    private func makeAppSettings(
+        focusDuration: Duration = .seconds(1500),
+        shortBreakDuration: Duration = .seconds(300),
+        longBreakDuration: Duration = .seconds(900),
+        focusesBeforeLongBreak: Int = 4,
+        overtimeEnabled: Bool = false,
+        autoStartEnabled: Bool = true
+    ) -> AppSettings {
+        AppSettings(
+            focusDuration: focusDuration, shortBreakDuration: shortBreakDuration,
+            longBreakDuration: longBreakDuration, focusesBeforeLongBreak: focusesBeforeLongBreak,
+            overtimeEnabled: overtimeEnabled, autoStartEnabled: autoStartEnabled
+        )
+    }
+
+    @Test("a clean stored rhythm loads and is offered unchanged at launch (AC-02)")
+    func cleanRhythmLoadsUnchanged() async throws {
+        let settingsStore = SettingsStore(container: try makeTestContainer())
+        let clean = makeAppSettings()
+        try await settingsStore.saveSettings(clean)
+        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), settingsStore: settingsStore)
+
+        let loaded = await coordinator.loadSettingsAtLaunch()
+
+        #expect(loaded == clean)
+        #expect(coordinator.pendingNotice == nil)
+    }
+
+    @Test("no row present (fresh install) offers Deep Work with no notice")
+    func freshInstallOffersDeepWorkWithNoNotice() async throws {
+        let settingsStore = SettingsStore(container: try makeTestContainer())
+        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), settingsStore: settingsStore)
+
+        let loaded = await coordinator.loadSettingsAtLaunch()
+
+        #expect(loaded.focusDuration == RhythmPreset.deepWork.focusDuration)
+        #expect(loaded.shortBreakDuration == RhythmPreset.deepWork.shortBreakDuration)
+        #expect(loaded.longBreakDuration == RhythmPreset.deepWork.longBreakDuration)
+        #expect(loaded.focusesBeforeLongBreak == RhythmPreset.deepWork.focusesBeforeLongBreak)
+        #expect(coordinator.pendingNotice == nil)
+    }
+
+    @Test("a corrupted focus duration falls back to Deep Work's number for that field alone, with a distinct notice (AC-04b)")
+    func corruptedFieldFallsBackWithDistinctNotice() async throws {
+        let container = try makeTestContainer()
+        let context = ModelContext(container)
+        context.insert(StoredSettings(
+            focusSeconds: -1, // corrupted
+            shortBreakSeconds: 300, longBreakSeconds: 900,
+            focusesBeforeLongBreak: 4, overtimeEnabled: false, autoStartEnabled: true
+        ))
+        try context.save()
+        let settingsStore = SettingsStore(container: container)
+        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), settingsStore: settingsStore)
+
+        let loaded = await coordinator.loadSettingsAtLaunch()
+
+        #expect(loaded.focusDuration == RhythmPreset.deepWork.focusDuration, "the corrupted field falls back to Deep Work's number")
+        #expect(loaded.shortBreakDuration == .seconds(300), "an untouched valid field is never overwritten")
+        #expect(loaded.focusesBeforeLongBreak == 4)
+        #expect(loaded.overtimeEnabled == false)
+        #expect(loaded.autoStartEnabled == true)
+
+        await coordinator.refreshPendingNotice()
+        #expect(coordinator.pendingNotice == .corruptedSettings)
+        #expect(NoticeBannerView.text(for: .corruptedSettings) != NoticeBannerView.text(for: .unrestorableState))
+    }
+
+    @Test("a corrupted threshold below one falls back independently of the duration fields (AC-04b)")
+    func corruptedThresholdFallsBackIndependently() async throws {
+        let container = try makeTestContainer()
+        let context = ModelContext(container)
+        context.insert(StoredSettings(
+            focusSeconds: 1500, shortBreakSeconds: 300, longBreakSeconds: 900,
+            focusesBeforeLongBreak: 0, // corrupted
+            overtimeEnabled: false, autoStartEnabled: true
+        ))
+        try context.save()
+        let settingsStore = SettingsStore(container: container)
+        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), settingsStore: settingsStore)
+
+        let loaded = await coordinator.loadSettingsAtLaunch()
+
+        #expect(loaded.focusesBeforeLongBreak == RhythmPreset.deepWork.focusesBeforeLongBreak)
+        #expect(loaded.focusDuration == .seconds(1500), "the valid duration fields are untouched")
     }
 }

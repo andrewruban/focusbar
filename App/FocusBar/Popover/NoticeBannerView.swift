@@ -36,6 +36,8 @@ struct NoticeBannerView: View {
             return "This session currently can't be saved."
         case .settingsWriteFailure:
             return "Your rhythm couldn't be saved."
+        case .corruptedSettings:
+            return "Part of your saved rhythm couldn't be used, so it was reset to the Deep Work default."
         }
     }
 }

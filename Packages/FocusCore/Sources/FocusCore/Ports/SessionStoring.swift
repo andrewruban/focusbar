@@ -64,6 +64,11 @@ public enum PendingNotice: Sendable, Hashable, CaseIterable {
     /// durable — distinct from `writeFailure` (the session one) so a broken settings write is
     /// never read as, and never masks, a session-loss warning.
     case settingsWriteFailure
+    /// settings-presets T7, AC-04b: a stored rhythm read back at launch had one or more fields
+    /// fail the same floor rule the settings window enforces on input — falls back to Deep Work's
+    /// number for just those fields, and this notice says so. Distinct from `unrestorableState`
+    /// (a whole *session* reset), since only part of the rhythm was unusable, never all of it.
+    case corruptedSettings
 }
 
 /// The result of a history load: the readable records, plus whether at least one row was

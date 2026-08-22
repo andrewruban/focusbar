@@ -22,6 +22,13 @@ enum RhythmDurationValidator {
         guard seconds.isFinite, seconds > 0 else { return .invalid(errorMessage) }
         return .valid(.seconds(seconds))
     }
+
+    /// AC-04b, as used by `SessionPersistenceCoordinator.loadSettingsAtLaunch()`: `SettingsStore`
+    /// already guards non-finite/out-of-range seconds down to `.zero` before this ever runs (T3),
+    /// so the floor check here only needs `Duration`'s own ordering — no re-parsing of seconds.
+    static func validate(_ duration: Duration) -> ValidatedDuration {
+        duration > .zero ? .valid(duration) : .invalid(errorMessage)
+    }
 }
 
 /// The result of validating the long-break threshold: an accepted whole number, or the AC-04

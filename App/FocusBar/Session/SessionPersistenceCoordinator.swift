@@ -29,7 +29,7 @@ final class SessionPersistenceCoordinator {
     private(set) var pendingNotice: PendingNotice?
 
     /// The order a notice is shown in when more than one is pending — most urgent first.
-    private static let noticePriority: [PendingNotice] = [.unrestorableState, .writeFailure, .settingsWriteFailure, .damagedHistory, .restoreBanner]
+    private static let noticePriority: [PendingNotice] = [.unrestorableState, .writeFailure, .settingsWriteFailure, .corruptedSettings, .damagedHistory, .restoreBanner]
 
     /// The last state *case* observed — compared by case, never by payload, since
     /// `.focus(remaining:)` changes its associated value every tick with no case change owed.
@@ -300,6 +300,64 @@ final class SessionPersistenceCoordinator {
     init(store: any SessionStoring, settingsStore: (any SettingsStoring)? = nil) {
         self.store = store
         self.settingsStore = settingsStore
+    }
+
+    /// Settings launch-restore (T7, AC-02/AC-04b). No row (fresh install) offers Deep Work's
+    /// numbers with no notice (data-model.md: "no seed row... read exactly like nothing stored
+    /// yet", same fallback value AC-04b uses for a genuinely corrupted row, two distinct causes
+    /// sharing one recovery value by design). A row present but failing the floor rule on one or
+    /// more of the four numbers falls back to Deep Work's number for just those fields — the
+    /// other fields, and both behaviour toggles, are never touched — and queues
+    /// `.corruptedSettings`. A fully valid row is offered back unchanged (AC-02).
+    func loadSettingsAtLaunch() async -> AppSettings {
+        guard let settingsStore, let loaded = try? await settingsStore.loadSettings() else {
+            return AppSettings(
+                focusDuration: RhythmPreset.deepWork.focusDuration,
+                shortBreakDuration: RhythmPreset.deepWork.shortBreakDuration,
+                longBreakDuration: RhythmPreset.deepWork.longBreakDuration,
+                focusesBeforeLongBreak: RhythmPreset.deepWork.focusesBeforeLongBreak,
+                overtimeEnabled: true,
+                autoStartEnabled: false
+            )
+        }
+
+        var anyFieldInvalid = false
+        let focusDuration = Self.validatedOrDeepWorkFallback(loaded.focusDuration, deepWork: RhythmPreset.deepWork.focusDuration, invalid: &anyFieldInvalid)
+        let shortBreakDuration = Self.validatedOrDeepWorkFallback(loaded.shortBreakDuration, deepWork: RhythmPreset.deepWork.shortBreakDuration, invalid: &anyFieldInvalid)
+        let longBreakDuration = Self.validatedOrDeepWorkFallback(loaded.longBreakDuration, deepWork: RhythmPreset.deepWork.longBreakDuration, invalid: &anyFieldInvalid)
+        let focusesBeforeLongBreak: Int
+        switch LongBreakThresholdValidator.validate(stored: loaded.focusesBeforeLongBreak) {
+        case .valid(let value):
+            focusesBeforeLongBreak = value
+        case .invalid:
+            focusesBeforeLongBreak = RhythmPreset.deepWork.focusesBeforeLongBreak
+            anyFieldInvalid = true
+        }
+
+        if anyFieldInvalid {
+            undurableNotices.insert(.corruptedSettings)
+            if pendingNotice == nil || Self.rank(.corruptedSettings) < Self.rank(pendingNotice!) {
+                pendingNotice = .corruptedSettings
+            }
+        }
+
+        return AppSettings(
+            focusDuration: focusDuration,
+            shortBreakDuration: shortBreakDuration,
+            longBreakDuration: longBreakDuration,
+            focusesBeforeLongBreak: focusesBeforeLongBreak,
+            overtimeEnabled: loaded.overtimeEnabled,
+            autoStartEnabled: loaded.autoStartEnabled
+        )
+    }
+
+    private static func validatedOrDeepWorkFallback(_ duration: Duration, deepWork: Duration, invalid: inout Bool) -> Duration {
+        switch RhythmDurationValidator.validate(duration) {
+        case .valid(let value): return value
+        case .invalid:
+            invalid = true
+            return deepWork
+        }
     }
 
     /// The settings write path (T6) — `SettingsController.onCommit` (T5's seam) is wired to call

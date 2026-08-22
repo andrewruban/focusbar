@@ -18,7 +18,7 @@ private let containerCreationLock = NSLock()
 /// An in-memory container — the default for a test that only needs a real store's semantics.
 func makeTestContainer() throws -> ModelContainer {
     try makeTestContainer(configuration: ModelConfiguration(
-        schema: Schema(versionedSchema: SchemaV1.self), isStoredInMemoryOnly: true
+        schema: Schema(versionedSchema: SchemaV2.self), isStoredInMemoryOnly: true
     ))
 }
 
@@ -26,7 +26,7 @@ func makeTestContainer() throws -> ModelContainer {
 /// thing (restore latency against a seeded history, durability across a reopen).
 func makeTestContainer(at url: URL) throws -> ModelContainer {
     try makeTestContainer(configuration: ModelConfiguration(
-        schema: Schema(versionedSchema: SchemaV1.self), url: url
+        schema: Schema(versionedSchema: SchemaV2.self), url: url
     ))
 }
 
@@ -34,7 +34,7 @@ private func makeTestContainer(configuration: ModelConfiguration) throws -> Mode
     containerCreationLock.lock()
     defer { containerCreationLock.unlock() }
     return try ModelContainer(
-        for: Schema(versionedSchema: SchemaV1.self),
+        for: Schema(versionedSchema: SchemaV2.self),
         migrationPlan: SessionSchemaMigrationPlan.self,
         configurations: configuration
     )
