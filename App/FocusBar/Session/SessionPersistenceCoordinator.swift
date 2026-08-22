@@ -390,26 +390,26 @@ final class SessionPersistenceCoordinator {
         do {
             try await settingsStore.saveSettings(settings)
             consecutiveSettingsWriteFailures = 0
-            undurableNotices.remove(.settingsWriteFailure)
-            // A "successful" write into a non-durable (in-memory-fallback) store discards the
-            // rhythm just as surely as a thrown error would — `markStoreNotDurable()`'s own
-            // `.historyUnavailable` notice only speaks to history, and if the Engineer already
-            // dismissed it once, staying silent here would let every later commit vanish with no
-            // warning (review 2026-08-22, F14). Re-assert it on every such write.
-            if !isStoreDurable {
-                undurableNotices.insert(.historyUnavailable)
-                if pendingNotice == nil || Self.rank(.historyUnavailable) < Self.rank(pendingNotice!) {
-                    pendingNotice = .historyUnavailable
+            if isStoreDurable {
+                undurableNotices.remove(.settingsWriteFailure)
+                if pendingNotice == .settingsWriteFailure {
+                    await refreshPendingNotice()
                 }
-            } else if pendingNotice == .settingsWriteFailure {
-                await refreshPendingNotice()
+                return
             }
         } catch {
             consecutiveSettingsWriteFailures += 1
-            undurableNotices.insert(.settingsWriteFailure)
-            if pendingNotice == nil || Self.rank(.settingsWriteFailure) < Self.rank(pendingNotice!) {
-                pendingNotice = .settingsWriteFailure
-            }
+        }
+        // Either the write threw, or it "succeeded" against a non-durable (in-memory-fallback)
+        // store — which discards the rhythm just as surely as a thrown error would. Both land on
+        // `.settingsWriteFailure`, never `.historyUnavailable`: that notice names the HISTORY
+        // store's own open/migration failure, a different cause, and reusing it here re-committed
+        // the exact misattribution AC-10 exists to prevent (review 2026-08-22, F14; the reuse
+        // survived that fix and was caught again in review round 2, G4). Re-asserted on every such
+        // write so a dismissed notice doesn't let a later commit vanish silently.
+        undurableNotices.insert(.settingsWriteFailure)
+        if pendingNotice == nil || Self.rank(.settingsWriteFailure) < Self.rank(pendingNotice!) {
+            pendingNotice = .settingsWriteFailure
         }
     }
 

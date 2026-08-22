@@ -75,7 +75,12 @@ final class SessionController {
     /// override would keep feeding `startNext()`/auto-start for the rest of the cycle (review
     /// 2026-08-22, F1).
     func start(focusDuration: Duration, title: String?) {
-        let base = lastAppliedSettings ?? .mvpDefaults(focusDuration: focusDuration)
+        // The un-seeded fallback's focus duration must NEVER be the override itself — production
+        // always seeds `lastAppliedSettings` before any `start` can be reached (T14's `wirePersistence`
+        // guarantee), but if it somehow weren't, using `focusDuration` here would re-latch the very
+        // override this method exists to un-latch below, via `updateSettings(base)` (review round 2,
+        // G12 — the same class of bug F1 fixed, in this narrower fallback path).
+        let base = lastAppliedSettings ?? .mvpDefaults(focusDuration: RhythmPreset.deepWork.focusDuration)
         let settings = AppSettings(
             focusDuration: focusDuration,
             shortBreakDuration: base.shortBreakDuration,
@@ -87,6 +92,11 @@ final class SessionController {
         try? engine.start(settings: settings, title: title)
         engine.updateSettings(base)
         refresh()
+        // Set AFTER `refresh()` (which resets it to `false` on this case change, along with every
+        // other segment-start bookkeeping): a deliberate per-focus choice (AC-08), not a sign the
+        // stored rhythm changed while the app was closed — `restoredValuesDiffering` must not report
+        // it as an AC-09 "restored difference" (review round 2, G3).
+        isOneShotOverrideSegment = (focusDuration != base.focusDuration)
     }
 
     func pause() { engine.pause(); refresh() }
@@ -125,9 +135,24 @@ final class SessionController {
 
     /// The one timer-driven entry point — `origin: .timer`, so the persistence coordinator does not
     /// mistake a tick for Engineer input (F112). Every other command defaults to `.command`.
-    @discardableResult func tick() -> FocusSession? { let e = engine.tick(); refresh(emitting: e, origin: .timer); return e }
+    @discardableResult func tick() -> FocusSession? {
+        // Auto-start is read live only when a counting segment (focus/break) actually completes and
+        // the engine decides what comes next (contract §2.2) — not when a focus merely rolls into
+        // overtime, which reads `overtimeEnabled`, not `autoStartEnabled`, and consults nothing.
+        let priorCase = segmentCase(of: state)
+        let e = engine.tick()
+        let consulted = (priorCase == .focus && segmentCase(of: engine.state) != .overtime) || priorCase == .breakRunning
+        refresh(emitting: e, origin: .timer, consultsAutoStart: consulted)
+        return e
+    }
     @discardableResult func endFocus() -> FocusSession? { let e = engine.endFocus(); refresh(emitting: e); return e }
-    @discardableResult func finishOvertime() -> FocusSession? { let e = engine.finishOvertime(); refresh(emitting: e); return e }
+    @discardableResult func finishOvertime() -> FocusSession? {
+        // Only valid from `.overtime`; always resolves via a decision that reads live
+        // `autoStartEnabled` (contract §2.2: "record → awaitingNext; or chain if auto-start on").
+        let e = engine.finishOvertime()
+        refresh(emitting: e, consultsAutoStart: true)
+        return e
+    }
     @discardableResult func convertToBreak() -> FocusSession? { let e = engine.convertToBreak(); refresh(emitting: e); return e }
 
     // MARK: Settings forwarding (T9, AC-06/AC-07)
@@ -143,8 +168,13 @@ final class SessionController {
     /// resolved (review 2026-08-22, F2). Computing it fresh each time is self-clearing: once
     /// `snapshot().latched` catches up to `lastAppliedSettings`, this returns `false` with no extra
     /// bookkeeping.
+    ///
+    /// Also gated on `hasLiveCommitSinceSegmentStart` (review round 2, G2/G3): the raw diff above
+    /// is equally true right after a launch seed restoring a rhythm that changed while the app was
+    /// closed, or right after a one-shot override (AC-08) — neither is an Engineer edit made THIS
+    /// run, so without the gate this note falsely claimed a live edit was queued in both cases.
     var hasPendingSegmentRhythmChange: Bool {
-        guard hasActiveSegment, let applied = lastAppliedSettings else { return false }
+        guard hasActiveSegment, hasLiveCommitSinceSegmentStart, let applied = lastAppliedSettings else { return false }
         let latched = snapshot().latched
         return applied.focusDuration != latched.focusDuration ||
             applied.shortBreakDuration != latched.shortBreakDuration ||
@@ -177,6 +207,19 @@ final class SessionController {
     /// active; re-captured by `refresh()` at the instant a new segment starts.
     @ObservationIgnored private var autoStartInEffectAtSegmentStart: Bool?
 
+    /// True once a REAL (non-launch-seed) commit has landed since the current segment began —
+    /// `hasPendingSegmentRhythmChange`'s gate (review round 2, G2/G3). Reset to `false` on every
+    /// segment-case change (`refresh()`), same lifecycle as `isOneShotOverrideSegment` below.
+    @ObservationIgnored private var hasLiveCommitSinceSegmentStart = false
+
+    /// True for the lifetime of the current segment when it was opened via a one-shot override
+    /// (`start(focusDuration:title:)` with a duration differing from the stored rhythm) — AC-08,
+    /// not AC-09: a deliberate per-focus choice, not a sign the stored rhythm changed while the app
+    /// was closed, so `restoredValuesDiffering` must exclude `.focusDuration` while this is `true`
+    /// (review round 2, G3). Reset to `false` on every segment-case change (`refresh()`); set by
+    /// `start(focusDuration:title:)` itself, AFTER calling `refresh()`.
+    @ObservationIgnored private var isOneShotOverrideSegment = false
+
     /// Whether a segment is currently active — counting or paused. `.idle` has nothing latched to
     /// compare against (a commit there simply becomes tomorrow's starting point, no note owed);
     /// `.awaitingNext` has no CURRENT segment either (the prior one already completed).
@@ -191,15 +234,25 @@ final class SessionController {
     /// this via the composition root, T14) — no transition, no emit (`engine.updateSettings`'s
     /// contract): the running segment continues exactly as it started (AC-06), and the completed
     /// record it eventually emits still reflects the values it actually ran on.
-    func applyCommittedSettings(_ settings: AppSettings) {
+    ///
+    /// `isLaunchSeed` (review round 2, G2/G3): `true` for the one-time restore of a previously-saved
+    /// rhythm into a freshly-created controller (`wirePersistence`, T14) — NOT an Engineer edit, so
+    /// it must never flip `hasLiveCommitSinceSegmentStart`. `false` (the default) is every other
+    /// caller: `SettingsController.onCommit`'s real, Engineer-issued commits.
+    func applyCommittedSettings(_ settings: AppSettings, isLaunchSeed: Bool = false) {
         engine.updateSettings(settings)
-        if hasActiveSegment && autoStartInEffectAtSegmentStart == nil {
-            // A segment started before any rhythm was ever committed (a controller used
-            // standalone, never seeded via `applyCommittedSettings` before `start` — production
-            // always commits at launch first, per `wirePersistence`'s own guarantee). Treat THIS
-            // commit as the segment's own baseline retroactively, so it does not spuriously flag
-            // itself as "pending" — only a LATER commit that changes auto-start again should.
-            autoStartInEffectAtSegmentStart = settings.autoStartEnabled
+        if hasActiveSegment {
+            if autoStartInEffectAtSegmentStart == nil {
+                // A segment started before any rhythm was ever committed (a controller used
+                // standalone, never seeded via `applyCommittedSettings` before `start` — production
+                // always commits at launch first, per `wirePersistence`'s own guarantee). Treat THIS
+                // commit as the segment's own baseline retroactively, so it does not spuriously flag
+                // itself as "pending" — only a LATER commit that changes auto-start again should.
+                autoStartInEffectAtSegmentStart = settings.autoStartEnabled
+            }
+            if !isLaunchSeed {
+                hasLiveCommitSinceSegmentStart = true
+            }
         }
         lastAppliedSettings = settings
     }
@@ -208,11 +261,17 @@ final class SessionController {
     /// (T10, AC-09) — a rhythm changed while the session was interrupted lands here. Auto-start is
     /// deliberately never a candidate: it is never frozen into a segment (public-api.md §1.7), so
     /// there is nothing latched to compare it against.
+    ///
+    /// `.focusDuration` is excluded outright while `isOneShotOverrideSegment` is `true` (review
+    /// round 2, G3): a one-shot override (AC-08) deliberately makes the latched focus length differ
+    /// from the stored rhythm, and without this exclusion this method reported that deliberate
+    /// choice as if the stored rhythm had changed while the app was closed (AC-09) — a claim that
+    /// is simply untrue of a live override in the same run.
     func restoredValuesDiffering(fromStoredRhythm storedRhythm: AppSettings) -> Set<RestoredRhythmField> {
         guard hasActiveSegment else { return [] }
         let latched = snapshot().latched
         var diffs: Set<RestoredRhythmField> = []
-        if latched.focusDuration != storedRhythm.focusDuration { diffs.insert(.focusDuration) }
+        if !isOneShotOverrideSegment, latched.focusDuration != storedRhythm.focusDuration { diffs.insert(.focusDuration) }
         if latched.shortBreakDuration != storedRhythm.shortBreakDuration { diffs.insert(.shortBreakDuration) }
         if latched.longBreakDuration != storedRhythm.longBreakDuration { diffs.insert(.longBreakDuration) }
         if latched.focusesBeforeLongBreak != storedRhythm.focusesBeforeLongBreak { diffs.insert(.focusesBeforeLongBreak) }
@@ -248,16 +307,54 @@ final class SessionController {
     /// the loop is (re)started or cancelled exactly when the state crosses the counting boundary.
     /// `emitting` carries any record the triggering command produced, forwarded to the persistence
     /// observer alongside the new state.
-    private func refresh(emitting session: FocusSession? = nil, origin: StateChangeOrigin = .command) {
+    /// Case-only identity of a `TimerState`, ignoring its time payload — lets `tick()` tell "a
+    /// counting segment completed and the engine decided what's next" apart from "the same segment
+    /// just ticked down another second" or "a focus rolled into overtime" (review round 2, G1).
+    private enum SegmentCase: Equatable { case idle, focus, overtime, breakRunning, paused, awaitingNext }
+
+    private func segmentCase(of state: TimerState) -> SegmentCase {
+        switch state {
+        case .idle: return .idle
+        case .focus: return .focus
+        case .overtime: return .overtime
+        case .breakRunning: return .breakRunning
+        case .paused: return .paused
+        case .awaitingNext: return .awaitingNext
+        }
+    }
+
+    private func refresh(
+        emitting session: FocusSession? = nil, origin: StateChangeOrigin = .command,
+        consultsAutoStart: Bool = false
+    ) {
         let wasActive = hasActiveSegment
+        let priorCase = segmentCase(of: state)
         state = engine.state
         if !wasActive && hasActiveSegment {
-            // A new segment just started: whatever is currently committed becomes its baseline,
-            // so `hasPendingAutoStartChange` starts this segment clear and only flips once a LATER
-            // commit changes auto-start again.
+            // A new segment just started from rest: whatever is currently committed becomes its
+            // baseline, so `hasPendingAutoStartChange` starts this segment clear and only flips once
+            // a LATER commit changes auto-start again.
             autoStartInEffectAtSegmentStart = lastAppliedSettings?.autoStartEnabled
         } else if !hasActiveSegment {
             autoStartInEffectAtSegmentStart = nil
+        } else if consultsAutoStart {
+            // Active → active, but through a boundary that genuinely read live `autoStartEnabled`
+            // (a focus/break completing via `tick`, or `finishOvertime`) — auto-start's current
+            // value has now taken effect for real, so the baseline must catch up here too, not only
+            // on inactive→active. Without this, auto-start chaining straight into the next segment
+            // left the note claiming a change was still queued after it had already landed (review
+            // round 2, G1) — `convertToBreak`/`endFocus` deliberately do NOT pass `consultsAutoStart`
+            // (contract §2.2: neither reads the toggle at all), so the note correctly survives them.
+            autoStartInEffectAtSegmentStart = lastAppliedSettings?.autoStartEnabled
+        }
+        // Every genuine segment-case change (a fresh start, a boundary, convert-to-break, ending
+        // early, going idle) resets both AC-06/AC-09 bookkeeping — a one-shot override or a live
+        // commit is scoped to the ONE segment it happened in, never carried into the next (review
+        // round 2, G2/G3). `start(focusDuration:title:)` re-sets `isOneShotOverrideSegment`
+        // immediately AFTER calling this, so its own override is not wiped out by this reset.
+        if priorCase != segmentCase(of: state) {
+            hasLiveCommitSinceSegmentStart = false
+            isOneShotOverrideSegment = false
         }
         syncTickLoop()
         onStateChange?(state, session, origin)

@@ -7,6 +7,12 @@ import FocusCore
 enum RhythmDurationValidator {
     static let errorMessage = "a positive length is required"
 
+    /// A DISTINCT message from `errorMessage` for the overflow-ceiling rejection below (review
+    /// round 2, G9) — "a positive length is required" is untrue of an input this large (it IS
+    /// positive) and contradicts AC-03's own "never rejected for being too large" text; only the
+    /// crash-safety ceiling, not largeness itself, is the reason for this rejection.
+    static let overflowErrorMessage = "that length is too large to store"
+
     /// Mirrors `FocusData.SettingsStore.safeDuration`'s ceiling: `Duration.seconds(_:)` traps on a
     /// value whose `Int64` seconds conversion overflows. That read-path guard only protects a value
     /// coming back FROM storage — this Engineer-typed-minutes path had no equivalent, so a large
@@ -16,8 +22,8 @@ enum RhythmDurationValidator {
     private static let maxSeconds: Double = 1e15
 
     /// AC-03: raw field text — empty / zero / negative / non-numeric / non-finite are all this one
-    /// message; fractional minutes accepted; rejected only past the shared overflow ceiling, never
-    /// for merely being large.
+    /// message; fractional minutes accepted; rejected only past the shared overflow ceiling (its
+    /// own distinct message), never merely for being large.
     static func validate(_ text: String) -> ValidatedDuration {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         guard let minutes = Double(trimmed), minutes.isFinite, minutes > 0 else {
@@ -25,14 +31,17 @@ enum RhythmDurationValidator {
         }
         let seconds = minutes * 60
         guard seconds.isFinite, seconds < maxSeconds else {
-            return .invalid(errorMessage)
+            return .invalid(overflowErrorMessage)
         }
         return .valid(.seconds(seconds))
     }
 
-    /// AC-04b: a duration read back from storage, already in seconds — no text parsing, same floor.
+    /// AC-04b: a duration read back from storage, already in seconds — no text parsing, same floor
+    /// AND the same overflow ceiling as the input path (review round 2, G11 — this sibling overload
+    /// previously didn't share F11's guard, so a value past it would still trap `Duration.seconds(_:)`).
     static func validate(storedSeconds seconds: Double) -> ValidatedDuration {
         guard seconds.isFinite, seconds > 0 else { return .invalid(errorMessage) }
+        guard seconds < maxSeconds else { return .invalid(overflowErrorMessage) }
         return .valid(.seconds(seconds))
     }
 

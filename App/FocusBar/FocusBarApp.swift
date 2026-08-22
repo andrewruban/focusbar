@@ -110,7 +110,11 @@ enum AppComposition {
         // (T11) — a fresh install or a nil `settingsStore` both degrade to Deep Work, handled
         // inside `loadSettingsAtLaunch` itself, so this call is always safe.
         let loadedRhythm = await coordinator.loadSettingsAtLaunch()
-        controller.applyCommittedSettings(loadedRhythm)
+        // `isLaunchSeed: true` (review round 2, G2/G3): this restores the previously-saved rhythm,
+        // it is not an Engineer edit — without the flag, AC-06's "applies from next segment" note
+        // could falsely claim a live edit was queued the instant the app opened, whenever the
+        // stored rhythm had changed while it was closed (that IS AC-09's job to report, not AC-06's).
+        controller.applyCommittedSettings(loadedRhythm, isLaunchSeed: true)
         let settingsController = SettingsController(loaded: loadedRhythm)
         settingsController.onCommit = { [weak coordinator, weak controller] settings in
             await coordinator?.commitSettings(settings)

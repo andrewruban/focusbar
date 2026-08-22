@@ -151,6 +151,7 @@ struct SettingsViewRenderingTests {
         return hosting.fittingSize.height
     }
 
+
     @Test("the next-segment timing note actually renders once a rhythm commit lands mid-segment, and stops once the height baseline is restored (AC-06)")
     func timingNoteRendersWhilePending() {
         let clock = TestClock()
@@ -214,4 +215,11 @@ struct SettingsViewRenderingTests {
         )
         #expect(withNote > baseline, "the restored-differences note must actually render, not just be computed true")
     }
+
+    // G8's accessibility-label fix (SettingsView.swift's `durationField`) has no automated test
+    // here: `NSHostingView`'s bridged AppKit accessibility tree is empty until the view is attached
+    // to a real on-screen window (confirmed empirically — `accessibilityChildren()` returns `nil`
+    // after only `hosting.layout()`), so this remains a manual VoiceOver check, tracked alongside
+    // spec §6's other still-`unmeasured` accessibility row (`tasks/tracker.md`'s known-incomplete
+    // list, owner Andrii R) rather than claimed as automatically verified.
 }

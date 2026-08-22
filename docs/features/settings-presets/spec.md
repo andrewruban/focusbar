@@ -167,9 +167,12 @@ with no re-entry required
 **Given** an Engineer editing a duration in the settings window
 **When** the Engineer enters an empty, zero, negative, non-numeric or non-finite value
 **Then** the system refuses the value inline, explains in plain language that a positive length is
-required, and keeps the previously stored rhythm intact — a duration is never rejected for being too
+required, and keeps the previously stored rhythm intact — a duration is never rejected for merely being
 large, only for being non-positive, matching the picker `menu-bar-mvp` already ships; fractional minutes
-are accepted, same as that picker
+are accepted, same as that picker. The one exception is a crash-safety ceiling far past any realistic
+rhythm (`Duration.seconds(_:)`'s own overflow point): a value past it is refused with its own distinct
+message, never the "a positive length is required" one, since that value genuinely is positive
+(review round 2, G9)
 
 ### AC-04 (US-03) — domain invariant violation
 

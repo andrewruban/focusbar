@@ -177,6 +177,138 @@ import FocusCore
         )
     }
 
+    @Test("the next-boundary note self-clears once auto-start actually chains focus into the next break, not only on a fresh start (review round 2, G1)")
+    func nextBoundaryNoteSelfClearsAcrossAutoStartChaining() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        // overtimeEnabled: false so the focus completes automatically at zero.
+        sut.applyCommittedSettings(makeCommitted(overtimeEnabled: false, autoStartEnabled: false))
+        sut.start(focusDuration: .seconds(1500), title: nil)
+
+        sut.applyCommittedSettings(makeCommitted(overtimeEnabled: false, autoStartEnabled: true))
+        #expect(sut.hasPendingAutoStartChange, "the note must appear the instant the toggle is committed")
+
+        for _ in 0..<1500 { clock.advance(by: .seconds(1)) }
+        _ = sut.tick() // crosses zero; overtime off + auto-start on -> chains straight into the break
+        guard case .breakRunning = sut.state else {
+            Issue.record("expected auto-start to chain directly into a running break, got \(sut.state)"); return
+        }
+
+        #expect(
+            !sut.hasPendingAutoStartChange,
+            "auto-start just took effect for real (the break started on its own) — the note must clear, not keep claiming a queued change"
+        )
+    }
+
+    @Test("the next-boundary note self-clears once auto-start chains overtime into the next break via finishOvertime (review round 2, G1)")
+    func nextBoundaryNoteSelfClearsAcrossFinishOvertimeChaining() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        // overtimeEnabled: true so the focus rolls into overtime instead of completing at zero.
+        sut.applyCommittedSettings(makeCommitted(overtimeEnabled: true, autoStartEnabled: false))
+        sut.start(focusDuration: .seconds(1500), title: nil)
+
+        for _ in 0..<1500 { clock.advance(by: .seconds(1)) }
+        _ = sut.tick() // crosses zero into overtime — NOT an auto-start boundary
+        guard case .overtime = sut.state else { Issue.record("expected overtime, got \(sut.state)"); return }
+
+        sut.applyCommittedSettings(makeCommitted(overtimeEnabled: true, autoStartEnabled: true))
+        #expect(sut.hasPendingAutoStartChange, "entering overtime must not itself have consulted auto-start")
+
+        _ = sut.finishOvertime() // the real boundary — chains straight into the break
+        guard case .breakRunning = sut.state else {
+            Issue.record("expected finishOvertime to chain directly into a running break, got \(sut.state)"); return
+        }
+
+        #expect(!sut.hasPendingAutoStartChange, "finishOvertime is the boundary that actually reads auto-start — the note must clear here")
+    }
+
+    @Test("convertToBreak is explicitly not an auto-start boundary — the pending note must survive it (review round 2, G1)")
+    func pendingAutoStartChangeSurvivesConvertToBreak() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        sut.applyCommittedSettings(makeCommitted(overtimeEnabled: true, autoStartEnabled: false))
+        sut.start(focusDuration: .seconds(1500), title: nil)
+
+        for _ in 0..<1500 { clock.advance(by: .seconds(1)) }
+        _ = sut.tick() // into overtime
+        sut.applyCommittedSettings(makeCommitted(overtimeEnabled: true, autoStartEnabled: true))
+        #expect(sut.hasPendingAutoStartChange)
+
+        sut.convertToBreak() // contract §2.2: bypasses awaitingNext even if auto-start off — never consults the toggle
+
+        #expect(
+            sut.hasPendingAutoStartChange,
+            "convertToBreak never reads auto-start live (AC-07's explicit non-boundary) — the note must still show pending"
+        )
+    }
+
+    @Test("a launch-seed commit (no live Engineer edit) never raises the AC-06 note by itself (review round 2, G3)")
+    func launchSeedAloneRaisesNoPendingSegmentNote() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        let oldRhythm = makeCommitted(focusDuration: .seconds(1500))
+        sut.applyCommittedSettings(oldRhythm, isLaunchSeed: true)
+        sut.start(focusDuration: .seconds(1500), title: nil)
+
+        // Simulate the stored rhythm having changed WHILE the app was closed — restored at the
+        // next launch as a seed, not a live edit.
+        let newRhythm = makeCommitted(focusDuration: .seconds(3000))
+        sut.applyCommittedSettings(newRhythm, isLaunchSeed: true)
+
+        #expect(
+            !sut.hasPendingSegmentRhythmChange,
+            "nothing the Engineer did THIS run changed — a launch seed restoring a rhythm that changed while closed must not claim a live edit is queued"
+        )
+    }
+
+    @Test("a live commit after a launch seed still raises the AC-06 note normally (review round 2, G3)")
+    func liveCommitAfterLaunchSeedStillRaisesNote() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        sut.applyCommittedSettings(makeCommitted(focusDuration: .seconds(1500)), isLaunchSeed: true)
+        sut.start(focusDuration: .seconds(1500), title: nil)
+
+        sut.applyCommittedSettings(makeCommitted(focusDuration: .seconds(3000))) // a genuine live edit
+
+        #expect(sut.hasPendingSegmentRhythmChange, "a REAL edit this run must still raise the note")
+    }
+
+    @Test("a one-shot override alone raises neither the AC-06 nor the AC-09 note (review round 2, G3)")
+    func oneShotOverrideAloneRaisesNoNotes() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        let stored = makeCommitted(focusDuration: .seconds(3000))
+        sut.applyCommittedSettings(stored, isLaunchSeed: true)
+
+        sut.start(focusDuration: .seconds(600), title: nil) // one-shot override, no edit to the stored rhythm
+
+        #expect(!sut.hasPendingSegmentRhythmChange, "an override is not an edit to the stored rhythm — no AC-06 note owed")
+        #expect(
+            sut.restoredValuesDiffering(fromStoredRhythm: stored).isEmpty,
+            "the override is a deliberate per-focus choice (AC-08), not a sign the stored rhythm changed while closed (AC-09) — it must not appear as a restored difference"
+        )
+    }
+
+    @Test("a real edit alongside a one-shot override still raises AC-06 for the edited field, while AC-09 still excludes the overridden focus length (review round 2, G3)")
+    func editDuringOneShotOverrideIsolatesEachNote() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        let stored = makeCommitted(focusDuration: .seconds(3000), shortBreakDuration: .seconds(300))
+        sut.applyCommittedSettings(stored, isLaunchSeed: true)
+        sut.start(focusDuration: .seconds(600), title: nil) // one-shot override on focus length only
+
+        sut.applyCommittedSettings(makeCommitted(
+            focusDuration: .seconds(3000), shortBreakDuration: .seconds(120) // a genuine edit, unrelated to the override
+        ))
+
+        #expect(sut.hasPendingSegmentRhythmChange, "the real short-break edit must still raise AC-06")
+        #expect(
+            sut.restoredValuesDiffering(fromStoredRhythm: makeCommitted(focusDuration: .seconds(3000), shortBreakDuration: .seconds(120))) == [.shortBreakDuration],
+            "AC-09 must report the genuinely-differing short break, but never the deliberately-overridden focus length"
+        )
+    }
+
     @Test("the next-segment note clears once the boundary actually crosses and the new segment latches the committed values (review 2026-08-22, F2)")
     func nextSegmentNoteSelfClearsAtTheBoundary() {
         let clock = TestClock()
@@ -222,6 +354,15 @@ import FocusCore
     func matchingValuesReportNoDifferences() {
         let clock = TestClock()
         let sut = SessionController(clock: clock)
+        // Seeded to match `AppSettings.mvpDefaults`' fixed fields exactly, so `start` below latches
+        // an ordinary (non-override) segment (review round 2, G3).
+        sut.applyCommittedSettings(
+            makeStoredRhythm(
+                focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
+                longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4
+            ),
+            isLaunchSeed: true
+        )
         sut.start(focusDuration: .seconds(1500), title: nil) // mvpDefaults latched values
 
         let stored = makeStoredRhythm(
@@ -235,6 +376,17 @@ import FocusCore
     func exactDifferencesAreReported() {
         let clock = TestClock()
         let sut = SessionController(clock: clock)
+        // Seeded first (as a launch-restore, not a live edit) so `start` below latches 1500s as an
+        // ordinary segment, not a one-shot override (review round 2, G3) — this test simulates a
+        // genuinely restored/interrupted session, not AC-08's override. Matches `mvpDefaults`'
+        // fixed fields exactly so `start`'s fallback base isn't itself a mismatch.
+        sut.applyCommittedSettings(
+            makeStoredRhythm(
+                focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
+                longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4
+            ),
+            isLaunchSeed: true
+        )
         sut.start(focusDuration: .seconds(1500), title: nil) // latched: 1500/300/900/4/overtime=true
 
         // Stored rhythm changed while interrupted: focus duration and threshold moved, the rest stayed.
@@ -250,6 +402,13 @@ import FocusCore
     func autoStartNeverIncluded() {
         let clock = TestClock()
         let sut = SessionController(clock: clock)
+        sut.applyCommittedSettings(
+            makeStoredRhythm(
+                focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
+                longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4
+            ),
+            isLaunchSeed: true
+        )
         sut.start(focusDuration: .seconds(1500), title: nil) // mvpDefaults: autoStart false
 
         let stored = makeStoredRhythm(

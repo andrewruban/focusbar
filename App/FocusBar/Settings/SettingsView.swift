@@ -181,9 +181,15 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
                 Text(label)
-                TextField("", text: text, onCommit: onCommit)
+                // A placeholder + `.accessibilityLabel` (review round 2, G8): an empty-placeholder
+                // field has no accessible name at all, unlike the `FocusPickerView` style this view's
+                // own doc comment claims to reuse ("Task (optional)", "Custom minutes") — and spec
+                // §6's still-`unmeasured` VoiceOver row can't even pass a future manual check without
+                // one.
+                TextField(label, text: text, onCommit: onCommit)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 80)
+                    .accessibilityLabel(label)
             }
             if let error {
                 Text(error)

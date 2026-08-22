@@ -21,7 +21,7 @@ struct RhythmDurationValidatorTests {
         #expect(RhythmDurationValidator.validate(text) == .invalid(RhythmDurationValidator.errorMessage))
     }
 
-    @Test("a duration is never rejected for being too large")
+    @Test("a duration is never rejected for being too large, short of the crash-safety overflow ceiling (AC-03; review round 2, G9 amends the exception)")
     func noUpperBound() {
         if case .valid = RhythmDurationValidator.validate("100000") {
             // accepted
@@ -30,10 +30,14 @@ struct RhythmDurationValidatorTests {
         }
     }
 
-    @Test("an input past Duration's Int64-seconds overflow ceiling is rejected, not accepted-then-crashing (review 2026-08-22, F11)")
+    @Test("an input past Duration's Int64-seconds overflow ceiling is rejected with a DISTINCT message, not accepted-then-crashing (review 2026-08-22, F11; review round 2, G9)")
     func overflowingMinutesRejectedNotCrashed() {
         // 1e30 minutes reproduced a real trap in `Duration.seconds(_:)` before this guard existed.
-        #expect(RhythmDurationValidator.validate("1e30") == .invalid(RhythmDurationValidator.errorMessage))
+        // The message must NOT be `errorMessage` ("a positive length is required") — that claim is
+        // untrue of this input, and contradicts `noUpperBound`'s own AC-03 text above (review round
+        // 2, G9): a value this large IS positive, it is rejected only for the crash-safety ceiling.
+        #expect(RhythmDurationValidator.validate("1e30") == .invalid(RhythmDurationValidator.overflowErrorMessage))
+        #expect(RhythmDurationValidator.overflowErrorMessage != RhythmDurationValidator.errorMessage)
     }
 
     @Test("a valid stored duration in seconds round-trips")
@@ -47,6 +51,11 @@ struct RhythmDurationValidatorTests {
     )
     func invalidStoredSeconds(_ seconds: Double) {
         #expect(RhythmDurationValidator.validate(storedSeconds: seconds) == .invalid(RhythmDurationValidator.errorMessage))
+    }
+
+    @Test("a stored duration past the overflow ceiling falls back rather than trapping `Duration.seconds(_:)` (review round 2, G11)")
+    func overflowingStoredSecondsRejectedNotCrashed() {
+        #expect(RhythmDurationValidator.validate(storedSeconds: 1e300) == .invalid(RhythmDurationValidator.overflowErrorMessage))
     }
 }
 

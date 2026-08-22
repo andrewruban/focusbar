@@ -37,7 +37,10 @@ struct NoticeBannerView: View {
         case .settingsWriteFailure:
             return "Your rhythm couldn't be saved."
         case .corruptedSettings:
-            return "Part of your saved rhythm couldn't be used, so it was reset to the Deep Work default."
+            // Deliberately doesn't say "part of" (review round 2, G9): this copy covers both a
+            // single invalid field falling back and a launch read that threw and reset everything —
+            // "part of" was untrue of the second case, where nothing was actually read.
+            return "Your saved rhythm couldn't be used, so it was reset to the Deep Work default."
         case .historyUnavailable:
             return "Your history couldn't be opened and hasn't been discarded."
         }
