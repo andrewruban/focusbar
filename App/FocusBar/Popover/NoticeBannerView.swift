@@ -34,6 +34,8 @@ struct NoticeBannerView: View {
             return "Some records in your history couldn't be read."
         case .writeFailure:
             return "This session currently can't be saved."
+        case .settingsWriteFailure:
+            return "Your rhythm couldn't be saved."
         }
     }
 }

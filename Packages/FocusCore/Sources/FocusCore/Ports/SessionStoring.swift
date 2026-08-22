@@ -60,6 +60,10 @@ public enum PendingNotice: Sendable, Hashable, CaseIterable {
     case unrestorableState
     case damagedHistory
     case writeFailure
+    /// settings-presets T6, AC-10 (settings variant): a settings write that could not be made
+    /// durable — distinct from `writeFailure` (the session one) so a broken settings write is
+    /// never read as, and never masks, a session-loss warning.
+    case settingsWriteFailure
 }
 
 /// The result of a history load: the readable records, plus whether at least one row was

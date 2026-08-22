@@ -11,6 +11,12 @@ import FocusCore
 final class SessionPersistenceCoordinator {
 
     private let store: any SessionStoring
+    /// The settings adapter (T6, sad.md §4 point 3: "the coordinator gains a settings write path
+    /// and a **separate** consecutive-failure counter from the session one"). Optional with a
+    /// `nil` default so every existing `SessionPersistenceCoordinator(store:)` call site — the
+    /// session-persistence suite has dozens — keeps compiling unchanged; the composition root
+    /// (T14) is the only production caller that supplies a real one.
+    private let settingsStore: (any SettingsStoring)?
     /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc below for the rule (round 13,
     /// F145: three rounds running had closed an enumerated list instead of this rule, leaving
     /// properties like this one behind).
@@ -23,7 +29,7 @@ final class SessionPersistenceCoordinator {
     private(set) var pendingNotice: PendingNotice?
 
     /// The order a notice is shown in when more than one is pending — most urgent first.
-    private static let noticePriority: [PendingNotice] = [.unrestorableState, .writeFailure, .damagedHistory, .restoreBanner]
+    private static let noticePriority: [PendingNotice] = [.unrestorableState, .writeFailure, .settingsWriteFailure, .damagedHistory, .restoreBanner]
 
     /// The last state *case* observed — compared by case, never by payload, since
     /// `.focus(remaining:)` changes its associated value every tick with no case change owed.
@@ -283,8 +289,39 @@ final class SessionPersistenceCoordinator {
     @ObservationIgnored
     private var isApplyingControlledReconcile = false
 
-    init(store: any SessionStoring) {
+    /// Consecutive failed SETTINGS writes — fully independent of `consecutiveFailures` above (T6,
+    /// sad.md §4 point 3): neither counter resets or increments the other, so a broken settings
+    /// write can never mask session-loss accounting and vice versa. Reset to zero on any
+    /// successful settings write.
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above for the rule.
+    @ObservationIgnored
+    private(set) var consecutiveSettingsWriteFailures = 0
+
+    init(store: any SessionStoring, settingsStore: (any SettingsStoring)? = nil) {
         self.store = store
+        self.settingsStore = settingsStore
+    }
+
+    /// The settings write path (T6) — `SettingsController.onCommit` (T5's seam) is wired to call
+    /// this from the composition root (T14), keeping this coordinator the only path to either
+    /// store (CLAUDE.md). Unlike the session counter, this notifies the Engineer on the very
+    /// FIRST failure, not the second: a commit-on-close write is rare (once per settings-window
+    /// visit), so waiting for a second failure could let a silently-lost edit go unremarked for
+    /// an entire visit — AC-10's "tells the Engineer plainly" is unconditional for settings.
+    func commitSettings(_ settings: AppSettings) async {
+        guard let settingsStore else { return }
+        do {
+            try await settingsStore.saveSettings(settings)
+            consecutiveSettingsWriteFailures = 0
+            undurableNotices.remove(.settingsWriteFailure)
+            if pendingNotice == .settingsWriteFailure { await refreshPendingNotice() }
+        } catch {
+            consecutiveSettingsWriteFailures += 1
+            undurableNotices.insert(.settingsWriteFailure)
+            if pendingNotice == nil || Self.rank(.settingsWriteFailure) < Self.rank(pendingNotice!) {
+                pendingNotice = .settingsWriteFailure
+            }
+        }
     }
 
     /// Wires this coordinator to observe `controller`'s state changes. Called once, from the

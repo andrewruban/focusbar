@@ -78,6 +78,24 @@ actor SpySessionStoring: SessionStoring {
     func setStubbedHistoryError(_ error: Error?) { stubbedHistoryError = error }
 }
 
+/// T6's settings-write double — mirrors `SpySessionStoring`'s shape, scoped to the two
+/// `SettingsStoring` methods.
+actor SpySettingsStoring: SettingsStoring {
+    private(set) var savedSettings: [AppSettings] = []
+    var stubbedSettings: AppSettings?
+    var shouldThrowOnWrite = false
+
+    struct Failure: Error {}
+
+    func loadSettings() async throws -> AppSettings? { stubbedSettings }
+    func saveSettings(_ settings: AppSettings) async throws {
+        if shouldThrowOnWrite { throw Failure() }
+        savedSettings.append(settings)
+    }
+
+    func setShouldThrowOnWrite(_ value: Bool) { shouldThrowOnWrite = value }
+}
+
 @MainActor
 @Suite("SessionPersistenceCoordinator — transition-write path")
 struct SessionPersistenceCoordinatorTests {
@@ -365,5 +383,81 @@ struct SessionPersistenceCoordinatorWakeTests {
         // syntactic use (the `init` call) could unregister it — via `deinit` — before the post
         // above ever lands (review 2026-08-05 round 4, F52).
         withExtendedLifetime(observer) {}
+    }
+}
+
+@MainActor
+@Suite("SessionPersistenceCoordinator — settings write path (T6, AC-10 settings variant)")
+struct SessionPersistenceCoordinatorSettingsWriteTests {
+
+    private func makeAppSettings() -> AppSettings {
+        AppSettings(
+            focusDuration: .seconds(3000), shortBreakDuration: .seconds(600),
+            longBreakDuration: .seconds(1800), focusesBeforeLongBreak: 3,
+            overtimeEnabled: true, autoStartEnabled: false
+        )
+    }
+
+    @Test("a settings write failure is counted on its own counter, independent of the session counter")
+    func settingsFailureCounterIsIndependent() async throws {
+        let store = SpySessionStoring()
+        let settingsStore = SpySettingsStoring()
+        await settingsStore.setShouldThrowOnWrite(true)
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+
+        await coordinator.commitSettings(makeAppSettings())
+
+        #expect(coordinator.consecutiveSettingsWriteFailures == 1)
+        #expect(coordinator.consecutiveFailures == 0, "the session counter must not move")
+    }
+
+    @Test("a session write failure never moves the settings counter, and vice versa")
+    func countersNeverCrossPollinate() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        let store = SpySessionStoring()
+        await store.setShouldThrowOnWrite(true)
+        let settingsStore = SpySettingsStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+        coordinator.attach(to: controller)
+
+        controller.start(focusDuration: .seconds(1500), title: nil) // a failed session write
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(coordinator.consecutiveFailures == 1)
+        #expect(coordinator.consecutiveSettingsWriteFailures == 0, "a session failure must not move the settings counter")
+
+        await settingsStore.setShouldThrowOnWrite(true)
+        await coordinator.commitSettings(makeAppSettings()) // a failed settings write
+        #expect(coordinator.consecutiveSettingsWriteFailures == 1)
+        #expect(coordinator.consecutiveFailures == 1, "a settings failure must not reset or move the session counter")
+    }
+
+    @Test("a settings write failure tells the Engineer, in text distinguishable from a session-unprotected warning")
+    func settingsFailureNoticeIsDistinct() async throws {
+        let store = SpySessionStoring()
+        let settingsStore = SpySettingsStoring()
+        await settingsStore.setShouldThrowOnWrite(true)
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+
+        await coordinator.commitSettings(makeAppSettings())
+
+        await coordinator.refreshPendingNotice()
+        #expect(coordinator.pendingNotice == .settingsWriteFailure)
+        #expect(NoticeBannerView.text(for: .settingsWriteFailure) != NoticeBannerView.text(for: .writeFailure))
+    }
+
+    @Test("a successful settings write resets the settings counter")
+    func successResetsSettingsCounter() async throws {
+        let store = SpySessionStoring()
+        let settingsStore = SpySettingsStoring()
+        await settingsStore.setShouldThrowOnWrite(true)
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+
+        await coordinator.commitSettings(makeAppSettings())
+        #expect(coordinator.consecutiveSettingsWriteFailures == 1)
+
+        await settingsStore.setShouldThrowOnWrite(false)
+        await coordinator.commitSettings(makeAppSettings())
+        #expect(coordinator.consecutiveSettingsWriteFailures == 0)
     }
 }

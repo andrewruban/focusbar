@@ -133,6 +133,13 @@ public actor SessionStore: SessionStoring {
         case .unrestorableState: row.unrestorableStatePending = isPending
         case .damagedHistory: row.damagedHistoryPending = isPending
         case .writeFailure: row.writeFailurePending = isPending
+        case .settingsWriteFailure:
+            // Never reaches here: settings-presets' T6 keeps this notice in-memory only
+            // (SessionPersistenceCoordinator.commitSettings), since StoredSettings carries no
+            // notice column of its own (data-model.md) — it is never passed to
+            // saveLiveSnapshot/recordCompletedFocus/setNoticePending, all of which route to this
+            // row.
+            break
         }
     }
 }
