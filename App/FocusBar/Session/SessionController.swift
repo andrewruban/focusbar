@@ -62,11 +62,25 @@ final class SessionController {
 
     // MARK: Commands — wrap the engine surface (contract §2): mutate, then re-read `state`.
 
-    /// Start a focus of the picked duration, building `AppSettings` from the fixed MVP defaults
-    /// (spec §1¶3 / sad §4). A non-positive duration is guarded in the picker (T7); should one slip
-    /// through, the engine throws (AC-07) and the caught error leaves the state unchanged.
+    /// Start a focus of the picked duration — a one-shot override (T11, AC-08): `focusDuration`
+    /// reaches the engine untouched and is never written to the stored rhythm, while the other
+    /// five values come from whatever was last committed/loaded (`lastAppliedSettings`, seeded at
+    /// launch and refreshed by every `applyCommittedSettings` call). Falls back to the fixed MVP
+    /// defaults only if nothing has ever been applied yet (a controller used standalone, e.g. in
+    /// a test that never seeds a rhythm) — production always seeds this at launch (T14). A
+    /// non-positive duration is guarded in the picker (T7); should one slip through, the engine
+    /// throws (AC-07) and the caught error leaves the state unchanged.
     func start(focusDuration: Duration, title: String?) {
-        try? engine.start(settings: .mvpDefaults(focusDuration: focusDuration), title: title)
+        let base = lastAppliedSettings ?? .mvpDefaults(focusDuration: focusDuration)
+        let settings = AppSettings(
+            focusDuration: focusDuration,
+            shortBreakDuration: base.shortBreakDuration,
+            longBreakDuration: base.longBreakDuration,
+            focusesBeforeLongBreak: base.focusesBeforeLongBreak,
+            overtimeEnabled: base.overtimeEnabled,
+            autoStartEnabled: base.autoStartEnabled
+        )
+        try? engine.start(settings: settings, title: title)
         refresh()
     }
 

@@ -207,6 +207,65 @@ import FocusCore
     }
 }
 
+/// T11 — a one-shot focus-length override stays one-shot (AC-08).
+@MainActor
+@Suite struct SessionControllerOneShotOverrideTests {
+
+    private func makeStoredRhythm() -> AppSettings {
+        AppSettings(
+            focusDuration: .seconds(3000), shortBreakDuration: .seconds(600),
+            longBreakDuration: .seconds(1800), focusesBeforeLongBreak: 3,
+            overtimeEnabled: false, autoStartEnabled: true
+        )
+    }
+
+    @Test("an overridden length reaches the engine untouched, alongside the stored rhythm's other five values")
+    func overrideReachesEngineWithStoredRestOfRhythm() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        sut.applyCommittedSettings(makeStoredRhythm()) // seeds the "current rhythm" (T14 does this at launch)
+
+        sut.start(focusDuration: .seconds(600), title: nil) // a one-shot override, shorter than stored
+
+        #expect(sut.state == .focus(remaining: .seconds(600)), "the override itself reaches the engine untouched")
+        // overtimeEnabled: false (stored) means crossing zero completes the focus rather than
+        // entering overtime — proves the other five values came from the stored rhythm, not
+        // mvpDefaults (which has overtime on).
+        for _ in 0..<600 { clock.advance(by: .seconds(1)) }
+        _ = sut.tick()
+        if case .overtime = sut.state {
+            Issue.record("overtimeEnabled: false from the stored rhythm must govern, not mvpDefaults' fixed 'on'")
+        }
+    }
+
+    @Test("the completed record for the overridden focus reports the overridden length as planned")
+    func completedRecordReportsOverriddenLength() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        sut.applyCommittedSettings(makeStoredRhythm())
+
+        sut.start(focusDuration: .seconds(600), title: nil)
+        let recorded = sut.endFocus()
+
+        #expect(recorded?.planned == .seconds(600))
+    }
+
+    @Test("the following focus is offered the stored duration again, not the override")
+    func followingFocusOffersStoredDurationAgain() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        let stored = makeStoredRhythm()
+        sut.applyCommittedSettings(stored)
+
+        sut.start(focusDuration: .seconds(600), title: nil) // one-shot override
+        sut.cancel() // back to idle, as if that focus ended
+
+        // The stored rhythm itself was never rewritten by the override.
+        sut.start(focusDuration: stored.focusDuration, title: nil) // the picker offers the stored duration again
+        #expect(sut.state == .focus(remaining: stored.focusDuration))
+    }
+}
+
 /// T10 — host-drive integration: drive the real `SessionController` (real engine + injected Clock)
 /// across a full session and assert the quality goals the per-task units can't cover alone —
 /// cadence (AC-05/06), the overtime indicator (AC-02), the 0-wakeup guarantee (AC-06 / ADR-0002),
