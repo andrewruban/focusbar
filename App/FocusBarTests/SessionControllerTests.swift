@@ -43,6 +43,100 @@ import FocusCore
     }
 }
 
+/// T9 — forwarding a committed rhythm to the live engine, and the AC-06/AC-07 timing state.
+@MainActor
+@Suite struct SessionControllerSettingsForwardingTests {
+
+    private func makeCommitted(
+        focusDuration: Duration = .seconds(3000),
+        shortBreakDuration: Duration = .seconds(600),
+        longBreakDuration: Duration = .seconds(1800),
+        focusesBeforeLongBreak: Int = 3,
+        overtimeEnabled: Bool = true,
+        autoStartEnabled: Bool = false
+    ) -> AppSettings {
+        AppSettings(
+            focusDuration: focusDuration, shortBreakDuration: shortBreakDuration,
+            longBreakDuration: longBreakDuration, focusesBeforeLongBreak: focusesBeforeLongBreak,
+            overtimeEnabled: overtimeEnabled, autoStartEnabled: autoStartEnabled
+        )
+    }
+
+    @Test("committing a duration change with a focus running: no transition, no emit, running segment unaffected (AC-06)")
+    func committingDurationDuringFocusDoesNotTransition() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        sut.start(focusDuration: .seconds(1500), title: nil)
+
+        sut.applyCommittedSettings(makeCommitted(focusDuration: .seconds(3000)))
+
+        // The running segment is exactly as it was — still .focus, still 1500 remaining.
+        #expect(sut.state == .focus(remaining: .seconds(1500)))
+        #expect(sut.hasPendingSegmentRhythmChange, "AC-06: the change must be stated as applying from the next segment")
+        #expect(!sut.hasPendingAutoStartChange)
+    }
+
+    @Test("committing the long-break threshold or overtime toggle also flags the next-segment note (AC-06)")
+    func committingThresholdOrOvertimeFlagsNextSegment() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        sut.start(focusDuration: .seconds(1500), title: nil)
+
+        sut.applyCommittedSettings(makeCommitted(focusesBeforeLongBreak: 4, overtimeEnabled: false))
+
+        #expect(sut.hasPendingSegmentRhythmChange)
+    }
+
+    @Test("committing settings identical to what the running segment already latched raises no note")
+    func committingIdenticalSettingsRaisesNoNote() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        sut.start(focusDuration: .seconds(1500), title: nil) // mvpDefaults: 5m short, 15m long, 4 threshold, overtime on
+
+        sut.applyCommittedSettings(makeCommitted(
+            focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
+            longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4,
+            overtimeEnabled: true
+        ))
+
+        #expect(!sut.hasPendingSegmentRhythmChange, "nothing the running segment latched actually changed")
+    }
+
+    @Test("committing an auto-start change while a session is running names the next boundary, worded distinctly (AC-07)")
+    func committingAutoStartFlagsNextBoundaryDistinctly() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        sut.start(focusDuration: .seconds(1500), title: nil) // mvpDefaults latched values, below
+
+        let matchingLatched = makeCommitted(
+            focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
+            longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4,
+            overtimeEnabled: true, autoStartEnabled: false
+        )
+        sut.applyCommittedSettings(matchingLatched) // baseline, matches mvpDefaults exactly
+
+        sut.applyCommittedSettings(makeCommitted(
+            focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
+            longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4,
+            overtimeEnabled: true, autoStartEnabled: true // only this flips
+        ))
+
+        #expect(sut.hasPendingAutoStartChange, "AC-07: auto-start applies at the next boundary")
+        #expect(!sut.hasPendingSegmentRhythmChange, "nothing else changed between the two commits")
+    }
+
+    @Test("no session running: committing settings raises neither note")
+    func idleCommitRaisesNoNotes() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+
+        sut.applyCommittedSettings(makeCommitted())
+
+        #expect(!sut.hasPendingSegmentRhythmChange)
+        #expect(!sut.hasPendingAutoStartChange)
+    }
+}
+
 /// T10 — host-drive integration: drive the real `SessionController` (real engine + injected Clock)
 /// across a full session and assert the quality goals the per-task units can't cover alone —
 /// cadence (AC-05/06), the overtime indicator (AC-02), the 0-wakeup guarantee (AC-06 / ADR-0002),

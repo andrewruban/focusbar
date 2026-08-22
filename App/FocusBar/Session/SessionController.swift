@@ -111,6 +111,64 @@ final class SessionController {
     @discardableResult func finishOvertime() -> FocusSession? { let e = engine.finishOvertime(); refresh(emitting: e); return e }
     @discardableResult func convertToBreak() -> FocusSession? { let e = engine.convertToBreak(); refresh(emitting: e); return e }
 
+    // MARK: Settings forwarding (T9, AC-06/AC-07)
+
+    /// True while the running segment's latched values (duration/threshold/overtime) differ from
+    /// what was last committed — AC-06's "applies from the next segment" note shows only while
+    /// this is true. `false` whenever no segment is active.
+    private(set) var hasPendingSegmentRhythmChange = false
+
+    /// True while the just-committed auto-start value differs from what was previously in effect
+    /// during an active segment — AC-07's "applies at the next boundary" note, worded distinctly
+    /// from the segment-rhythm one above. `false` whenever no segment is active.
+    private(set) var hasPendingAutoStartChange = false
+
+    /// The most recently forwarded rhythm, so a later commit can tell whether auto-start actually
+    /// flipped — the engine never exposes its own live auto-start value back (it is deliberately
+    /// not part of `Snapshot`/`LatchedSettings`, AC-07/public-api.md §1.7), so this controller is
+    /// the only place that can know.
+    @ObservationIgnored private var lastAppliedSettings: AppSettings?
+
+    /// Whether a segment is currently active — counting or paused. `.idle` has nothing latched to
+    /// compare against (a commit there simply becomes tomorrow's starting point, no note owed);
+    /// `.awaitingNext` has no CURRENT segment either (the prior one already completed).
+    private var hasActiveSegment: Bool {
+        switch state {
+        case .focus, .overtime, .breakRunning, .paused: return true
+        case .idle, .awaitingNext: return false
+        }
+    }
+
+    /// Forwards a committed rhythm to the live engine (T9; `SettingsController.onCommit` calls
+    /// this via the composition root, T14) — no transition, no emit (`engine.updateSettings`'s
+    /// contract): the running segment continues exactly as it started (AC-06), and the completed
+    /// record it eventually emits still reflects the values it actually ran on.
+    func applyCommittedSettings(_ settings: AppSettings) {
+        engine.updateSettings(settings)
+
+        guard hasActiveSegment else {
+            hasPendingSegmentRhythmChange = false
+            hasPendingAutoStartChange = false
+            lastAppliedSettings = settings
+            return
+        }
+
+        let latched = snapshot().latched
+        hasPendingSegmentRhythmChange =
+            settings.focusDuration != latched.focusDuration ||
+            settings.shortBreakDuration != latched.shortBreakDuration ||
+            settings.longBreakDuration != latched.longBreakDuration ||
+            settings.focusesBeforeLongBreak != latched.focusesBeforeLongBreak ||
+            settings.overtimeEnabled != latched.overtimeEnabled
+
+        if let previous = lastAppliedSettings {
+            hasPendingAutoStartChange = settings.autoStartEnabled != previous.autoStartEnabled
+        } else {
+            hasPendingAutoStartChange = false
+        }
+        lastAppliedSettings = settings
+    }
+
     // MARK: Persistence seam (session-persistence)
 
     /// A serializable snapshot of the current engine state — the persistence coordinator's write
