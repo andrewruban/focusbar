@@ -7,8 +7,14 @@ import FocusCore
 /// T15 (spec §6): settings save and load must each meet the same ≤ 50 ms (p95) budget as the
 /// session write path, over ≥ 100 iterations — through `SettingsStore` itself, not a raw
 /// `ModelContext` (the same "guard the port, not the primitive" lesson `WriteLatencyBenchmarkTests`
-/// documents, review F14).
-@Suite("Settings write/load latency (spec §6)")
+/// documents, review F14), and against a REAL on-disk store, matching spec §6's own wording
+/// ("same harness as the Month 2 write benchmark") and `test-plan.md` — an in-memory container
+/// measures the wrong thing here exactly as `Builders.swift`'s `makeStoreContainer(at:)` doc
+/// comment already warns for write latency (review round 21, F174; this suite missed that lesson
+/// on its own first pass — review round 2, G6).
+/// `.serialized`, same reasoning as `StorageBudgetTests`: both cases write to a real sqlite file,
+/// and running disk-based benchmarks against each other measures contention, not the budget.
+@Suite("Settings write/load latency (spec §6)", .serialized)
 struct SettingsWriteLatencyBenchmarkTests {
 
     private func makeSettings(_ i: Int) -> AppSettings {
@@ -19,9 +25,19 @@ struct SettingsWriteLatencyBenchmarkTests {
         )
     }
 
+    /// A real on-disk container in a temp directory, mirroring `StorageBudgetTests.makeOnDiskStore`
+    /// — write/read latency against an in-memory container measures the wrong thing.
+    private func makeOnDiskStore() throws -> SettingsStore {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("focusbar-settings-latency-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let container = try makeStoreContainer(at: dir.appendingPathComponent("store.sqlite"))
+        return SettingsStore(container: container)
+    }
+
     @Test("saveSettings meets the ≤ 50 ms budget (p95, 100 iterations)")
     func saveLatency() async throws {
-        let store = SettingsStore(container: try makeTestStoreContainer())
+        let store = try makeOnDiskStore()
         var samples: [Double] = []
         samples.reserveCapacity(100)
 
@@ -41,7 +57,7 @@ struct SettingsWriteLatencyBenchmarkTests {
 
     @Test("loadSettings meets the ≤ 50 ms budget (p95, 100 iterations)")
     func loadLatency() async throws {
-        let store = SettingsStore(container: try makeTestStoreContainer())
+        let store = try makeOnDiskStore()
         try await store.saveSettings(makeSettings(0))
 
         var samples: [Double] = []

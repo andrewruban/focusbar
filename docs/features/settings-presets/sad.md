@@ -408,7 +408,11 @@ ADR files live under `docs/features/settings-presets/adr/NNNN-<title>.md`.
   a convert-to-break, or a relaunch (spec AC-06/AC-07).
 - **How verify:** the restore-and-rhythm scenario matrix — every timer state × interrupted/not ×
   rhythm-changed-while-closed combination (spec §7 KPI target: 100% pass), asserted in the app-level
-  integration suite against the real coordinator and a real SwiftData container.
+  integration suite against the real coordinator and a real SwiftData container. **Measured status**
+  (review 2026-08-22, F17; synced here in review round 2, G7): the interrupted axis is the genuine
+  full cross-product — 12/12 (6 states × changed/unchanged). The not-interrupted axis currently
+  exercises only `.focus` — 1 of 6 states; broadening it to the other five is open work, not yet
+  100% (`tasks/tracker.md`'s known-incomplete list, owner Andrii R).
 
 **QG-3. Honest failure reporting**
 - **When:** a settings write fails; the store cannot be opened or migrated on launch; or a value read
