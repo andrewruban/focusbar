@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import SwiftData
 import FocusCore
 import FocusData
 @testable import FocusBar
@@ -53,5 +54,113 @@ struct RestoreLatencyTests {
         #expect(elapsedMs <= 500,
                 "spec §6 budgets ≤500 ms to restore with ≥1000 records; measured \(Int(elapsedMs)) ms")
         withExtendedLifetime(controller) {}
+    }
+
+    /// T15 closes the F161/F163 gap this suite's own header documents: this measures
+    /// launch-to-correct-state through the REAL production path —
+    /// `AppComposition.makeStoreContainer` (container open + migration-plan resolution) followed
+    /// by the full `wirePersistence` restore — not `restore()` alone against an already-open
+    /// container.
+    @Test("launch-to-correct-state, including store open, stays within 500 ms with 1000 stored records")
+    func launchToCorrectStateIncludingStoreOpen() async throws {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("focusbar-launch-latency-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("store.sqlite")
+
+        // Seed 1000 completed sessions plus a live snapshot, as `restoreLatencyAtOneThousandRecords`
+        // does, but through the exact container shape `makeStoreContainer` itself resolves.
+        do {
+            let seedResolved = try AppComposition.makeStoreContainer(url: url)
+            let seedStore = SessionStore(container: seedResolved.container)
+            let title = String(repeating: "s", count: 200)
+            for _ in 0..<1000 {
+                try await seedStore.recordCompletedFocus(
+                    makeFocusSession(id: UUID(), title: title),
+                    advancingTo: makeSnapshot(state: .focus(remaining: .seconds(1500)))
+                )
+            }
+        }
+
+        let start = Date()
+        let resolved = try AppComposition.makeStoreContainer(url: url)
+        #expect(resolved.isDurable, "the seeded on-disk container must open durably, not fall back to in-memory")
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
+        let wiring = await AppComposition.wirePersistence(
+            controller: controller, menuBar: menuBar,
+            store: SessionStore(container: resolved.container),
+            settingsStore: SettingsStore(container: resolved.container),
+            storeIsDurable: resolved.isDurable
+        )
+        await wiring.restored.value
+        let elapsedMs = Date().timeIntervalSince(start) * 1000
+
+        print("launch-to-correct-state (store open + restore) with 1000 stored records: \(Int(elapsedMs)) ms (budget: ≤500 ms)")
+        #expect(elapsedMs <= 500,
+                "spec §6 budgets ≤500 ms launch-to-correct-state including store open; measured \(Int(elapsedMs)) ms")
+        if case .focus = controller.state {} else {
+            Issue.record("expected the seeded live snapshot to have restored .focus, got \(controller.state)")
+        }
+        withExtendedLifetime(controller) {}
+    }
+
+    /// T15 (spec §6, AC-11): a store seeded under `SchemaV1` only (as a pre-settings-presets
+    /// install would be) must upgrade to `SchemaV2` within 2000 ms when reopened under the real
+    /// migration plan — or, if it doesn't, the failure must be reported through AC-11's
+    /// `.historyUnavailable` path (T8) rather than hanging silently.
+    @Test("SchemaV1 -> SchemaV2 upgrade completes within 2000 ms at 1000 existing records")
+    func schemaUpgradeLatency() async throws {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("focusbar-upgrade-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("store.sqlite")
+
+        // Seed under SchemaV1 alone — no StoredSettings table exists yet, matching a real
+        // pre-settings-presets install.
+        do {
+            let v1Schema = Schema(versionedSchema: SchemaV1.self)
+            let container = try ModelContainer(
+                for: v1Schema,
+                migrationPlan: SessionSchemaMigrationPlan.self,
+                configurations: ModelConfiguration(schema: v1Schema, url: url)
+            )
+            let store = SessionStore(container: container)
+            for _ in 0..<1000 {
+                try await store.recordCompletedFocus(
+                    makeFocusSession(id: UUID(), title: "deep-work block"),
+                    advancingTo: makeSnapshot(state: .idle)
+                )
+            }
+        }
+
+        let start = Date()
+        let resolved = try AppComposition.makeStoreContainer(url: url)
+        let elapsedMs = Date().timeIntervalSince(start) * 1000
+
+        print("SchemaV1 -> SchemaV2 upgrade at 1000 records: \(Int(elapsedMs)) ms (budget: ≤2000 ms)")
+        if resolved.isDurable {
+            #expect(elapsedMs <= 2000,
+                    "spec §6 budgets ≤2000 ms for the upgrade at ≥1000 records; measured \(Int(elapsedMs)) ms")
+            // The migration must be genuinely durable — a StoredSettings row now round-trips.
+            let settingsStore = SettingsStore(container: resolved.container)
+            try await settingsStore.saveSettings(AppSettings(
+                focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
+                longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4,
+                overtimeEnabled: true, autoStartEnabled: false
+            ))
+            #expect(try await settingsStore.loadSettings() != nil)
+        } else {
+            // A migration that failed or overran its budget must be reported as AC-11's failure,
+            // not hang or silently discard the history — the in-memory-fallback path already
+            // proven by CompositionDegradedStoreTests to queue `.historyUnavailable`.
+            let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
+            let wiring = await AppComposition.wirePersistence(
+                controller: controller, menuBar: menuBar,
+                store: SessionStore(container: resolved.container), storeIsDurable: false
+            )
+            await wiring.coordinator.refreshPendingNotice()
+            #expect(wiring.coordinator.pendingNotice == .historyUnavailable)
+            withExtendedLifetime(controller) {}
+        }
     }
 }

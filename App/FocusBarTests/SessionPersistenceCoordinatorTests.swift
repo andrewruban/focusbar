@@ -555,3 +555,121 @@ struct SessionPersistenceCoordinatorSettingsRestoreTests {
         #expect(loaded.focusDuration == .seconds(1500), "the valid duration fields are untouched")
     }
 }
+
+@MainActor
+@Suite("SessionPersistenceCoordinator — zero settings writes per tick (T15, spec §6)")
+struct SessionPersistenceCoordinatorZeroSettingsWritesTests {
+
+    @Test("a tick-driven countdown, with no settings commit, writes to the settings store zero times")
+    func tickDrivenCountdownWritesNoSettings() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        let store = SpySessionStoring()
+        let settingsStore = SpySettingsStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+        coordinator.attach(to: controller)
+
+        controller.start(focusDuration: .seconds(1500), title: nil)
+        try await Task.sleep(for: .milliseconds(20))
+
+        for _ in 0..<50 {
+            clock.advance(by: .seconds(1))
+            controller.tick()
+        }
+        try await Task.sleep(for: .milliseconds(20))
+
+        #expect(await settingsStore.savedSettings.isEmpty, "no settings commit happened — a tick must never write to the settings store")
+    }
+}
+
+/// T15 — fault-injection completeness: each of the four settings-presets failure modes fires
+/// exactly its own distinct notice, never another class's (spec AC-10/AC-11/AC-04b).
+@MainActor
+@Suite("Fault injection — one notice class per fault (T15)")
+struct SettingsPresetsFaultInjectionTests {
+
+    private static let allNoticeClasses: [PendingNotice] = [
+        .restoreBanner, .unrestorableState, .damagedHistory, .writeFailure,
+        .settingsWriteFailure, .corruptedSettings, .historyUnavailable,
+    ]
+
+    private func assertOnly(_ expected: PendingNotice, firesOn coordinator: SessionPersistenceCoordinator) {
+        #expect(coordinator.pendingNotice == expected)
+        for other in Self.allNoticeClasses where other != expected {
+            #expect(coordinator.pendingNotice != other, "\(other) must stay silent when \(expected) is the one that fired")
+        }
+    }
+
+    @Test("a forced settings-write failure fires .settingsWriteFailure alone")
+    func forcedSettingsWriteFailure() async throws {
+        let settingsStore = SpySettingsStoring()
+        await settingsStore.setShouldThrowOnWrite(true)
+        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), settingsStore: settingsStore)
+
+        await coordinator.commitSettings(AppSettings(
+            focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
+            longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4,
+            overtimeEnabled: true, autoStartEnabled: false
+        ))
+        await coordinator.refreshPendingNotice()
+
+        assertOnly(.settingsWriteFailure, firesOn: coordinator)
+    }
+
+    @Test("a forced container-open failure fires .historyUnavailable alone")
+    func forcedContainerOpenFailure() async throws {
+        let container = try makeTestContainer()
+        let controller = SessionController(clock: TestClock())
+        let coordinator = AppComposition.makePersistence(
+            controller: controller, store: SessionStore(container: container), storeIsDurable: false
+        )
+        await coordinator.refreshPendingNotice()
+
+        assertOnly(.historyUnavailable, firesOn: coordinator)
+        withExtendedLifetime(controller) {}
+    }
+
+    @Test("a forced upgrade-timeout (an on-disk store the real migration plan cannot open) fires .historyUnavailable alone")
+    func forcedUpgradeTimeout() async throws {
+        // No literal timeout primitive exists (T8's scope was the notice correction, not a new
+        // timeout mechanism) — a migration that "cannot complete" and a container that "cannot
+        // open" share the exact same fallback path in production (`makeStoreContainer`'s `try?`),
+        // so a garbage on-disk file exercises the identical failure this fault class describes.
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("focusbar-corrupt-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("store.sqlite")
+        try Data("not a valid sqlite file".utf8).write(to: url)
+
+        let resolved = try AppComposition.makeStoreContainer(url: url)
+        #expect(!resolved.isDurable, "a garbage file must fail to open and fall back to in-memory")
+
+        let controller = SessionController(clock: TestClock())
+        let coordinator = AppComposition.makePersistence(
+            controller: controller, store: SessionStore(container: resolved.container), storeIsDurable: resolved.isDurable
+        )
+        await coordinator.refreshPendingNotice()
+
+        assertOnly(.historyUnavailable, firesOn: coordinator)
+        withExtendedLifetime(controller) {}
+    }
+
+    @Test("a seeded corrupt settings value fires .corruptedSettings alone (AC-04b)")
+    func seededCorruptValue() async throws {
+        let container = try makeTestContainer()
+        let context = ModelContext(container)
+        context.insert(StoredSettings(
+            focusSeconds: -1, shortBreakSeconds: 300, longBreakSeconds: 900,
+            focusesBeforeLongBreak: 4, overtimeEnabled: true, autoStartEnabled: false
+        ))
+        try context.save()
+        let coordinator = SessionPersistenceCoordinator(
+            store: SpySessionStoring(), settingsStore: SettingsStore(container: container)
+        )
+
+        _ = await coordinator.loadSettingsAtLaunch()
+        await coordinator.refreshPendingNotice()
+
+        assertOnly(.corruptedSettings, firesOn: coordinator)
+    }
+}
