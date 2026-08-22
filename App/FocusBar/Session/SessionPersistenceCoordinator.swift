@@ -29,7 +29,7 @@ final class SessionPersistenceCoordinator {
     private(set) var pendingNotice: PendingNotice?
 
     /// The order a notice is shown in when more than one is pending — most urgent first.
-    private static let noticePriority: [PendingNotice] = [.unrestorableState, .writeFailure, .settingsWriteFailure, .corruptedSettings, .damagedHistory, .restoreBanner]
+    private static let noticePriority: [PendingNotice] = [.historyUnavailable, .unrestorableState, .writeFailure, .settingsWriteFailure, .corruptedSettings, .damagedHistory, .restoreBanner]
 
     /// The last state *case* observed — compared by case, never by payload, since
     /// `.focus(remaining:)` changes its associated value every tick with no case change owed.
@@ -806,9 +806,14 @@ final class SessionPersistenceCoordinator {
     /// Told at composition time that the store is the in-memory fallback: writes will succeed but
     /// nothing survives quit, so the write-failure counter can never notice. Warn immediately
     /// instead — AC-10's "never silently presents an unsaved session as a protected one" (F02).
+    ///
+    /// Uses `.historyUnavailable`, not `.writeFailure` (T8, AC-11 misattribution fix): the truth
+    /// of an in-memory fallback is that the on-disk history could not be opened (or a migration
+    /// failed/overran its budget) and has NOT been discarded — not that the current session may
+    /// not be saved, which is what the pre-fix code told the Engineer.
     func markStoreNotDurable() {
-        undurableNotices.insert(.writeFailure)
-        pendingNotice = .writeFailure
+        undurableNotices.insert(.historyUnavailable)
+        pendingNotice = .historyUnavailable
     }
 
     /// Re-reads which notices are pending and picks the one to show, by priority. Called when the

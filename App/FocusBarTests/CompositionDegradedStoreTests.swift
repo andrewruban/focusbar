@@ -72,8 +72,8 @@ struct CompositionDegradedStoreTests {
         }
     }
 
-    @Test("a coordinator told its store is not durable warns at the next popover open")
-    func degradedStoreQueuesWriteFailureNotice() async throws {
+    @Test("a coordinator told its store is not durable warns at the next popover open, correctly attributed (AC-11)")
+    func degradedStoreQueuesHistoryUnavailableNotice() async throws {
         let container = try makeTestContainer()
         let controller = SessionController(clock: TestClock())
         let coordinator = AppComposition.makePersistence(
@@ -89,8 +89,11 @@ struct CompositionDegradedStoreTests {
         #expect(coordinator.consecutiveFailures == 0, "the in-memory store does not fail writes")
 
         await coordinator.refreshPendingNotice()
-        #expect(coordinator.pendingNotice == .writeFailure,
-                "a session that will not survive quit must not be presented as protected")
+        // T8 misattribution fix: the truth is that the history could not be opened and has not
+        // been discarded — not that the current session may not be saved (spec AC-11).
+        #expect(coordinator.pendingNotice == .historyUnavailable,
+                "history that could not be opened must be reported as such, not as a session-write failure")
+        #expect(NoticeBannerView.text(for: .historyUnavailable) != NoticeBannerView.text(for: .writeFailure))
         withExtendedLifetime(controller) {}
     }
 

@@ -38,6 +38,8 @@ struct NoticeBannerView: View {
             return "Your rhythm couldn't be saved."
         case .corruptedSettings:
             return "Part of your saved rhythm couldn't be used, so it was reset to the Deep Work default."
+        case .historyUnavailable:
+            return "Your history couldn't be opened and hasn't been discarded."
         }
     }
 }

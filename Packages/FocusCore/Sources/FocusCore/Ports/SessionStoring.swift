@@ -69,6 +69,14 @@ public enum PendingNotice: Sendable, Hashable, CaseIterable {
     /// number for just those fields, and this notice says so. Distinct from `unrestorableState`
     /// (a whole *session* reset), since only part of the rhythm was unusable, never all of it.
     case corruptedSettings
+    /// settings-presets T8, AC-11 (misattribution fix): the stored history could not be opened or
+    /// brought up to date on launch (an unopenable on-disk container, or a migration that failed
+    /// or overran its budget), and has NOT been discarded — the app fell back to an in-memory
+    /// store for this launch only. Replaces the pre-existing misattribution that reused
+    /// `writeFailure`'s "current session may not be saved" text for this case, which is a
+    /// different failure with a different truth (spec §1: "the gap is misattribution, not
+    /// silence").
+    case historyUnavailable
 }
 
 /// The result of a history load: the readable records, plus whether at least one row was

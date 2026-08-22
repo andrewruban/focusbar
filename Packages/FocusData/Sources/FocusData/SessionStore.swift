@@ -140,6 +140,13 @@ public actor SessionStore: SessionStoring {
             // ever passed to saveLiveSnapshot/recordCompletedFocus/setNoticePending, all of which
             // route to this row.
             break
+        case .historyUnavailable:
+            // Never reaches here either: by construction this notice only ever fires when the
+            // on-disk container itself could not be opened (T8's markStoreNotDurable), so the
+            // coordinator is holding an in-memory SessionStore for the rest of that launch — it
+            // never durably persists this notice, the same in-memory-only shape as the two cases
+            // above.
+            break
         }
     }
 }
