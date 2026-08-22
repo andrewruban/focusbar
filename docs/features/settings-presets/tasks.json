@@ -1,0 +1,189 @@
+{
+  "slug": "settings-presets",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Promote staged SchemaV2 into FocusData (SchemaV1 -> SchemaV2)",
+      "layer": "migration",
+      "deps": [],
+      "acs": [],
+      "dod": "Packages/FocusData builds via swift build; a new Schema/SchemaV2.swift matches data-model.md field-for-field (StoredSettings + SettingsStoreIdentifiers), and the SessionSchemaMigrationPlan in Schema/SchemaV1.swift is replaced by the .lightweight(fromVersion:toVersion:) plan staged in the migration file, with exactly one SchemaMigrationPlan type left in the app.",
+      "files_hint": [
+        "Packages/FocusData/Sources/FocusData/Schema/",
+        "docs/features/settings-presets/migrations/01_add_storedsettings.up.swift"
+      ]
+    },
+    {
+      "id": "T2",
+      "title": "SettingsStoring port protocol",
+      "layer": "ports",
+      "deps": [],
+      "acs": [],
+      "dod": "SettingsStoring compiles in FocusCore with no AppKit/SwiftData import, mirroring SessionStoring's shape (async throws load/save on plain FocusCore/primitive types).",
+      "files_hint": [
+        "Packages/FocusCore/Sources/FocusCore/Ports/SettingsStoring.swift"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "SettingsStore: SwiftData implementation of SettingsStoring",
+      "layer": "infra",
+      "deps": ["T1", "T2"],
+      "acs": ["AC-04b"],
+      "dod": "Unit tests (in-memory ModelContainer) prove: a StoredSettings row with a non-positive, non-finite, or sub-1-threshold field surfaces distinctly so the caller can fall back per-field (AC-04b); a valid row round-trips exactly; no row present returns nil (first-launch case, distinct from corrupted); writing twice never creates a second settings row.",
+      "files_hint": [
+        "Packages/FocusData/Sources/FocusData/SettingsStore.swift",
+        "Packages/FocusData/Tests/FocusDataTests/SettingsStoreTests.swift"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "Rhythm presets + floor-only validation + Custom derivation",
+      "layer": "domain",
+      "deps": [],
+      "acs": ["AC-01", "AC-03", "AC-04", "AC-05"],
+      "dod": "Unit tests pin the three presets' exact numbers (Deep Work default); a duration that is empty, zero, negative, non-numeric, or non-finite is rejected with a plain-language message naming a positive length (AC-03); a long-break threshold below 1 is rejected naming the rule, no upper bound (AC-04); comparing four numbers against the three presets correctly derives the active preset or Custom, with no stored marker (AC-05).",
+      "files_hint": [
+        "App/FocusBar/Settings/Presets.swift",
+        "App/FocusBar/Settings/RhythmValidation.swift",
+        "App/FocusBarTests/PresetsTests.swift",
+        "App/FocusBarTests/RhythmValidationTests.swift"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "SettingsController: staged edits, commit-on-close, preset selection",
+      "layer": "app",
+      "deps": ["T2", "T3", "T4"],
+      "acs": ["AC-01", "AC-02", "AC-05"],
+      "dod": "Unit tests against a mock SettingsStoring prove: selecting a preset adopts its four numbers immediately in memory and leaves the two toggles untouched (AC-01); edits stay staged in memory until the window closes, at which point exactly one commit call is made (commit-on-close); a loaded rhythm at launch is exposed unchanged, with no re-entry required (AC-02); returning to a preset from Custom replaces all four numbers and shows that preset active again (AC-05).",
+      "files_hint": [
+        "App/FocusBar/Settings/SettingsController.swift",
+        "App/FocusBarTests/SettingsControllerTests.swift"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "Coordinator: settings write path + its own failure counter (ADR-0002)",
+      "layer": "app",
+      "deps": ["T3"],
+      "acs": ["AC-10"],
+      "dod": "Unit tests against a store double that always throws on settings writes prove: the settings write failure is counted on a counter fully independent of the session-write counter (neither resets nor increments the other); the Engineer is told the rhythm was not saved, in text distinguishable from any session-unprotected warning.",
+      "files_hint": [
+        "App/FocusBar/Session/SessionPersistenceCoordinator.swift",
+        "App/FocusBarTests/SessionPersistenceCoordinatorTests.swift"
+      ]
+    },
+    {
+      "id": "T7",
+      "title": "Coordinator: settings launch-restore + AC-04b fallback",
+      "layer": "app",
+      "deps": ["T6", "T4"],
+      "acs": ["AC-02", "AC-04b"],
+      "dod": "Integration tests with a real SettingsStore prove: a clean stored rhythm loads and is offered unchanged at launch (AC-02); a row with a field that fails validation falls back to the Deep Work preset's four numbers with a distinct notice naming what could not be used, and the corrupted value is never latched into a running segment (AC-04b).",
+      "files_hint": [
+        "App/FocusBar/Session/SessionPersistenceCoordinator.swift",
+        "App/FocusBarTests/SessionPersistenceCoordinatorTests.swift"
+      ]
+    },
+    {
+      "id": "T8",
+      "title": "Correct the AC-11 history-open/migration-failure notice (misattribution fix)",
+      "layer": "app",
+      "deps": ["T7", "T1"],
+      "acs": ["AC-11"],
+      "dod": "A test forcing makeStoreContainer's in-memory fallback proves markStoreNotDurable now queues a distinct 'history could not be opened, not discarded' notice instead of the session-unprotected writeFailure text, the app still starts a focus and edits the rhythm in memory for that launch, and a migration that runs past its budget is reported as this same failure rather than hanging silently.",
+      "files_hint": [
+        "Packages/FocusCore/Sources/FocusCore/Ports/SessionStoring.swift",
+        "App/FocusBar/Session/SessionPersistenceCoordinator.swift",
+        "App/FocusBar/Popover/NoticeBannerView.swift",
+        "App/FocusBarTests/SessionPersistenceCoordinatorTests.swift"
+      ]
+    },
+    {
+      "id": "T9",
+      "title": "SessionController: forward settings commits to the live engine + next-segment/next-boundary timing state",
+      "layer": "app",
+      "deps": ["T5"],
+      "acs": ["AC-06", "AC-07"],
+      "dod": "Unit tests with a running focus prove: committing a duration, threshold, or overtime change calls engine.updateSettings with no transition and no emit, the running segment is unaffected, and exposed state says the change applies from the next segment (AC-06); committing an auto-start change exposes state naming the next terminal boundary as the timing, worded distinctly from the next-segment case (AC-07).",
+      "files_hint": [
+        "App/FocusBar/Session/SessionController.swift",
+        "App/FocusBar/Settings/SettingsController.swift",
+        "App/FocusBarTests/SessionControllerTests.swift"
+      ]
+    },
+    {
+      "id": "T10",
+      "title": "SessionController: expose which restored-segment values differ from the stored rhythm",
+      "layer": "app",
+      "deps": ["T7", "T9"],
+      "acs": ["AC-09"],
+      "dod": "A test restoring a session whose latched durations/threshold predate a rhythm change exposes exactly the fields that differ from the current stored rhythm; auto-start is never included in that set, since it was never frozen into the interrupted session.",
+      "files_hint": [
+        "App/FocusBar/Session/SessionController.swift",
+        "App/FocusBarTests/SessionControllerTests.swift"
+      ]
+    },
+    {
+      "id": "T11",
+      "title": "One-shot override stays one-shot",
+      "layer": "app",
+      "deps": ["T5"],
+      "acs": ["AC-08"],
+      "dod": "A test starting a focus at an overridden length proves the override reaches engine.start(settings:title:) untouched, the stored rhythm is never rewritten, the completed record for that focus reports the overridden length as planned, and the following focus is offered the stored duration again, not the override.",
+      "files_hint": [
+        "App/FocusBar/Session/SessionController.swift",
+        "App/FocusBarTests/SessionControllerTests.swift"
+      ]
+    },
+    {
+      "id": "T12",
+      "title": "SettingsWindowController: singleton NSWindow hosting SettingsView",
+      "layer": "wiring",
+      "deps": ["T5"],
+      "acs": ["AC-01b"],
+      "dod": "A test proves invoking the settings command twice reuses and brings forward the same window rather than opening a second one; the window takes keyboard focus on open; closing it runs the SettingsController commit-on-close path; the app's activation policy (no Dock icon) is unaffected by the window opening or closing.",
+      "files_hint": [
+        "App/FocusBar/Settings/SettingsWindowController.swift",
+        "App/FocusBarTests/SettingsWindowControllerTests.swift"
+      ]
+    },
+    {
+      "id": "T13",
+      "title": "SettingsView: preset picker, rhythm fields, toggles, and timing notes",
+      "layer": "ui",
+      "deps": ["T9", "T10", "T11", "T12"],
+      "acs": ["AC-01", "AC-03", "AC-04", "AC-05", "AC-06", "AC-07", "AC-09"],
+      "dod": "A view test proves: an invalid duration is refused inline with the plain-language message (AC-03); a sub-1 threshold is blocked naming the rule (AC-04); the active preset or Custom is shown correctly and updates live as fields change (AC-01/AC-05); the next-segment and next-boundary timing notes render only while the running segment's values differ, worded distinctly (AC-06/AC-07); a restored session's differing values are listed, excluding auto-start (AC-09); the form reuses PopoverView/ControlsView's existing SwiftUI style per architecture-map.md Frontend section — no new design system introduced.",
+      "files_hint": [
+        "App/FocusBar/Settings/SettingsView.swift",
+        "App/FocusBarTests/SettingsViewTests.swift"
+      ]
+    },
+    {
+      "id": "T14",
+      "title": "Wire settings into the composition root",
+      "layer": "wiring",
+      "deps": ["T3", "T5", "T7", "T8", "T12"],
+      "acs": ["AC-02", "AC-12"],
+      "dod": "App/FocusBar/FocusBarApp.swift constructs the real SettingsStore, loads the stored rhythm before the menu bar renders, and adds the settings command (Cmd+,) to the app menu; the app launches, edits and persists a rhythm, and quits/relaunches with the same rhythm offered back, using the real (non-mock) store — and that store is the same App Sandbox container session-persistence already uses, with no second location.",
+      "files_hint": [
+        "App/FocusBar/FocusBarApp.swift"
+      ]
+    },
+    {
+      "id": "T15",
+      "title": "NFR benchmarks + restore-and-rhythm scenario matrix + fault-injection suite",
+      "layer": "tests",
+      "deps": ["T14"],
+      "acs": ["AC-02", "AC-04b", "AC-06", "AC-07", "AC-09", "AC-10", "AC-11"],
+      "dod": "Benchmarks over >=100 iterations show settings save and load p95 <= 50 ms; a launch-path benchmark against a >=1000-record seeded store shows launch-to-correct-state <= 500 ms including store open; a seeded upgrade benchmark shows the SchemaV1->V2 migration completing <= 2000 ms or reporting the AC-11 failure; a test asserts zero settings writes across a tick-driven countdown; the restore-and-rhythm scenario matrix (every timer state x interrupted/not x rhythm-changed-while-closed) passes 100%; fault-injection tests (forced settings-write failure, forced container-open failure, forced upgrade-timeout, seeded corrupt-value read) each fire exactly their own distinct notice with every other notice class silent.",
+      "files_hint": [
+        "Packages/FocusData/Tests/FocusDataTests/SettingsWriteLatencyBenchmarkTests.swift",
+        "App/FocusBarTests/SettingsRestoreMatrixTests.swift",
+        "App/FocusBarTests/SessionPersistenceCoordinatorTests.swift"
+      ]
+    }
+  ]
+}
