@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import SwiftData
 import FocusCore
 import FocusData
@@ -34,9 +35,10 @@ enum AppComposition {
     static func makePersistence(
         controller: SessionController,
         store: any SessionStoring,
+        settingsStore: (any SettingsStoring)? = nil,
         storeIsDurable: Bool = true
     ) -> SessionPersistenceCoordinator {
-        let coordinator = SessionPersistenceCoordinator(store: store)
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
         coordinator.attach(to: controller)
         if !storeIsDurable { coordinator.markStoreNotDurable() }
         return coordinator
@@ -48,26 +50,40 @@ enum AppComposition {
         let lifecycleObserver: AppLifecycleObserver
         /// The launch restore, exposed so a test can await it instead of sleeping.
         let restored: Task<Void, Never>
+        /// T14: the settings side of the launch wiring — constructed only once the stored rhythm
+        /// has loaded (see `wirePersistence` below), so it always starts from a real value, never
+        /// a placeholder later replaced.
+        let settingsController: SettingsController
+        let settingsWindowController: SettingsWindowController
     }
 
     /// The whole launch wiring: coordinator, wake observer, the notice-aware popover swap, the
-    /// pre-open refresh hook, and the launch restore.
+    /// pre-open refresh hook, the launch restore, and (T14) the settings side — loading the stored
+    /// rhythm, seeding `controller`'s one-shot-override baseline (T11), and building the settings
+    /// controller + window.
     ///
     /// Extracted from `AppDelegate.applicationDidFinishLaunching` because nothing could reach it
     /// there. Once the delegate began skipping that block under the test harness, this wiring was
     /// executed by no test at all — deleting the wake observer, the popover swap, the hook or the
     /// restore left the entire gate green (review 2026-08-05 round 3, F34). The delegate now keeps
     /// only its guard and one call to this.
+    ///
+    /// `async` (T14): the settings load must complete before `SettingsController` exists, so there
+    /// is no window where it could be opened showing a not-yet-loaded placeholder. This runs right
+    /// after `makeMenuBar` — before the Engineer can plausibly interact with either the popover or
+    /// the settings command — the same "loads before it can be acted on" guarantee the session
+    /// restore below already gives, not a claim that the status item's own creation blocks on it.
     @MainActor
     static func wirePersistence(
         controller: SessionController,
         menuBar: MenuBarController,
         store: any SessionStoring,
+        settingsStore: (any SettingsStoring)? = nil,
         storeIsDurable: Bool,
         notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter
-    ) -> PersistenceWiring {
+    ) async -> PersistenceWiring {
         let coordinator = makePersistence(
-            controller: controller, store: store, storeIsDurable: storeIsDurable
+            controller: controller, store: store, settingsStore: settingsStore, storeIsDurable: storeIsDurable
         )
         let observer = AppLifecycleObserver(coordinator: coordinator, notificationCenter: notificationCenter)
 
@@ -84,8 +100,29 @@ enum AppComposition {
         // `reconcile` changes `controller.state` inside `restore()` — no extra glue needed here.
         let restored = Task { @MainActor in await coordinator.restore() }
 
+        // T14: load the stored rhythm (AC-02) and seed `controller`'s one-shot-override baseline
+        // (T11) — a fresh install or a nil `settingsStore` both degrade to Deep Work, handled
+        // inside `loadSettingsAtLaunch` itself, so this call is always safe.
+        let loadedRhythm = await coordinator.loadSettingsAtLaunch()
+        controller.applyCommittedSettings(loadedRhythm)
+        let settingsController = SettingsController(loaded: loadedRhythm)
+        settingsController.onCommit = { [weak coordinator, weak controller] settings in
+            await coordinator?.commitSettings(settings)
+            controller?.applyCommittedSettings(settings)
+        }
+        let settingsWindowController = SettingsWindowController(settingsController: settingsController) {
+            [weak controller] in
+            guard let controller else { return AnyView(EmptyView()) }
+            return AnyView(SettingsView(
+                settingsController: settingsController,
+                sessionController: controller,
+                storedRhythmAtLaunch: loadedRhythm
+            ))
+        }
+
         return PersistenceWiring(
-            coordinator: coordinator, lifecycleObserver: observer, restored: restored
+            coordinator: coordinator, lifecycleObserver: observer, restored: restored,
+            settingsController: settingsController, settingsWindowController: settingsWindowController
         )
     }
 
@@ -203,7 +240,7 @@ enum AppComposition {
     /// unsandboxed test host, i.e. outside any container and in a user-visible, shared-by-default
     /// location — the exact thing AC-08 forbids (review 2026-08-05 round 2, F27).
     static func makeStoreContainer(url: URL? = nil) throws -> ResolvedStore {
-        let schema = Schema(versionedSchema: SchemaV1.self)
+        let schema = Schema(versionedSchema: SchemaV2.self)
         let onDisk: ModelContainer? = if let url {
             try? ModelContainer(
                 for: schema,
@@ -221,6 +258,38 @@ enum AppComposition {
             for: schema, migrationPlan: SessionSchemaMigrationPlan.self, configurations: inMemory
         )
         return ResolvedStore(container: fallback, isDurable: false)
+    }
+}
+
+/// The `@objc` target/action bridge a plain `NSMenuItem` needs (AC-01b's ⌘, command) — an
+/// `NSMenuItem` cannot carry a Swift closure directly. Retained by `AppDelegate` for the app's
+/// lifetime; a menu item's `target` is not itself a strong reference.
+@MainActor
+final class SettingsMenuTarget: NSObject {
+    private let openSettings: () -> Void
+    init(openSettings: @escaping () -> Void) { self.openSettings = openSettings }
+    @objc func openSettingsAction() { openSettings() }
+}
+
+extension AppComposition {
+    /// The app's main menu (T14, AC-01b): FocusBar has no Dock icon and no other window, so this
+    /// menu exists purely to carry the ⌘, key equivalent — macOS only routes a key equivalent
+    /// through `NSApp.mainMenu`, there is no lower-level hook for an `.accessory` app. Setting
+    /// `NSApp.mainMenu` does not itself add a Dock icon or change `activationPolicy`.
+    @MainActor
+    static func makeAppMenu(target: SettingsMenuTarget) -> NSMenu {
+        let mainMenu = NSMenu()
+        let appMenuItem = NSMenuItem()
+        mainMenu.addItem(appMenuItem)
+        let appMenu = NSMenu()
+        appMenuItem.submenu = appMenu
+        let settingsItem = NSMenuItem(
+            title: "Settings…", action: #selector(SettingsMenuTarget.openSettingsAction), keyEquivalent: ","
+        )
+        settingsItem.keyEquivalentModifierMask = .command
+        settingsItem.target = target
+        appMenu.addItem(settingsItem)
+        return mainMenu
     }
 }
 
@@ -251,6 +320,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// before ever flushing (F45's guard 1) — discarding it, as before, left a ⌘Q free to race the
     /// restore's disk read.
     private var launchRestoreTask: Task<Void, Never>?
+    /// T14: the settings side of the launch wiring, retained for the app's lifetime alongside the
+    /// session side above.
+    private var settingsController: SettingsController?
+    private var settingsWindowController: SettingsWindowController?
+    private var settingsMenuTarget: SettingsMenuTarget?
 
     static func main() {
         let app = NSApplication.shared
@@ -291,15 +365,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // If even the in-memory fallback cannot be built the process cannot persist anything at
         // all; the timer still runs, so launch the menu bar without persistence rather than crash.
         guard let resolved = try? AppComposition.makeStoreContainer() else { return }
-        let wiring = AppComposition.wirePersistence(
-            controller: controller,
-            menuBar: menuBar,
-            store: SessionStore(container: resolved.container),
-            storeIsDurable: resolved.isDurable
-        )
-        self.persistenceCoordinator = wiring.coordinator
-        self.lifecycleObserver = wiring.lifecycleObserver
-        self.launchRestoreTask = wiring.restored
+        // T14: the same physical container backs both stores — one ModelContainer, no second
+        // location (AC-12). `wirePersistence` is now `async` (the settings load must complete
+        // before `SettingsController` exists), so the rest of launch wiring runs inside a Task —
+        // the menu bar above is already up, and this still lands before the Engineer can
+        // plausibly act (the same "before it can be acted on" guarantee `restore()` already has).
+        Task { @MainActor in
+            let wiring = await AppComposition.wirePersistence(
+                controller: controller,
+                menuBar: menuBar,
+                store: SessionStore(container: resolved.container),
+                settingsStore: SettingsStore(container: resolved.container),
+                storeIsDurable: resolved.isDurable
+            )
+            self.persistenceCoordinator = wiring.coordinator
+            self.lifecycleObserver = wiring.lifecycleObserver
+            self.launchRestoreTask = wiring.restored
+            self.settingsController = wiring.settingsController
+            self.settingsWindowController = wiring.settingsWindowController
+
+            let target = SettingsMenuTarget { [weak windowController = wiring.settingsWindowController] in
+                windowController?.show()
+            }
+            self.settingsMenuTarget = target
+            NSApp.mainMenu = AppComposition.makeAppMenu(target: target)
+        }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

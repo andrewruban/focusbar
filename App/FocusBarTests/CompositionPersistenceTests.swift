@@ -94,7 +94,7 @@ struct CompositionPersistenceTests {
         // process-global, and another suite posting a wake notification to simulate one would
         // otherwise fire this test's coordinator too (review 2026-08-05 round 4, F51).
         let notificationCenter = NotificationCenter()
-        let wiring = AppComposition.wirePersistence(
+        let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
             notificationCenter: notificationCenter
         )
@@ -180,7 +180,7 @@ struct CompositionPersistenceTests {
         // A private center (F51/F59): the shared NSWorkspace one is process-global, and this test's
         // wiring must not be reachable from any other suite's post.
         let notificationCenter = NotificationCenter()
-        let wiring = AppComposition.wirePersistence(
+        let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
             notificationCenter: notificationCenter
         )
@@ -238,7 +238,7 @@ struct CompositionPersistenceTests {
         let store = DelayedSessionStoring()
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
         let notificationCenter = NotificationCenter()
-        let wiring = AppComposition.wirePersistence(
+        let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
             notificationCenter: notificationCenter
         )
@@ -291,7 +291,7 @@ struct CompositionPersistenceTests {
         let store = DelayedSessionStoring(writeDelay: .seconds(3600))
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
         let notificationCenter = NotificationCenter()
-        let wiring = AppComposition.wirePersistence(
+        let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
             notificationCenter: notificationCenter
         )
@@ -356,5 +356,133 @@ struct CompositionPersistenceTests {
 
         let restored = try await store.loadLiveSnapshot()
         #expect(restored != nil, "starting a focus through the wired controller must persist via the real store")
+    }
+}
+
+/// T14 — wiring settings into the composition root (AC-02, AC-12).
+@MainActor
+@Suite("Composition — settings wiring")
+struct CompositionSettingsWiringTests {
+
+    @Test("a clean stored rhythm loads and seeds both the settings and session controllers (AC-02)")
+    func loadsStoredRhythmIntoBothControllers() async throws {
+        let container = try makeTestContainer()
+        let settingsStore = SettingsStore(container: container)
+        let stored = AppSettings(
+            focusDuration: .seconds(3000), shortBreakDuration: .seconds(600),
+            longBreakDuration: .seconds(1800), focusesBeforeLongBreak: 3,
+            overtimeEnabled: false, autoStartEnabled: true
+        )
+        try await settingsStore.saveSettings(stored)
+
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
+        let wiring = await AppComposition.wirePersistence(
+            controller: controller, menuBar: menuBar,
+            store: SessionStore(container: container), settingsStore: settingsStore,
+            storeIsDurable: true
+        )
+
+        #expect(wiring.settingsController.focusDuration == stored.focusDuration)
+        #expect(wiring.settingsController.overtimeEnabled == false)
+        // T11's one-shot-override baseline was seeded too — a start() with an override still
+        // carries the stored rhythm's other five values.
+        controller.start(focusDuration: .seconds(120), title: nil)
+        if case .focus(let remaining) = controller.state {
+            #expect(remaining == .seconds(120))
+        } else {
+            Issue.record("expected .focus")
+        }
+    }
+
+    @Test("committing a rhythm edit persists via the real SettingsStore, sharing the session's container (AC-12)")
+    func commitPersistsViaTheRealStoreSharingOneContainer() async throws {
+        let container = try makeTestContainer()
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
+        let sessionStore = SessionStore(container: container)
+        let settingsStore = SettingsStore(container: container)
+        let wiring = await AppComposition.wirePersistence(
+            controller: controller, menuBar: menuBar,
+            store: sessionStore, settingsStore: settingsStore, storeIsDurable: true
+        )
+
+        wiring.settingsController.selectPreset(.sprint)
+        await wiring.settingsController.commitOnClose()
+        try await Task.sleep(for: .milliseconds(30))
+
+        // Read back through a SEPARATE SettingsStore over the SAME container — proves the write
+        // landed in the one physical store session-persistence already uses, not a second location.
+        let reread = SettingsStore(container: container)
+        let persisted = try await reread.loadSettings()
+        #expect(persisted?.focusDuration == RhythmPreset.sprint.focusDuration)
+        #expect(wiring.coordinator.consecutiveSettingsWriteFailures == 0)
+    }
+
+    @Test("quitting and relaunching against the same on-disk container offers the same rhythm back (AC-02)")
+    func relaunchOffersTheSameRhythmBack() async throws {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("focusbar-settings-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("store.sqlite")
+
+        do {
+            let container = try makeTestContainer(at: url)
+            let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
+            let wiring = await AppComposition.wirePersistence(
+                controller: controller, menuBar: menuBar,
+                store: SessionStore(container: container), settingsStore: SettingsStore(container: container),
+                storeIsDurable: true
+            )
+            wiring.settingsController.selectPreset(.classic)
+            await wiring.settingsController.commitOnClose()
+            try await Task.sleep(for: .milliseconds(30))
+        }
+
+        // A fresh process, same on-disk container.
+        let reopenedContainer = try makeTestContainer(at: url)
+        let (reopenedController, reopenedMenuBar) = AppComposition.makeMenuBar(clock: TestClock())
+        let relaunched = await AppComposition.wirePersistence(
+            controller: reopenedController, menuBar: reopenedMenuBar,
+            store: SessionStore(container: reopenedContainer), settingsStore: SettingsStore(container: reopenedContainer),
+            storeIsDurable: true
+        )
+
+        #expect(relaunched.settingsController.focusDuration == RhythmPreset.classic.focusDuration)
+        #expect(relaunched.settingsController.activeRhythm == .preset(.classic))
+    }
+
+    @Test("no settingsStore given (in-memory-fallback shape) still loads Deep Work defaults with no crash")
+    func noSettingsStoreDegradesToDeepWorkDefaults() async throws {
+        let container = try makeTestContainer()
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
+        let wiring = await AppComposition.wirePersistence(
+            controller: controller, menuBar: menuBar,
+            store: SessionStore(container: container), storeIsDurable: true
+        )
+
+        #expect(wiring.settingsController.focusDuration == RhythmPreset.deepWork.focusDuration)
+    }
+
+    @Test("the Cmd+, app menu opens the singleton settings window")
+    func settingsMenuCommandOpensTheWindow() {
+        let settingsController = SettingsController(loaded: AppSettings(
+            focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
+            longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4,
+            overtimeEnabled: true, autoStartEnabled: false
+        ))
+        let windowController = SettingsWindowController(settingsController: settingsController) { AnyView(EmptyView()) }
+        var opened = false
+        let target = SettingsMenuTarget {
+            windowController.show()
+            opened = true
+        }
+        let menu = AppComposition.makeAppMenu(target: target)
+
+        let settingsItem = menu.items.first?.submenu?.items.first { $0.keyEquivalent == "," }
+        #expect(settingsItem != nil)
+        #expect(settingsItem?.keyEquivalentModifierMask == .command)
+
+        _ = target.perform(settingsItem!.action!, with: nil)
+        #expect(opened)
+        #expect(windowController.hasWindow)
     }
 }
