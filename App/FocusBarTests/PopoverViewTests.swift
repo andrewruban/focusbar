@@ -54,6 +54,31 @@ struct PopoverViewTests {
 
         #expect(popover.focusPicker.storedFocusDuration == nil)
     }
+
+    /// Height, not just the property check above (review round 4, F8): `storedFocusDuration` being
+    /// non-nil proved the VALUE reached `FocusPickerView`, but nothing proved the primary button
+    /// itself actually renders — mutation-verified that deleting the whole
+    /// `if let storedFocusDuration { Button(...) }` block from `FocusPickerView.body` (keeping the
+    /// stored property untouched) left the whole app bundle green.
+    @Test("with a stored focus duration, the picker renders taller than with none — the primary button actually shows (AC-08, review round 4, F8)")
+    func storedDurationButtonRendersWhenSeeded() {
+        let unseeded = SessionController(clock: TestClock())
+        let withoutButton = NSHostingView(rootView: PopoverView(controller: unseeded))
+        withoutButton.layout()
+        let baseline = withoutButton.fittingSize.height
+
+        let seeded = SessionController(clock: TestClock())
+        seeded.applyCommittedSettings(AppSettings(
+            focusDuration: .seconds(3000), shortBreakDuration: .seconds(600),
+            longBreakDuration: .seconds(1800), focusesBeforeLongBreak: 3,
+            overtimeEnabled: true, autoStartEnabled: false
+        ), isLaunchSeed: true)
+        let withButton = NSHostingView(rootView: PopoverView(controller: seeded))
+        withButton.layout()
+        let withPrimaryAction = withButton.fittingSize.height
+
+        #expect(withPrimaryAction > baseline, "the stored-duration primary button must actually render, not just be reachable in code")
+    }
 }
 
 /// review round 3, H16 — AC-01b's Given ("no window currently visible") is exactly the state

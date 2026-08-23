@@ -26,6 +26,20 @@ struct SettingsFormModelTests {
         ))
     }
 
+    @Test("a freshly-constructed model's fields show the loaded rhythm, not a blank form (AC-02, review round 4, F9)")
+    func freshModelSeedsAllFourFieldsFromTheLoadedRhythm() {
+        let controller = makeController(
+            focusDuration: .seconds(3000), shortBreakDuration: .seconds(600),
+            longBreakDuration: .seconds(1800), focusesBeforeLongBreak: 3
+        )
+        let model = SettingsFormModel(controller: controller)
+
+        #expect(model.focusText == "50", "the restored rhythm must be offered back with no re-entry required")
+        #expect(model.shortBreakText == "10")
+        #expect(model.longBreakText == "30")
+        #expect(model.thresholdText == "3")
+    }
+
     @Test("an invalid duration is refused inline with the plain-language message, and the controller is untouched (AC-03)")
     func invalidDurationRefusedInline() {
         let controller = makeController()
