@@ -62,9 +62,13 @@ struct CompositionDegradedStoreTests {
             // quirk), that must not redden this gate — it isn't evidence of a leak, just of a file
             // this guard cannot inspect (review 2026-08-05 round 4, F49).
             guard let bytes = try? Data(contentsOf: stray, options: .mappedIfSafe) else { continue }
-            // A store file is a SQLite db; the entity tables are named Z<ENTITY>.
+            // A store file is a SQLite db; the entity tables are named Z<ENTITY>. `ZSTOREDSETTINGS`
+            // added (review round 4, F18): a settings-only container leak — possible since T14
+            // (`AppComposition.makeStores(from:)`) — would otherwise carry no session entity at all
+            // and slip past this guard undetected.
             let holdsOurEntities = bytes.range(of: Data("ZSTOREDFOCUSSESSION".utf8)) != nil
                 || bytes.range(of: Data("ZSTOREDLIVESNAPSHOT".utf8)) != nil
+                || bytes.range(of: Data("ZSTOREDSETTINGS".utf8)) != nil
             #expect(holdsOurEntities == false, """
                 \(stray.path) holds FocusBar's entities, so something resolved SwiftData's default \
                 location instead of the sandbox container (AC-08). Delete the file and find the caller.

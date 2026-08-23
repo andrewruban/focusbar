@@ -106,6 +106,40 @@ struct SettingsWindowControllerTests {
         )
     }
 
+    @Test("the hosted window's REAL content re-renders off the SAME model the test drives — not a detached copy (review round 3, H13; review round 4, F14)")
+    func hostedWindowContentRespondsToTheDrivenModel() throws {
+        // H13's fix hosted the real `SettingsView` instead of `AnyView(EmptyView())`, but the test
+        // above never asserted anything only a genuinely-rendered, genuinely-bound view could
+        // produce — reverting the content closure back to `AnyView(EmptyView())` left the whole
+        // gate green (F14, mutation-verified). This closes that: driving an INVALID commit through
+        // the SAME `model` the window was built with must grow the hosted window's own content —
+        // `EmptyView()` cannot grow, and a model that were merely a same-shaped COPY (not the one
+        // actually bound via `$model.focusText`) would leave the window's content unchanged.
+        let settingsController = makeSettingsController()
+        let model = SettingsFormModel(controller: settingsController)
+        let sut = SettingsWindowController(settingsController: settingsController) {
+            AnyView(SettingsView(
+                model: model, sessionController: SessionController(clock: TestClock()),
+                storedRhythmAtLaunch: settingsController.stagedSettings
+            ))
+        }
+        sut.show()
+        let contentView = try #require(sut.window?.contentView)
+        contentView.layoutSubtreeIfNeeded()
+        let baselineHeight = contentView.fittingSize.height
+
+        model.focusText = "-5"
+        model.commitFocusText()
+        #expect(model.focusError != nil, "the model itself must have refused the value")
+        contentView.layoutSubtreeIfNeeded()
+        let heightAfterInvalidCommit = contentView.fittingSize.height
+
+        #expect(
+            heightAfterInvalidCommit > baselineHeight,
+            "the window's hosted content must actually grow from the inline error — proving it renders the SAME model instance the test drove, not a detached one"
+        )
+    }
+
     @Test("a failed commit keeps the settings window open rather than closing on the failure (AC-10, review round 3, H15)")
     func failedCommitKeepsWindowOpen() async throws {
         let settingsController = makeSettingsController()
