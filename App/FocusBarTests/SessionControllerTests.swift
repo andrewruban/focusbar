@@ -309,6 +309,73 @@ import FocusCore
         )
     }
 
+    @Test("the staged-preview note does not fire for a field the Engineer never staged, even when a restored-session difference makes it differ from what's running (review round 4, F2)")
+    func stagedPreviewNoteIgnoresAnUntouchedFieldEvenAcrossARestoredDifference() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        let launchStored = makeCommitted(focusDuration: .seconds(1500))
+        sut.applyCommittedSettings(launchStored, isLaunchSeed: true)
+        sut.start(focusDuration: .seconds(1500), title: nil)
+
+        // The stored rhythm changed while this segment stayed active (AC-09's restored-difference
+        // territory) — `applied.focusDuration` (3000) now differs from what the running segment
+        // latched (1500), through no action of the Engineer's.
+        let changedStoredRhythm = makeCommitted(focusDuration: .seconds(3000))
+        sut.applyCommittedSettings(changedStoredRhythm, isLaunchSeed: true)
+
+        // A fresh settings window loaded straight from the current stored rhythm, staging an edit
+        // to a DIFFERENT field only (auto-start has its own separate note, not this one).
+        let staged = makeCommitted(
+            focusDuration: changedStoredRhythm.focusDuration,
+            shortBreakDuration: changedStoredRhythm.shortBreakDuration,
+            longBreakDuration: changedStoredRhythm.longBreakDuration,
+            focusesBeforeLongBreak: changedStoredRhythm.focusesBeforeLongBreak,
+            overtimeEnabled: changedStoredRhythm.overtimeEnabled,
+            autoStartEnabled: !changedStoredRhythm.autoStartEnabled
+        )
+
+        #expect(
+            !sut.hasPendingSegmentRhythmChange(against: staged),
+            "focusDuration was never staged this window — only auto-start was — so this note must stay silent even though focusDuration differs from what's running; AC-09's own note already explains that difference"
+        )
+    }
+
+    @Test("a genuinely staged focus-length edit during a one-shot override still raises the live-preview note (review round 4, F3)")
+    func stagedFocusEditDuringOneShotOverrideStillRaisesLiveNote() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        let stored = makeCommitted(focusDuration: .seconds(3000))
+        sut.applyCommittedSettings(stored, isLaunchSeed: true)
+        sut.start(focusDuration: .seconds(600), title: nil) // one-shot override, running at 600s
+
+        // The Engineer stages a genuine edit to Focus in the settings window while the override runs.
+        let staged = makeCommitted(
+            focusDuration: .seconds(4000), shortBreakDuration: stored.shortBreakDuration,
+            longBreakDuration: stored.longBreakDuration, focusesBeforeLongBreak: stored.focusesBeforeLongBreak,
+            overtimeEnabled: stored.overtimeEnabled, autoStartEnabled: stored.autoStartEnabled
+        )
+
+        #expect(
+            sut.hasPendingSegmentRhythmChange(against: staged),
+            "a focus-length edit staged THIS window must raise the live note even during an override — the Engineer did stage a change, and it will apply from the next segment"
+        )
+    }
+
+    @Test("an unedited settings window reopened during a one-shot override still previews no note (review round 4, F3 regression guard)")
+    func unstagedSettingsDuringOneShotOverrideRaisesNoLiveNote() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        let stored = makeCommitted(focusDuration: .seconds(3000))
+        sut.applyCommittedSettings(stored, isLaunchSeed: true)
+        sut.start(focusDuration: .seconds(600), title: nil) // one-shot override, running at 600s
+
+        // A fresh settings window loaded straight from the current stored rhythm — no edit staged.
+        #expect(
+            !sut.hasPendingSegmentRhythmChange(against: stored),
+            "staged equals applied — nothing was edited this window — so no note is owed even though the override makes it differ from what's running (that's AC-09's territory, not this note's)"
+        )
+    }
+
     @Test("the next-segment note clears once the boundary actually crosses and the new segment latches the committed values (review 2026-08-22, F2)")
     func nextSegmentNoteSelfClearsAtTheBoundary() {
         let clock = TestClock()

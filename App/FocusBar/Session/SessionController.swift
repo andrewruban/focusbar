@@ -210,23 +210,28 @@ final class SessionController {
     /// while the window was open — `onCommit` fires exactly once, from `commitOnClose()`, so
     /// `lastAppliedSettings` never moves until the window is already closed.
     ///
-    /// Gated on `staged != lastAppliedSettings` (a genuine edit happened in THIS window) rather
-    /// than `hasLiveCommitSinceSegmentStart` (which answers the same question for a commit that
-    /// already landed): without it, a settings window opened after a restore or a one-shot
-    /// override — where `staged` (freshly loaded from the current committed rhythm) already
-    /// differs from `latched` through no action of the Engineer's — would preview this note before
-    /// a single keystroke, duplicating AC-09's own note for the same underlying fact (review round
-    /// 2, G2/G3's exact class of bug, reachable again through the live-preview path). Also excludes
-    /// `focusDuration` while `isOneShotOverrideSegment` is true, exactly as `restoredValuesDiffering`
-    /// does, for the same reason.
+    /// Gated PER FIELD on `staged.field != applied.field` (a genuine edit to THAT field happened
+    /// in THIS window), not on a whole-struct `staged != applied` (review round 4, F2): the
+    /// whole-struct gate let ANY field's edit — e.g. auto-start alone — unlock comparing every
+    /// OTHER field against `latched`, so a restored-session difference the Engineer never touched
+    /// (AC-09's own territory) was reported here too, duplicating that note for a field nobody
+    /// staged. Per-field gating also replaces the old blanket `isOneShotOverrideSegment` exclusion
+    /// on `focusDuration` (review round 4, F3): during an override, an UNEDITED reopen has
+    /// `staged.focusDuration == applied.focusDuration` (both the stored rhythm; the override lives
+    /// only in `latched`) so it's excluded for free — but a GENUINE staged edit to Focus during
+    /// the override now correctly still raises the note, which the blanket exclusion used to
+    /// suppress entirely.
     func hasPendingSegmentRhythmChange(against staged: AppSettings) -> Bool {
-        guard hasActiveSegment, let applied = lastAppliedSettings, staged != applied else { return false }
+        guard hasActiveSegment, let applied = lastAppliedSettings else { return false }
         let latched = snapshot().latched
-        return (!isOneShotOverrideSegment && staged.focusDuration != latched.focusDuration) ||
-            staged.shortBreakDuration != latched.shortBreakDuration ||
-            staged.longBreakDuration != latched.longBreakDuration ||
-            staged.focusesBeforeLongBreak != latched.focusesBeforeLongBreak ||
-            staged.overtimeEnabled != latched.overtimeEnabled
+        func stagedAndPending<T: Equatable>(_ stagedValue: T, _ appliedValue: T, _ latchedValue: T) -> Bool {
+            stagedValue != appliedValue && stagedValue != latchedValue
+        }
+        return stagedAndPending(staged.focusDuration, applied.focusDuration, latched.focusDuration) ||
+            stagedAndPending(staged.shortBreakDuration, applied.shortBreakDuration, latched.shortBreakDuration) ||
+            stagedAndPending(staged.longBreakDuration, applied.longBreakDuration, latched.longBreakDuration) ||
+            stagedAndPending(staged.focusesBeforeLongBreak, applied.focusesBeforeLongBreak, latched.focusesBeforeLongBreak) ||
+            stagedAndPending(staged.overtimeEnabled, applied.overtimeEnabled, latched.overtimeEnabled)
     }
 
     /// The same question as `hasPendingAutoStartChange` above, but against a candidate (not yet
