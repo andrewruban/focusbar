@@ -136,7 +136,7 @@ choices being bound to a rhythm
 
 ## 5. Acceptance criteria
 
-### AC-01 (US-01) — happy path
+### AC-01 (US-01, US-08) — happy path
 
 **Given** an Engineer with no session running
 **When** the Engineer selects a named preset

@@ -158,7 +158,7 @@ struct SettingsView: View {
             Text("Settings")
                 .font(.headline)
 
-            if let persistence, let notice = persistence.pendingNotice {
+            if let persistence, let notice = persistence.pendingNotice, Self.isSettingsRelated(notice) {
                 NoticeBannerView(notice: notice) {
                     Task { await persistence.dismissNotice() }
                 }
@@ -203,6 +203,19 @@ struct SettingsView: View {
         switch model.activeRhythm {
         case .preset(let preset): return preset.displayName
         case .custom: return "Custom"
+        }
+    }
+
+    /// Filters `persistence.pendingNotice` to the settings-specific kinds (review round 4, F15):
+    /// unfiltered, this window could render a session-scoped notice (`.restoreBanner`,
+    /// `.damagedHistory`, `.historyUnavailable`, …) that belongs on the popover, about a surface
+    /// this window has nothing to do with — and, combined with F1's fix, a store that keeps
+    /// throwing could leave the window both refusing to close AND showing the wrong notice, never
+    /// the AC-10 settings-failure message the Engineer actually needs here.
+    private static func isSettingsRelated(_ notice: PendingNotice) -> Bool {
+        switch notice {
+        case .settingsWriteFailure, .corruptedSettings, .settingsUnreadable: return true
+        case .restoreBanner, .unrestorableState, .damagedHistory, .writeFailure, .historyUnavailable: return false
         }
     }
 

@@ -143,6 +143,12 @@ enum AppComposition {
                 persistence: coordinator
             ))
         }
+        // review round 4, F15: without this, a notice that became pending while the window was
+        // closed (or was pending before construction) would not be picked up until some later
+        // popover open — mirrors `menuBar.onWillShowPopover` above.
+        settingsWindowController.onWillShow = { [weak coordinator] in
+            Task { @MainActor in await coordinator?.refreshPendingNotice() }
+        }
 
         // A second popover-content swap (review round 3, H16): `settingsWindowController` did not
         // exist yet at the first swap above, so the popover's "Settings…" affordance could not be

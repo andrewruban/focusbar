@@ -377,6 +377,32 @@ struct SettingsViewRenderingTests {
         #expect(withNotice > baseline, "the settings-write-failure notice must render inside the settings window itself, not only in the popover")
     }
 
+    @Test("a session-scoped notice does NOT render inside the settings window — that belongs on the popover (review round 4, F15)")
+    func sessionScopedNoticeDoesNotRenderInSettingsWindow() async throws {
+        let stored = makeStoredRhythm()
+        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring())
+        coordinator.markStoreNotDurable() // forces .historyUnavailable to become pending
+        await coordinator.refreshPendingNotice()
+        #expect(coordinator.pendingNotice == .historyUnavailable)
+
+        let sessionController = SessionController(clock: TestClock())
+        let baseline = height(
+            sessionController: sessionController, settingsController: makeSettingsController(loaded: stored), storedRhythmAtLaunch: stored
+        )
+
+        let hosting = NSHostingView(rootView: SettingsView(
+            settingsController: makeSettingsController(loaded: stored), sessionController: sessionController,
+            storedRhythmAtLaunch: stored, persistence: coordinator
+        ))
+        hosting.layout()
+        let withPendingNotice = hosting.fittingSize.height
+
+        #expect(
+            withPendingNotice == baseline,
+            "a session-scoped notice (.historyUnavailable) is about a surface this window has nothing to do with — it must not render here"
+        )
+    }
+
     // G8's accessibility-label fix (SettingsView.swift's `durationField`) has no automated test
     // here: `NSHostingView`'s bridged AppKit accessibility tree is empty until the view is attached
     // to a real on-screen window (confirmed empirically — `accessibilityChildren()` returns `nil`

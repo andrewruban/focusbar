@@ -671,6 +671,32 @@ struct CompositionSettingsWiringTests {
         #expect(wiring.settingsWindowController.hasWindow, "the popover's Settings affordance must open the singleton settings window")
     }
 
+    @Test("wirePersistence wires the settings window's onWillShow to refresh the pending notice before it opens (review round 4, F15)")
+    func settingsWindowRefreshesNoticeBeforeShowing() async throws {
+        let container = try makeTestContainer()
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
+        let wiring = await AppComposition.wirePersistence(
+            controller: controller, menuBar: menuBar,
+            store: SessionStore(container: container), settingsStore: SettingsStore(container: container),
+            storeIsDurable: true
+        )
+        #expect(wiring.coordinator.pendingNotice == nil)
+
+        // Seed a notice directly into the STORE, through a separate instance over the SAME
+        // container — bypassing the coordinator entirely, so `pendingNotice` stays nil until
+        // something actually re-reads the store. Only a genuine pre-show refresh (not merely
+        // `pendingNotice` already having been set some other way) can pick this up.
+        try await SessionStore(container: container).setNoticePending(.damagedHistory, true)
+        #expect(wiring.coordinator.pendingNotice == nil, "seeding the store directly must not itself update the coordinator's cached notice")
+
+        wiring.settingsWindowController.show()
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(
+            wiring.coordinator.pendingNotice == .damagedHistory,
+            "show() must have refreshed the pending notice via the wired onWillShow hook, picking up what only the store knew"
+        )
+    }
+
     @Test("AppComposition.makeStores builds the session and settings stores from ONE resolved container, not a second location (AC-12, review round 4, F7)")
     func makeStoresSharesOnePhysicalContainer() async throws {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())

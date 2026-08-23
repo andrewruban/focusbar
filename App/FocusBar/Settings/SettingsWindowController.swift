@@ -14,6 +14,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let settingsController: SettingsController
     private let makeContent: () -> AnyView
 
+    /// Mirrors `MenuBarController.onWillShowPopover` (review round 4, F15): called just before
+    /// `show()` opens or brings forward the window, so a notice that became pending while the
+    /// window was closed is picked up rather than showing whatever was pending at construction
+    /// time. Fire-and-forget for the same reason the popover's hook is — the pending-notice read is
+    /// cheap and `SettingsView` re-renders reactively via `@Observable` the moment it resolves.
+    var onWillShow: (() -> Void)?
+
     init(settingsController: SettingsController, content: @escaping () -> AnyView) {
         self.settingsController = settingsController
         self.makeContent = content
@@ -25,6 +32,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// Opens the window, or brings the existing one forward — never a second window (AC-01b).
     func show() {
         hasSurfacedCommitFailureSinceOpen = false
+        onWillShow?()
         if let window {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
