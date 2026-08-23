@@ -78,6 +78,15 @@ final class FocusPickerModel {
 /// persisted (Month 3). Reuses native SwiftUI primitives — no new design-system component.
 struct FocusPickerView: View {
 
+    /// The Engineer's stored rhythm's focus length (review round 3, H8) — AC-08's "the next focus
+    /// is offered the stored focus duration again". `nil` only in the narrow window before launch
+    /// ever seeds a rhythm (`SessionController.lastAppliedSettings` is `nil`); production always
+    /// seeds it first (T14's `wirePersistence` guarantee), so the primary action is absent only in
+    /// that theoretical gap, never in practice. Before this, the picker's `quickPicks` were a fixed
+    /// `[15, 25, 45, 60]` unrelated to the stored rhythm — the stored focus length governed only
+    /// engine-chained segments, never a focus the Engineer actually started from this picker.
+    let storedFocusDuration: Duration?
+
     /// Handed a validated positive duration + the optional title when the user commits a valid focus.
     let onStart: (Duration, String?) -> Void
 
@@ -89,6 +98,13 @@ struct FocusPickerView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Start a focus")
                 .font(.headline)
+
+            if let storedFocusDuration {
+                Button("Start (\(Self.minutesLabel(storedFocusDuration))m)") {
+                    model.startQuickPick(storedFocusDuration) { onStart($0, model.titleOrNil) }
+                }
+                .buttonStyle(.borderedProminent)
+            }
 
             HStack {
                 ForEach(quickPicks, id: \.self) { minutes in
@@ -119,4 +135,10 @@ struct FocusPickerView: View {
         .padding(12)
     }
 
+    private static func minutesLabel(_ duration: Duration) -> String {
+        let totalSeconds = Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
+        let minutes = totalSeconds / 60
+        if minutes == minutes.rounded() { return String(Int(minutes)) }
+        return String(format: "%.2f", minutes)
+    }
 }

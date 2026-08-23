@@ -124,16 +124,18 @@ enum AppComposition {
         controller.applyCommittedSettings(loadedRhythm, isLaunchSeed: true)
         let settingsController = SettingsController(loaded: loadedRhythm)
         settingsController.onCommit = { [weak coordinator, weak controller] settings in
-            await coordinator?.commitSettings(settings)
+            let succeeded = await coordinator?.commitSettings(settings) ?? true
             controller?.applyCommittedSettings(settings)
+            return succeeded
         }
         let settingsWindowController = SettingsWindowController(settingsController: settingsController) {
-            [weak controller] in
+            [weak controller, weak coordinator] in
             guard let controller else { return AnyView(EmptyView()) }
             return AnyView(SettingsView(
                 settingsController: settingsController,
                 sessionController: controller,
-                storedRhythmAtLaunch: loadedRhythm
+                storedRhythmAtLaunch: loadedRhythm,
+                persistence: coordinator
             ))
         }
 

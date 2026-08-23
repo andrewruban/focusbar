@@ -20,13 +20,23 @@ struct PopoverView: View {
                 }
             }
             if case .idle = controller.state {
-                FocusPickerView { duration, title in
-                    controller.start(focusDuration: duration, title: title)
-                }
+                focusPicker
             } else {
                 ControlsView(controller: controller)
             }
         }
         .frame(minWidth: 260)
+    }
+
+    /// Extracted from `body` for testability (review round 3, H8): a plain, non-`private`
+    /// computed property so a test can construct a `PopoverView` and directly inspect the
+    /// `FocusPickerView` it would embed — proving the wiring actually reaches
+    /// `controller.lastAppliedSettings?.focusDuration`, not just that `SessionController.start`
+    /// accepts an override duration when called directly (the pre-existing AC-08 test proved only
+    /// that, tautologically, per its own flagged comment — the picker itself never called it).
+    var focusPicker: FocusPickerView {
+        FocusPickerView(storedFocusDuration: controller.lastAppliedSettings?.focusDuration) { duration, title in
+            controller.start(focusDuration: duration, title: title)
+        }
     }
 }

@@ -106,7 +106,7 @@ struct CompositionDegradedStoreTests {
             longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4,
             overtimeEnabled: true, autoStartEnabled: false
         ))
-        settingsController.onCommit = { [weak coordinator] settings in await coordinator?.commitSettings(settings) }
+        settingsController.onCommit = { [weak coordinator] settings in await coordinator?.commitSettings(settings) ?? true }
         settingsController.selectPreset(.sprint)
         await settingsController.commitOnClose()
         #expect(settingsController.focusDuration == RhythmPreset.sprint.focusDuration, "editing the rhythm in-memory must not be blocked by a degraded store")

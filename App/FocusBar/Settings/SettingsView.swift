@@ -122,17 +122,47 @@ struct SettingsView: View {
     /// against a value captured once at launch went stale the moment any edit committed in the
     /// same run (review 2026-08-22, F3).
     let storedRhythmAtLaunch: AppSettings
+    /// Renders the pending notice inline (review round 3, H15) — AC-10's "tells the Engineer
+    /// plainly" needs to fire at the moment a settings write fails, not whenever the popover next
+    /// happens to open. `nil` by default so tests that don't exercise the write path need no stub.
+    let persistence: SessionPersistenceCoordinator?
 
-    init(settingsController: SettingsController, sessionController: SessionController, storedRhythmAtLaunch: AppSettings) {
-        _model = State(initialValue: SettingsFormModel(controller: settingsController))
+    init(
+        settingsController: SettingsController, sessionController: SessionController,
+        storedRhythmAtLaunch: AppSettings, persistence: SessionPersistenceCoordinator? = nil
+    ) {
+        self.init(
+            model: SettingsFormModel(controller: settingsController),
+            sessionController: sessionController, storedRhythmAtLaunch: storedRhythmAtLaunch, persistence: persistence
+        )
+    }
+
+    /// Test-only seam (review round 3, H9): the production initializer above always builds a
+    /// FRESH `SettingsFormModel` internally, with no way for a test to reach in and drive a
+    /// specific `focusText`/error state through the view's OWN model — the same gap
+    /// `FocusPickerModel`/`FocusPickerView` already has, which is why neither view's rendering has
+    /// ever been exercised end-to-end. This overload lets a test inject an already-erred model so
+    /// the inline-error `Text` in `durationField` can be proven to actually render.
+    init(
+        model: SettingsFormModel, sessionController: SessionController,
+        storedRhythmAtLaunch: AppSettings, persistence: SessionPersistenceCoordinator? = nil
+    ) {
+        _model = State(initialValue: model)
         self.sessionController = sessionController
         self.storedRhythmAtLaunch = storedRhythmAtLaunch
+        self.persistence = persistence
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Settings")
                 .font(.headline)
+
+            if let persistence, let notice = persistence.pendingNotice {
+                NoticeBannerView(notice: notice) {
+                    Task { await persistence.dismissNotice() }
+                }
+            }
 
             presetPicker
 
@@ -199,14 +229,21 @@ struct SettingsView: View {
         }
     }
 
+    /// ORs the committed-based property with the staged-candidate one (review round 3, H5): the
+    /// committed one keeps reporting a change still pending from an EARLIER commit even after the
+    /// window is closed and reopened untouched; the staged one adds the live preview of an edit
+    /// made in THIS open window, before `commitOnClose` ever fires — without it, `onCommit` firing
+    /// exactly once meant the note could never appear while the Engineer was still editing,
+    /// defeating AC-06/AC-07's whole point of stating the timing at the moment it matters.
     @ViewBuilder
     private var timingNotes: some View {
-        if sessionController.hasPendingSegmentRhythmChange {
+        let staged = model.controller.stagedSettings
+        if sessionController.hasPendingSegmentRhythmChange || sessionController.hasPendingSegmentRhythmChange(against: staged) {
             Text(SettingsTimingNoteFormatter.nextSegmentNote)
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        if sessionController.hasPendingAutoStartChange {
+        if sessionController.hasPendingAutoStartChange || sessionController.hasPendingAutoStartChange(against: staged.autoStartEnabled) {
             Text(SettingsTimingNoteFormatter.nextBoundaryNote)
                 .font(.caption)
                 .foregroundStyle(.secondary)

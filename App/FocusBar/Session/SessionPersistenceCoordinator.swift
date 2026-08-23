@@ -396,8 +396,12 @@ final class SessionPersistenceCoordinator {
     /// FIRST failure, not the second: a commit-on-close write is rare (once per settings-window
     /// visit), so waiting for a second failure could let a silently-lost edit go unremarked for
     /// an entire visit — AC-10's "tells the Engineer plainly" is unconditional for settings.
-    func commitSettings(_ settings: AppSettings) async {
-        guard let settingsStore else { return }
+    /// Returns whether the write actually landed durably (review round 3, H15) — the settings
+    /// window keeps itself open on `false` rather than closing and hoping the popover eventually
+    /// shows the failure; see `SettingsWindowController.windowShouldClose(_:)`.
+    @discardableResult
+    func commitSettings(_ settings: AppSettings) async -> Bool {
+        guard let settingsStore else { return true }
         do {
             try await settingsStore.saveSettings(settings)
             // The reset is gated on `isStoreDurable` (review round 3, H14): a write against a
@@ -412,7 +416,7 @@ final class SessionPersistenceCoordinator {
                 if pendingNotice == .settingsWriteFailure {
                     await refreshPendingNotice()
                 }
-                return
+                return true
             }
             // Falls through: the write "succeeded" against a non-durable store, which is itself a
             // failure to persist the rhythm — counted here so the counter and the notice agree
@@ -432,6 +436,7 @@ final class SessionPersistenceCoordinator {
         if pendingNotice == nil || Self.rank(.settingsWriteFailure) < Self.rank(pendingNotice!) {
             pendingNotice = .settingsWriteFailure
         }
+        return false
     }
 
     /// Wires this coordinator to observe `controller`'s state changes. Called once, from the

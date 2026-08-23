@@ -200,6 +200,46 @@ final class SessionController {
         return applied.autoStartEnabled != baseline
     }
 
+    /// The same question as `hasPendingSegmentRhythmChange` above, but against a CANDIDATE rhythm
+    /// that has not yet been committed — the settings window's staged (unsaved) edits (review
+    /// round 3, H5/H7). Callers OR this with the committed-based property above, never use it
+    /// alone: the committed one keeps reporting a change that is still pending from an EARLIER
+    /// commit even after the window is closed and reopened with nothing further edited; this one
+    /// adds the preview of an edit made in the CURRENTLY open window, before `commitOnClose` ever
+    /// fires. Without it, the note computed only against `lastAppliedSettings` could never appear
+    /// while the window was open — `onCommit` fires exactly once, from `commitOnClose()`, so
+    /// `lastAppliedSettings` never moves until the window is already closed.
+    ///
+    /// Gated on `staged != lastAppliedSettings` (a genuine edit happened in THIS window) rather
+    /// than `hasLiveCommitSinceSegmentStart` (which answers the same question for a commit that
+    /// already landed): without it, a settings window opened after a restore or a one-shot
+    /// override — where `staged` (freshly loaded from the current committed rhythm) already
+    /// differs from `latched` through no action of the Engineer's — would preview this note before
+    /// a single keystroke, duplicating AC-09's own note for the same underlying fact (review round
+    /// 2, G2/G3's exact class of bug, reachable again through the live-preview path). Also excludes
+    /// `focusDuration` while `isOneShotOverrideSegment` is true, exactly as `restoredValuesDiffering`
+    /// does, for the same reason.
+    func hasPendingSegmentRhythmChange(against staged: AppSettings) -> Bool {
+        guard hasActiveSegment, let applied = lastAppliedSettings, staged != applied else { return false }
+        let latched = snapshot().latched
+        return (!isOneShotOverrideSegment && staged.focusDuration != latched.focusDuration) ||
+            staged.shortBreakDuration != latched.shortBreakDuration ||
+            staged.longBreakDuration != latched.longBreakDuration ||
+            staged.focusesBeforeLongBreak != latched.focusesBeforeLongBreak ||
+            staged.overtimeEnabled != latched.overtimeEnabled
+    }
+
+    /// The same question as `hasPendingAutoStartChange` above, but against a candidate (not yet
+    /// committed) auto-start value — the settings window's staged toggle (review round 3, H5/H7).
+    /// Same OR-with-the-committed-property contract and same "genuine edit this window" gate as
+    /// `hasPendingSegmentRhythmChange(against:)` above.
+    func hasPendingAutoStartChange(against stagedAutoStartEnabled: Bool) -> Bool {
+        guard hasActiveSegment, let baseline = autoStartInEffectAtSegmentStart,
+              let applied = lastAppliedSettings, stagedAutoStartEnabled != applied.autoStartEnabled
+        else { return false }
+        return stagedAutoStartEnabled != baseline
+    }
+
     /// The most recently forwarded rhythm (i.e. the current stored/committed rhythm) — read by
     /// both pending-note computations above and exposed to the settings UI so its AC-09
     /// "differs from the stored rhythm" comparison always tracks the live committed value instead

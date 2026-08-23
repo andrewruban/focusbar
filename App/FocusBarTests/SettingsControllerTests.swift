@@ -82,7 +82,10 @@ struct SettingsControllerTests {
     func editsStageUntilCommitOnClose() async {
         let store = MockSettingsStoring()
         let controller = SettingsController(loaded: makeLoaded())
-        controller.onCommit = { settings in try? await store.saveSettings(settings) }
+        controller.onCommit = { settings in
+            try? await store.saveSettings(settings)
+            return true
+        }
 
         controller.setFocusDuration(.seconds(1800))
         controller.setOvertimeEnabled(false)

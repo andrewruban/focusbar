@@ -19,9 +19,11 @@ final class SettingsController {
     private(set) var autoStartEnabled: Bool
 
     /// Fires exactly once per `commitOnClose()`, carrying the accumulated staged edits
-    /// (CONTEXT.md "Commit-on-close"). `nil` by default so tests that don't exercise commit need no
-    /// stub.
-    @ObservationIgnored var onCommit: ((AppSettings) async -> Void)?
+    /// (CONTEXT.md "Commit-on-close"). Returns whether the write landed durably (review round 3,
+    /// H15) — `SettingsWindowController` keeps the window open on `false` so AC-10's failure
+    /// notice is shown at the moment it happens, not deferred to whenever the popover next opens.
+    /// `nil` by default so tests that don't exercise commit need no stub.
+    @ObservationIgnored var onCommit: ((AppSettings) async -> Bool)?
 
     /// The active preset or Custom (CONTEXT.md "Active preset" / "Custom"), derived from the four
     /// staged numbers — never a stored marker (AC-05).
@@ -77,8 +79,10 @@ final class SettingsController {
     /// Commit-on-close (CONTEXT.md "Commit-on-close"): called once when the settings window
     /// closes. Fires `onCommit` exactly once with the accumulated staged edits, regardless of
     /// whether they differ from what was loaded — dedup/failure accounting is the coordinator's
-    /// job (T6), not this controller's.
-    func commitOnClose() async {
-        await onCommit?(stagedSettings)
+    /// job (T6), not this controller's. Returns whether the write landed durably; `true` (never
+    /// blocks a close) when no `onCommit` is wired at all, e.g. a standalone/test controller.
+    @discardableResult
+    func commitOnClose() async -> Bool {
+        await onCommit?(stagedSettings) ?? true
     }
 }

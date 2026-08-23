@@ -619,8 +619,8 @@ import FocusCore
         #expect(recorded?.planned == .seconds(600))
     }
 
-    @Test("the following focus is offered the stored duration again, not the override")
-    func followingFocusOffersStoredDurationAgain() {
+    @Test("the stored rhythm's focus duration itself was never rewritten by a one-shot override, so starting it again still works (review round 3, H8: does NOT prove the picker offers it — see PopoverViewTests)")
+    func storedFocusDurationSurvivesAnOverrideUnrewritten() {
         let clock = TestClock()
         let sut = SessionController(clock: clock)
         let stored = makeStoredRhythm()
@@ -629,8 +629,14 @@ import FocusCore
         sut.start(focusDuration: .seconds(600), title: nil) // one-shot override
         sut.cancel() // back to idle, as if that focus ended
 
-        // The stored rhythm itself was never rewritten by the override.
-        sut.start(focusDuration: stored.focusDuration, title: nil) // the picker offers the stored duration again
+        // This only proves `SessionController.start` still accepts the stored duration when CALLED
+        // with it directly — it says nothing about whether the picker itself ever offers that
+        // value. That question belongs to `PopoverViewTests.popoverPickerOffersStoredFocusDuration`
+        // (review round 3, H8): the picker's `quickPicks` used to be a hardcoded `[15, 25, 45, 60]`
+        // wholly unrelated to the stored rhythm, and this test's own prior name/comment
+        // ("the picker offers the stored duration again") claimed a behavior this line never
+        // exercised.
+        sut.start(focusDuration: stored.focusDuration, title: nil)
         #expect(sut.state == .focus(remaining: stored.focusDuration))
     }
 

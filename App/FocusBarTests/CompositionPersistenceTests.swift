@@ -401,8 +401,8 @@ struct CompositionPersistenceTests {
         )
     }
 
-    /// F12 — `SettingsWindowController.windowWillClose` used to spawn an unstructured `Task` with a
-    /// discarded handle for the commit-on-close write. `terminate` had nothing to await, so a
+    /// F12 — `SettingsWindowController.windowShouldClose` used to spawn an unstructured `Task` with
+    /// a discarded handle for the commit-on-close write. `terminate` had nothing to await, so a
     /// close-settings-then-⌘Q sequence could quit before the write ever ran. The fix retains the
     /// handle as `pendingCloseCommit` and threads it into `terminate(awaitingSettingsCommit:)`; this
     /// drives a slow settings write, closes the window, and requires `terminate` not to reply until
@@ -421,8 +421,8 @@ struct CompositionPersistenceTests {
         )
 
         let windowController = wiring.settingsWindowController
-        windowController.show() // realize the window so windowWillClose has something to close
-        windowController.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+        windowController.show() // realize the window so windowShouldClose has something to close
+        _ = windowController.windowShouldClose(windowController.window!)
         let closeCommit = windowController.pendingCloseCommit
         #expect(closeCommit != nil, "the close must have produced a retained handle to await")
 

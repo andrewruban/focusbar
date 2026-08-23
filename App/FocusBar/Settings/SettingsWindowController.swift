@@ -46,28 +46,52 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// could quit before this write ever ran, silently losing the edit (review 2026-08-22, F12).
     ///
     /// **The durability boundary is the window CLOSING, not the app quitting** (CONTEXT.md
-    /// "Commit-on-close"; AC-01b) — `terminate` awaits this handle only once `windowWillClose` has
-    /// actually produced one. A ⌘Q while the settings window is STILL OPEN commits nothing: staged,
-    /// uncommitted edits in an open window are discarded at quit exactly as AC-01b implies by
-    /// scoping "commit-on-close edits" to the close action, never to quit. This is a deliberate
+    /// "Commit-on-close"; AC-01b) — `terminate` awaits this handle only once `windowShouldClose`
+    /// has actually produced one. A ⌘Q while the settings window is STILL OPEN commits nothing:
+    /// staged, uncommitted edits in an open window are discarded at quit exactly as AC-01b implies
+    /// by scoping "commit-on-close edits" to the close action, never to quit. This is a deliberate
     /// consequence of the boundary, not an oversight (review round 2, G13 — flagged as an
     /// undocumented hole; documented here rather than changed, since forcing a commit from
     /// `terminate` would let staged-but-not-yet-validated field text bypass the window's own
     /// AC-03/AC-04 inline validation).
     private(set) var pendingCloseCommit: Task<Void, Never>?
 
+    /// True while a close attempt's commit is in flight — guards against a second close request
+    /// (e.g. a repeated ⌘W) spawning a second overlapping commit before the first resolves.
+    private var isCommittingClose = false
+
+    /// True only for the instant `windowShouldClose` calls `window.close()` on ITSELF after a
+    /// successful commit — `close()` synchronously re-invokes this same delegate method, and
+    /// without this flag that second call would see `isCommittingClose` already reset to `false`
+    /// and spawn a SECOND, redundant commit before the window actually finishes closing.
+    private var allowProgrammaticClose = false
+
     /// Commit-on-close (AC-01b: "closing it returns the app to ordinary menu-bar-only operation
-    /// with any commit-on-close edits already in force"). Detached, since `windowWillClose` itself
-    /// is synchronous and `commitOnClose()` is not — but the handle is kept, unlike a bare
-    /// fire-and-forget `Task`, precisely so quit-time code has something to wait on.
+    /// with any commit-on-close edits already in force"), gated on the write's own outcome (review
+    /// round 3, H15): `NSWindowDelegate`'s `windowWillClose` notification fires only AFTER AppKit
+    /// has already committed to closing, too late to keep the window open on a failed write — so
+    /// this uses the QUERY form, `windowShouldClose(_:)`, and always answers `false` synchronously
+    /// (the commit is async), deciding for itself via `window.close()` once the result is known:
+    /// on success, close for real; on failure, leave the window open with
+    /// `SettingsView`'s own notice surface now showing `.settingsWriteFailure` — AC-10's "tells the
+    /// Engineer plainly" at the moment the failure happens, not whenever the popover next opens.
     ///
-    /// AppKit delivers this once per genuine close (there is one window, reused rather than
-    /// recreated — `show()`'s `isReleasedWhenClosed = false`), so overwriting any prior handle here
-    /// is safe: by the time a SECOND close could occur, the window was reopened via `show()` first,
-    /// meaning the Engineer already saw whatever the first close committed.
-    func windowWillClose(_ notification: Notification) {
-        pendingCloseCommit = Task { @MainActor [settingsController] in
-            await settingsController.commitOnClose()
+    /// AppKit calls this once per genuine close attempt (there is one window, reused rather than
+    /// recreated — `show()`'s `isReleasedWhenClosed = false`); `isCommittingClose` guards a second
+    /// concurrent attempt (a repeated ⌘W) from spawning an overlapping commit.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if allowProgrammaticClose { return true }
+        guard !isCommittingClose else { return false }
+        isCommittingClose = true
+        pendingCloseCommit = Task { @MainActor [settingsController, weak self] in
+            let succeeded = await settingsController.commitOnClose()
+            self?.isCommittingClose = false
+            if succeeded {
+                self?.allowProgrammaticClose = true
+                self?.window?.close()
+                self?.allowProgrammaticClose = false
+            }
         }
+        return false
     }
 }
