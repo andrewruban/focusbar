@@ -278,7 +278,7 @@ user-visible location, and is never transmitted off the device
 | Aspect | Target | Measurement |
 |---|---|---|
 | Latency p95 — save a rhythm change | ≤ 50 ms | benchmark over ≥100 iterations, same harness as the Month 2 write benchmark |
-| Latency p95 — load the rhythm at launch | ≤ 50 ms | launch-path benchmark against an on-disk store |
+| Latency p95 — load the rhythm at launch | ≤ 50 ms | store-level benchmark, ≥100 iterations against an already-open on-disk store (`SettingsWriteLatencyBenchmarkTests.loadLatency`) — measures `SettingsStore.loadSettings()` itself, not the launch path through container open (that boundary is the SEPARATE row below); reworded to the actual measured boundary (review round 5, NEW-7) |
 | Launch to correct menu-bar state, store holding ≥1000 records, **including** opening and bringing the store up to date | ≤ 500 ms | benchmark on the real launch path — the measurement boundary must include store opening, closing the Month 2 gap where it sat outside the budget |
 | Bringing an existing ≥1000-record store up to date on first launch after upgrade | ≤ 2000 ms, or reported as a failure | one-off upgrade benchmark against a seeded store — **honestly, this budget is enforced by the benchmark only** (review round 3, H10): the store opens synchronously and unbounded (no code-level timeout), so a migration that overruns the budget but completes is not itself detected or reported, only measured after the fact. Tracked as debt in `sad.md` §11 |
 | Writes caused by a timer tick | 0 | asserted in tests, unchanged from Month 2 |

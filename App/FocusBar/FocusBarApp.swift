@@ -436,6 +436,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Task's first suspension — where that guard saw `nil` and returned `.terminateNow`
         // immediately, skipping both the restore wait and `flushBeforeExit()` (review 2026-08-22,
         // F10). Publishing first closes it: the guard sees a real coordinator throughout.
+        //
+        // THIS CALL SITE — not `makeStores` itself — is the actual reachable production caller,
+        // and it is unmechanized (review round 5, NEW-8): `isRunningUnitTests` guards this whole
+        // block off under `xcodebuild test` (see the guard a few lines above), so
+        // `CompositionPersistenceTests.makeStoresSharesOnePhysicalContainer` (F7) proves `makeStores`
+        // is single-container but cannot see a future edit that inlines a SECOND `ModelContainer(…)`
+        // call right here, one frame up. A source-text scan was tried and reverted (round 5): the
+        // sandboxed test host cannot read arbitrary files outside its container without hanging on a
+        // TCC prompt, so a text-based structural check is not safe to add without also relaxing the
+        // App Sandbox entitlement — a bigger tradeoff than this DoD line, deliberately not made here.
+        // Tracked as debt in `sad.md` §11 rather than mechanized.
         let stores = AppComposition.makeStores(from: resolved)
         let coordinator = AppComposition.makePersistence(
             controller: controller, store: stores.session, settingsStore: stores.settings,

@@ -71,7 +71,7 @@ tiers apply; visual-regression is web-only and is dropped.
 
 - Settings save p95 ≤ 50 ms → scenario: ≥100 iterations of a settings write against a real on-disk store, assert p95 ≤ 50 ms, same harness as the Month 2 write benchmark.
 - Settings load p95 ≤ 50 ms → scenario: ≥100 iterations of loading the rhythm at launch against a real on-disk store, assert p95 ≤ 50 ms.
-- Launch to correct menu-bar state at ≥1000 existing records, store-open included → scenario: one launch-path benchmark against a seeded ≥1000-record store, assert wall-clock ≤ 500 ms from process start to correct menu-bar state.
+- Launch to correct menu-bar state at ≥1000 existing records, store-open included → scenario: one launch-path benchmark against a seeded ≥1000-record store, assert wall-clock ≤ 500 ms from store construction (`AppComposition.makeStoreContainer`) through the full restore to correct menu-bar state — NOT from process start: `AppDelegate`, `NSApplication` startup and menu-bar construction are outside the measured window (`RestoreLatencyTests.launchToCorrectStateIncludingStoreOpen`; reworded to the actual measured boundary, review round 5, NEW-7).
 - SchemaV1→V2 migration at ≥1000 existing records → scenario: one upgrade benchmark against a seeded ≥1000-record pre-migration store, assert completion ≤ 2000 ms. This benchmark is the ONLY enforcement of the budget — there is no code-level timeout, so a slow-but-completing migration in production yields no notice at all (review round 3, H10; `sad.md` §11 debt row).
 - Writes caused by a timer tick: 0 → not a load scenario (no throughput/latency number to sustain) — asserted directly in the AC-06/AC-07 integration tests as a zero-write invariant across a tick-driven countdown.
 

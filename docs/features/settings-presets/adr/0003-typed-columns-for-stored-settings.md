@@ -32,8 +32,10 @@ follows it.
 ## Considered options
 
 1. **Typed columns** (mirrors `StoredFocusSession`) — a new `StoredSettings` `@Model` with one column
-   per field: `focusMinutes`, `shortBreakMinutes`, `longBreakMinutes`, `focusesBeforeLongBreak`,
-   `overtimeEnabled`, `autoStartEnabled`.
+   per field: `focusSeconds`, `shortBreakSeconds`, `longBreakSeconds` (each a `Double`, seconds —
+   corrected from an earlier draft naming these `*Minutes`; `data-model.md`'s "why seconds, not
+   minutes" rationale, written after this decision, is what the shipped shape actually follows —
+   review round 5, NEW-5), `focusesBeforeLongBreak`, `overtimeEnabled`, `autoStartEnabled`.
 2. **A single JSON blob** (mirrors `StoredLiveSnapshot`) — one `settingsData: Data` column holding a
    JSON-encoded `AppSettings`-shaped value.
 

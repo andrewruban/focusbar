@@ -35,9 +35,12 @@ Four DoD items were never actually met and cannot be silently carried as `done`:
   **Accessibility** row, still `unmeasured`.
 - **T14** — "The app launches, opens settings, edits and commits a rhythm change, quits, and
   relaunches with the same rhythm offered back — against the real (non-mock) store"
-  (`tasks/T14-wire-composition-root.md`), still unrun manually. (T14's OTHER DoD line — the
-  repo-wide single-container check — is now closed: `AppComposition.makeStores(from:)` plus
-  `CompositionSettingsWiringTests.makeStoresSharesOnePhysicalContainer`, review round 4, F7.)
+  (`tasks/T14-wire-composition-root.md`), still unrun manually. T14's OTHER DoD line — the
+  repo-wide single-container check — is only PARTIALLY closed: `AppComposition.makeStores(from:)`
+  plus `CompositionSettingsWiringTests.makeStoresSharesOnePhysicalContainer` (review round 4, F7)
+  proves the function itself is single-container, but the one production call site that reaches it
+  (`applicationDidFinishLaunching`, guarded off under `xcodebuild test`) is not itself mechanized —
+  downgraded review round 5, NEW-8; tracked as debt in `sad.md` §11.
 - **T15** — "Scenario matrix at 100% pass, enumerated explicitly (no sampling)"
   (`tasks/T15-nfr-scenario-matrix.md`). The interrupted axis genuinely is the full 6-state ×
   changed/unchanged cross-product (`SettingsRestoreMatrixTests`, 12/12), but the not-interrupted
