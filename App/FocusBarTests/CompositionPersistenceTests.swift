@@ -510,6 +510,36 @@ struct CompositionSettingsWiringTests {
         }
     }
 
+    @Test("committing a rhythm edit forwards it to the RUNNING SessionController, not only to the store (AC-06/AC-07, review round 4, F4)")
+    func commitForwardsToTheRunningSessionController() async throws {
+        let container = try makeTestContainer()
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
+        let sessionStore = SessionStore(container: container)
+        let settingsStore = SettingsStore(container: container)
+        let wiring = await AppComposition.wirePersistence(
+            controller: controller, menuBar: menuBar,
+            store: sessionStore, settingsStore: settingsStore, storeIsDurable: true
+        )
+
+        controller.start(focusDuration: wiring.settingsController.focusDuration, title: nil)
+        #expect(!controller.hasPendingSegmentRhythmChange, "nothing has been committed yet")
+
+        // Commit through the SAME seam the settings window uses (`SettingsController.onCommit`,
+        // wired in `wirePersistence`) — not by calling `controller.applyCommittedSettings`
+        // directly, which every other AC-06/AC-07 test does and which cannot catch a break in the
+        // composition-root seam itself (`FocusBarApp.swift`'s `settingsController.onCommit`
+        // closure). Deleting that closure's `controller?.applyCommittedSettings(settings)` line
+        // left the whole gate green before this test existed.
+        wiring.settingsController.selectPreset(.sprint)
+        await wiring.settingsController.commitOnClose()
+        try await Task.sleep(for: .milliseconds(30))
+
+        #expect(
+            controller.hasPendingSegmentRhythmChange,
+            "the commit must reach the RUNNING SessionController through the composition-root wiring, not just the store — otherwise the settings window's own pending-change note would be describing a change the engine never received"
+        )
+    }
+
     @Test("committing a rhythm edit persists via the real SettingsStore, sharing the session's container (AC-12)")
     func commitPersistsViaTheRealStoreSharingOneContainer() async throws {
         let container = try makeTestContainer()
@@ -576,6 +606,80 @@ struct CompositionSettingsWiringTests {
         )
 
         #expect(wiring.settingsController.focusDuration == RhythmPreset.deepWork.focusDuration)
+    }
+
+    @Test("the popover's Settings affordance, as wired by wirePersistence, actually opens the singleton window (AC-01b, review round 4, F6)")
+    func popoverSettingsAffordanceOpensTheRealWindow() async throws {
+        let container = try makeTestContainer()
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
+        let wiring = await AppComposition.wirePersistence(
+            controller: controller, menuBar: menuBar,
+            store: SessionStore(container: container), settingsStore: SettingsStore(container: container),
+            storeIsDurable: true
+        )
+
+        // Structural half: the REAL composed popover (not one the test builds separately) must be
+        // hosting a `PopoverView` with a non-nil `onOpenSettings` — comparable by height to one
+        // built with `onOpenSettings: nil`, the same technique `PopoverViewSettingsAffordanceTests`
+        // uses in isolation (that suite never reaches `wirePersistence`'s own swap).
+        let baselineHeight: CGFloat = {
+            let hosting = NSHostingView(rootView: PopoverView(controller: controller, onOpenSettings: nil))
+            hosting.layout()
+            return hosting.fittingSize.height
+        }()
+        #expect(
+            (menuBar.popoverContentHeight ?? 0) > baselineHeight,
+            "the composed popover must actually be hosting the Settings affordance, not a version without it"
+        )
+
+        // Behavioral half: invoke the EXACT closure instance `wirePersistence` passed as
+        // `onOpenSettings` — proving it is wired to `settingsWindowController.show()`, not just
+        // present in the rendered tree. A mutation deleting the second `setPopoverContent` swap (or
+        // its `onOpenSettings:` argument) fails the structural half above; a mutation that keeps the
+        // swap but breaks what the closure DOES fails this half.
+        #expect(!wiring.settingsWindowController.hasWindow)
+        wiring.openSettingsAction()
+        #expect(wiring.settingsWindowController.hasWindow, "the popover's Settings affordance must open the singleton settings window")
+    }
+
+    @Test("AppComposition.makeStores builds the session and settings stores from ONE resolved container, not a second location (AC-12, review round 4, F7)")
+    func makeStoresSharesOnePhysicalContainer() async throws {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("focusbar-makestores-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("store.sqlite")
+
+        // The REAL production entry point (`applicationDidFinishLaunching` calls this exact
+        // function) — not a container the test builds and hands in, which is what every other
+        // test in this suite does and why a second-container mutation in production wiring was
+        // previously undetected by anything.
+        let resolved = try AppComposition.makeStoreContainer(url: url)
+        let stores = AppComposition.makeStores(from: resolved)
+
+        try await stores.session.saveLiveSnapshot(
+            makeSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: Date()), markingPending: nil
+        )
+        try await stores.settings.saveSettings(AppSettings(
+            focusDuration: .seconds(1234), shortBreakDuration: .seconds(300),
+            longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4,
+            overtimeEnabled: true, autoStartEnabled: false
+        ))
+
+        // Reopen the SAME url from scratch, through wholly independent store instances. If
+        // `makeStores` ever constructed a second container for settings, this settings read would
+        // come back nil (or from a different, undiscovered location) while the session read still
+        // succeeds — exactly the drift a mutation there would introduce with the gate otherwise green.
+        let reopened = try AppComposition.makeStoreContainer(url: url)
+        let rereadSession = SessionStore(container: reopened.container)
+        let rereadSettings = SettingsStore(container: reopened.container)
+        let liveSnapshot = try await rereadSession.loadLiveSnapshot()
+        let persistedSettings = try await rereadSettings.loadSettings()
+
+        #expect(liveSnapshot != nil, "the session write must be visible through the one physical container")
+        #expect(
+            persistedSettings?.focusDuration == .seconds(1234),
+            "the settings write must be visible through the SAME physical container the session store used — a second location would leave this nil"
+        )
     }
 
     @Test("the Cmd+, app menu opens the singleton settings window")

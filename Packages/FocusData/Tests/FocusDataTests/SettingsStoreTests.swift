@@ -49,6 +49,30 @@ struct SettingsStoreTests {
         #expect(try await store.loadSettings()?.focusDuration == .seconds(1500))
     }
 
+    @Test("the second write over an existing row replaces EVERY field, not only focusSeconds (review round 4, F5)")
+    func secondWriteOverwritesEveryField() async throws {
+        // The prior test above only ever checked `focusDuration` after the second (update) write —
+        // mutation-verified that hardcoding any of the other five fields on the update-over-an-
+        // existing-row branch (`SettingsStore.saveSettings`'s upsert) left the whole gate green.
+        // Every second-and-later save in the product's life goes down this branch, so this checks
+        // the full round-trip explicitly.
+        let container = try makeTestStoreContainer()
+        let store = SettingsStore(container: container)
+        try await store.saveSettings(AppSettings(
+            focusDuration: .seconds(3000), shortBreakDuration: .seconds(600),
+            longBreakDuration: .seconds(1800), focusesBeforeLongBreak: 3,
+            overtimeEnabled: true, autoStartEnabled: false
+        ))
+        let second = AppSettings(
+            focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
+            longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4,
+            overtimeEnabled: false, autoStartEnabled: true
+        )
+        try await store.saveSettings(second)
+
+        #expect(try await store.loadSettings() == second, "every field of the second write must fully replace the first — not just focusDuration")
+    }
+
     @Test("a corrupted focusSeconds field surfaces distinctly — the other three numbers stay intact (AC-04b)")
     func corruptedFieldSurfacesDistinctly() async throws {
         let container = try makeTestStoreContainer()

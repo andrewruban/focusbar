@@ -55,6 +55,11 @@ enum AppComposition {
         /// a placeholder later replaced.
         let settingsController: SettingsController
         let settingsWindowController: SettingsWindowController
+        /// The SAME closure instance passed as `PopoverView.onOpenSettings` in the popover swap
+        /// below — exposed so a test can invoke exactly what the popover's "Settings…" button
+        /// would (review round 4, F6: the wiring that connects the popover's affordance to
+        /// `settingsWindowController.show()` was previously executed by no test at all).
+        let openSettingsAction: () -> Void
     }
 
     /// The whole launch wiring: coordinator, wake observer, the notice-aware popover swap, the
@@ -143,14 +148,15 @@ enum AppComposition {
         // exist yet at the first swap above, so the popover's "Settings…" affordance could not be
         // wired until now — AC-01b's Given is "no window currently visible", the exact state where
         // a ⌘, key equivalent on `NSApp.mainMenu` is unreachable (FocusBar is not the active app).
+        let openSettingsAction: () -> Void = { [weak settingsWindowController] in settingsWindowController?.show() }
         menuBar.setPopoverContent(PopoverView(
-            controller: controller, persistence: coordinator,
-            onOpenSettings: { [weak settingsWindowController] in settingsWindowController?.show() }
+            controller: controller, persistence: coordinator, onOpenSettings: openSettingsAction
         ))
 
         return PersistenceWiring(
             coordinator: coordinator, lifecycleObserver: observer, restored: restored,
-            settingsController: settingsController, settingsWindowController: settingsWindowController
+            settingsController: settingsController, settingsWindowController: settingsWindowController,
+            openSettingsAction: openSettingsAction
         )
     }
 
@@ -292,6 +298,19 @@ enum AppComposition {
         )
         return ResolvedStore(container: fallback, isDurable: false)
     }
+
+    /// Builds both storage adapters from ONE resolved container — no second `ModelContainer`, no
+    /// second store location (AC-12). `applicationDidFinishLaunching` calls this exact function
+    /// rather than constructing `SessionStore`/`SettingsStore` inline: the inline shape was correct
+    /// but untested — `applicationDidFinishLaunching` itself is guarded off under the test harness
+    /// (`isRunningUnitTests`) and every composition test builds its own stores and calls
+    /// `wirePersistence` directly, so a future edit introducing a second container there could not
+    /// have been caught by anything (review round 4, F7: mutation-verified, gate stayed green).
+    /// Pulling the two-line construction out to a named, directly-callable function makes it
+    /// reachable by `CompositionPersistenceTests.makeStoresSharesOnePhysicalContainer`.
+    static func makeStores(from resolved: ResolvedStore) -> (session: SessionStore, settings: SettingsStore) {
+        (SessionStore(container: resolved.container), SettingsStore(container: resolved.container))
+    }
 }
 
 /// The `@objc` target/action bridge a plain `NSMenuItem` needs (AC-01b's ⌘, command) — an
@@ -411,10 +430,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Task's first suspension — where that guard saw `nil` and returned `.terminateNow`
         // immediately, skipping both the restore wait and `flushBeforeExit()` (review 2026-08-22,
         // F10). Publishing first closes it: the guard sees a real coordinator throughout.
-        let sessionStore = SessionStore(container: resolved.container)
-        let settingsStore = SettingsStore(container: resolved.container)
+        let stores = AppComposition.makeStores(from: resolved)
         let coordinator = AppComposition.makePersistence(
-            controller: controller, store: sessionStore, settingsStore: settingsStore,
+            controller: controller, store: stores.session, settingsStore: stores.settings,
             storeIsDurable: resolved.isDurable
         )
         self.persistenceCoordinator = coordinator
@@ -429,8 +447,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let wiring = await AppComposition.wirePersistence(
                 controller: controller,
                 menuBar: menuBar,
-                store: sessionStore,
-                settingsStore: settingsStore,
+                store: stores.session,
+                settingsStore: stores.settings,
                 storeIsDurable: resolved.isDurable,
                 coordinator: coordinator,
                 restoreTask: restoreTask
