@@ -139,6 +139,15 @@ enum AppComposition {
             ))
         }
 
+        // A second popover-content swap (review round 3, H16): `settingsWindowController` did not
+        // exist yet at the first swap above, so the popover's "Settings…" affordance could not be
+        // wired until now — AC-01b's Given is "no window currently visible", the exact state where
+        // a ⌘, key equivalent on `NSApp.mainMenu` is unreachable (FocusBar is not the active app).
+        menuBar.setPopoverContent(PopoverView(
+            controller: controller, persistence: coordinator,
+            onOpenSettings: { [weak settingsWindowController] in settingsWindowController?.show() }
+        ))
+
         return PersistenceWiring(
             coordinator: coordinator, lifecycleObserver: observer, restored: restored,
             settingsController: settingsController, settingsWindowController: settingsWindowController

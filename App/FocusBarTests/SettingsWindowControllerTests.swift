@@ -69,21 +69,32 @@ struct SettingsWindowControllerTests {
         #expect(commitCount == 1)
     }
 
-    @Test("typed-but-never-committed field text does not reach commit-on-close (review round 2, G14)")
+    @Test("typed-but-never-committed field text does not reach commit-on-close (review round 2, G14; hosts the REAL SettingsView, review round 3, H13)")
     func unsubmittedFieldTextIsNotCommitted() async throws {
         let settingsController = makeSettingsController()
         let model = SettingsFormModel(controller: settingsController)
         var committed: AppSettings?
         settingsController.onCommit = { committed = $0; return true }
+        // Hosts the REAL `SettingsView`, bound to the SAME model the test drives below — the
+        // round-2 version of this test built a `SettingsFormModel` that `AnyView(EmptyView())`
+        // never rendered, so it proved nothing about the view's own `$model.focusText` binding
+        // (review round 3, H13). A genuine keystroke/Return commit still can't be simulated
+        // headlessly (no AppKit event loop here), so this closes the "never rendered" gap
+        // specifically, not the full manual-only focus-loss check `SettingsViewTests` already
+        // documents as such.
         let sut = SettingsWindowController(settingsController: settingsController) {
-            AnyView(EmptyView())
+            AnyView(SettingsView(
+                model: model, sessionController: SessionController(clock: TestClock()),
+                storedRhythmAtLaunch: settingsController.stagedSettings
+            ))
         }
         sut.show()
 
         // Typed, but `onCommit`/`commitFocusText()` never fires — the field's own `TextField`
         // commits on Return, not on every keystroke or on focus loss, so this text never reaches
         // `SettingsController.stagedSettings` at all (CONTEXT.md "Commit-on-close" scopes closing to
-        // the ACCUMULATED STAGED edits, not raw field text).
+        // the ACCUMULATED STAGED edits, not raw field text). Setting it through the SAME model the
+        // rendered view binds via `$model.focusText` in `durationField`.
         model.focusText = "99"
 
         sut.window?.performClose(nil)

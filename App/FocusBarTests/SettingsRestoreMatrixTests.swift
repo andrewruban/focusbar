@@ -64,8 +64,14 @@ struct SettingsRestoreMatrixTests {
         coordinator.attach(to: controller)
         await coordinator.restore()
         let loadedRhythm = await coordinator.loadSettingsAtLaunch()
+        // Mirrors `AppComposition.wirePersistence`'s own launch-seed call (review round 3, H13):
+        // without this, `controller.lastAppliedSettings` stays `nil` throughout, and the
+        // comparison `SettingsView.restoredDifferencesNote` ACTUALLY uses in production
+        // (`lastAppliedSettings ?? storedRhythmAtLaunch`) is never exercised — only the lower-level
+        // method with an argument passed explicitly, bypassing the seeding step T14 performs.
+        controller.applyCommittedSettings(loadedRhythm, isLaunchSeed: true)
 
-        let diffs = controller.restoredValuesDiffering(fromStoredRhythm: loadedRhythm)
+        let diffs = controller.restoredValuesDiffering(fromStoredRhythm: controller.lastAppliedSettings!)
         #expect(diffs.isEmpty, "\(testCase.label): an unchanged rhythm must report no differences")
         withExtendedLifetime(controller) {}
     }
@@ -83,8 +89,11 @@ struct SettingsRestoreMatrixTests {
         coordinator.attach(to: controller)
         await coordinator.restore()
         let loadedRhythm = await coordinator.loadSettingsAtLaunch()
+        // Mirrors `AppComposition.wirePersistence`'s own launch-seed call (review round 3, H13) —
+        // see `restoreWithUnchangedRhythm` above for why this must not be skipped.
+        controller.applyCommittedSettings(loadedRhythm, isLaunchSeed: true)
 
-        let diffs = controller.restoredValuesDiffering(fromStoredRhythm: loadedRhythm)
+        let diffs = controller.restoredValuesDiffering(fromStoredRhythm: controller.lastAppliedSettings!)
         switch testCase.state {
         case .idle, .awaitingNext:
             // Neither has a CURRENT segment to compare (idle: nothing ever latched;

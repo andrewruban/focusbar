@@ -419,13 +419,18 @@ ADR files live under `docs/features/settings-presets/adr/NNNN-<title>.md`.
   back from storage fails the same validation the settings window enforces on input.
 - **Then:** the Engineer sees a message naming the actual failure — "rhythm not saved" is never
   confused with "session unprotected" (spec AC-10), "history could not be opened" is never confused
-  with a fresh install (spec AC-11), and a corrupted stored value falls back to Deep Work's four numbers
-  with its own distinct notice, never silently latched into a running segment (spec AC-04b). An
-  existing ≥1000-record store either finishes upgrading within ≤ 2000 ms or is reported as a failure —
-  never a silent, indefinite hang (spec §6).
+  with a fresh install (spec AC-11), and a corrupted stored value falls back to Deep Work's number for
+  just the invalid field(s) (or, on a total read failure, Deep Work's numbers outright) with its own
+  distinct notice, never silently latched into a running segment (spec AC-04b). An existing
+  ≥1000-record store is BUDGETED to finish upgrading within ≤ 2000 ms (spec §6) — **honestly, this is
+  test-enforced only** (review round 3, H10): `AppComposition.makeStoreContainer` is a synchronous,
+  unbounded `try? ModelContainer(…)`, so a migration that overruns the budget but still completes
+  yields `isDurable: true` with no notice, and one that genuinely hangs blocks launch with no bound at
+  all — there is no code-level timeout, only the CI benchmark. Tracked as debt in §11.
 - **How verify:** fault-injection tests against the coordinator — a forced write failure, a forced
   container-open failure, a forced upgrade-timeout, and a seeded corrupt-value read — each asserting the
-  correct, distinct notice fires and every other notice class stays silent.
+  correct, distinct notice fires and every other notice class stays silent. The ≤ 2000 ms budget itself
+  is verified only by the CI benchmark (`RestoreLatencyTests`), not by a code-level bound — see above.
 
 **Carried as unmeasured (spec §6, honestly — not silently dropped):** settings-window first paint
 (≤ 200 ms target) and the accessibility pass have no reference machine or checklist defined yet;
@@ -440,6 +445,7 @@ ADR files live under `docs/features/settings-presets/adr/NNNN-<title>.md`.
 | The app-target settings controller/window has its own, separate test-harness risk: it must respect `AppDelegate.isRunningUnitTests`, the same skip `SessionController`'s app-level wiring already relies on, or CI store access leaks into unit test runs | Medium | Wire the new settings composition-root code through the same `isRunningUnitTests` guard `applicationDidFinishLaunching` already uses | App owner |
 | A failed `SchemaV1`→`V2` migration falls back to an in-memory container today (existing `try? ModelContainer(...)`); AC-11 requires this reported distinctly from a write failure — new coordinator logic, not yet written | Medium | `tasks` must carry an explicit task for the AC-11 notice path, verified by the §10 QG-3 fault-injection test | Backend owner |
 | Settings-window first-paint and accessibility targets are unmeasured (spec §6, §10) — no reference machine or VoiceOver checklist exists | Low | `tasks` pins both before implementation closes | Tech Lead |
+| `AppComposition.makeStoreContainer` opens the store synchronously and unbounded (`try? ModelContainer(…)`) — spec §6's ≤ 2000 ms upgrade budget and §10 QG-3's "never a silent, indefinite hang" are enforced only by the CI benchmark, not by a code-level timeout; a migration that overruns the budget but completes yields `isDurable: true` with no notice, and a genuine hang blocks launch with no bound at all (review round 3, H10) | Medium | Open the store off the main actor with a deadline, calling `markStoreNotDurable()` on overrun so AC-11's notice fires — or continue accepting the test-enforced-only guarantee explicitly, rather than implying a code-level bound exists | Backend owner |
 | Open architectural decision: where the "applies from the next segment" statement is shown (settings window / popover / both) | Open question | Resolve before `sdd:tasks`; default — inline note in the settings window, popover unchanged (spec §8 OQ-2) | PM |
 | Open architectural decision: is Custom purely derived from the four columns, or is a marker stored | Open question | Resolve before `sdd:data-model` — the very next stage; ADR-0003's typed-columns shape adds no stored flag, which naturally reinforces the spec's own "purely derived" default (spec §8 OQ-3) | Tech Lead |
 | Open architectural decision: does switching preset mid-cycle recompute the long-break threshold, and cycle-position visibility stays out of scope | Open question | Revisit when the cycle-position display is scheduled (spec §8 OQ-4) | PM |

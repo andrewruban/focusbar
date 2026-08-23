@@ -1,5 +1,7 @@
 import Testing
 import Foundation
+import AppKit
+import SwiftUI
 import FocusCore
 @testable import FocusBar
 
@@ -51,5 +53,44 @@ struct PopoverViewTests {
         let popover = PopoverView(controller: controller)
 
         #expect(popover.focusPicker.storedFocusDuration == nil)
+    }
+}
+
+/// review round 3, H16 — AC-01b's Given ("no window currently visible") is exactly the state
+/// where a ⌘, key equivalent on `NSApp.mainMenu` is unreachable (FocusBar is not the active app),
+/// so the settings command needs an affordance INSIDE the popover too.
+@MainActor
+@Suite("PopoverView — settings affordance (AC-01b, H16)")
+struct PopoverViewSettingsAffordanceTests {
+
+    @Test("invoking the settings affordance calls the wired action exactly once")
+    func settingsAffordanceInvokesAction() {
+        let controller = SessionController(clock: TestClock())
+        var openCount = 0
+        let popover = PopoverView(controller: controller, onOpenSettings: { openCount += 1 })
+
+        popover.onOpenSettings?()
+
+        #expect(openCount == 1)
+    }
+
+    /// Height, not type-reflection (unlike the presetPicker guard in `SettingsViewTests`): the
+    /// affordance is behind `if let onOpenSettings { ... }`, and Swift resolves a ViewBuilder
+    /// conditional's STATIC type from the source code alone — `Optional<Content>` is present in
+    /// `body`'s compiled type whether the runtime value is `nil` or not, so the presence check
+    /// that works for `presetPicker` (unconditional) cannot distinguish wired-vs-unwired here.
+    @Test("with the settings action wired, the popover renders taller than with none — the affordance actually shows")
+    func settingsAffordanceRendersWhenWired() {
+        let controller = SessionController(clock: TestClock())
+
+        let withoutAction = NSHostingView(rootView: PopoverView(controller: controller))
+        withoutAction.layout()
+        let baseline = withoutAction.fittingSize.height
+
+        let withAction = NSHostingView(rootView: PopoverView(controller: controller, onOpenSettings: {}))
+        withAction.layout()
+        let withAffordance = withAction.fittingSize.height
+
+        #expect(withAffordance > baseline, "the Settings… row must actually render, not just be reachable in code")
     }
 }

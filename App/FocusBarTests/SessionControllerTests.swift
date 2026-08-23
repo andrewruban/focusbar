@@ -664,6 +664,43 @@ import FocusCore
             "the cycle's next focus must use the stored duration, not the one-shot override from earlier in the cycle"
         )
     }
+
+    @Test("the un-seeded fallback (before any rhythm has ever been committed) never re-latches the override into a later focus (review round 2, G12; guard added review round 3, H13)")
+    func unseededFallbackNeverRelatchesOverrideIntoLaterFocus() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        // No `applyCommittedSettings` call at all — `lastAppliedSettings` stays `nil`, exercising
+        // the narrow launch-window gap G12 was raised for (production always seeds it first via
+        // `wirePersistence`, but a standalone controller — or a future caller — might not).
+
+        sut.start(focusDuration: .seconds(600), title: nil) // a one-shot override
+        for _ in 0..<600 { clock.advance(by: .seconds(1)) }
+        _ = sut.tick() // mvpDefaults' fixed overtimeEnabled: true — crosses zero into overtime
+        guard case .overtime = sut.state else { Issue.record("expected overtime, got \(sut.state)"); return }
+
+        let recorded = sut.finishOvertime() // mvpDefaults' fixed autoStartEnabled: false — rests, waiting
+        #expect(recorded?.planned == .seconds(600), "the overridden focus itself must still report its own planned length")
+        guard case .awaitingNext(next: .shortBreak) = sut.state else {
+            Issue.record("expected awaitingNext(.shortBreak), got \(sut.state)"); return
+        }
+
+        sut.startNext() // opens the short break on the fallback's other (mvpDefaults) values
+        guard case .breakRunning(_, let breakRemaining) = sut.state else {
+            Issue.record("expected a running break, got \(sut.state)"); return
+        }
+        for _ in 0..<Int(breakRemaining.components.seconds) { clock.advance(by: .seconds(1)) }
+        _ = sut.tick()
+        guard case .awaitingNext(next: .focus) = sut.state else {
+            Issue.record("expected awaitingNext(.focus), got \(sut.state)"); return
+        }
+
+        sut.startNext() // the NEXT focus — G12's bug carried the earlier override in here
+
+        #expect(
+            sut.state == .focus(remaining: RhythmPreset.deepWork.focusDuration),
+            "with no rhythm ever committed, the fallback base must use Deep Work's focus duration for later segments — re-latching the earlier override itself was G12's bug"
+        )
+    }
 }
 
 /// T10 — host-drive integration: drive the real `SessionController` (real engine + injected Clock)
