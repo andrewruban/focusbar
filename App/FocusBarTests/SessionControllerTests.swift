@@ -290,7 +290,7 @@ import FocusCore
         )
     }
 
-    @Test("a real edit alongside a one-shot override still raises AC-06 for the edited field, while AC-09 still excludes the overridden focus length (review round 2, G3)")
+    @Test("a real edit alongside a one-shot override raises AC-06 for the edited field; AC-09 excludes both the overridden focus length and the live-edited field (review round 2, G3; corrected round 6, RD6-A — a live edit this run is AC-06's territory, not AC-09's)")
     func editDuringOneShotOverrideIsolatesEachNote() {
         let clock = TestClock()
         let sut = SessionController(clock: clock)
@@ -298,14 +298,15 @@ import FocusCore
         sut.applyCommittedSettings(stored, isLaunchSeed: true)
         sut.start(focusDuration: .seconds(600), title: nil) // one-shot override on focus length only
 
-        sut.applyCommittedSettings(makeCommitted(
+        let edited = makeCommitted(
             focusDuration: .seconds(3000), shortBreakDuration: .seconds(120) // a genuine edit, unrelated to the override
-        ))
+        )
+        sut.applyCommittedSettings(edited)
 
         #expect(sut.hasPendingSegmentRhythmChange, "the real short-break edit must still raise AC-06")
         #expect(
-            sut.restoredValuesDiffering(fromStoredRhythm: makeCommitted(focusDuration: .seconds(3000), shortBreakDuration: .seconds(120))) == [.shortBreakDuration],
-            "AC-09 must report the genuinely-differing short break, but never the deliberately-overridden focus length"
+            sut.restoredValuesDiffering(fromStoredRhythm: edited).isEmpty,
+            "the overridden focus length (AC-08) and the live-edited short break (AC-06, this run) are both explained by their own notes — neither is a restored difference (AC-09's Given is an interrupted-and-reopened session, not a live edit)"
         )
     }
 
@@ -387,6 +388,38 @@ import FocusCore
             "focusDuration was never live-edited — only auto-start was — so the note must stay silent even though focusDuration still differs from what's running; AC-09's note already explains that difference, and duplicating it here is exactly NEW-2's regression"
         )
         #expect(sut.hasPendingAutoStartChange, "the genuinely-edited auto-start field must still raise its own note")
+    }
+
+    @Test("a live commit that round-trips a field back to its original value does not leave a stale pending note for an untouched, already-reported restored difference (round 6, RD6-E)")
+    func roundTrippedLiveEditDoesNotResurrectARestoredDifference() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        let launchStored = makeCommitted(focusDuration: .seconds(1500), shortBreakDuration: .seconds(300))
+        sut.applyCommittedSettings(launchStored, isLaunchSeed: true)
+        sut.start(focusDuration: .seconds(1500), title: nil)
+
+        // Stored rhythm changed while this segment stayed active — restored as a launch seed,
+        // AC-09's territory, not AC-06's.
+        let changedStoredRhythm = makeCommitted(focusDuration: .seconds(3000), shortBreakDuration: .seconds(300))
+        sut.applyCommittedSettings(changedStoredRhythm, isLaunchSeed: true)
+        #expect(
+            sut.restoredValuesDiffering(fromStoredRhythm: changedStoredRhythm) == [.focusDuration],
+            "sanity: AC-09 must already be reporting the focus-length difference"
+        )
+
+        // The Engineer live-commits short break to a new value, then commits it right back — a
+        // genuine per-commit field edit both times (so `liveEditedFieldsThisSegment` is non-empty),
+        // but the NET effect leaves shortBreakDuration exactly where it started. A coarser guard
+        // that only asks "is the set non-empty" (rather than "does THIS field's value still
+        // differ") would wrongly re-run the whole-struct diff and re-report `.focusDuration` as a
+        // pending AC-06 edit, duplicating AC-09's already-standing note.
+        sut.applyCommittedSettings(makeCommitted(focusDuration: .seconds(3000), shortBreakDuration: .seconds(600)))
+        sut.applyCommittedSettings(makeCommitted(focusDuration: .seconds(3000), shortBreakDuration: .seconds(300)))
+
+        #expect(
+            !sut.hasPendingSegmentRhythmChange,
+            "shortBreakDuration is back to its committed-and-latched value; focusDuration was never live-edited — only AC-09's already-standing note explains its difference, and this must not duplicate it"
+        )
     }
 
     @Test("a live commit touching only an unrelated field does not clear an EARLIER live edit's still-pending note (review round 5, NEW-2 regression guard)")
@@ -707,6 +740,35 @@ import FocusCore
         let sut = SessionController(clock: clock)
 
         #expect(sut.restoredValuesDiffering(fromStoredRhythm: makeStoredRhythm()).isEmpty)
+    }
+
+    @Test("a field genuinely live-edited this segment is excluded from restored differences — that's AC-06's territory, not AC-09's (round 6, RD6-A)")
+    func liveEditedFieldExcludedFromRestoredDifferences() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        // Ordinary segment, not a restore and not an override: launch-seed then start.
+        sut.applyCommittedSettings(
+            makeStoredRhythm(
+                focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
+                longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4
+            ),
+            isLaunchSeed: true
+        )
+        sut.start(focusDuration: .seconds(1500), title: nil) // latches shortBreak = 300s
+
+        // The Engineer live-edits the short break THIS run — a genuine AC-06 edit, not a restore.
+        let edited = makeStoredRhythm(
+            focusDuration: .seconds(1500), shortBreakDuration: .seconds(420),
+            longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4
+        )
+        sut.applyCommittedSettings(edited) // isLaunchSeed: false — a real commit
+
+        // `edited` IS the new stored rhythm — nothing was restored, so AC-09's note must not fire
+        // for a field AC-06's note already explains.
+        #expect(
+            sut.restoredValuesDiffering(fromStoredRhythm: edited).isEmpty,
+            "shortBreakDuration was live-edited this segment, not restored — restoredValuesDiffering must exclude it"
+        )
     }
 }
 

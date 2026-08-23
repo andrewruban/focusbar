@@ -68,6 +68,14 @@ final class SettingsFormModel {
     func setOvertimeEnabled(_ isEnabled: Bool) { controller.setOvertimeEnabled(isEnabled) }
     func setAutoStartEnabled(_ isEnabled: Bool) { controller.setAutoStartEnabled(isEnabled) }
 
+    /// Resyncs every field's displayed text (and clears any stale inline error) from the
+    /// controller's current values — exposed non-private (round 6, RD6-11) so
+    /// `SettingsWindowController` can call it when the singleton window is brought back forward
+    /// rather than recreated, so a rejected value left in a field from a PRIOR visit does not keep
+    /// showing (with its error) on the next one, even though the stored rhythm itself was never
+    /// touched by that rejected entry.
+    func resyncFromController() { syncTextFromController() }
+
     private func syncTextFromController() {
         focusText = Self.minutesText(controller.focusDuration)
         shortBreakText = Self.minutesText(controller.shortBreakDuration)
@@ -159,9 +167,7 @@ struct SettingsView: View {
                 .font(.headline)
 
             if let persistence, let notice = persistence.pendingSettingsNotice {
-                NoticeBannerView(notice: notice) {
-                    Task { await persistence.dismissNotice(notice) }
-                }
+                NoticeBannerView(notice: notice, onDismiss: dismissSettingsNoticeAction(notice, persistence: persistence))
             }
 
             presetPicker
@@ -218,6 +224,16 @@ struct SettingsView: View {
         case .preset(let preset): return preset.displayName
         case .custom: return "Custom"
         }
+    }
+
+    /// The settings window's notice-dismiss action, exposed non-private (round 6, RD6-C) so a test
+    /// can invoke the EXACT closure `body` hands to `NoticeBannerView` — proving it dismisses BY
+    /// VALUE, through the parameterized `dismissNotice(_:)`, not the no-argument
+    /// `dismissNotice()` that clears whatever `pendingNotice` (the GLOBALLY-ranked notice) happens
+    /// to be. Reverting to the no-argument form would silently clear the wrong notice whenever a
+    /// higher-priority session notice is also pending (review round 5, NEW-1b's dismiss half).
+    func dismissSettingsNoticeAction(_ notice: PendingNotice, persistence: SessionPersistenceCoordinator) -> () -> Void {
+        { Task { await persistence.dismissNotice(notice) } }
     }
 
     /// The overtime toggle's `Binding`, exposed non-private (review round 5, NEW-1a) so a test can

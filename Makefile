@@ -16,7 +16,7 @@ TESTING_FLAGS := -Xswiftc -F -Xswiftc $(FW) \
                  -Xlinker -rpath -Xlinker $(FW) \
                  -Xlinker -rpath -Xlinker $(INTEROP)
 
-.PHONY: test test-packages test-app vet build run run-signed app-path report
+.PHONY: test test-packages test-app vet check-single-settings-container build run run-signed app-path report
 
 # `test` is the gate. It must cover BOTH the SwiftPM packages and the app-level bundle
 # (App/FocusBarTests) — the app suite is where the persistence coordinator, the composition
@@ -46,8 +46,26 @@ test-app:
 	  -project FocusBar.xcodeproj -scheme FocusBar \
 	  -destination 'platform=macOS' -quiet
 
-vet:
+vet: check-single-settings-container
 	$(foreach pkg,$(PKGS),swift build --package-path $(pkg) &&) true
+
+# AC-12 mechanization (review round 5, NEW-8; round 6, RD6-6): a plain text-count guard, run
+# OUTSIDE the App Sandbox as a build-time script — not an in-process xcodebuild test, which
+# round 5 tried and reverted because the sandboxed test host hangs on a TCC prompt reading
+# arbitrary source files. `FocusBarApp.swift` legitimately calls `ModelContainer(` exactly
+# three times, all inside `AppComposition.makeStoreContainer` (the on-disk attempt, the
+# no-URL default, and the in-memory fallback) — `makeStores(from:)` and its one production
+# caller, `applicationDidFinishLaunching`, both derive `SessionStore`/`SettingsStore` from
+# that SAME resolved container and construct no `ModelContainer` of their own. A future edit
+# that inlines a second container anywhere in the file — including at the production call
+# site `CompositionPersistenceTests.makeStoresSharesOnePhysicalContainer` (F7) cannot see,
+# since it never runs `applicationDidFinishLaunching` — pushes this count to 4 and fails here.
+check-single-settings-container:
+	@count=$$(grep -v '^\s*//' App/FocusBar/FocusBarApp.swift | grep -c 'ModelContainer('); \
+	if [ "$$count" -ne 3 ]; then \
+		echo "error: expected exactly 3 ModelContainer( call sites in FocusBarApp.swift (all inside makeStoreContainer), found $$count — a second container for settings would violate AC-12"; \
+		exit 1; \
+	fi
 
 build: vet
 

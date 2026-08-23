@@ -2,7 +2,7 @@
 status: Accepted
 owner: "Andrii R"
 reviewers: []
-updated_at: "2026-08-16"
+updated_at: "2026-08-23"
 feature_size: "M"
 ticket: "settings-presets"
 ---

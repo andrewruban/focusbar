@@ -22,6 +22,15 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// cheap and `SettingsView` re-renders reactively via `@Observable` the moment it resolves.
     var onWillShow: (() -> Void)?
 
+    /// Resyncs the hosted content's own form-field text (and clears any stale inline error) before
+    /// a REUSED window is brought forward (round 6, RD6-11): `makeContent()` below runs only once,
+    /// on the window's first `show()` — on every later `show()` the SAME `SettingsView`/
+    /// `SettingsFormModel` instance is reused, so a value the Engineer typed but never validly
+    /// committed on a PRIOR visit (left sitting in the field with its inline error) would otherwise
+    /// still be showing on the NEXT visit, even though the stored rhythm itself was never touched.
+    /// `nil` by default so tests that don't wire a model need no stub — mirrors `onWillShow`'s shape.
+    var resyncContent: (() -> Void)?
+
     init(settingsController: SettingsController, content: @escaping () -> AnyView) {
         self.settingsController = settingsController
         self.makeContent = content
@@ -35,6 +44,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         hasSurfacedCommitFailureSinceOpen = false
         onWillShow?()
         if let window {
+            resyncContent?()
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return

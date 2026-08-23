@@ -40,23 +40,12 @@ struct RhythmDurationValidatorTests {
         #expect(RhythmDurationValidator.overflowErrorMessage != RhythmDurationValidator.errorMessage)
     }
 
-    @Test("a valid stored duration in seconds round-trips")
-    func validStoredSeconds() {
-        #expect(RhythmDurationValidator.validate(storedSeconds: 1500) == .valid(.seconds(1500)))
-    }
-
-    @Test(
-        "a non-positive or non-finite stored duration is rejected with the same message as input (AC-04b)",
-        arguments: [0, -1, Double.nan, Double.infinity, -Double.infinity]
-    )
-    func invalidStoredSeconds(_ seconds: Double) {
-        #expect(RhythmDurationValidator.validate(storedSeconds: seconds) == .invalid(RhythmDurationValidator.errorMessage))
-    }
-
-    @Test("a stored duration past the overflow ceiling falls back rather than trapping `Duration.seconds(_:)` (review round 2, G11)")
-    func overflowingStoredSecondsRejectedNotCrashed() {
-        #expect(RhythmDurationValidator.validate(storedSeconds: 1e300) == .invalid(RhythmDurationValidator.overflowErrorMessage))
-    }
+    // The `validate(storedSeconds:)` overload these three tests once covered was dead production
+    // code — no caller anywhere in the app; the real launch path
+    // (`SessionPersistenceCoordinator.loadSettingsAtLaunch`) runs `validate(_ duration: Duration)`
+    // below instead, since `SettingsStore` already guards non-finite/out-of-range seconds down to
+    // `.zero` before this validator ever runs (T3). Deleted along with the overload (review round
+    // 6, RD6-9).
 }
 
 @Suite("LongBreakThresholdValidator")

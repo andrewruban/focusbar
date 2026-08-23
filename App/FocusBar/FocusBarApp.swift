@@ -133,11 +133,16 @@ enum AppComposition {
             controller?.applyCommittedSettings(settings)
             return succeeded
         }
+        // Built once, outside the content closure (round 6, RD6-11): `makeContent()` below runs
+        // only on the window's FIRST `show()` — reusing the SAME `SettingsFormModel` instance here
+        // is what lets `resyncContent` reach back into it on every LATER `show()`, rather than the
+        // model living only inside a closure the window controller can never revisit.
+        let settingsFormModel = SettingsFormModel(controller: settingsController)
         let settingsWindowController = SettingsWindowController(settingsController: settingsController) {
             [weak controller, weak coordinator] in
             guard let controller else { return AnyView(EmptyView()) }
             return AnyView(SettingsView(
-                settingsController: settingsController,
+                model: settingsFormModel,
                 sessionController: controller,
                 storedRhythmAtLaunch: loadedRhythm,
                 persistence: coordinator
@@ -148,6 +153,12 @@ enum AppComposition {
         // popover open — mirrors `menuBar.onWillShowPopover` above.
         settingsWindowController.onWillShow = { [weak coordinator] in
             Task { @MainActor in await coordinator?.refreshPendingNotice() }
+        }
+        // round 6, RD6-11: a rejected value left in a field from a PRIOR visit (never validly
+        // committed, so the stored rhythm itself was untouched) must not still be showing, with its
+        // error, on the NEXT visit.
+        settingsWindowController.resyncContent = { [weak settingsFormModel] in
+            settingsFormModel?.resyncFromController()
         }
 
         // A second popover-content swap (review round 3, H16): `settingsWindowController` did not

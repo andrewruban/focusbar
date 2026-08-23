@@ -61,11 +61,13 @@ final class SessionPersistenceCoordinator {
     /// reads it either. **The rule this type follows, stated once so it never needs recounting:**
     /// every **mutable** stored property is `@ObservationIgnored` unless a view reads it directly —
     /// `let` properties (e.g. `store` above) are never instrumented by `@Observable` and need no
-    /// annotation. In this type the one view-read `var` is `pendingNotice` (the popover's seam); in
+    /// annotation. In this type the view-read `var`s are `pendingNotice` (the popover's seam) and
+    /// `pendingSettingsNotice` (the settings window's seam, review round 5, NEW-1b); in
     /// `SessionController` it is `state`. Three rounds in a row (11 F132, 12 F135, 13 F145) each
     /// closed a specific enumerated list of properties without re-deriving it from this rule, so the
-    /// list itself kept going stale as new properties were added (round 14, F151). Verify against
-    /// the rule, not against a count.
+    /// list itself kept going stale as new properties were added (round 14, F151; round 6, RD6-3 —
+    /// this list itself went stale again the moment `pendingSettingsNotice` was added). Verify
+    /// against the rule, not against a count.
     @ObservationIgnored
     private var lastCase: TimerStateCase?
 
@@ -999,9 +1001,13 @@ final class SessionPersistenceCoordinator {
     }
 
     /// Offers `notice` as a candidate for both `pendingNotice` (global ranking) and, when it is one
-    /// of the three settings kinds, `pendingSettingsNotice` (settings-scoped ranking) — the single
-    /// call site every settings-notice-setting branch above now shares, so the two fields can never
-    /// drift out of sync with each other (review round 5, NEW-1b).
+    /// of the three settings kinds, `pendingSettingsNotice` (settings-scoped ranking) — the call
+    /// site every settings-notice-setting branch above shares, so the two fields stay in sync there
+    /// (review round 5, NEW-1b). `queueNotice` below sets `pendingNotice` alone through a separate
+    /// path — harmless today since it is only ever called with non-settings kinds (`.writeFailure`,
+    /// `.damagedHistory`), but the "in sync" guarantee rests on that call-site discipline, not on
+    /// any code-level constraint (review round 6, RD6-4 — this comment previously overclaimed the
+    /// two fields "can never drift out of sync").
     private func offerNoticeCandidate(_ notice: PendingNotice) {
         if pendingNotice == nil || Self.rank(notice) < Self.rank(pendingNotice!) {
             pendingNotice = notice

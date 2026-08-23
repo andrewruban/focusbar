@@ -40,15 +40,6 @@ enum RhythmDurationValidator {
         return .valid(.seconds(seconds))
     }
 
-    /// AC-04b: a duration read back from storage, already in seconds — no text parsing, same floor
-    /// AND the same overflow ceiling as the input path (review round 2, G11 — this sibling overload
-    /// previously didn't share F11's guard, so a value past it would still trap `Duration.seconds(_:)`).
-    static func validate(storedSeconds seconds: Double) -> ValidatedDuration {
-        guard seconds.isFinite, seconds > 0 else { return .invalid(errorMessage) }
-        guard seconds < maxSeconds else { return .invalid(overflowErrorMessage) }
-        return .valid(.seconds(seconds))
-    }
-
     /// AC-04b, as used by `SessionPersistenceCoordinator.loadSettingsAtLaunch()`: `SettingsStore`
     /// already guards non-finite/out-of-range seconds down to `.zero` before this ever runs (T3),
     /// so the floor check here only needs `Duration`'s own ordering — no re-parsing of seconds.

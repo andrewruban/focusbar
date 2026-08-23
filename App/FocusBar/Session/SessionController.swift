@@ -174,7 +174,8 @@ final class SessionController {
     /// `snapshot().latched` catches up to `lastAppliedSettings`, this returns `false` with no extra
     /// bookkeeping.
     ///
-    /// Also gated on `hasLiveCommitSinceSegmentStart` (review round 2, G2/G3): the raw diff above
+    /// Also gated PER FIELD on `liveEditedFieldsThisSegment` (review round 2, G2/G3; per-field,
+    /// review round 5, NEW-2): the raw diff above
     /// is equally true right after a launch seed restoring a rhythm that changed while the app was
     /// closed, or right after a one-shot override (AC-08) — neither is an Engineer edit made THIS
     /// run, so without the gate this note falsely claimed a live edit was queued in both cases.
@@ -307,7 +308,7 @@ final class SessionController {
     ///
     /// `isLaunchSeed` (review round 2, G2/G3): `true` for the one-time restore of a previously-saved
     /// rhythm into a freshly-created controller (`wirePersistence`, T14) — NOT an Engineer edit, so
-    /// it must never flip `hasLiveCommitSinceSegmentStart`. `false` (the default) is every other
+    /// it must never insert into `liveEditedFieldsThisSegment`. `false` (the default) is every other
     /// caller: `SettingsController.onCommit`'s real, Engineer-issued commits.
     func applyCommittedSettings(_ settings: AppSettings, isLaunchSeed: Bool = false) {
         engine.updateSettings(settings)
@@ -342,15 +343,28 @@ final class SessionController {
     /// from the stored rhythm, and without this exclusion this method reported that deliberate
     /// choice as if the stored rhythm had changed while the app was closed (AC-09) — a claim that
     /// is simply untrue of a live override in the same run.
+    ///
+    /// Every field is ALSO excluded while it's in `liveEditedFieldsThisSegment` (review round 6,
+    /// RD6-A — the mirror image of round 5's NEW-2): a field the Engineer genuinely live-edited
+    /// THIS run is AC-06's territory (`hasPendingSegmentRhythmChange`'s note already explains it as
+    /// "applies from the next segment"), not AC-09's — nothing was restored. Without this exclusion,
+    /// `storedRhythm` (now equal to the just-committed value) diverges from `latched` (the running
+    /// segment's frozen-at-entry value) for exactly the field the Engineer just touched, and this
+    /// method wrongly reported it as if the app had been reopened onto a rhythm changed while closed.
     func restoredValuesDiffering(fromStoredRhythm storedRhythm: AppSettings) -> Set<RestoredRhythmField> {
         guard hasActiveSegment else { return [] }
         let latched = snapshot().latched
         var diffs: Set<RestoredRhythmField> = []
-        if !isOneShotOverrideSegment, latched.focusDuration != storedRhythm.focusDuration { diffs.insert(.focusDuration) }
-        if latched.shortBreakDuration != storedRhythm.shortBreakDuration { diffs.insert(.shortBreakDuration) }
-        if latched.longBreakDuration != storedRhythm.longBreakDuration { diffs.insert(.longBreakDuration) }
-        if latched.focusesBeforeLongBreak != storedRhythm.focusesBeforeLongBreak { diffs.insert(.focusesBeforeLongBreak) }
-        if latched.overtimeEnabled != storedRhythm.overtimeEnabled { diffs.insert(.overtimeEnabled) }
+        if !isOneShotOverrideSegment, !liveEditedFieldsThisSegment.contains(.focusDuration),
+           latched.focusDuration != storedRhythm.focusDuration { diffs.insert(.focusDuration) }
+        if !liveEditedFieldsThisSegment.contains(.shortBreakDuration),
+           latched.shortBreakDuration != storedRhythm.shortBreakDuration { diffs.insert(.shortBreakDuration) }
+        if !liveEditedFieldsThisSegment.contains(.longBreakDuration),
+           latched.longBreakDuration != storedRhythm.longBreakDuration { diffs.insert(.longBreakDuration) }
+        if !liveEditedFieldsThisSegment.contains(.focusesBeforeLongBreak),
+           latched.focusesBeforeLongBreak != storedRhythm.focusesBeforeLongBreak { diffs.insert(.focusesBeforeLongBreak) }
+        if !liveEditedFieldsThisSegment.contains(.overtimeEnabled),
+           latched.overtimeEnabled != storedRhythm.overtimeEnabled { diffs.insert(.overtimeEnabled) }
         return diffs
     }
 

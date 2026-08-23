@@ -40,6 +40,20 @@ struct SettingsFormModelTests {
         #expect(model.thresholdText == "3")
     }
 
+    @Test("a fractional-minute stored duration round-trips through the displayed text unchanged (AC-02/AC-03, round 6, RD6-10)")
+    func fractionalMinutesRoundTripThroughDisplayedText() {
+        let controller = makeController(focusDuration: .seconds(1530)) // 25.5 minutes
+        let model = SettingsFormModel(controller: controller)
+
+        #expect(model.focusText == "25.50", "a fractional-minute duration must be shown with its fraction, not truncated to a whole number")
+
+        model.commitFocusText()
+        #expect(
+            controller.focusDuration == .seconds(1530),
+            "committing the displayed text back must reproduce the exact stored duration, not a rounded one"
+        )
+    }
+
     @Test("an invalid duration is refused inline with the plain-language message, and the controller is untouched (AC-03)")
     func invalidDurationRefusedInline() {
         let controller = makeController()
@@ -534,6 +548,109 @@ struct SettingsViewRenderingTests {
             withPendingNotice == baseline,
             "a session-scoped notice (.historyUnavailable) is about a surface this window has nothing to do with — it must not render here"
         )
+    }
+
+    @Test("body renders the settings-scoped notice even when a higher-ranked SESSION notice is also pending — reverting to a filter over the single globally-ranked pendingNotice would render nothing (AC-10, round 6, RD6-B)")
+    func settingsNoticeRendersUnderAHigherRankedSessionNotice() async throws {
+        let stored = makeStoredRhythm()
+        let store = SpySessionStoring()
+        await store.setShouldThrowOnWrite(true)
+        let settingsStore = SpySettingsStoring()
+        await settingsStore.setShouldThrowOnWrite(true)
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        coordinator.attach(to: controller)
+
+        // Two consecutive session-write failures queue `.writeFailure` — it outranks
+        // `.settingsWriteFailure` in the GLOBAL priority order.
+        controller.start(focusDuration: .seconds(1500), title: nil)
+        try await Task.sleep(for: .milliseconds(30))
+        controller.pause()
+        try await Task.sleep(for: .milliseconds(30))
+        await coordinator.refreshPendingNotice()
+        #expect(coordinator.pendingNotice == .writeFailure, "sanity: the session notice must already be the globally-ranked one")
+
+        let sessionController = SessionController(clock: TestClock())
+        let baseline = height(
+            sessionController: sessionController, settingsController: makeSettingsController(loaded: stored), storedRhythmAtLaunch: stored
+        )
+
+        // Isolate the settings-write failure's OWN height contribution first, with no session
+        // notice competing, exactly as `settingsWriteFailureNoticeRendersInline` does.
+        let settingsOnlySettingsStore = SpySettingsStoring()
+        await settingsOnlySettingsStore.setShouldThrowOnWrite(true)
+        let settingsOnlyCoordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), settingsStore: settingsOnlySettingsStore)
+        _ = await settingsOnlyCoordinator.commitSettings(stored)
+        #expect(settingsOnlyCoordinator.pendingSettingsNotice == .settingsWriteFailure)
+        let hostingSettingsOnly = NSHostingView(rootView: SettingsView(
+            settingsController: makeSettingsController(loaded: stored), sessionController: sessionController,
+            storedRhythmAtLaunch: stored, persistence: settingsOnlyCoordinator
+        ))
+        hostingSettingsOnly.layout()
+        let settingsOnlyNoticeHeight = hostingSettingsOnly.fittingSize.height
+
+        // Now the settings write fails TOO, with the session notice already outranking it globally.
+        _ = await coordinator.commitSettings(stored)
+        #expect(coordinator.pendingNotice == .writeFailure, "sanity: the global ranking stays unaffected")
+        #expect(coordinator.pendingSettingsNotice == .settingsWriteFailure, "sanity: the settings-scoped notice is set")
+
+        let hosting = NSHostingView(rootView: SettingsView(
+            settingsController: makeSettingsController(loaded: stored), sessionController: sessionController,
+            storedRhythmAtLaunch: stored, persistence: coordinator
+        ))
+        hosting.layout()
+        let withBothPending = hosting.fittingSize.height
+
+        #expect(withBothPending > baseline, "the settings window must render SOMETHING when its own write just failed, even under a higher-ranked session notice")
+        #expect(
+            withBothPending == settingsOnlyNoticeHeight,
+            "the rendered notice must be the SAME settings notice as the single-notice case — a filter over the global pendingNotice would render nothing here instead (it would equal baseline, not settingsOnlyNoticeHeight)"
+        )
+        withExtendedLifetime(controller) {}
+    }
+
+    @Test("the settings window's dismiss action clears the settings-scoped notice by value, leaving the higher-ranked session notice untouched (AC-10, round 6, RD6-C)")
+    func dismissActionClearsTheSettingsScopedNoticeNotTheSessionOne() async throws {
+        let stored = makeStoredRhythm()
+        let store = SpySessionStoring()
+        await store.setShouldThrowOnWrite(true)
+        let settingsStore = SpySettingsStoring()
+        await settingsStore.setShouldThrowOnWrite(true)
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        coordinator.attach(to: controller)
+
+        controller.start(focusDuration: .seconds(1500), title: nil)
+        try await Task.sleep(for: .milliseconds(30))
+        controller.pause()
+        try await Task.sleep(for: .milliseconds(30))
+        await coordinator.refreshPendingNotice()
+        #expect(coordinator.pendingNotice == .writeFailure, "sanity: the session notice must already be the globally-ranked one")
+
+        _ = await coordinator.commitSettings(stored)
+        #expect(coordinator.pendingSettingsNotice == .settingsWriteFailure, "sanity: the settings notice must be pending")
+
+        let sessionController = SessionController(clock: TestClock())
+        let sut = SettingsView(
+            settingsController: makeSettingsController(loaded: stored), sessionController: sessionController,
+            storedRhythmAtLaunch: stored, persistence: coordinator
+        )
+
+        guard let notice = coordinator.pendingSettingsNotice else {
+            Issue.record("sanity: settings notice must be pending")
+            return
+        }
+        sut.dismissSettingsNoticeAction(notice, persistence: coordinator)()
+        try await Task.sleep(for: .milliseconds(30)) // the action's own Task runs asynchronously
+
+        #expect(coordinator.pendingSettingsNotice == nil, "the settings-scoped notice must be cleared")
+        #expect(
+            coordinator.pendingNotice == .writeFailure,
+            "the higher-ranked session notice must be untouched — reverting to the no-argument dismissNotice() would have cleared THIS one instead"
+        )
+        withExtendedLifetime(controller) {}
     }
 
     // G8's accessibility-label fix (SettingsView.swift's `durationField`) has no automated test

@@ -140,6 +140,38 @@ struct SettingsWindowControllerTests {
         )
     }
 
+    @Test("closing and reopening the window resyncs stale invalid field text back to the stored rhythm, clearing the error (AC-03/AC-01b, round 6, RD6-11)")
+    func reopeningResyncsStaleInvalidFieldText() async throws {
+        let settingsController = makeSettingsController() // focusDuration: .seconds(1500)
+        settingsController.onCommit = { _ in true }
+        let model = SettingsFormModel(controller: settingsController)
+        let sut = SettingsWindowController(settingsController: settingsController) {
+            AnyView(SettingsView(
+                model: model, sessionController: SessionController(clock: TestClock()),
+                storedRhythmAtLaunch: settingsController.stagedSettings
+            ))
+        }
+        sut.resyncContent = { model.resyncFromController() }
+        sut.show()
+
+        // An invalid entry, left uncommitted-to-the-controller (it never passes validation) but
+        // still sitting in the model's own text/error state.
+        model.focusText = "-5"
+        model.commitFocusText()
+        #expect(model.focusError != nil, "sanity: the model must have refused the value")
+
+        sut.window?.performClose(nil)
+        try await Task.sleep(for: .milliseconds(50))
+
+        sut.show()
+
+        #expect(
+            model.focusText == "25",
+            "reopening must resync the field text from the stored rhythm (25 min), not keep showing the rejected \"-5\""
+        )
+        #expect(model.focusError == nil, "reopening must clear the stale inline error along with the stale text")
+    }
+
     @Test("a failed commit keeps the settings window open rather than closing on the failure (AC-10, review round 3, H15)")
     func failedCommitKeepsWindowOpen() async throws {
         let settingsController = makeSettingsController()
