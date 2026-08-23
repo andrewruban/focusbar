@@ -499,6 +499,42 @@ struct SessionPersistenceCoordinatorSettingsWriteTests {
             "the surfaced copy itself must say the RHYTHM wasn't saved, not that history is unavailable"
         )
     }
+
+    @Test("a settings write failure surfaces even while the launch history notice is still undismissed (review round 3, H6)")
+    func settingsFailureSurfacesWithoutDismissingHistoryNoticeFirst() async throws {
+        let store = SpySessionStoring()
+        let settingsStore = SpySettingsStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+        coordinator.markStoreNotDurable()
+        #expect(coordinator.pendingNotice == .historyUnavailable, "the launch-time history notice is pending, undismissed")
+
+        // The ordinary path: the Engineer never dismisses the history banner before editing
+        // settings. G4's own regression test only proved this by dismissing it first — the
+        // un-dismissed path, the common one, previously still showed `.historyUnavailable`.
+        await coordinator.commitSettings(makeAppSettings())
+
+        #expect(
+            coordinator.pendingNotice == .settingsWriteFailure,
+            "the settings failure must surface on its own — it must not be masked by an unrelated, already-pending history notice"
+        )
+        let fired = await coordinator.allPendingNotices
+        #expect(fired.contains(.historyUnavailable), "the history notice is still genuinely pending underneath, just not the one shown")
+    }
+
+    @Test("a write into a non-durable store counts as a settings-write failure, not a silent zero (review round 3, H14)")
+    func nonDurableWriteCountsAsFailure() async throws {
+        let store = SpySessionStoring()
+        let settingsStore = SpySettingsStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+        coordinator.markStoreNotDurable()
+
+        await coordinator.commitSettings(makeAppSettings())
+
+        #expect(
+            coordinator.consecutiveSettingsWriteFailures == 1,
+            "a write the Engineer is told failed must not simultaneously report zero consecutive failures"
+        )
+    }
 }
 
 @MainActor
@@ -602,9 +638,39 @@ struct SessionPersistenceCoordinatorSettingsRestoreTests {
 
         #expect(loaded.focusDuration == RhythmPreset.deepWork.focusDuration)
         #expect(
-            coordinator.pendingNotice == .corruptedSettings,
-            "a throw against an open store is a real fault and must not be silently presented as a working, empty app"
+            coordinator.pendingNotice == .settingsUnreadable,
+            "a throw against an open store is a real fault and must not be silently presented as a working, empty app — and, since NOTHING was read, must not reuse .corruptedSettings' \"part of\" wording (review round 3, H4)"
         )
+    }
+
+    @Test("the per-field fallback and the total-read-failure fallback fire genuinely distinct notices, with distinct copy (review round 3, H4)")
+    func perFieldAndTotalFailureNoticesAreDistinct() async throws {
+        let container = try makeTestContainer()
+        let context = ModelContext(container)
+        context.insert(StoredSettings(
+            focusSeconds: -1, // corrupted — the per-field branch
+            shortBreakSeconds: 300, longBreakSeconds: 900,
+            focusesBeforeLongBreak: 4, overtimeEnabled: false, autoStartEnabled: true
+        ))
+        try context.save()
+        let partialCoordinator = SessionPersistenceCoordinator(
+            store: SpySessionStoring(), settingsStore: SettingsStore(container: container)
+        )
+        _ = await partialCoordinator.loadSettingsAtLaunch()
+        await partialCoordinator.refreshPendingNotice()
+        #expect(partialCoordinator.pendingNotice == .corruptedSettings)
+
+        let unreadableSettingsStore = SpySettingsStoring()
+        await unreadableSettingsStore.setShouldThrowOnRead(true)
+        let totalFailureCoordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), settingsStore: unreadableSettingsStore)
+        _ = await totalFailureCoordinator.loadSettingsAtLaunch()
+        #expect(totalFailureCoordinator.pendingNotice == .settingsUnreadable)
+
+        #expect(
+            NoticeBannerView.text(for: .corruptedSettings) != NoticeBannerView.text(for: .settingsUnreadable),
+            "a partial fallback and a total read failure are different truths and must never share copy"
+        )
+        #expect(NoticeBannerView.text(for: .corruptedSettings).localizedCaseInsensitiveContains("part of"))
     }
 }
 

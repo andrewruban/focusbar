@@ -53,8 +53,10 @@ public extension SessionStoring {
     }
 }
 
-/// The four notice kinds a `SessionPersistenceCoordinator` can queue (ADR-0005, spec
-/// AC-01/05/05b/10). Queued, not timed — each waits for the next popover open.
+/// The notice kinds a `SessionPersistenceCoordinator` can queue (ADR-0005, spec AC-01/05/05b/10).
+/// Queued, not timed — each waits for the next popover open. Verify a change against
+/// `PendingNotice.allCases`, not against a remembered count — a fixed number here has gone stale
+/// before (review round 2, G15).
 public enum PendingNotice: Sendable, Hashable, CaseIterable {
     case restoreBanner
     case unrestorableState
@@ -64,11 +66,20 @@ public enum PendingNotice: Sendable, Hashable, CaseIterable {
     /// durable — distinct from `writeFailure` (the session one) so a broken settings write is
     /// never read as, and never masks, a session-loss warning.
     case settingsWriteFailure
-    /// settings-presets T7, AC-04b: a stored rhythm read back at launch had one or more fields
-    /// fail the same floor rule the settings window enforces on input — falls back to Deep Work's
-    /// number for just those fields, and this notice says so. Distinct from `unrestorableState`
-    /// (a whole *session* reset), since only part of the rhythm was unusable, never all of it.
+    /// settings-presets T7, AC-04b: a stored rhythm read back at launch had one or more FIELDS
+    /// fail the same floor rule the settings window enforces on input — the other fields, and both
+    /// toggles, are left exactly as stored; only the invalid field(s) fall back to Deep Work's
+    /// number, and this notice says so ("part of"). Distinct from `unrestorableState` (a whole
+    /// *session* reset) and from `settingsUnreadable` below (nothing at all could be read) — this
+    /// one is specifically the partial case (review round 3, H4: an earlier copy fix collapsed
+    /// this case's wording into the total-failure one, making it untrue of its own dominant branch).
     case corruptedSettings
+    /// settings-presets T7, AC-04b (review round 3, H4): the stored rhythm could not be READ AT
+    /// ALL at launch (`loadSettings()` threw) — nothing was read, so nothing was preserved; the
+    /// Engineer is offered Deep Work's full rhythm outright. Distinct from `corruptedSettings`
+    /// above (a partial, field-level fallback): conflating the two under one case's copy made the
+    /// per-field branch claim a total reset that never happened.
+    case settingsUnreadable
     /// settings-presets T8, AC-11 (misattribution fix): the stored history could not be opened or
     /// brought up to date on launch (an unopenable on-disk container, or a migration that failed
     /// or overran its budget), and has NOT been discarded — the app fell back to an in-memory

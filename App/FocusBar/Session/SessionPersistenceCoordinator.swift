@@ -29,7 +29,14 @@ final class SessionPersistenceCoordinator {
     private(set) var pendingNotice: PendingNotice?
 
     /// The order a notice is shown in when more than one is pending — most urgent first.
-    private static let noticePriority: [PendingNotice] = [.historyUnavailable, .unrestorableState, .writeFailure, .settingsWriteFailure, .corruptedSettings, .damagedHistory, .restoreBanner]
+    /// `.settingsWriteFailure` ranks above `.historyUnavailable` (review round 3, H6): the two are
+    /// unrelated failures (a settings commit vs. the history store's own launch open/migration),
+    /// and `.historyUnavailable` sat first only because it is set at launch — with the old order, a
+    /// settings write that failed *after* an undismissed launch-time history notice never surfaced
+    /// at all, which is exactly the "must never... mask one" AC-10 forbids, just from an unrelated
+    /// notice instead of `writeFailure`'s own session-loss warning. It stays below
+    /// `.unrestorableState`/`.writeFailure` (genuine session-loss) — that relationship is untouched.
+    private static let noticePriority: [PendingNotice] = [.unrestorableState, .writeFailure, .settingsWriteFailure, .historyUnavailable, .corruptedSettings, .settingsUnreadable, .damagedHistory, .restoreBanner]
 
     /// The last state *case* observed — compared by case, never by payload, since
     /// `.focus(remaining:)` changes its associated value every tick with no case change owed.
@@ -332,10 +339,14 @@ final class SessionPersistenceCoordinator {
         do {
             loaded = try await settingsStore.loadSettings()
         } catch {
+            // Nothing was read at all — distinct from the per-field fallback below, which
+            // preserves every valid field and only substitutes the invalid one(s) (review round 3,
+            // H4: the two used to share `.corruptedSettings`, whose copy then had to describe both
+            // a partial fallback and a total loss, and could only be true of one of them).
             loaded = nil
-            undurableNotices.insert(.corruptedSettings)
-            if pendingNotice == nil || Self.rank(.corruptedSettings) < Self.rank(pendingNotice!) {
-                pendingNotice = .corruptedSettings
+            undurableNotices.insert(.settingsUnreadable)
+            if pendingNotice == nil || Self.rank(.settingsUnreadable) < Self.rank(pendingNotice!) {
+                pendingNotice = .settingsUnreadable
             }
         }
         guard let loaded else { return Self.deepWorkFallback }
@@ -389,14 +400,24 @@ final class SessionPersistenceCoordinator {
         guard let settingsStore else { return }
         do {
             try await settingsStore.saveSettings(settings)
-            consecutiveSettingsWriteFailures = 0
+            // The reset is gated on `isStoreDurable` (review round 3, H14): a write against a
+            // non-durable store "succeeds" from `saveSettings`'s point of view (the in-memory
+            // fallback accepts everything) but discards the rhythm exactly as surely as a thrown
+            // error, and falls straight through to `.settingsWriteFailure` below — resetting the
+            // counter here made that fall-through write show as a failure while claiming zero
+            // consecutive failures, the two disagreeing about the same event.
             if isStoreDurable {
+                consecutiveSettingsWriteFailures = 0
                 undurableNotices.remove(.settingsWriteFailure)
                 if pendingNotice == .settingsWriteFailure {
                     await refreshPendingNotice()
                 }
                 return
             }
+            // Falls through: the write "succeeded" against a non-durable store, which is itself a
+            // failure to persist the rhythm — counted here so the counter and the notice agree
+            // about the same event (review round 3, H14).
+            consecutiveSettingsWriteFailures += 1
         } catch {
             consecutiveSettingsWriteFailures += 1
         }

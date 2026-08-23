@@ -86,7 +86,7 @@ public actor SessionStore: SessionStoring {
         // 2026-08-22, F15). Without this early return, dismissing one of them on a fresh install
         // inserted a spurious notice-only row for a flag `apply(_:_:to:)` below then silently drops.
         switch notice {
-        case .settingsWriteFailure, .corruptedSettings, .historyUnavailable: return
+        case .settingsWriteFailure, .corruptedSettings, .settingsUnreadable, .historyUnavailable: return
         case .restoreBanner, .unrestorableState, .damagedHistory, .writeFailure: break
         }
         let context = ModelContext(container)
@@ -143,9 +143,9 @@ public actor SessionStore: SessionStoring {
         case .unrestorableState: row.unrestorableStatePending = isPending
         case .damagedHistory: row.damagedHistoryPending = isPending
         case .writeFailure: row.writeFailurePending = isPending
-        case .settingsWriteFailure, .corruptedSettings:
+        case .settingsWriteFailure, .corruptedSettings, .settingsUnreadable:
             // Never reaches here in practice: `setNoticePending` above early-returns before
-            // calling this for these two (they carry no column on this row, data-model.md) — but
+            // calling this for these (they carry no column on this row, data-model.md) — but
             // `dismissNotice`'s blanket clear DOES pass them to `setNoticePending` (review
             // 2026-08-22, F15 — a prior version of this comment claimed it never did). This `break`
             // is a defensive backstop, not evidence the case is unreachable.

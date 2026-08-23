@@ -187,10 +187,15 @@ durations' floor-only validation
 
 **Given** a rhythm value read back from durable storage at launch that fails the same rule the settings
 window enforces on input — non-positive, non-finite, or a threshold below one
-**Then** the system falls back to the Deep Work preset's four numbers, shows a notice explaining that
-part of the saved rhythm could not be used, and never carries the corrupted value into a running
-segment — the same floor-only validation applies whether the value came from the Engineer's typing or
-from storage
+**Then** the system falls back to Deep Work's number for **just the invalid field(s)** — every other
+stored field, and both behaviour toggles, are offered back exactly as stored — shows a notice explaining
+that part of the saved rhythm could not be used, and never carries the corrupted value into a running
+segment. The same floor-only validation applies whether the value came from the Engineer's typing or
+from storage. A launch READ that fails outright (nothing could be read at all, as opposed to one or more
+fields failing validation) is a different fault with a different truth: nothing was preserved because
+nothing was read, so the notice must say so distinctly rather than reuse "part of" (review round 3, H4;
+amended the same way AC-03 was amended for the overflow ceiling — the code's per-field behavior was
+correct, the text was stale)
 
 ### AC-05 (US-04) — happy path
 
