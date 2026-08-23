@@ -139,9 +139,14 @@ final class SessionController {
         // Auto-start is read live only when a counting segment (focus/break) actually completes and
         // the engine decides what comes next (contract §2.2) — not when a focus merely rolls into
         // overtime, which reads `overtimeEnabled`, not `autoStartEnabled`, and consults nothing.
+        // `newCase != priorCase` is load-bearing (review round 3, H1): without it, an ORDINARY tick
+        // that merely counts down within the same `.focus`/`.breakRunning` segment (case unchanged)
+        // satisfied the old focus/break clauses too, re-baselining `autoStartInEffectAtSegmentStart`
+        // roughly once a second and clearing AC-07's note before its boundary ever arrived.
         let priorCase = segmentCase(of: state)
         let e = engine.tick()
-        let consulted = (priorCase == .focus && segmentCase(of: engine.state) != .overtime) || priorCase == .breakRunning
+        let newCase = segmentCase(of: engine.state)
+        let consulted = newCase != priorCase && ((priorCase == .focus && newCase != .overtime) || priorCase == .breakRunning)
         refresh(emitting: e, origin: .timer, consultsAutoStart: consulted)
         return e
     }
@@ -323,6 +328,26 @@ final class SessionController {
         }
     }
 
+    /// Whether a `priorCase → newCase` transition is the SAME latched segment continuing, rather
+    /// than a new one starting or the current one ending (review round 3, H2/H3). Only two pairs
+    /// qualify: `.focus ↔ .overtime` (a focus rolling into overtime latches nothing new — contract
+    /// §2.2 reads `overtimeEnabled`, not a fresh settings commit) and `.paused ↔` anything (pause
+    /// freezes the segment time-invariantly and `resume` restores the EXACT prior case via
+    /// `Paused.segment` — public-api.md's own guarantee — so neither edge latches a new segment
+    /// either). Every other differing pair (`.focus → .breakRunning`, `.breakRunning → .focus`,
+    /// `.overtime → .breakRunning`, entering/leaving `.idle`/`.awaitingNext`) is a genuine boundary:
+    /// the previous segment ended and/or a new one began. Before this helper, `refresh()` reset
+    /// AC-06/AC-09's bookkeeping on ANY case change, so a pause or an overtime rollover wrongly wiped
+    /// a live commit's "pending" note and a one-shot override's exclusion marker, even though the
+    /// segment they described was still running.
+    private func isContinuationOfSameSegment(_ priorCase: SegmentCase, _ newCase: SegmentCase) -> Bool {
+        switch (priorCase, newCase) {
+        case (.focus, .overtime), (.overtime, .focus): return true
+        case (.paused, _), (_, .paused): return true
+        default: return priorCase == newCase
+        }
+    }
+
     private func refresh(
         emitting session: FocusSession? = nil, origin: StateChangeOrigin = .command,
         consultsAutoStart: Bool = false
@@ -347,12 +372,17 @@ final class SessionController {
             // (contract §2.2: neither reads the toggle at all), so the note correctly survives them.
             autoStartInEffectAtSegmentStart = lastAppliedSettings?.autoStartEnabled
         }
-        // Every genuine segment-case change (a fresh start, a boundary, convert-to-break, ending
+        // Every genuine NEW segment (a fresh start, a chaining boundary, convert-to-break, ending
         // early, going idle) resets both AC-06/AC-09 bookkeeping — a one-shot override or a live
         // commit is scoped to the ONE segment it happened in, never carried into the next (review
-        // round 2, G2/G3). `start(focusDuration:title:)` re-sets `isOneShotOverrideSegment`
-        // immediately AFTER calling this, so its own override is not wiped out by this reset.
-        if priorCase != segmentCase(of: state) {
+        // round 2, G2/G3). Gated on `isContinuationOfSameSegment` (review round 3, H2/H3), NOT on a
+        // bare case difference: `.focus → .overtime` and any `.paused` edge are the SAME segment
+        // continuing, and resetting on those wrongly dropped AC-06's note on an overtime rollover and
+        // resurrected AC-09's false override note on a pause. `start(focusDuration:title:)` re-sets
+        // `isOneShotOverrideSegment` immediately AFTER calling this, so its own override is not wiped
+        // out by this reset.
+        let newCase = segmentCase(of: state)
+        if priorCase != newCase, !isContinuationOfSameSegment(priorCase, newCase) {
             hasLiveCommitSinceSegmentStart = false
             isOneShotOverrideSegment = false
         }

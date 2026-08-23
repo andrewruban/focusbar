@@ -329,6 +329,154 @@ import FocusCore
             "once the next segment actually latched the committed value, the note must clear on its own — not stay stuck showing a change that already landed"
         )
     }
+
+    @Test("an ordinary tick that crosses no boundary must not clear the AC-07 note (review round 3, H1)")
+    func ordinaryTickDoesNotClearPendingAutoStartChange() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        sut.applyCommittedSettings(makeCommitted(overtimeEnabled: true, autoStartEnabled: false))
+        sut.start(focusDuration: .seconds(1500), title: nil)
+
+        sut.applyCommittedSettings(makeCommitted(overtimeEnabled: true, autoStartEnabled: true))
+        #expect(sut.hasPendingAutoStartChange)
+
+        // One second inside the same focus segment — the case does not change, so nothing was
+        // "consulted": before H1's fix this alone cleared the note in under a second.
+        clock.advance(by: .seconds(1))
+        _ = sut.tick()
+
+        #expect(sut.state == .focus(remaining: .seconds(1499)))
+        #expect(sut.hasPendingAutoStartChange, "an in-segment tick crossed no boundary — the note must survive it")
+    }
+
+    @Test("an ordinary tick within a running break must not clear the AC-07 note either (review round 3, H1)")
+    func ordinaryTickWithinBreakDoesNotClearPendingAutoStartChange() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        sut.applyCommittedSettings(makeCommitted(overtimeEnabled: false, autoStartEnabled: false))
+        sut.start(focusDuration: .seconds(1), title: nil)
+        for _ in 0..<1 { clock.advance(by: .seconds(1)) }
+        _ = sut.tick() // focus completes; overtime off + auto-start off -> awaitingNext
+        sut.startNext() // opens the short break
+        guard case .breakRunning = sut.state else { Issue.record("expected a running break, got \(sut.state)"); return }
+
+        sut.applyCommittedSettings(makeCommitted(overtimeEnabled: false, autoStartEnabled: true))
+        #expect(sut.hasPendingAutoStartChange)
+
+        clock.advance(by: .seconds(1))
+        _ = sut.tick() // still mid-break — case unchanged
+
+        #expect(sut.hasPendingAutoStartChange, "an in-break tick crossed no boundary — the note must survive it")
+    }
+
+    @Test("a break running out under auto-start is a genuine boundary — the AC-07 note clears there too (review round 3, H12)")
+    func nextBoundaryNoteSelfClearsAcrossBreakCompleting() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        sut.applyCommittedSettings(makeCommitted(overtimeEnabled: false, autoStartEnabled: false))
+        sut.start(focusDuration: .seconds(1), title: nil)
+        clock.advance(by: .seconds(1))
+        _ = sut.tick() // focus completes -> awaitingNext
+        sut.startNext() // opens the short break (5 minutes, mvpDefaults-shaped via makeCommitted)
+        guard case .breakRunning(_, let remaining) = sut.state else {
+            Issue.record("expected a running break, got \(sut.state)"); return
+        }
+
+        sut.applyCommittedSettings(makeCommitted(overtimeEnabled: false, autoStartEnabled: true))
+        #expect(sut.hasPendingAutoStartChange, "the note must appear the instant the toggle is committed")
+
+        for _ in 0..<Int(remaining.components.seconds) { clock.advance(by: .seconds(1)) }
+        _ = sut.tick() // the break runs out; auto-start on -> chains straight into the next focus
+        guard case .focus = sut.state else {
+            Issue.record("expected auto-start to chain the break running out into the next focus, got \(sut.state)"); return
+        }
+
+        #expect(!sut.hasPendingAutoStartChange, "the break's boundary genuinely read live auto-start — the note must clear here")
+    }
+
+    @Test("pausing mid-segment must not drop the AC-06 note — nothing new was latched (review round 3, H2)")
+    func pausingDoesNotDropPendingSegmentRhythmChange() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        sut.start(focusDuration: .seconds(1500), title: nil)
+
+        sut.applyCommittedSettings(makeCommitted(shortBreakDuration: .seconds(120)))
+        #expect(sut.hasPendingSegmentRhythmChange)
+
+        sut.pause()
+        #expect(sut.hasPendingSegmentRhythmChange, "pausing freezes the same segment — the note must survive it")
+
+        sut.resume()
+        #expect(sut.hasPendingSegmentRhythmChange, "resuming restores the exact same segment — the note must still be there")
+    }
+
+    @Test("a focus rolling into overtime must not drop the AC-06 note — the same segment is still running (review round 3, H2)")
+    func overtimeRolloverDoesNotDropPendingSegmentRhythmChange() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        sut.applyCommittedSettings(makeCommitted(overtimeEnabled: true))
+        sut.start(focusDuration: .seconds(1), title: nil)
+
+        sut.applyCommittedSettings(makeCommitted(shortBreakDuration: .seconds(120), overtimeEnabled: true))
+        #expect(sut.hasPendingSegmentRhythmChange)
+
+        clock.advance(by: .seconds(2))
+        _ = sut.tick() // crosses zero into overtime — the same focus segment, not a new one
+        guard case .overtime = sut.state else { Issue.record("expected overtime, got \(sut.state)"); return }
+
+        #expect(sut.hasPendingSegmentRhythmChange, "entering overtime latches nothing new — the note must survive it")
+    }
+
+    @Test("pausing an override segment must not resurrect the AC-09 false note (review round 3, H3)")
+    func pausingDuringOneShotOverrideDoesNotResurrectRestoredDifference() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        let stored = makeCommitted(focusDuration: .seconds(3000))
+        sut.applyCommittedSettings(stored, isLaunchSeed: true)
+        sut.start(focusDuration: .seconds(600), title: nil) // one-shot override
+
+        #expect(sut.restoredValuesDiffering(fromStoredRhythm: stored).isEmpty)
+        sut.pause()
+
+        #expect(
+            sut.restoredValuesDiffering(fromStoredRhythm: stored).isEmpty,
+            "pausing the overridden segment must not resurrect the false AC-09 note about its own deliberately-picked length"
+        )
+    }
+
+    @Test("an override focus rolling into overtime must not resurrect the AC-09 false note (review round 3, H3)")
+    func overtimeRolloverDuringOneShotOverrideDoesNotResurrectRestoredDifference() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        let stored = makeCommitted(focusDuration: .seconds(3000), overtimeEnabled: true)
+        sut.applyCommittedSettings(stored, isLaunchSeed: true)
+        sut.start(focusDuration: .seconds(1), title: nil) // one-shot override
+
+        clock.advance(by: .seconds(2))
+        _ = sut.tick() // crosses zero into overtime — still the same overridden segment
+        guard case .overtime = sut.state else { Issue.record("expected overtime, got \(sut.state)"); return }
+
+        #expect(
+            sut.restoredValuesDiffering(fromStoredRhythm: stored).isEmpty,
+            "rolling into overtime must not resurrect the false AC-09 note about the overridden focus length"
+        )
+    }
+
+    @Test("reopening the app is explicitly not an auto-start boundary — restoring an interrupted session never itself chains a new segment (review round 3, H12)")
+    func reconcileNeverChainsRegardlessOfAutoStart() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        sut.applyCommittedSettings(makeCommitted(autoStartEnabled: true), isLaunchSeed: true)
+
+        // A session interrupted right at the awaitingNext rest point, restored on reopen.
+        let restored = makeSnapshot(state: .awaitingNext(next: .shortBreak))
+        _ = sut.reconcile(restored)
+
+        #expect(
+            sut.state == .awaitingNext(next: .shortBreak),
+            "the AC text is explicit: after reopening, the session rests and waits for the Engineer regardless of the toggle — reconcile must never auto-chain into the next segment on its own"
+        )
+    }
 }
 
 /// T10 — which restored-segment values differ from the current stored rhythm (AC-09).
