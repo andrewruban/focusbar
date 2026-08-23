@@ -338,11 +338,13 @@ user-visible location, and is never transmitted off the device
       surfaced separately from session-durability failures. — owner: Tech Lead, due: before `sdd:design`.
       **Closed** by ADR-0002 (review round 2, G16): `consecutiveSettingsWriteFailures` is fully
       independent of the session counter.
-- [ ] Where exactly does the "applies from the next segment" statement live, for both an in-progress
+- [x] Where exactly does the "applies from the next segment" statement live, for both an in-progress
       edit (AC-06, AC-07) and a session restored across a rhythm change (AC-09) — the settings window,
       the popover, or both? Default now: an inline note in the settings window naming the values in
       force for the current segment, shown only while they differ; the popover is unchanged. — owner:
-      PM, due: before `sdd:tasks`
+      PM, due: before `sdd:tasks`. **Closed** (review round 4, F21 — the default shipped and this was
+      carried open past its due date): `SettingsView.timingNotes` (`nextSegmentNote`/`nextBoundaryNote`)
+      is exactly this — the popover carries no equivalent note.
 - [x] Is Custom purely derived by comparing the four numbers, or is a marker stored? Default now: purely
       derived — nothing extra is stored, so a stored label can never disagree with the numbers. —
       owner: Tech Lead, due: before `sdd:data-model`. **Closed** by ADR-0003's typed-columns shape and

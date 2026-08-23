@@ -24,10 +24,11 @@ migration in this store has ever needed to un-apply.
 
 **A stored value that fails validation at read time** — this is not a rollback, it is the AC-04b path
 already designed into the schema: a `StoredSettings` row with a non-positive, non-finite, or
-sub-1 `focusesBeforeLongBreak` value falls back to the Deep Work preset's four numbers in memory, with
-a notice, and is never latched into a running segment. The stored row itself is left as-is until the
-Engineer supplies a valid value that overwrites it — there is no self-correcting rewrite of the
-corrupted row.
+sub-1 `focusesBeforeLongBreak` value falls back to Deep Work's number for just the invalid field(s) —
+every other stored field and both behaviour toggles pass through unchanged (review round 3, H4/H11,
+amended) — with a notice, and is never latched into a running segment. The stored row itself is left
+as-is until the Engineer supplies a valid value that overwrites it — there is no self-correcting
+rewrite of the corrupted row.
 
 This file exists only to keep the staged pair's naming convention (`NN_*.up` / `NN_*.down`) visible
 and honest — it documents the absence of a script, rather than a script.

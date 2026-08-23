@@ -274,11 +274,16 @@ sequenceDiagram
         D-->>S: rhythm + toggle states
         S-->>UI: same rhythm and toggles as when the app closed
         UI-->>U: No re-entry required
-    else a stored value fails validation (corrupted)
+    else one or more fields fail validation (corrupted)
         D-->>S: an out-of-range or non-finite field
-        S->>S: Falls back to Deep Work's four numbers
-        S-->>UI: fallback rhythm + a notice naming what could not be used
+        S->>S: Falls back to Deep Work's number for just the invalid field(s) — every other stored field and both toggles pass through unchanged
+        S-->>UI: mostly-restored rhythm + a notice naming that PART of the saved rhythm could not be used
         UI-->>U: Shown the fallback and told part of the saved rhythm could not be used
+    else nothing could be read at all (a total read failure, not "some fields invalid")
+        D-->>S: read failure — no row is decodable
+        S->>S: Falls back to Deep Work's four numbers wholesale (nothing was preserved because nothing was read)
+        S-->>UI: fallback rhythm + a DISTINCT notice — never reuses "part of" wording, since nothing survived
+        UI-->>U: Told plainly that the saved rhythm could not be read at all
     else the store cannot be opened or migrated
         D-->>S: open or migration failure
         S-->>UI: "history could not be opened, not discarded" — distinct from a save-failure warning
@@ -375,7 +380,7 @@ applies.
 | Internationalisation | N/A, single language (English UI strings) | — |
 | Observability | No telemetry; spec §7 KPIs are measured by dogfood self-report + the test suite, not instrumentation | spec §7 |
 | Events | N/A — no event bus; direct `async`/`await` calls only (§4) | §4 |
-| Validation | A value read back from storage validates against the same rule the settings window enforces on input; a failure falls back to Deep Work's four numbers plus a notice, never a silently latched corrupted value (AC-04b) | spec §6.1, AC-04b |
+| Validation | A value read back from storage validates against the same rule the settings window enforces on input; a per-field failure falls back to Deep Work's number for just that field (every other stored field and both toggles pass through unchanged) plus a distinct notice, never a silently latched corrupted value; a total read failure falls back wholesale, with its own distinctly-worded notice, never reusing "part of" (AC-04b) | spec §6.1, AC-04b |
 
 ## 9. Architecture decisions
 
@@ -443,11 +448,11 @@ ADR files live under `docs/features/settings-presets/adr/NNNN-<title>.md`.
 | `NSHostingController<AnyView>` inside a *window* (not a popover) is unverified territory — window-level keyboard focus and the activation-policy interaction (no Dock icon today) have no precedent in this app | Medium | Manual click-through + VoiceOver pass once ADR-0001 ships, before AC-01b is called done — the same click-through debt Month 1/2 already carry | App owner |
 | Package tests run `--no-parallel` as a guard against a concurrent SwiftData store-load crash (F29); `SettingsStore`'s tests (it lives in the `FocusData` package, which cannot see the app target) must follow this guard | Medium | Build `SettingsStore` test setup from `Packages/FocusData/Tests/FocusDataTests/Support/Builders.swift`, the package-side precedent — not the app target's `Support/StoreContainers.swift` | Backend owner |
 | The app-target settings controller/window has its own, separate test-harness risk: it must respect `AppDelegate.isRunningUnitTests`, the same skip `SessionController`'s app-level wiring already relies on, or CI store access leaks into unit test runs | Medium | Wire the new settings composition-root code through the same `isRunningUnitTests` guard `applicationDidFinishLaunching` already uses | App owner |
-| A failed `SchemaV1`→`V2` migration falls back to an in-memory container today (existing `try? ModelContainer(...)`); AC-11 requires this reported distinctly from a write failure — new coordinator logic, not yet written | Medium | `tasks` must carry an explicit task for the AC-11 notice path, verified by the §10 QG-3 fault-injection test | Backend owner |
+| ~~A failed `SchemaV1`→`V2` migration falls back to an in-memory container today (existing `try? ModelContainer(...)`); AC-11 requires this reported distinctly from a write failure — new coordinator logic, not yet written~~ **Resolved** (T8, review 2026-08-22): `SessionPersistenceCoordinator.markStoreNotDurable()` queues `.historyUnavailable`, distinct from `.writeFailure`/`.settingsWriteFailure`, verified by the §10 QG-3 fault-injection test | ~~Medium~~ Closed | — | Backend owner |
 | Settings-window first-paint and accessibility targets are unmeasured (spec §6, §10) — no reference machine or VoiceOver checklist exists | Low | `tasks` pins both before implementation closes | Tech Lead |
 | `AppComposition.makeStoreContainer` opens the store synchronously and unbounded (`try? ModelContainer(…)`) — spec §6's ≤ 2000 ms upgrade budget and §10 QG-3's "never a silent, indefinite hang" are enforced only by the CI benchmark, not by a code-level timeout; a migration that overruns the budget but completes yields `isDurable: true` with no notice, and a genuine hang blocks launch with no bound at all (review round 3, H10) | Medium | Open the store off the main actor with a deadline, calling `markStoreNotDurable()` on overrun so AC-11's notice fires — or continue accepting the test-enforced-only guarantee explicitly, rather than implying a code-level bound exists | Backend owner |
-| Open architectural decision: where the "applies from the next segment" statement is shown (settings window / popover / both) | Open question | Resolve before `sdd:tasks`; default — inline note in the settings window, popover unchanged (spec §8 OQ-2) | PM |
-| Open architectural decision: is Custom purely derived from the four columns, or is a marker stored | Open question | Resolve before `sdd:data-model` — the very next stage; ADR-0003's typed-columns shape adds no stored flag, which naturally reinforces the spec's own "purely derived" default (spec §8 OQ-3) | Tech Lead |
+| ~~Open architectural decision: where the "applies from the next segment" statement is shown (settings window / popover / both)~~ **Closed** (review round 4, F20/F21): inline note in the settings window (`SettingsView.timingNotes`), popover unchanged — matches spec §8 OQ-2, closed there in the same pass | Closed | — | PM |
+| ~~Open architectural decision: is Custom purely derived from the four columns, or is a marker stored~~ **Closed** (review round 2, G16): ADR-0003's typed-columns shape adds no stored flag; `ActiveRhythm` is a pure computation — matches spec §8 OQ-3, closed there | Closed | — | Tech Lead |
 | Open architectural decision: does switching preset mid-cycle recompute the long-break threshold, and cycle-position visibility stays out of scope | Open question | Revisit when the cycle-position display is scheduled (spec §8 OQ-4) | PM |
 | Open architectural decision: confirm the `ROADMAP.md` Month 3/4 amendment reads correctly | Open question | Resolve before `sdd:tasks` (spec §8, last row) | Andrii R |
 

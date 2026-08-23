@@ -324,6 +324,35 @@ struct SettingsViewRenderingTests {
         #expect(invalidHeight > validHeight, "the inline error text must actually render and add height versus the valid case")
     }
 
+    @Test("a sub-1 threshold renders its own inline error text, growing the view versus a valid commit (AC-04, review round 4, F17)")
+    func thresholdErrorRendersOnInvalidCommit() {
+        // `inlineErrorRendersOnInvalidCommit` above proves AC-03's DURATION field error renders;
+        // this is the separate AC-04 THRESHOLD field, which test-plan.md claimed "component"
+        // coverage for with no such test actually existing.
+        let sessionController = SessionController(clock: TestClock())
+        let stored = makeStoredRhythm()
+
+        let validModel = SettingsFormModel(controller: makeSettingsController(loaded: stored))
+        let hostingValid = NSHostingView(rootView: SettingsView(
+            model: validModel, sessionController: sessionController, storedRhythmAtLaunch: stored
+        ))
+        hostingValid.layout()
+        let validHeight = hostingValid.fittingSize.height
+
+        let invalidModel = SettingsFormModel(controller: makeSettingsController(loaded: stored))
+        invalidModel.thresholdText = "0"
+        invalidModel.commitThresholdText()
+        #expect(invalidModel.thresholdError != nil, "the model itself must have refused the value")
+        let hostingInvalid = NSHostingView(rootView: SettingsView(
+            model: invalidModel, sessionController: sessionController, storedRhythmAtLaunch: stored
+        ))
+        hostingInvalid.layout()
+        let invalidHeight = hostingInvalid.fittingSize.height
+
+        #expect(invalidHeight > validHeight, "the threshold's inline error text must actually render and add height versus the valid case")
+    }
+
+
     @Test("a pending settings-write-failure notice renders inside the settings window itself (AC-10, review round 3, H15)")
     func settingsWriteFailureNoticeRendersInline() async throws {
         let stored = makeStoredRhythm()

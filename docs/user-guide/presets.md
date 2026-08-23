@@ -12,9 +12,9 @@ you when something can't be saved.
 | **Classic** | 25 min | 5 min | 15 min | 4 |
 | **Sprint** | 15 min | 3 min | 15 min | 4 |
 
-Open Settings (**⌘,**) and click a preset name to adopt its four numbers immediately. Two toggles
-— **Overtime** and **Auto-start next segment** — are independent of every preset: switching
-presets never changes them.
+Open Settings from the popover's **Settings…** button, or with **⌘,** while FocusBar is the active
+app, and click a preset name to adopt its four numbers immediately. Two toggles — **Overtime** and
+**Auto-start next segment** — are independent of every preset: switching presets never changes them.
 
 ## Tuning a rhythm
 
@@ -46,7 +46,9 @@ focus after it offers your stored duration again.
 If your rhythm can't be written to disk, or your history can't be opened at launch, FocusBar tells
 you plainly and distinguishes the two: a rhythm-save failure never reads as a warning about your
 current session, and vice versa. The app keeps working in memory for that launch either way — a
-focus can still be started and the rhythm can still be edited.
+focus can still be started and the rhythm can still be edited. If a save keeps failing, the settings
+window stays open just long enough to show you that — closing it again always works, even if the
+edit itself couldn't be made durable.
 
 ## See also
 

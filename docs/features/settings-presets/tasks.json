@@ -80,7 +80,7 @@
       "layer": "app",
       "deps": ["T6", "T4"],
       "acs": ["AC-02", "AC-04b"],
-      "dod": "Integration tests with a real SettingsStore prove: a clean stored rhythm loads and is offered unchanged at launch (AC-02); a row with a field that fails validation falls back to the Deep Work preset's four numbers with a distinct notice naming what could not be used, and the corrupted value is never latched into a running segment (AC-04b).",
+      "dod": "Integration tests with a real SettingsStore prove: a clean stored rhythm loads and is offered unchanged at launch (AC-02); a row with a field that fails validation falls back to Deep Work's number for just that invalid field -- every other stored field, and both behaviour toggles, are offered back exactly as stored -- with a distinct notice naming that part of the saved rhythm could not be used; a total read failure (nothing could be read at all) surfaces a DIFFERENT notice, never reusing \"part of\" language for a fault where nothing was preserved because nothing was read; and the corrupted value is never latched into a running segment (AC-04b, review round 3, H4/H11).",
       "files_hint": [
         "App/FocusBar/Session/SessionPersistenceCoordinator.swift",
         "App/FocusBarTests/SessionPersistenceCoordinatorTests.swift"

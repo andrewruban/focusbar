@@ -540,6 +540,35 @@ struct CompositionSettingsWiringTests {
         )
     }
 
+    @Test("selecting a preset mid-session stages the change like a hand edit — the running segment is untouched (AC-01, review round 4, F23)")
+    func selectingPresetMidSessionStagesRatherThanApplies() async throws {
+        // test-plan.md's AC-01 row claimed this as a distinct integration test; none actually
+        // drove `selectPreset` (as opposed to a hand-edited field) while a focus was running.
+        let container = try makeTestContainer()
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
+        let wiring = await AppComposition.wirePersistence(
+            controller: controller, menuBar: menuBar,
+            store: SessionStore(container: container), settingsStore: SettingsStore(container: container),
+            storeIsDurable: true
+        )
+        let runningFocusDuration = wiring.settingsController.focusDuration
+        controller.start(focusDuration: runningFocusDuration, title: nil)
+
+        wiring.settingsController.selectPreset(.sprint) // stages only — no commit yet
+        #expect(
+            controller.state == .focus(remaining: runningFocusDuration),
+            "selecting a preset must never itself alter the running segment — it stages, exactly like a hand-edited field"
+        )
+
+        await wiring.settingsController.commitOnClose()
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(
+            controller.state == .focus(remaining: runningFocusDuration),
+            "even once committed, the change must not retroactively alter the ALREADY-running segment — AC-06 governs when it takes effect"
+        )
+        #expect(controller.hasPendingSegmentRhythmChange, "the committed preset change must be stated as pending for the next segment")
+    }
+
     @Test("committing a rhythm edit persists via the real SettingsStore, sharing the session's container (AC-12)")
     func commitPersistsViaTheRealStoreSharingOneContainer() async throws {
         let container = try makeTestContainer()

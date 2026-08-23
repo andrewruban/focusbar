@@ -109,9 +109,13 @@ stage adds an empty table, it does not touch the ≥1000 existing rows at all.
 **No seed / bootstrap row.** Unlike a typical first-migration seed, `SchemaV2` inserts no
 `StoredSettings` row for existing installs. A launch that finds no row is read exactly like
 `StoredLiveSnapshot`'s existing "no row = nothing stored yet" case (`SessionStore.loadLiveSnapshot`) —
-`SettingsStore`/`SettingsController` fall back to the Deep Work preset's four numbers in memory, the
-same fallback path AC-04b already defines for a *corrupted* row. Two distinct causes (never-written vs.
-corrupted), one shared recovery value, by design — no extra state to keep them apart.
+`SettingsStore`/`SettingsController` fall back to the Deep Work preset's four numbers in memory. This is
+NOT the same fallback shape AC-04b defines for a *corrupted* row (review round 3, H4/H11, amended): a
+corrupted row falls back **per field** — only the invalid field(s), every other stored field and both
+toggles pass through unchanged — since something WAS read, just not all of it valid. The no-row case
+correctly falls back wholesale because there is nothing else to preserve. Both share the same recovery
+VALUE (Deep Work's numbers) for the fields that need it, by design — no extra state to keep the two
+causes apart — but only the no-row case falls back on all four at once.
 
 ## Test fixtures
 

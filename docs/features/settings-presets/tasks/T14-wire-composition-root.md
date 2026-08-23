@@ -32,8 +32,13 @@ uses — no second location, no separate boundary.
 ## Definition of Done
 
 - [ ] The app launches, opens settings, edits and commits a rhythm change, quits, and relaunches with
-      the same rhythm offered back — against the real (non-mock) store.
-- [ ] A repo-wide check confirms no second `ModelContainer`/store location is created for settings.
+      the same rhythm offered back — against the real (non-mock) store. **Still unchecked** — manual,
+      against the real app bundle, not yet run (review round 4, F19).
+- [x] A repo-wide check confirms no second `ModelContainer`/store location is created for settings.
+      **Closed** (review round 4, F7): `AppComposition.makeStores(from:)` is the one construction
+      point `applicationDidFinishLaunching` calls, and
+      `CompositionSettingsWiringTests.makeStoresSharesOnePhysicalContainer` proves it against the
+      real production entry point (not a container the test builds and hands in).
 - [ ] `AppDelegate.isRunningUnitTests` continues to skip all of this wiring, exactly as the existing
       session-persistence composition-root code does.
 - [ ] lint + vet clean.
