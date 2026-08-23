@@ -671,6 +671,35 @@ struct CompositionSettingsWiringTests {
         #expect(wiring.settingsWindowController.hasWindow, "the popover's Settings affordance must open the singleton settings window")
     }
 
+    @Test("the popover's REAL, rendered \"Settings…\" NSButton — not the composed closure invoked directly — opens the singleton window (review round 5, NEW-1a)")
+    func popoverRenderedSettingsButtonOpensTheRealWindow() async throws {
+        let container = try makeTestContainer()
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
+        let wiring = await AppComposition.wirePersistence(
+            controller: controller, menuBar: menuBar,
+            store: SessionStore(container: container), settingsStore: SettingsStore(container: container),
+            storeIsDurable: true
+        )
+
+        let contentView = try #require(menuBar.popoverContentView)
+        // A bare `NSHostingView`, never placed in a window, does not fully materialize SwiftUI's
+        // AppKit backing store — mirrors why `SettingsWindowControllerTests` hosts its content in a
+        // real `NSWindow` rather than inspecting a detached view.
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 300, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = contentView
+        contentView.layoutSubtreeIfNeeded()
+        let buttons = findAllButtons(in: contentView)
+        #expect(buttons.count == 1, "the idle popover renders exactly one real NSButton — the \"Settings…\" affordance")
+        let settingsButton = try #require(buttons.first)
+
+        #expect(!wiring.settingsWindowController.hasWindow)
+        settingsButton.performClick(nil)
+        #expect(
+            wiring.settingsWindowController.hasWindow,
+            "clicking the ACTUAL rendered button — not calling openSettingsAction() directly — must open the settings window; a decoy action swapped onto the button while openSettingsAction stays intact would only be caught here"
+        )
+    }
+
     @Test("wirePersistence wires the settings window's onWillShow to refresh the pending notice before it opens (review round 4, F15)")
     func settingsWindowRefreshesNoticeBeforeShowing() async throws {
         let container = try makeTestContainer()
@@ -759,5 +788,29 @@ struct CompositionSettingsWiringTests {
         _ = target.perform(settingsItem!.action!, with: nil)
         #expect(opened)
         #expect(windowController.hasWindow)
+    }
+
+    @Test("the ⌘, menu item's OWN target/action actually routes to the settings target — not proven merely by calling target.perform directly (review round 5, NEW-1a)")
+    func settingsMenuItemRoutesThroughItsOwnTargetAssignment() {
+        let settingsController = SettingsController(loaded: AppSettings(
+            focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
+            longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4,
+            overtimeEnabled: true, autoStartEnabled: false
+        ))
+        let windowController = SettingsWindowController(settingsController: settingsController) { AnyView(EmptyView()) }
+        let target = SettingsMenuTarget { windowController.show() }
+        let menu = AppComposition.makeAppMenu(target: target)
+        let settingsItem = try! #require(menu.items.first?.submenu?.items.first { $0.keyEquivalent == "," })
+
+        // Deleting `settingsItem.target = target` in `makeAppMenu` leaves `settingsItem.target`
+        // `nil` — this is the assertion that actually catches that, unlike calling
+        // `target.perform(...)` directly above, which is invariant to whether the item's own
+        // `target` property was ever set.
+        #expect(settingsItem.target === target, "the menu item itself must carry the target — without it, NSMenuItem validation with a nil target and no responder in the chain silently disables the item")
+
+        // Dispatched exactly as AppKit would when the Engineer presses ⌘, — through the item's own
+        // target/action pair, not by calling the target directly.
+        _ = settingsItem.target?.perform(settingsItem.action, with: settingsItem)
+        #expect(windowController.hasWindow, "the menu item's own target/action must route to opening the settings window")
     }
 }

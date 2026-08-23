@@ -38,6 +38,22 @@ final class SessionPersistenceCoordinator {
     /// `.unrestorableState`/`.writeFailure` (genuine session-loss) — that relationship is untouched.
     private static let noticePriority: [PendingNotice] = [.unrestorableState, .writeFailure, .settingsWriteFailure, .historyUnavailable, .corruptedSettings, .settingsUnreadable, .damagedHistory, .restoreBanner]
 
+    /// The settings-scoped notice shown in the SETTINGS WINDOW, computed and ranked independently
+    /// of `pendingNotice` above (review round 5, NEW-1b). `pendingNotice` picks ONE notice across
+    /// every kind by a single global ranking — a session-level notice (e.g. `.unrestorableState`)
+    /// can legitimately outrank a settings write failure there, which is correct for the POPOVER
+    /// (only one notice fits) but wrong for the settings window: filtering that single globally-
+    /// ranked value to "is it settings-related" then finds nothing to show whenever a higher-ranked
+    /// session notice is already pending, silently hiding a genuine settings write failure — AC-10's
+    /// "tells the Engineer plainly" violated by the exact write it exists to report. This field
+    /// answers a narrower question — "which settings notice, if any, is pending" — entirely
+    /// independent of whatever session-level notice is also pending.
+    private(set) var pendingSettingsNotice: PendingNotice?
+
+    /// The order `pendingSettingsNotice` is picked in when more than one settings notice is
+    /// pending — a subsequence of `noticePriority` above, restricted to the three settings kinds.
+    private static let settingsNoticePriority: [PendingNotice] = [.settingsWriteFailure, .corruptedSettings, .settingsUnreadable]
+
     /// The last state *case* observed — compared by case, never by payload, since
     /// `.focus(remaining:)` changes its associated value every tick with no case change owed.
     /// `@ObservationIgnored`: written on every state change including same-case ticks — i.e. once
@@ -345,9 +361,7 @@ final class SessionPersistenceCoordinator {
             // a partial fallback and a total loss, and could only be true of one of them).
             loaded = nil
             undurableNotices.insert(.settingsUnreadable)
-            if pendingNotice == nil || Self.rank(.settingsUnreadable) < Self.rank(pendingNotice!) {
-                pendingNotice = .settingsUnreadable
-            }
+            offerNoticeCandidate(.settingsUnreadable)
         }
         guard let loaded else { return Self.deepWorkFallback }
 
@@ -366,9 +380,7 @@ final class SessionPersistenceCoordinator {
 
         if anyFieldInvalid {
             undurableNotices.insert(.corruptedSettings)
-            if pendingNotice == nil || Self.rank(.corruptedSettings) < Self.rank(pendingNotice!) {
-                pendingNotice = .corruptedSettings
-            }
+            offerNoticeCandidate(.corruptedSettings)
         }
 
         return AppSettings(
@@ -413,7 +425,12 @@ final class SessionPersistenceCoordinator {
             if isStoreDurable {
                 consecutiveSettingsWriteFailures = 0
                 undurableNotices.remove(.settingsWriteFailure)
-                if pendingNotice == .settingsWriteFailure {
+                // Checked against `pendingSettingsNotice`, not `pendingNotice` (NEW-1b): a session
+                // notice can outrank `.settingsWriteFailure` in the GLOBAL ranking while it is still
+                // the settings-scoped notice actually showing in the settings window, so refreshing
+                // only when the global field happened to equal it would leave a stale settings
+                // notice on screen after a since-recovered write.
+                if pendingSettingsNotice == .settingsWriteFailure {
                     await refreshPendingNotice()
                 }
                 return true
@@ -433,9 +450,7 @@ final class SessionPersistenceCoordinator {
         // survived that fix and was caught again in review round 2, G4). Re-asserted on every such
         // write so a dismissed notice doesn't let a later commit vanish silently.
         undurableNotices.insert(.settingsWriteFailure)
-        if pendingNotice == nil || Self.rank(.settingsWriteFailure) < Self.rank(pendingNotice!) {
-            pendingNotice = .settingsWriteFailure
-        }
+        offerNoticeCandidate(.settingsWriteFailure)
         return false
     }
 
@@ -891,6 +906,7 @@ final class SessionPersistenceCoordinator {
     func refreshPendingNotice() async {
         let pending = await allPendingNotices
         pendingNotice = Self.noticePriority.first { pending.contains($0) }
+        pendingSettingsNotice = Self.settingsNoticePriority.first { pending.contains($0) }
     }
 
     /// Every notice currently pending, durable and in-memory together — not just the one
@@ -918,6 +934,15 @@ final class SessionPersistenceCoordinator {
     /// what this code does (review 2026-08-05 round 4, F50).
     func dismissNotice() async {
         guard let notice = pendingNotice else { return }
+        await dismissNotice(notice)
+    }
+
+    /// Dismisses a SPECIFIC notice, whether or not it is currently `pendingNotice` (review round 5,
+    /// NEW-1b): the settings window's dismiss button shows `pendingSettingsNotice`, which can
+    /// legitimately differ from the globally-ranked `pendingNotice` when a session notice outranks
+    /// it — dismissing via the no-argument overload above would then have cleared the WRONG
+    /// (session) notice, since it only ever looks at `pendingNotice`.
+    func dismissNotice(_ notice: PendingNotice) async {
         undurableNotices.remove(notice)
         try? await store.setNoticePending(notice, false)
         await refreshPendingNotice()
@@ -971,6 +996,21 @@ final class SessionPersistenceCoordinator {
 
     private static func rank(_ notice: PendingNotice) -> Int {
         noticePriority.firstIndex(of: notice) ?? noticePriority.count
+    }
+
+    /// Offers `notice` as a candidate for both `pendingNotice` (global ranking) and, when it is one
+    /// of the three settings kinds, `pendingSettingsNotice` (settings-scoped ranking) — the single
+    /// call site every settings-notice-setting branch above now shares, so the two fields can never
+    /// drift out of sync with each other (review round 5, NEW-1b).
+    private func offerNoticeCandidate(_ notice: PendingNotice) {
+        if pendingNotice == nil || Self.rank(notice) < Self.rank(pendingNotice!) {
+            pendingNotice = notice
+        }
+        if let settingsRank = Self.settingsNoticePriority.firstIndex(of: notice) {
+            if pendingSettingsNotice == nil || settingsRank < (Self.settingsNoticePriority.firstIndex(of: pendingSettingsNotice!) ?? Int.max) {
+                pendingSettingsNotice = notice
+            }
+        }
     }
 }
 

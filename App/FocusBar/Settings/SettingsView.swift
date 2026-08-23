@@ -158,9 +158,9 @@ struct SettingsView: View {
             Text("Settings")
                 .font(.headline)
 
-            if let persistence, let notice = persistence.pendingNotice, Self.isSettingsRelated(notice) {
+            if let persistence, let notice = persistence.pendingSettingsNotice {
                 NoticeBannerView(notice: notice) {
-                    Task { await persistence.dismissNotice() }
+                    Task { await persistence.dismissNotice(notice) }
                 }
             }
 
@@ -171,17 +171,19 @@ struct SettingsView: View {
             durationField("Long break (minutes)", text: $model.longBreakText, error: model.longBreakError, onCommit: model.commitLongBreakText)
             durationField("Focuses before long break", text: $model.thresholdText, error: model.thresholdError, onCommit: model.commitThresholdText)
 
-            Toggle("Overtime", isOn: Binding(
-                get: { model.controller.overtimeEnabled },
-                set: { model.setOvertimeEnabled($0) }
-            ))
-            Toggle("Auto-start next segment", isOn: Binding(
-                get: { model.controller.autoStartEnabled },
-                set: { model.setAutoStartEnabled($0) }
-            ))
+            Toggle("Overtime", isOn: overtimeBinding)
+            Toggle("Auto-start next segment", isOn: autoStartBinding)
 
-            timingNotes
-            restoredDifferencesNote
+            ForEach(timingNoteTexts, id: \.self) { text in
+                Text(text)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let restoredDifferencesText {
+                Text(restoredDifferencesText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .padding(12)
     }
@@ -189,7 +191,7 @@ struct SettingsView: View {
     private var presetPicker: some View {
         HStack {
             ForEach(RhythmPreset.allCases, id: \.self) { preset in
-                Button(preset.displayName) { model.selectPreset(preset) }
+                Button(preset.displayName, action: presetAction(preset))
                     .buttonStyle(.bordered)
             }
             Spacer()
@@ -199,24 +201,45 @@ struct SettingsView: View {
         }
     }
 
-    private var activeRhythmLabel: String {
+    /// Exposed as a directly-callable, non-private closure — mirrors `PopoverView.focusPicker`
+    /// (review round 5, NEW-1a): a mutation replacing the button's action body with a no-op leaves
+    /// the whole gate green if the only tests drive `model.selectPreset` directly, since none of
+    /// them ever go through the RENDERED button's own action closure. A test that calls
+    /// `sut.presetAction(.classic)()` — the exact closure `body` hands the `Button` — closes that.
+    func presetAction(_ preset: RhythmPreset) -> () -> Void {
+        { model.selectPreset(preset) }
+    }
+
+    /// Non-private (review round 5, NEW-1a) so a test can assert the actual STRING rendered, not
+    /// merely that `body`'s compile-time type mentions `ActiveRhythm` — a mutation hardcoding
+    /// "Custom" here previously left every existing test green.
+    var activeRhythmLabel: String {
         switch model.activeRhythm {
         case .preset(let preset): return preset.displayName
         case .custom: return "Custom"
         }
     }
 
-    /// Filters `persistence.pendingNotice` to the settings-specific kinds (review round 4, F15):
-    /// unfiltered, this window could render a session-scoped notice (`.restoreBanner`,
-    /// `.damagedHistory`, `.historyUnavailable`, …) that belongs on the popover, about a surface
-    /// this window has nothing to do with — and, combined with F1's fix, a store that keeps
-    /// throwing could leave the window both refusing to close AND showing the wrong notice, never
-    /// the AC-10 settings-failure message the Engineer actually needs here.
-    private static func isSettingsRelated(_ notice: PendingNotice) -> Bool {
-        switch notice {
-        case .settingsWriteFailure, .corruptedSettings, .settingsUnreadable: return true
-        case .restoreBanner, .unrestorableState, .damagedHistory, .writeFailure, .historyUnavailable: return false
-        }
+    /// The overtime toggle's `Binding`, exposed non-private (review round 5, NEW-1a) so a test can
+    /// exercise BOTH directions through the exact closures `body` binds to the `Toggle` — reading
+    /// `.wrappedValue` proves the getter reflects `model.controller.overtimeEnabled`, and setting it
+    /// proves the setter reaches `model.setOvertimeEnabled`. Neither direction was previously
+    /// provable without a live click, which this headless test target cannot simulate for a
+    /// `.bordered`/default-styled control.
+    var overtimeBinding: Binding<Bool> {
+        Binding(
+            get: { model.controller.overtimeEnabled },
+            set: { model.setOvertimeEnabled($0) }
+        )
+    }
+
+    /// The auto-start toggle's `Binding` — the same seam as `overtimeBinding` above, for the other
+    /// toggle (review round 5, NEW-1a).
+    var autoStartBinding: Binding<Bool> {
+        Binding(
+            get: { model.controller.autoStartEnabled },
+            set: { model.setAutoStartEnabled($0) }
+        )
     }
 
     @ViewBuilder
@@ -242,36 +265,42 @@ struct SettingsView: View {
         }
     }
 
+    /// The exact strings `body` renders as timing notes, in render order — non-private (review
+    /// round 5, NEW-1a) so a test can assert the ACTUAL wording, not just that some `Text` grew the
+    /// view's height. A mutation swapping the auto-start branch to `nextSegmentNote` (repeating
+    /// AC-06's wording instead of AC-07's own) previously left every existing height-based test
+    /// green, since both notes are the same font/size.
+    ///
     /// ORs the committed-based property with the staged-candidate one (review round 3, H5): the
     /// committed one keeps reporting a change still pending from an EARLIER commit even after the
     /// window is closed and reopened untouched; the staged one adds the live preview of an edit
     /// made in THIS open window, before `commitOnClose` ever fires — without it, `onCommit` firing
     /// exactly once meant the note could never appear while the Engineer was still editing,
-    /// defeating AC-06/AC-07's whole point of stating the timing at the moment it matters.
-    @ViewBuilder
-    private var timingNotes: some View {
+    /// defeating AC-06/AC-07's whole point of stating the timing at the moment it matters. Also
+    /// closes AC-06's reopened-after-commit gap (review round 5, NEW-1a): a mutation dropping the
+    /// committed-side disjuncts previously left the gate green because no test drove that OR's
+    /// left-hand side in isolation from the staged one — this single computed property is the one
+    /// place both disjuncts are evaluated, so a test asserting on ITS output (rather than a
+    /// rendered height) catches either half being deleted.
+    var timingNoteTexts: [String] {
+        var notes: [String] = []
         let staged = model.controller.stagedSettings
         if sessionController.hasPendingSegmentRhythmChange || sessionController.hasPendingSegmentRhythmChange(against: staged) {
-            Text(SettingsTimingNoteFormatter.nextSegmentNote)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            notes.append(SettingsTimingNoteFormatter.nextSegmentNote)
         }
         if sessionController.hasPendingAutoStartChange || sessionController.hasPendingAutoStartChange(against: staged.autoStartEnabled) {
-            Text(SettingsTimingNoteFormatter.nextBoundaryNote)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            notes.append(SettingsTimingNoteFormatter.nextBoundaryNote)
         }
+        return notes
     }
 
-    @ViewBuilder
-    private var restoredDifferencesNote: some View {
+    /// The exact string `body` renders for AC-09's restored-differences note, or `nil` — non-private
+    /// (review round 5, NEW-1a) for the same reason as `timingNoteTexts` above.
+    var restoredDifferencesText: String? {
         let currentStoredRhythm = sessionController.lastAppliedSettings ?? storedRhythmAtLaunch
         let diffs = sessionController.restoredValuesDiffering(fromStoredRhythm: currentStoredRhythm)
-        if !diffs.isEmpty {
-            let names = RestoredRhythmField.allCases.filter(diffs.contains).map(\.displayName).joined(separator: ", ")
-            Text("This session is running on its own \(names) — set before your rhythm last changed.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
+        guard !diffs.isEmpty else { return nil }
+        let names = RestoredRhythmField.allCases.filter(diffs.contains).map(\.displayName).joined(separator: ", ")
+        return "This session is running on its own \(names) — set before your rhythm last changed."
     }
 }

@@ -53,6 +53,16 @@ final class MenuBarController {
         return content.view.fittingSize.height
     }
 
+    /// The hosted content's actual `NSView` tree, laid out — so a test can locate a real,
+    /// AppKit-rendered control (e.g. the "Settings…" `NSButton` SwiftUI's `Button` produces) and
+    /// drive it directly, rather than invoking the composed closure a level above the view that
+    /// would actually receive the click (review round 5, NEW-1a).
+    var popoverContentView: NSView? {
+        guard let content = popover.contentViewController else { return nil }
+        content.view.layoutSubtreeIfNeeded()
+        return content.view
+    }
+
     /// Push the current state's monospaced attributed title (T5) onto the status-item button, plus a
     /// basic VoiceOver label/value so the timer is accessible (sad §8).
     func syncTitle() {

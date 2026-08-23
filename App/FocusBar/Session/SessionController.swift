@@ -179,13 +179,13 @@ final class SessionController {
     /// closed, or right after a one-shot override (AC-08) — neither is an Engineer edit made THIS
     /// run, so without the gate this note falsely claimed a live edit was queued in both cases.
     var hasPendingSegmentRhythmChange: Bool {
-        guard hasActiveSegment, hasLiveCommitSinceSegmentStart, let applied = lastAppliedSettings else { return false }
+        guard hasActiveSegment, let applied = lastAppliedSettings else { return false }
         let latched = snapshot().latched
-        return applied.focusDuration != latched.focusDuration ||
-            applied.shortBreakDuration != latched.shortBreakDuration ||
-            applied.longBreakDuration != latched.longBreakDuration ||
-            applied.focusesBeforeLongBreak != latched.focusesBeforeLongBreak ||
-            applied.overtimeEnabled != latched.overtimeEnabled
+        return liveEditedFieldsThisSegment.contains(.focusDuration) && applied.focusDuration != latched.focusDuration ||
+            liveEditedFieldsThisSegment.contains(.shortBreakDuration) && applied.shortBreakDuration != latched.shortBreakDuration ||
+            liveEditedFieldsThisSegment.contains(.longBreakDuration) && applied.longBreakDuration != latched.longBreakDuration ||
+            liveEditedFieldsThisSegment.contains(.focusesBeforeLongBreak) && applied.focusesBeforeLongBreak != latched.focusesBeforeLongBreak ||
+            liveEditedFieldsThisSegment.contains(.overtimeEnabled) && applied.overtimeEnabled != latched.overtimeEnabled
     }
 
     /// True while the just-committed auto-start value differs from the value that was in effect
@@ -221,17 +221,25 @@ final class SessionController {
     /// only in `latched`) so it's excluded for free — but a GENUINE staged edit to Focus during
     /// the override now correctly still raises the note, which the blanket exclusion used to
     /// suppress entirely.
+    ///
+    /// A field is pending purely on `stagedValue != appliedValue` — a genuine staged edit relative
+    /// to what's currently committed — with NO further `stagedValue != latchedValue` exclusion
+    /// (review round 5, NEW-3: that second clause is gone). It used to suppress the note whenever
+    /// the staged value happened to already equal what the running segment latched — plausible for
+    /// an UNEDITED field (where it's redundant with the first clause anyway, since staged == applied
+    /// there), but wrong for a genuinely EDITED one: e.g. stored Focus 25 min, a 30-min one-shot
+    /// override running (AC-08), the Engineer edits stored Focus to 30 — a real, staged change
+    /// (`staged(30) != applied(25)`) that happened to coincide with the override's own latched
+    /// length, which the old second clause silently swallowed even though the stored rhythm
+    /// genuinely changed and AC-06 promises the note "the change is stated as applying from the
+    /// next segment" for any genuine edit, coincidence or not.
     func hasPendingSegmentRhythmChange(against staged: AppSettings) -> Bool {
         guard hasActiveSegment, let applied = lastAppliedSettings else { return false }
-        let latched = snapshot().latched
-        func stagedAndPending<T: Equatable>(_ stagedValue: T, _ appliedValue: T, _ latchedValue: T) -> Bool {
-            stagedValue != appliedValue && stagedValue != latchedValue
-        }
-        return stagedAndPending(staged.focusDuration, applied.focusDuration, latched.focusDuration) ||
-            stagedAndPending(staged.shortBreakDuration, applied.shortBreakDuration, latched.shortBreakDuration) ||
-            stagedAndPending(staged.longBreakDuration, applied.longBreakDuration, latched.longBreakDuration) ||
-            stagedAndPending(staged.focusesBeforeLongBreak, applied.focusesBeforeLongBreak, latched.focusesBeforeLongBreak) ||
-            stagedAndPending(staged.overtimeEnabled, applied.overtimeEnabled, latched.overtimeEnabled)
+        return staged.focusDuration != applied.focusDuration ||
+            staged.shortBreakDuration != applied.shortBreakDuration ||
+            staged.longBreakDuration != applied.longBreakDuration ||
+            staged.focusesBeforeLongBreak != applied.focusesBeforeLongBreak ||
+            staged.overtimeEnabled != applied.overtimeEnabled
     }
 
     /// The same question as `hasPendingAutoStartChange` above, but against a candidate (not yet
@@ -257,10 +265,22 @@ final class SessionController {
     /// active; re-captured by `refresh()` at the instant a new segment starts.
     @ObservationIgnored private var autoStartInEffectAtSegmentStart: Bool?
 
-    /// True once a REAL (non-launch-seed) commit has landed since the current segment began —
-    /// `hasPendingSegmentRhythmChange`'s gate (review round 2, G2/G3). Reset to `false` on every
-    /// segment-case change (`refresh()`), same lifecycle as `isOneShotOverrideSegment` below.
-    @ObservationIgnored private var hasLiveCommitSinceSegmentStart = false
+    /// Which of the five `hasPendingSegmentRhythmChange` fields have been genuinely changed by a
+    /// REAL (non-launch-seed) commit since the current segment began — `hasPendingSegmentRhythmChange`'s
+    /// PER-FIELD gate (review round 2, G2/G3; per-field, review round 5, NEW-2). Reset to empty on
+    /// every segment-case change (`refresh()`), same lifecycle as `isOneShotOverrideSegment` below.
+    ///
+    /// Replaces a single whole-segment `hasLiveCommitSinceSegmentStart` boolean (review round 5,
+    /// NEW-2): that flag went true on ANY live commit, so a live commit that touched only auto-start
+    /// still unlocked comparing every OTHER field's `applied` against `latched` — re-reporting a
+    /// restored-session difference (AC-09's own territory) as if it were a fresh AC-06 edit, even
+    /// though the Engineer never touched that field this commit. A field only belongs in this set
+    /// once a commit's OWN value for it differs from what was committed immediately before —
+    /// `applyCommittedSettings` inserts it there per field, not for the whole struct at once.
+    /// Cumulative across the segment (a UNION, not "only the latest commit"): a field genuinely
+    /// live-edited by an EARLIER commit this segment must keep counting even if a LATER commit
+    /// touches a different field only — it is still a real, unresolved edit.
+    @ObservationIgnored private var liveEditedFieldsThisSegment: Set<RestoredRhythmField> = []
 
     /// True for the lifetime of the current segment when it was opened via a one-shot override
     /// (`start(focusDuration:title:)` with a duration differing from the stored rhythm) — AC-08,
@@ -301,7 +321,12 @@ final class SessionController {
                 autoStartInEffectAtSegmentStart = settings.autoStartEnabled
             }
             if !isLaunchSeed {
-                hasLiveCommitSinceSegmentStart = true
+                let previous = lastAppliedSettings
+                if previous?.focusDuration != settings.focusDuration { liveEditedFieldsThisSegment.insert(.focusDuration) }
+                if previous?.shortBreakDuration != settings.shortBreakDuration { liveEditedFieldsThisSegment.insert(.shortBreakDuration) }
+                if previous?.longBreakDuration != settings.longBreakDuration { liveEditedFieldsThisSegment.insert(.longBreakDuration) }
+                if previous?.focusesBeforeLongBreak != settings.focusesBeforeLongBreak { liveEditedFieldsThisSegment.insert(.focusesBeforeLongBreak) }
+                if previous?.overtimeEnabled != settings.overtimeEnabled { liveEditedFieldsThisSegment.insert(.overtimeEnabled) }
             }
         }
         lastAppliedSettings = settings
@@ -436,7 +461,7 @@ final class SessionController {
         // out by this reset.
         let newCase = segmentCase(of: state)
         if priorCase != newCase, !isContinuationOfSameSegment(priorCase, newCase) {
-            hasLiveCommitSinceSegmentStart = false
+            liveEditedFieldsThisSegment = []
             isOneShotOverrideSegment = false
         }
         syncTickLoop()

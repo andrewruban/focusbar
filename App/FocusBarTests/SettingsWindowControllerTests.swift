@@ -207,6 +207,56 @@ struct SettingsWindowControllerTests {
         #expect(commitCount == 2, "the fresh visit's first close attempt must retry the commit")
     }
 
+    @Test("a second, genuinely different edit made after a surfaced failure gets its own commit attempt, not silent discard (AC-11, review round 5, NEW-1)")
+    func secondDifferentEditAfterFailureGetsItsOwnAttempt() async throws {
+        let settingsController = makeSettingsController()
+        var committedValues: [AppSettings] = []
+        settingsController.onCommit = { settings in committedValues.append(settings); return false } // persistently non-durable
+        let sut = SettingsWindowController(settingsController: settingsController) {
+            AnyView(EmptyView())
+        }
+        sut.show()
+
+        sut.window?.performClose(nil)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(committedValues.count == 1, "the first failure must be surfaced exactly once")
+
+        // A genuinely different edit, made in the still-open window, after the failure was shown.
+        settingsController.setFocusDuration(.seconds(1800))
+        sut.window?.performClose(nil)
+        try await Task.sleep(for: .milliseconds(50))
+
+        #expect(
+            committedValues.count == 2,
+            "a second edit that differs from the one already surfaced as failed must get its own commit attempt, not be silently discarded"
+        )
+        #expect(
+            committedValues.last?.focusDuration == .seconds(1800),
+            "the second attempt must carry the NEW staged value, not a repeat of the first"
+        )
+    }
+
+    @Test("a repeated close attempt with NO further edit still discards silently, without inflating the failure counter (AC-11, review round 4, F1 — unchanged by NEW-1's fix)")
+    func repeatedCloseWithNoFurtherEditStillDiscards() async throws {
+        let settingsController = makeSettingsController()
+        var commitCount = 0
+        settingsController.onCommit = { _ in commitCount += 1; return false }
+        let sut = SettingsWindowController(settingsController: settingsController) {
+            AnyView(EmptyView())
+        }
+        sut.show()
+
+        sut.window?.performClose(nil)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(commitCount == 1)
+
+        // No edit in between — the same staged value as the failed attempt.
+        sut.window?.performClose(nil)
+        try await Task.sleep(for: .milliseconds(50))
+
+        #expect(commitCount == 1, "an unchanged staged value after the surfaced failure must not retry the commit")
+    }
+
     @Test("a successful commit closes the window normally (AC-01b, review round 3, H15)")
     func successfulCommitClosesWindow() async throws {
         let settingsController = makeSettingsController()

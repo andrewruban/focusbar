@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import FocusCore
 
 /// Owns the app's first real window (CONTEXT.md "Settings window", ADR-0001): a singleton
 /// `NSWindow` hosting SwiftUI content via `NSHostingController<AnyView>`, exactly mirroring how
@@ -76,11 +77,21 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// close attempt too — the window became permanently unclosable, violating AC-11 ("the app
     /// does not block") on the exact launch that AC-11 exists to describe (review round 4, F1,
     /// found independently by three reviewers). Once the Engineer has seen the failure once, a
-    /// second close attempt is let through WITHOUT retrying the commit — retrying against a store
-    /// already known to be failing would only fail again and inflate `consecutiveSettingsWriteFailures`
-    /// once per close attempt rather than once per genuine write. Reset in `show()` so a fresh
-    /// visit (and any edit made during it) gets its own first kept-open attempt.
+    /// close attempt carrying the SAME staged settings as the failed one is let through WITHOUT
+    /// retrying the commit — retrying against a store already known to be failing would only fail
+    /// again and inflate `consecutiveSettingsWriteFailures` once per close attempt rather than once
+    /// per genuine write. A close attempt carrying DIFFERENT staged settings re-arms this flag and
+    /// gets its own attempt instead (review round 5, NEW-1): without that, a second, genuinely
+    /// different edit made after the first failure was silently discarded — no write, no in-memory
+    /// apply, no notice, violating AC-11's "the rhythm can still be edited". Reset in `show()` so a
+    /// fresh visit (and any edit made during it) gets its own first kept-open attempt.
     private var hasSurfacedCommitFailureSinceOpen = false
+
+    /// The staged settings the last (successful or failed) commit attempt actually carried —
+    /// compared against `settingsController.stagedSettings` on a repeat close attempt to tell "the
+    /// Engineer edited again since the failure" from "nothing changed, this is a repeat ⌘W"
+    /// (review round 5, NEW-1). `nil` until the first attempt.
+    private var lastAttemptedStagedSettings: AppSettings?
 
     /// Commit-on-close (AC-01b: "closing it returns the app to ordinary menu-bar-only operation
     /// with any commit-on-close edits already in force"), gated on the write's own outcome (review
@@ -98,12 +109,19 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// recreated — `show()`'s `isReleasedWhenClosed = false`); `isCommittingClose` guards a second
     /// concurrent attempt (a repeated ⌘W) from spawning an overlapping commit.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        // The Engineer has already been told this visit's write did not persist — see
-        // `hasSurfacedCommitFailureSinceOpen`'s doc above. Let this attempt close for real rather
-        // than retrying a commit against a store already known to be failing.
-        if hasSurfacedCommitFailureSinceOpen { return true }
+        if hasSurfacedCommitFailureSinceOpen {
+            // The Engineer has already been told this visit's write did not persist — see
+            // `hasSurfacedCommitFailureSinceOpen`'s doc above. If nothing has been edited since,
+            // let this attempt close for real rather than retrying a commit against a store
+            // already known to be failing. If the staged settings DID change, this is a genuinely
+            // new edit that has never had its own attempt — re-arm and fall through to give it one
+            // (review round 5, NEW-1).
+            if settingsController.stagedSettings == lastAttemptedStagedSettings { return true }
+            hasSurfacedCommitFailureSinceOpen = false
+        }
         guard !isCommittingClose else { return false }
         isCommittingClose = true
+        lastAttemptedStagedSettings = settingsController.stagedSettings
         pendingCloseCommit = Task { @MainActor [settingsController, weak self] in
             let succeeded = await settingsController.commitOnClose()
             self?.isCommittingClose = false

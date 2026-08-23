@@ -294,6 +294,139 @@ struct SettingsViewRenderingTests {
         )
     }
 
+    @Test("presetAction(_:) — the EXACT closure the rendered preset Button carries — actually selects the preset on the model (AC-01/AC-05, review round 5, NEW-1a)")
+    func presetActionSelectsThePreset() {
+        let stored = makeStoredRhythm()
+        let sessionController = SessionController(clock: TestClock())
+        let settingsController = makeSettingsController(loaded: stored)
+        let sut = SettingsView(
+            settingsController: settingsController, sessionController: sessionController, storedRhythmAtLaunch: stored
+        )
+
+        sut.presetAction(.sprint)()
+
+        #expect(settingsController.focusDuration == RhythmPreset.sprint.focusDuration)
+        #expect(sut.activeRhythmLabel == "Sprint")
+    }
+
+    @Test("activeRhythmLabel renders the actual selected preset's name, or \"Custom\" — not merely SOME string (AC-01/AC-05, review round 5, NEW-1a)")
+    func activeRhythmLabelRendersTheRealName() {
+        let stored = makeStoredRhythm()
+        let sessionController = SessionController(clock: TestClock())
+        let settingsController = makeSettingsController(loaded: stored)
+        let sut = SettingsView(
+            settingsController: settingsController, sessionController: sessionController, storedRhythmAtLaunch: stored
+        )
+
+        settingsController.selectPreset(.classic)
+        #expect(sut.activeRhythmLabel == "Classic")
+
+        settingsController.setFocusDuration(.seconds(1))
+        #expect(sut.activeRhythmLabel == "Custom", "an edited field must fall through to Custom, never keep reporting the last preset's name")
+    }
+
+    @Test("overtimeBinding — the EXACT Binding the rendered Toggle carries — both reads the controller's value and writes an edit through to it (AC-01/AC-02, review round 5, NEW-1a)")
+    func overtimeBindingReadsAndWrites() {
+        let stored = makeStoredRhythm() // overtimeEnabled: true
+        let sessionController = SessionController(clock: TestClock())
+        let settingsController = makeSettingsController(loaded: stored)
+        let sut = SettingsView(
+            settingsController: settingsController, sessionController: sessionController, storedRhythmAtLaunch: stored
+        )
+
+        #expect(sut.overtimeBinding.wrappedValue == true, "the getter must reflect the controller's current value")
+        sut.overtimeBinding.wrappedValue = false
+        #expect(settingsController.overtimeEnabled == false, "the setter must reach the controller")
+    }
+
+    @Test("autoStartBinding — the EXACT Binding the rendered Toggle carries — both reads the controller's value and writes an edit through to it (AC-01/US-08, review round 5, NEW-1a)")
+    func autoStartBindingReadsAndWrites() {
+        let stored = makeStoredRhythm() // autoStartEnabled: false
+        let sessionController = SessionController(clock: TestClock())
+        let settingsController = makeSettingsController(loaded: stored)
+        let sut = SettingsView(
+            settingsController: settingsController, sessionController: sessionController, storedRhythmAtLaunch: stored
+        )
+
+        #expect(sut.autoStartBinding.wrappedValue == false, "the getter must reflect the controller's current value")
+        sut.autoStartBinding.wrappedValue = true
+        #expect(settingsController.autoStartEnabled == true, "the setter must reach the controller")
+    }
+
+    @Test("timingNoteTexts carries the EXACT wording for each condition, not just SOME text (AC-06/AC-07, review round 5, NEW-1a)")
+    func timingNoteTextsCarriesTheDistinctWording() {
+        let stored = makeStoredRhythm()
+        let sessionController = SessionController(clock: TestClock())
+        sessionController.applyCommittedSettings(stored, isLaunchSeed: true)
+        sessionController.start(focusDuration: stored.focusDuration, title: nil)
+
+        // Auto-start alone staged — must render EXACTLY the next-boundary wording, never the
+        // next-segment one (a mutation swapping the two branches' strings would still pass any
+        // test that only checks "is there a note", per the review's NEW-1a finding).
+        let settingsController = makeSettingsController(loaded: stored)
+        settingsController.setAutoStartEnabled(!stored.autoStartEnabled)
+        let sut = SettingsView(
+            settingsController: settingsController, sessionController: sessionController, storedRhythmAtLaunch: stored
+        )
+
+        #expect(sut.timingNoteTexts == [SettingsTimingNoteFormatter.nextBoundaryNote])
+    }
+
+    @Test("timingNoteTexts includes the reopened-after-commit note from the COMMITTED-side disjunct alone, with nothing staged this window (AC-06/AC-07, review round 5, NEW-1a)")
+    func timingNoteTextsIncludesTheCommittedSideNoteAlone() {
+        let stored = makeStoredRhythm()
+        let sessionController = SessionController(clock: TestClock())
+        sessionController.applyCommittedSettings(stored, isLaunchSeed: true)
+        sessionController.start(focusDuration: stored.focusDuration, title: nil)
+
+        // A live commit already happened THIS run (not a launch seed), so the committed-side
+        // `hasPendingSegmentRhythmChange` (no-argument) is what must carry the note — nothing is
+        // staged in the fresh window below, so the staged-candidate disjunct is false throughout.
+        let changed = AppSettings(
+            focusDuration: .seconds(3000), shortBreakDuration: stored.shortBreakDuration,
+            longBreakDuration: stored.longBreakDuration, focusesBeforeLongBreak: stored.focusesBeforeLongBreak,
+            overtimeEnabled: stored.overtimeEnabled, autoStartEnabled: stored.autoStartEnabled
+        )
+        sessionController.applyCommittedSettings(changed) // isLaunchSeed: false — a live commit
+        #expect(sessionController.hasPendingSegmentRhythmChange, "sanity: the committed-side property must be true")
+
+        let settingsController = makeSettingsController(loaded: changed) // freshly reopened, nothing staged
+        let sut = SettingsView(
+            settingsController: settingsController, sessionController: sessionController, storedRhythmAtLaunch: stored
+        )
+        #expect(
+            !sessionController.hasPendingSegmentRhythmChange(against: settingsController.stagedSettings),
+            "sanity: the staged-candidate disjunct must be false — nothing is staged this window"
+        )
+
+        #expect(
+            sut.timingNoteTexts == [SettingsTimingNoteFormatter.nextSegmentNote],
+            "the committed-side disjunct alone must still render the note on a reopen with nothing staged"
+        )
+    }
+
+    @Test("restoredDifferencesText carries the EXACT field names, not just SOME text (AC-09, review round 5, NEW-1a)")
+    func restoredDifferencesTextCarriesTheFieldNames() {
+        let launchStored = makeStoredRhythm()
+        let changedStoredRhythm = AppSettings(
+            focusDuration: .seconds(3000), shortBreakDuration: launchStored.shortBreakDuration,
+            longBreakDuration: launchStored.longBreakDuration,
+            focusesBeforeLongBreak: launchStored.focusesBeforeLongBreak,
+            overtimeEnabled: launchStored.overtimeEnabled, autoStartEnabled: launchStored.autoStartEnabled
+        )
+        let sessionController = SessionController(clock: TestClock())
+        sessionController.applyCommittedSettings(launchStored, isLaunchSeed: true)
+        sessionController.start(focusDuration: launchStored.focusDuration, title: nil)
+        sessionController.applyCommittedSettings(changedStoredRhythm, isLaunchSeed: true)
+
+        let sut = SettingsView(
+            settingsController: makeSettingsController(loaded: changedStoredRhythm),
+            sessionController: sessionController, storedRhythmAtLaunch: launchStored
+        )
+
+        #expect(sut.restoredDifferencesText == "This session is running on its own focus length — set before your rhythm last changed.")
+    }
+
     @Test("an invalid duration renders the inline error text, growing the view versus a valid commit (AC-03, review round 3, H9)")
     func inlineErrorRendersOnInvalidCommit() {
         // No active segment — none of the three timing/diff notes can fire regardless of what

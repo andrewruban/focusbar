@@ -361,6 +361,73 @@ import FocusCore
         )
     }
 
+    @Test("a live commit touching only auto-start does not resurrect an already-explained AC-09 restored difference as a duplicate AC-06 note (review round 5, NEW-2)")
+    func liveCommitToAnUnrelatedFieldDoesNotDuplicateARestoredDifference() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        let launchStored = makeCommitted(focusDuration: .seconds(1500), autoStartEnabled: false)
+        sut.applyCommittedSettings(launchStored, isLaunchSeed: true)
+        sut.start(focusDuration: .seconds(1500), title: nil)
+
+        // The stored rhythm changed while this segment stayed active — restored as a launch seed,
+        // never a live edit — AC-09's own territory, not AC-06's.
+        let changedStoredRhythm = makeCommitted(focusDuration: .seconds(3000), autoStartEnabled: false)
+        sut.applyCommittedSettings(changedStoredRhythm, isLaunchSeed: true)
+        #expect(
+            sut.restoredValuesDiffering(fromStoredRhythm: changedStoredRhythm) == [.focusDuration],
+            "sanity: AC-09 must already be reporting the focus-length difference"
+        )
+
+        // A LIVE commit that touches ONLY auto-start — genuinely different field, no Engineer edit
+        // to focusDuration at all.
+        sut.applyCommittedSettings(makeCommitted(focusDuration: .seconds(3000), autoStartEnabled: true))
+
+        #expect(
+            !sut.hasPendingSegmentRhythmChange,
+            "focusDuration was never live-edited — only auto-start was — so the note must stay silent even though focusDuration still differs from what's running; AC-09's note already explains that difference, and duplicating it here is exactly NEW-2's regression"
+        )
+        #expect(sut.hasPendingAutoStartChange, "the genuinely-edited auto-start field must still raise its own note")
+    }
+
+    @Test("a live commit touching only an unrelated field does not clear an EARLIER live edit's still-pending note (review round 5, NEW-2 regression guard)")
+    func earlierLiveEditStaysPendingAcrossALaterUnrelatedCommit() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        sut.applyCommittedSettings(makeCommitted(focusDuration: .seconds(1500), overtimeEnabled: false), isLaunchSeed: true)
+        sut.start(focusDuration: .seconds(1500), title: nil)
+
+        // A genuine live edit to focusDuration.
+        sut.applyCommittedSettings(makeCommitted(focusDuration: .seconds(600), overtimeEnabled: false))
+        #expect(sut.hasPendingSegmentRhythmChange)
+
+        // A LATER live commit that touches only auto-start, leaving focusDuration exactly as the
+        // first commit left it — the earlier, still-unresolved focusDuration edit must not vanish.
+        sut.applyCommittedSettings(makeCommitted(focusDuration: .seconds(600), overtimeEnabled: false, autoStartEnabled: true))
+
+        #expect(
+            sut.hasPendingSegmentRhythmChange,
+            "the earlier focusDuration edit is still genuinely unresolved (the running segment hasn't latched 600s yet) — a later, unrelated commit must not silently clear it"
+        )
+    }
+
+    @Test("a staged edit that happens to equal a running one-shot override's current length still raises the live-preview note (review round 5, NEW-3)")
+    func stagedEditMatchingTheOverrideLatchedLengthStillRaisesTheNote() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        let stored = makeCommitted(focusDuration: .seconds(1500)) // 25 min
+        sut.applyCommittedSettings(stored, isLaunchSeed: true)
+        sut.start(focusDuration: .seconds(1800), title: nil) // a 30-min one-shot override, running
+
+        // The Engineer edits the STORED Focus length to 30 min too — a genuine edit (staged !=
+        // applied), which happens to coincide with the override's own latched length.
+        let staged = makeCommitted(focusDuration: .seconds(1800))
+
+        #expect(
+            sut.hasPendingSegmentRhythmChange(against: staged),
+            "the edit is real (staged differs from the currently committed 25 min) — it must still raise the note even though it happens to equal what the override is already running on"
+        )
+    }
+
     @Test("an unedited settings window reopened during a one-shot override still previews no note (review round 4, F3 regression guard)")
     func unstagedSettingsDuringOneShotOverrideRaisesNoLiveNote() {
         let clock = TestClock()

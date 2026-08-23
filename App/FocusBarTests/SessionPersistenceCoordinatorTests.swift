@@ -521,6 +521,66 @@ struct SessionPersistenceCoordinatorSettingsWriteTests {
         #expect(fired.contains(.historyUnavailable), "the history notice is still genuinely pending underneath, just not the one shown")
     }
 
+    @Test("a settings write failure surfaces via pendingSettingsNotice even when a higher-ranked SESSION notice already occupies the global pendingNotice slot (review round 5, NEW-1b)")
+    func settingsFailureSurfacesViaSettingsScopedNoticeUnderAHigherRankedSessionNotice() async throws {
+        let store = SpySessionStoring()
+        await store.setShouldThrowOnWrite(true)
+        let settingsStore = SpySettingsStoring()
+        await settingsStore.setShouldThrowOnWrite(true)
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        coordinator.attach(to: controller)
+
+        // Two consecutive session-write failures queue `.writeFailure` — it outranks
+        // `.settingsWriteFailure` in the GLOBAL priority order.
+        controller.start(focusDuration: .seconds(1500), title: nil)
+        try await Task.sleep(for: .milliseconds(30))
+        controller.pause()
+        try await Task.sleep(for: .milliseconds(30))
+        await coordinator.refreshPendingNotice()
+        #expect(coordinator.pendingNotice == .writeFailure, "the session notice must already be the globally-ranked one")
+
+        // A settings write now fails too. The global `pendingNotice` correctly keeps showing the
+        // higher-ranked session notice (that ranking is correct for the popover) — but the settings
+        // window must still be told its own failure via the settings-scoped field, not silently
+        // show nothing.
+        let succeeded = await coordinator.commitSettings(makeAppSettings())
+        #expect(succeeded == false)
+
+        #expect(coordinator.pendingNotice == .writeFailure, "the global ranking is unaffected — a session notice still legitimately outranks a settings one for the popover")
+        #expect(
+            coordinator.pendingSettingsNotice == .settingsWriteFailure,
+            "the settings-scoped notice must surface the settings failure regardless of what outranks it globally"
+        )
+        withExtendedLifetime(controller) {}
+    }
+
+    @Test("dismissing the settings-scoped notice by value clears it even when it is not the globally-ranked pendingNotice (review round 5, NEW-1b)")
+    func dismissingSettingsScopedNoticeByValueClearsIt() async throws {
+        let store = SpySessionStoring()
+        await store.setShouldThrowOnWrite(true)
+        let settingsStore = SpySettingsStoring()
+        await settingsStore.setShouldThrowOnWrite(true)
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        coordinator.attach(to: controller)
+
+        controller.start(focusDuration: .seconds(1500), title: nil)
+        try await Task.sleep(for: .milliseconds(30))
+        controller.pause()
+        try await Task.sleep(for: .milliseconds(30))
+        await coordinator.commitSettings(makeAppSettings())
+        #expect(coordinator.pendingSettingsNotice == .settingsWriteFailure)
+
+        await coordinator.dismissNotice(.settingsWriteFailure)
+
+        #expect(coordinator.pendingSettingsNotice == nil, "dismissing the settings notice by value must clear it")
+        #expect(coordinator.pendingNotice == .writeFailure, "the unrelated, higher-ranked session notice must be untouched by dismissing the settings one")
+        withExtendedLifetime(controller) {}
+    }
+
     @Test("a write into a non-durable store counts as a settings-write failure, not a silent zero (review round 3, H14)")
     func nonDurableWriteCountsAsFailure() async throws {
         let store = SpySessionStoring()
@@ -705,11 +765,6 @@ struct SessionPersistenceCoordinatorZeroSettingsWritesTests {
 @MainActor
 @Suite("Fault injection — one notice class per fault (T15)")
 struct SettingsPresetsFaultInjectionTests {
-
-    private static let allNoticeClasses: [PendingNotice] = [
-        .restoreBanner, .unrestorableState, .damagedHistory, .writeFailure,
-        .settingsWriteFailure, .corruptedSettings, .historyUnavailable,
-    ]
 
     private func assertOnly(_ expected: PendingNotice, firesOn coordinator: SessionPersistenceCoordinator) async {
         #expect(coordinator.pendingNotice == expected)
