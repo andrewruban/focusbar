@@ -122,6 +122,57 @@ struct SettingsWindowControllerTests {
         #expect(sut.window?.isVisible == true, "the window must still be visible, not closed, so the Engineer sees the failure where it happened")
     }
 
+    @Test("a second close attempt after a failed commit is allowed to close, rather than trapping the window forever (AC-01b, AC-11, review round 4, F1)")
+    func secondCloseAttemptAfterFailureProceeds() async throws {
+        let settingsController = makeSettingsController()
+        var commitCount = 0
+        settingsController.onCommit = { _ in commitCount += 1; return false } // persistently non-durable
+        let sut = SettingsWindowController(settingsController: settingsController) {
+            AnyView(EmptyView())
+        }
+        sut.show()
+
+        sut.window?.performClose(nil)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(sut.hasWindow, "the first failed attempt must still keep the window open so the notice is seen")
+        #expect(commitCount == 1)
+
+        sut.window?.performClose(nil)
+        try await Task.sleep(for: .milliseconds(50))
+
+        #expect(
+            sut.window?.isVisible == false,
+            "a second close attempt, after the failure has already been surfaced once, must not trap the window forever (AC-11: the app does not block)"
+        )
+        #expect(
+            commitCount == 1,
+            "the second close attempt must not retry the commit against a store already known to be failing, so the AC-10 failure counter is not inflated per close attempt"
+        )
+    }
+
+    @Test("re-opening the window after a discarded failed commit resets the surfaced-failure state, so a fresh edit gets its own first attempt kept open")
+    func reopeningAfterDiscardResetsSurfacedFailureState() async throws {
+        let settingsController = makeSettingsController()
+        var commitCount = 0
+        settingsController.onCommit = { _ in commitCount += 1; return false }
+        let sut = SettingsWindowController(settingsController: settingsController) {
+            AnyView(EmptyView())
+        }
+        sut.show()
+        sut.window?.performClose(nil)
+        try await Task.sleep(for: .milliseconds(50))
+        sut.window?.performClose(nil) // discards, closes
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(sut.window?.isVisible == false)
+
+        sut.show()
+        sut.window?.performClose(nil)
+        try await Task.sleep(for: .milliseconds(50))
+
+        #expect(sut.hasWindow, "a fresh open must get its own first kept-open attempt, not inherit the prior visit's discard state")
+        #expect(commitCount == 2, "the fresh visit's first close attempt must retry the commit")
+    }
+
     @Test("a successful commit closes the window normally (AC-01b, review round 3, H15)")
     func successfulCommitClosesWindow() async throws {
         let settingsController = makeSettingsController()
