@@ -59,10 +59,19 @@ public actor SettingsStore: SettingsStoring {
         return try context.fetch(descriptor).first
     }
 
+    /// The crash-safety ceiling `safeDuration` guards against, exposed so the app-level input
+    /// validator (`App/FocusBar/Settings/RhythmValidation.swift`) can read the SAME value instead
+    /// of duplicating the literal (review round 4, F22): the two used to carry independent `1e15`
+    /// copies with a comment claiming they "mirror" each other, but nothing enforced that — if the
+    /// two ever drifted, a value that passed input validation could still come back `.zero` after a
+    /// round-trip, reported to the Engineer as a corrupted rhythm they never corrupted (the exact
+    /// F11 failure the original comment was written to prevent).
+    public static let maxFiniteSeconds: Double = 1e15
+
     /// Never traps: NaN/±infinity/out-of-Int64-range become `.zero` instead of crashing
     /// `Duration.seconds(_:)`'s internal `Int64(Double)` conversion.
     private static func safeDuration(fromSeconds seconds: Double) -> Duration {
-        guard seconds.isFinite, abs(seconds) < 1e15 else { return .zero }
+        guard seconds.isFinite, abs(seconds) < maxFiniteSeconds else { return .zero }
         return .seconds(seconds)
     }
 }

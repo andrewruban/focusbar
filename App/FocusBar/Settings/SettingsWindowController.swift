@@ -61,12 +61,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// (e.g. a repeated ⌘W) spawning a second overlapping commit before the first resolves.
     private var isCommittingClose = false
 
-    /// True only for the instant `windowShouldClose` calls `window.close()` on ITSELF after a
-    /// successful commit — `close()` synchronously re-invokes this same delegate method, and
-    /// without this flag that second call would see `isCommittingClose` already reset to `false`
-    /// and spawn a SECOND, redundant commit before the window actually finishes closing.
-    private var allowProgrammaticClose = false
-
     /// True once THIS window-visit's close attempt has already failed and shown
     /// `.settingsWriteFailure` (AC-10 — "tells the Engineer plainly"). A persistently non-durable
     /// store (`isStoreDurable` is set once at composition and never recovers) previously made
@@ -96,7 +90,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// recreated — `show()`'s `isReleasedWhenClosed = false`); `isCommittingClose` guards a second
     /// concurrent attempt (a repeated ⌘W) from spawning an overlapping commit.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        if allowProgrammaticClose { return true }
         // The Engineer has already been told this visit's write did not persist — see
         // `hasSurfacedCommitFailureSinceOpen`'s doc above. Let this attempt close for real rather
         // than retrying a commit against a store already known to be failing.
@@ -107,9 +100,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             let succeeded = await settingsController.commitOnClose()
             self?.isCommittingClose = false
             if succeeded {
-                self?.allowProgrammaticClose = true
+                // `NSWindow.close()` does NOT re-invoke `windowShouldClose(_:)` (only
+                // `performClose(_:)`, the user-facing action, does that round trip through the
+                // delegate) — confirmed by mutation (review round 4, F12): an earlier
+                // `allowProgrammaticClose` re-entrancy guard here, justified by a comment claiming
+                // the opposite, was provably dead code. Calling `close()` directly is safe as-is.
                 self?.window?.close()
-                self?.allowProgrammaticClose = false
             } else {
                 self?.hasSurfacedCommitFailureSinceOpen = true
             }

@@ -376,19 +376,27 @@ final class SessionController {
     /// Whether a `priorCase → newCase` transition is the SAME latched segment continuing, rather
     /// than a new one starting or the current one ending (review round 3, H2/H3). Only two pairs
     /// qualify: `.focus ↔ .overtime` (a focus rolling into overtime latches nothing new — contract
-    /// §2.2 reads `overtimeEnabled`, not a fresh settings commit) and `.paused ↔` anything (pause
-    /// freezes the segment time-invariantly and `resume` restores the EXACT prior case via
-    /// `Paused.segment` — public-api.md's own guarantee — so neither edge latches a new segment
-    /// either). Every other differing pair (`.focus → .breakRunning`, `.breakRunning → .focus`,
-    /// `.overtime → .breakRunning`, entering/leaving `.idle`/`.awaitingNext`) is a genuine boundary:
-    /// the previous segment ended and/or a new one began. Before this helper, `refresh()` reset
-    /// AC-06/AC-09's bookkeeping on ANY case change, so a pause or an overtime rollover wrongly wiped
-    /// a live commit's "pending" note and a one-shot override's exclusion marker, even though the
-    /// segment they described was still running.
+    /// §2.2 reads `overtimeEnabled`, not a fresh settings commit) and pausing/resuming a segment
+    /// that stays active (`Paused.segment` — public-api.md's own guarantee — restores the EXACT
+    /// prior case, so neither edge latches a new segment either). Narrowed to exclude `.idle` on
+    /// either side (review round 4, F13): a bare `.paused ↔ anything` match also covered
+    /// `.paused → .idle` (a `cancel()` that genuinely ENDS the segment) and `.idle → .paused` (a
+    /// restored-paused snapshot, which is a fresh controller's first case, not a continuation of
+    /// anything this instance latched) — no production path reaches either edge today
+    /// (`hasActiveSegment` suppresses the notes while idle, and `restore()` only ever runs on a
+    /// fresh controller), but the doc below already claimed these were genuine boundaries, which the
+    /// unnarrowed code did not actually implement. Every other differing pair (`.focus →
+    /// .breakRunning`, `.breakRunning → .focus`, `.overtime → .breakRunning`, entering/leaving
+    /// `.idle`/`.awaitingNext`) is a genuine boundary: the previous segment ended and/or a new one
+    /// began. Before this helper existed, `refresh()` reset AC-06/AC-09's bookkeeping on ANY case
+    /// change, so a pause or an overtime rollover wrongly wiped a live commit's "pending" note and a
+    /// one-shot override's exclusion marker, even though the segment they described was still
+    /// running.
     private func isContinuationOfSameSegment(_ priorCase: SegmentCase, _ newCase: SegmentCase) -> Bool {
         switch (priorCase, newCase) {
         case (.focus, .overtime), (.overtime, .focus): return true
-        case (.paused, _), (_, .paused): return true
+        case (.paused, let n) where n != .idle: return true
+        case (let p, .paused) where p != .idle: return true
         default: return priorCase == newCase
         }
     }

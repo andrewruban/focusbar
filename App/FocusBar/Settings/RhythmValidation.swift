@@ -1,4 +1,5 @@
 import FocusCore
+import FocusData
 
 /// Floor-only validation for a rhythm duration field (AC-03) and for a duration read back from
 /// durable storage (AC-04b) — spec: "the same floor-only validation applies whether the value came
@@ -13,13 +14,16 @@ enum RhythmDurationValidator {
     /// crash-safety ceiling, not largeness itself, is the reason for this rejection.
     static let overflowErrorMessage = "that length is too large to store"
 
-    /// Mirrors `FocusData.SettingsStore.safeDuration`'s ceiling: `Duration.seconds(_:)` traps on a
-    /// value whose `Int64` seconds conversion overflows. That read-path guard only protects a value
-    /// coming back FROM storage — this Engineer-typed-minutes path had no equivalent, so a large
-    /// enough input (`minutes * 60` overflowing) crashed the app outright, and a value just under
-    /// the overflow line was accepted, persisted, then read back as `.zero` and reported as a
-    /// *corrupted* rhythm the Engineer never corrupted (review 2026-08-22, F11).
-    private static let maxSeconds: Double = 1e15
+    /// Reads `FocusData.SettingsStore.maxFiniteSeconds` directly rather than duplicating the
+    /// literal (review round 4, F22 — the two used to carry independent `1e15` copies with a
+    /// comment claiming they "mirror" each other, but nothing enforced that): `Duration.seconds(_:)`
+    /// traps on a value whose `Int64` seconds conversion overflows. That read-path guard only
+    /// protects a value coming back FROM storage — this Engineer-typed-minutes path had no
+    /// equivalent, so a large enough input (`minutes * 60` overflowing) crashed the app outright,
+    /// and a value just under the overflow line was accepted, persisted, then read back as `.zero`
+    /// and reported as a *corrupted* rhythm the Engineer never corrupted (review 2026-08-22, F11) —
+    /// a drift between two independent literals could reintroduce exactly that.
+    private static let maxSeconds: Double = SettingsStore.maxFiniteSeconds
 
     /// AC-03: raw field text — empty / zero / negative / non-numeric / non-finite are all this one
     /// message; fractional minutes accepted; rejected only past the shared overflow ceiling (its
