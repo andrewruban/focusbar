@@ -7,9 +7,8 @@ import FocusCore
 @Suite("RhythmPreset + ActiveRhythm")
 struct PresetsTests {
 
-    @Test("Deep Work is the default preset with its exact four numbers")
+    @Test("Deep Work has its exact four numbers")
     func deepWorkNumbers() {
-        #expect(RhythmPreset.default == .deepWork)
         #expect(RhythmPreset.deepWork.focusDuration == .seconds(50 * 60))
         #expect(RhythmPreset.deepWork.shortBreakDuration == .seconds(10 * 60))
         #expect(RhythmPreset.deepWork.longBreakDuration == .seconds(30 * 60))

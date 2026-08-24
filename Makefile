@@ -21,8 +21,12 @@ TESTING_FLAGS := -Xswiftc -F -Xswiftc $(FW) \
 # `test` is the gate. It must cover BOTH the SwiftPM packages and the app-level bundle
 # (App/FocusBarTests) — the app suite is where the persistence coordinator, the composition
 # root and the popover seam are tested, and a package-only gate silently ignores every one
-# of them.
-test: test-packages test-app
+# of them. `check-single-settings-container` (AC-12) is also a prerequisite here, not only
+# of `vet` (review round 7, R7-3): it previously ran on no path `make test` or CI ever took,
+# so a second `ModelContainer` at the production call site passed cleanly everywhere except a
+# developer's own manual `make vet` — the guard was real but ran nowhere that mattered. It is
+# a plain grep with no build cost, so paying it on every `test` run is free.
+test: check-single-settings-container test-packages test-app
 
 # `--no-parallel` is load-bearing, not caution. SwiftData/Core Data cannot load persistent
 # stores concurrently from a cold model: with parallel cases the FocusData bundle died with
@@ -40,11 +44,19 @@ test-packages:
 # The app target is an Xcode bundle.unit-test (project.yml), so it runs through xcodebuild,
 # not SwiftPM. The project is generated from project.yml, so regenerate before testing to
 # pick up any newly added test file.
+#
+# `-parallel-testing-enabled NO` is load-bearing, not caution (review round 7, R7-16): the two
+# NFR benchmarks in this bundle — RestoreLatencyTests (≤500ms restore, ≤2000ms migration) and
+# SettingsWriteLatencyBenchmarkTests — time a real wall-clock window. RestoreLatencyTests' own
+# `.serialized` trait only keeps ITS cases from running concurrently with EACH OTHER; nothing
+# stopped Swift Testing's default cross-suite concurrency from interleaving other suites' work
+# inside that same timed window, making a red result indistinguishable from contention. Mirrors
+# `test-packages`' own `--no-parallel`, the same class of concern one layer up.
 test-app:
 	xcodegen generate
 	set -o pipefail; xcodebuild test \
 	  -project FocusBar.xcodeproj -scheme FocusBar \
-	  -destination 'platform=macOS' -quiet
+	  -destination 'platform=macOS' -parallel-testing-enabled NO -quiet
 
 vet: check-single-settings-container
 	$(foreach pkg,$(PKGS),swift build --package-path $(pkg) &&) true

@@ -703,6 +703,28 @@ struct SessionPersistenceCoordinatorSettingsRestoreTests {
         )
     }
 
+    @Test("a nil read against a degraded (undurable) store is a real fault, not a fresh install, and must not be silently presented as one (review round 7, R7-2)")
+    func degradedStoreNilReadFallsBackWithNotice() async throws {
+        // No row was ever written and none ever could be — the store fell back to an in-memory
+        // container at composition time (`markStoreNotDurable()`), so `loadSettings()` returns
+        // `nil` with no throw, indistinguishable at the store level from a genuine fresh install.
+        let settingsStore = SettingsStore(container: try makeTestContainer())
+        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), settingsStore: settingsStore)
+        coordinator.markStoreNotDurable()
+
+        let loaded = await coordinator.loadSettingsAtLaunch()
+
+        #expect(loaded.focusDuration == RhythmPreset.deepWork.focusDuration, "still falls back to Deep Work's numbers")
+        #expect(
+            coordinator.pendingNotice == .historyUnavailable,
+            "sanity: the higher-ranked history notice `markStoreNotDurable()` already queued must still win the popover's single slot"
+        )
+        #expect(
+            coordinator.pendingSettingsNotice == .settingsUnreadable,
+            "the settings window's own seam must surface that the Engineer's rhythm was silently replaced with Deep Work's defaults — not conflated with the silent fresh-install path a healthy store takes, and not hidden behind the higher-ranked history notice"
+        )
+    }
+
     @Test("the per-field fallback and the total-read-failure fallback fire genuinely distinct notices, with distinct copy (review round 3, H4)")
     func perFieldAndTotalFailureNoticesAreDistinct() async throws {
         let container = try makeTestContainer()

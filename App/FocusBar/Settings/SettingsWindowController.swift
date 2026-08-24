@@ -14,6 +14,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private(set) var window: NSWindow?
     private let settingsController: SettingsController
     private let makeContent: () -> AnyView
+    /// Bounds `commitOrTimeout` — injectable (mirrors `AppComposition.terminate`'s own
+    /// `restoreTimeout` parameter) so a test can exercise the timeout path without a real 5s wait.
+    /// Defaults to the same constant `terminate` bounds its restore wait with (review round 7, R7-6).
+    private let commitTimeout: Duration
 
     /// Mirrors `MenuBarController.onWillShowPopover` (review round 4, F15): called just before
     /// `show()` opens or brings forward the window, so a notice that became pending while the
@@ -31,8 +35,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// `nil` by default so tests that don't wire a model need no stub — mirrors `onWillShow`'s shape.
     var resyncContent: (() -> Void)?
 
-    init(settingsController: SettingsController, content: @escaping () -> AnyView) {
+    init(
+        settingsController: SettingsController,
+        commitTimeout: Duration = AppComposition.terminateRestoreTimeout,
+        content: @escaping () -> AnyView
+    ) {
         self.settingsController = settingsController
+        self.commitTimeout = commitTimeout
         self.makeContent = content
         super.init()
     }
@@ -132,8 +141,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         guard !isCommittingClose else { return false }
         isCommittingClose = true
         lastAttemptedStagedSettings = settingsController.stagedSettings
-        pendingCloseCommit = Task { @MainActor [settingsController, weak self] in
-            let succeeded = await settingsController.commitOnClose()
+        pendingCloseCommit = Task { @MainActor [settingsController, commitTimeout, weak self] in
+            let succeeded = await Self.commitOrTimeout(settingsController, timeout: commitTimeout)
             self?.isCommittingClose = false
             if succeeded {
                 // `NSWindow.close()` does NOT re-invoke `windowShouldClose(_:)` (only
@@ -147,5 +156,51 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             }
         }
         return false
+    }
+
+    /// Races `commitOnClose()` against `AppComposition.terminateRestoreTimeout` (review round 7,
+    /// R7-6). Without a bound, a settings write that never resolves — the same premise `terminate`
+    /// already treats as real for the launch read (round 5, F56) and `flushBeforeExit()` — left
+    /// `windowShouldClose` waiting forever: `isCommittingClose` never clears, so no SECOND close
+    /// attempt can even get the chance `hasSurfacedCommitFailureSinceOpen` exists to give it — a
+    /// hang-shaped sibling of F1's original "permanently unclosable window" bug, this time with no
+    /// failure ever surfacing to unblock a retry. A timeout is treated exactly like a `false`
+    /// result: not durable, so the Engineer sees the same failure notice a fast rejection would
+    /// show, and the window stays open rather than closing on unconfirmed data. Reuses the SAME
+    /// constant `terminate` bounds its own restore wait with, rather than inventing a second timeout
+    /// value to keep in sync.
+    ///
+    /// Built on two independent `Task`s racing into a shared `FirstResumeWins` (rather than
+    /// `withTaskGroup`, which the Swift 6 region-based isolation checker cannot verify here when one
+    /// child task is `@MainActor`-isolated and the other isn't) — the same "first writer wins, the
+    /// loser's write is silently ignored" idiom `App/FocusBarTests`' `CancellableLatch` already uses
+    /// for cancellation. Whichever side loses keeps running to completion in the background rather
+    /// than being torn down: the underlying SwiftData write is blocking I/O Swift's cooperative
+    /// cancellation cannot interrupt anyway (the same caveat `terminateRestoreTimeout`'s own doc
+    /// already states), so there is nothing an explicit cancel would actually stop.
+    private static func commitOrTimeout(_ settingsController: SettingsController, timeout: Duration) async -> Bool {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            let winner = FirstResumeWins(continuation: continuation)
+            Task { @MainActor in
+                let succeeded = await settingsController.commitOnClose()
+                await winner.resume(with: succeeded)
+            }
+            Task {
+                try? await Task.sleep(for: timeout)
+                await winner.resume(with: false)
+            }
+        }
+    }
+}
+
+/// Resumes a continuation with whichever of two racing results arrives first; every later call is
+/// a silent no-op (review round 7, R7-6 — `SettingsWindowController.commitOrTimeout`'s race).
+private actor FirstResumeWins {
+    private var continuation: CheckedContinuation<Bool, Never>?
+    init(continuation: CheckedContinuation<Bool, Never>) { self.continuation = continuation }
+    func resume(with value: Bool) {
+        guard let continuation else { return }
+        self.continuation = nil
+        continuation.resume(returning: value)
     }
 }

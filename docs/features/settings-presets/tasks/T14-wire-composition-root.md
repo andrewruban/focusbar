@@ -34,17 +34,21 @@ uses — no second location, no separate boundary.
 - [ ] The app launches, opens settings, edits and commits a rhythm change, quits, and relaunches with
       the same rhythm offered back — against the real (non-mock) store. **Still unchecked** — manual,
       against the real app bundle, not yet run (review round 4, F19).
-- [x] A repo-wide check confirms no second `ModelContainer`/store location is created for settings.
-      **Closed** (review round 4, F7; downgraded round 5, NEW-8; resolved round 6, RD6-6):
-      `AppComposition.makeStores(from:)` is proven single-container by
-      `CompositionSettingsWiringTests.makeStoresSharesOnePhysicalContainer` against the real production
-      entry point. The remaining gap — the one production call site that reaches it,
-      `applicationDidFinishLaunching`, guarded off under `xcodebuild test` by `isRunningUnitTests` — is
-      now covered too: `make vet`'s `check-single-settings-container` target counts `ModelContainer(`
-      call sites in `FocusBarApp.swift` as a plain build-time shell script, OUTSIDE the App Sandbox
-      entirely (round 5's attempt ran it as an in-process `xcodebuild test` case, which is what hit the
-      TCC prompt). Mutation-verified: inlining a second `ModelContainer(…)` at the production call site
-      turns `make vet` red.
+- [x] A build-time check confirms no second `ModelContainer` call site is added to `FocusBarApp.swift`
+      for settings. **Closed** (review round 4, F7; downgraded round 5, NEW-8; resolved round 6,
+      RD6-6; scope corrected round 7, R7-10): `AppComposition.makeStores(from:)` is proven
+      single-container by `CompositionSettingsWiringTests.makeStoresSharesOnePhysicalContainer`
+      against the real production entry point. The remaining gap — the one production call site that
+      reaches it, `applicationDidFinishLaunching`, guarded off under `xcodebuild test` by
+      `isRunningUnitTests` — is now covered too: `make vet`'s `check-single-settings-container` target
+      counts `ModelContainer(` call sites in `FocusBarApp.swift` as a plain build-time shell script,
+      OUTSIDE the App Sandbox entirely (round 5's attempt ran it as an in-process `xcodebuild test`
+      case, which is what hit the TCC prompt). Mutation-verified: inlining a second
+      `ModelContainer(…)` at the production call site turns `make vet` red. Wired into `make test`'s
+      prerequisites since round 7 (R7-3), so it now runs on every gate invocation, not only a
+      developer's manual `make vet`. Scoped to `FocusBarApp.swift` only, not the whole repo — a
+      second `ModelContainer` elsewhere in the tree, or a second store *location*, is not caught by
+      this grep; this line's wording is corrected to say so rather than claim "repo-wide."
 - [ ] `AppDelegate.isRunningUnitTests` continues to skip all of this wiring, exactly as the existing
       session-persistence composition-root code does.
 - [ ] lint + vet clean.

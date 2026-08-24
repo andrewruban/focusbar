@@ -216,6 +216,39 @@ struct SettingsWindowControllerTests {
         )
     }
 
+    @Test("a commit that never resolves is treated as a failure once the injected timeout elapses, keeping the window open and letting a second close attempt through (review round 7, R7-6)")
+    func hungCommitTimesOutAsAFailure() async throws {
+        let settingsController = makeSettingsController()
+        var commitCount = 0
+        settingsController.onCommit = { _ in
+            commitCount += 1
+            // Never resolves — models a write that genuinely hangs (round 5, F56's premise,
+            // applied to the settings-close path).
+            await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in }
+            return true
+        }
+        let sut = SettingsWindowController(settingsController: settingsController, commitTimeout: .milliseconds(30)) {
+            AnyView(EmptyView())
+        }
+        sut.show()
+
+        sut.window?.performClose(nil)
+        try await Task.sleep(for: .milliseconds(100)) // past the 30ms injected timeout
+
+        #expect(sut.hasWindow, "a timed-out commit must be treated as a failure — the window stays open, not closed on unconfirmed data")
+        #expect(sut.window?.isVisible == true)
+        #expect(commitCount == 1)
+
+        // The timeout already surfaced the failure — a second close attempt must be let through
+        // (AC-11), exactly as a fast failure already is.
+        sut.window?.performClose(nil)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(
+            sut.window?.isVisible == false,
+            "a second close attempt after the timeout-surfaced failure must not trap the window forever"
+        )
+    }
+
     @Test("re-opening the window after a discarded failed commit resets the surfaced-failure state, so a fresh edit gets its own first attempt kept open")
     func reopeningAfterDiscardResetsSurfacedFailureState() async throws {
         let settingsController = makeSettingsController()
@@ -307,6 +340,12 @@ struct SettingsWindowControllerTests {
     @Test("the app's activation policy (no Dock icon) is unaffected by the window opening or closing")
     func activationPolicyUnaffected() {
         let app = NSApplication.shared
+        // Restore the process-global activation policy on the way out (review round 7, R7-17):
+        // this test previously left it at `.accessory` for the rest of the run, an
+        // ordering-dependent state leak that reads as a product bug in a LATER, unrelated test
+        // rather than in this one.
+        let originalPolicy = app.activationPolicy()
+        defer { app.setActivationPolicy(originalPolicy) }
         app.setActivationPolicy(.accessory)
         let sut = SettingsWindowController(settingsController: makeSettingsController()) {
             AnyView(EmptyView())
@@ -317,5 +356,10 @@ struct SettingsWindowControllerTests {
 
         sut.window?.performClose(nil)
         #expect(app.activationPolicy() == .accessory)
+
+        // Discard the window this case created (review round 7, R7-17) rather than leaving it
+        // alive for the rest of the run — `isReleasedWhenClosed = false` (the production
+        // singleton-window guarantee) means `performClose` above did not deallocate it.
+        sut.window?.close()
     }
 }

@@ -69,7 +69,9 @@ final class SessionController {
     /// defaults only if nothing has ever been applied yet (a controller used standalone, e.g. in
     /// a test that never seeds a rhythm) — production always seeds this at launch (T14). A
     /// non-positive duration is guarded in the picker (T7); should one slip through, the engine
-    /// throws (AC-07) and the caught error leaves the state unchanged. `engine.updateSettings(base)`
+    /// throws (AC-07) and the caught error leaves the state — and every override/settings-forwarding
+    /// bookkeeping field below — genuinely unchanged (review round 7, R7-8: the mutations that used
+    /// to follow `try?` unconditionally now sit behind the success path only). `engine.updateSettings(base)`
     /// immediately after `start` un-latches the override from the engine's *live* settings — the
     /// current segment already froze the overridden duration at `start`, but without this call the
     /// override would keep feeding `startNext()`/auto-start for the rest of the cycle (review
@@ -89,7 +91,11 @@ final class SessionController {
             overtimeEnabled: base.overtimeEnabled,
             autoStartEnabled: base.autoStartEnabled
         )
-        try? engine.start(settings: settings, title: title)
+        do {
+            try engine.start(settings: settings, title: title)
+        } catch {
+            return
+        }
         engine.updateSettings(base)
         refresh()
         // Set AFTER `refresh()` (which resets it to `false` on this case change, along with every
@@ -174,19 +180,19 @@ final class SessionController {
     /// `snapshot().latched` catches up to `lastAppliedSettings`, this returns `false` with no extra
     /// bookkeeping.
     ///
-    /// Also gated PER FIELD on `liveEditedFieldsThisSegment` (review round 2, G2/G3; per-field,
-    /// review round 5, NEW-2): the raw diff above
-    /// is equally true right after a launch seed restoring a rhythm that changed while the app was
-    /// closed, or right after a one-shot override (AC-08) — neither is an Engineer edit made THIS
-    /// run, so without the gate this note falsely claimed a live edit was queued in both cases.
+    /// Also gated PER FIELD on `isLiveEdited(_:applied:)` (review round 2, G2/G3; per-field, review
+    /// round 5, NEW-2; value-based, review round 7, R7-1): the raw diff above is equally true right
+    /// after a launch seed restoring a rhythm that changed while the app was closed, or right after
+    /// a one-shot override (AC-08) — neither is an Engineer edit made THIS run, so without the gate
+    /// this note falsely claimed a live edit was queued in both cases.
     var hasPendingSegmentRhythmChange: Bool {
         guard hasActiveSegment, let applied = lastAppliedSettings else { return false }
         let latched = snapshot().latched
-        return liveEditedFieldsThisSegment.contains(.focusDuration) && applied.focusDuration != latched.focusDuration ||
-            liveEditedFieldsThisSegment.contains(.shortBreakDuration) && applied.shortBreakDuration != latched.shortBreakDuration ||
-            liveEditedFieldsThisSegment.contains(.longBreakDuration) && applied.longBreakDuration != latched.longBreakDuration ||
-            liveEditedFieldsThisSegment.contains(.focusesBeforeLongBreak) && applied.focusesBeforeLongBreak != latched.focusesBeforeLongBreak ||
-            liveEditedFieldsThisSegment.contains(.overtimeEnabled) && applied.overtimeEnabled != latched.overtimeEnabled
+        return isLiveEdited(.focusDuration, applied: applied) && applied.focusDuration != latched.focusDuration ||
+            isLiveEdited(.shortBreakDuration, applied: applied) && applied.shortBreakDuration != latched.shortBreakDuration ||
+            isLiveEdited(.longBreakDuration, applied: applied) && applied.longBreakDuration != latched.longBreakDuration ||
+            isLiveEdited(.focusesBeforeLongBreak, applied: applied) && applied.focusesBeforeLongBreak != latched.focusesBeforeLongBreak ||
+            isLiveEdited(.overtimeEnabled, applied: applied) && applied.overtimeEnabled != latched.overtimeEnabled
     }
 
     /// True while the just-committed auto-start value differs from the value that was in effect
@@ -266,22 +272,45 @@ final class SessionController {
     /// active; re-captured by `refresh()` at the instant a new segment starts.
     @ObservationIgnored private var autoStartInEffectAtSegmentStart: Bool?
 
-    /// Which of the five `hasPendingSegmentRhythmChange` fields have been genuinely changed by a
-    /// REAL (non-launch-seed) commit since the current segment began — `hasPendingSegmentRhythmChange`'s
-    /// PER-FIELD gate (review round 2, G2/G3; per-field, review round 5, NEW-2). Reset to empty on
-    /// every segment-case change (`refresh()`), same lifecycle as `isOneShotOverrideSegment` below.
+    /// The rhythm in force when the current segment began — the fixed baseline `isLiveEdited(_:applied:)`
+    /// compares the latest commit's OWN value against, field by field. `nil` whenever no segment is
+    /// active or none was ever committed before an un-seeded `start()` (see `isLiveEdited`'s own doc
+    /// for that fallback). Re-captured at every genuine new-segment boundary (`refresh()`), and
+    /// re-captured again by an `isLaunchSeed` commit that arrives WHILE a segment is already active
+    /// (a rhythm restored/changed mid-session, AC-09's own scenario) — both are "what's in force now,
+    /// before any Engineer edit this segment", never an Engineer edit itself.
     ///
-    /// Replaces a single whole-segment `hasLiveCommitSinceSegmentStart` boolean (review round 5,
-    /// NEW-2): that flag went true on ANY live commit, so a live commit that touched only auto-start
-    /// still unlocked comparing every OTHER field's `applied` against `latched` — re-reporting a
-    /// restored-session difference (AC-09's own territory) as if it were a fresh AC-06 edit, even
-    /// though the Engineer never touched that field this commit. A field only belongs in this set
-    /// once a commit's OWN value for it differs from what was committed immediately before —
-    /// `applyCommittedSettings` inserts it there per field, not for the whole struct at once.
-    /// Cumulative across the segment (a UNION, not "only the latest commit"): a field genuinely
-    /// live-edited by an EARLIER commit this segment must keep counting even if a LATER commit
-    /// touches a different field only — it is still a real, unresolved edit.
-    @ObservationIgnored private var liveEditedFieldsThisSegment: Set<RestoredRhythmField> = []
+    /// Replaces a per-field `Set<RestoredRhythmField>` that recorded MEMBERSHIP (has this field ever
+    /// been live-edited this segment) rather than VALUE (does it still differ from the segment's own
+    /// baseline) — review round 6, RD6-A, fixed the note-duplication bug that shape caused, but the
+    /// membership itself was insert-only and never revisited: a field edited and then edited BACK to
+    /// its baseline value stayed permanently flagged, leaving `hasPendingSegmentRhythmChange` true for
+    /// a change that had already netted to zero, while `restoredValuesDiffering` stayed wrongly
+    /// excluded for a difference that was never resolved (review round 7, R7-1). Comparing against a
+    /// fixed baseline is self-correcting: a round-tripped field's current value equals the baseline
+    /// again, so `isLiveEdited` returns `false` for it with no separate "un-edit" bookkeeping.
+    @ObservationIgnored private var rhythmAtSegmentStart: AppSettings?
+
+    /// Whether `field`'s value in `applied` genuinely differs from what was in force when the current
+    /// segment began (`rhythmAtSegmentStart`) — `hasPendingSegmentRhythmChange`'s and
+    /// `restoredValuesDiffering`'s shared per-field gate (review round 7, R7-1).
+    ///
+    /// `rhythmAtSegmentStart == nil` only when a segment started with NOTHING ever committed first —
+    /// a controller used standalone (production always seeds via `wirePersistence` before any `start`,
+    /// T14) — and is deliberately never established retroactively: every field counts as edited for
+    /// the rest of that segment, matching the old Set's practical effect on this already-defensive-only
+    /// path (nothing here claims round-trip precision for a segment that was never given a real
+    /// baseline to round-trip against).
+    private func isLiveEdited(_ field: RestoredRhythmField, applied: AppSettings) -> Bool {
+        guard let baseline = rhythmAtSegmentStart else { return true }
+        switch field {
+        case .focusDuration: return applied.focusDuration != baseline.focusDuration
+        case .shortBreakDuration: return applied.shortBreakDuration != baseline.shortBreakDuration
+        case .longBreakDuration: return applied.longBreakDuration != baseline.longBreakDuration
+        case .focusesBeforeLongBreak: return applied.focusesBeforeLongBreak != baseline.focusesBeforeLongBreak
+        case .overtimeEnabled: return applied.overtimeEnabled != baseline.overtimeEnabled
+        }
+    }
 
     /// True for the lifetime of the current segment when it was opened via a one-shot override
     /// (`start(focusDuration:title:)` with a duration differing from the stored rhythm) — AC-08,
@@ -307,9 +336,11 @@ final class SessionController {
     /// record it eventually emits still reflects the values it actually ran on.
     ///
     /// `isLaunchSeed` (review round 2, G2/G3): `true` for the one-time restore of a previously-saved
-    /// rhythm into a freshly-created controller (`wirePersistence`, T14) — NOT an Engineer edit, so
-    /// it must never insert into `liveEditedFieldsThisSegment`. `false` (the default) is every other
-    /// caller: `SettingsController.onCommit`'s real, Engineer-issued commits.
+    /// rhythm into a freshly-created controller (`wirePersistence`, T14) — NOT an Engineer edit. While
+    /// a segment is already active, an `isLaunchSeed` commit re-establishes `rhythmAtSegmentStart`
+    /// (AC-09's own scenario: the stored rhythm changed/restored mid-session) rather than counting as
+    /// a live edit against it (review round 7, R7-1). `false` (the default) is every other caller:
+    /// `SettingsController.onCommit`'s real, Engineer-issued commits.
     func applyCommittedSettings(_ settings: AppSettings, isLaunchSeed: Bool = false) {
         engine.updateSettings(settings)
         if hasActiveSegment {
@@ -321,13 +352,8 @@ final class SessionController {
                 // itself as "pending" — only a LATER commit that changes auto-start again should.
                 autoStartInEffectAtSegmentStart = settings.autoStartEnabled
             }
-            if !isLaunchSeed {
-                let previous = lastAppliedSettings
-                if previous?.focusDuration != settings.focusDuration { liveEditedFieldsThisSegment.insert(.focusDuration) }
-                if previous?.shortBreakDuration != settings.shortBreakDuration { liveEditedFieldsThisSegment.insert(.shortBreakDuration) }
-                if previous?.longBreakDuration != settings.longBreakDuration { liveEditedFieldsThisSegment.insert(.longBreakDuration) }
-                if previous?.focusesBeforeLongBreak != settings.focusesBeforeLongBreak { liveEditedFieldsThisSegment.insert(.focusesBeforeLongBreak) }
-                if previous?.overtimeEnabled != settings.overtimeEnabled { liveEditedFieldsThisSegment.insert(.overtimeEnabled) }
+            if isLaunchSeed {
+                rhythmAtSegmentStart = settings
             }
         }
         lastAppliedSettings = settings
@@ -344,26 +370,30 @@ final class SessionController {
     /// choice as if the stored rhythm had changed while the app was closed (AC-09) — a claim that
     /// is simply untrue of a live override in the same run.
     ///
-    /// Every field is ALSO excluded while it's in `liveEditedFieldsThisSegment` (review round 6,
-    /// RD6-A — the mirror image of round 5's NEW-2): a field the Engineer genuinely live-edited
-    /// THIS run is AC-06's territory (`hasPendingSegmentRhythmChange`'s note already explains it as
-    /// "applies from the next segment"), not AC-09's — nothing was restored. Without this exclusion,
+    /// Every field is ALSO excluded while `isLiveEdited(_:applied:)` reports it edited this segment
+    /// (review round 6, RD6-A — the mirror image of round 5's NEW-2; value-based, review round 7,
+    /// R7-1): a field the Engineer genuinely live-edited THIS run, relative to `rhythmAtSegmentStart`,
+    /// is AC-06's territory (`hasPendingSegmentRhythmChange`'s note already explains it as "applies
+    /// from the next segment"), not AC-09's — nothing was restored. Without this exclusion,
     /// `storedRhythm` (now equal to the just-committed value) diverges from `latched` (the running
     /// segment's frozen-at-entry value) for exactly the field the Engineer just touched, and this
     /// method wrongly reported it as if the app had been reopened onto a rhythm changed while closed.
+    /// Gating on VALUE rather than membership is what lets a round-tripped edit (touched, then
+    /// committed back to its starting value) fall back OUT of AC-06's territory and INTO this note
+    /// again, exactly where a value that never actually changed net belongs (R7-1).
     func restoredValuesDiffering(fromStoredRhythm storedRhythm: AppSettings) -> Set<RestoredRhythmField> {
-        guard hasActiveSegment else { return [] }
+        guard hasActiveSegment, let applied = lastAppliedSettings else { return [] }
         let latched = snapshot().latched
         var diffs: Set<RestoredRhythmField> = []
-        if !isOneShotOverrideSegment, !liveEditedFieldsThisSegment.contains(.focusDuration),
+        if !isOneShotOverrideSegment, !isLiveEdited(.focusDuration, applied: applied),
            latched.focusDuration != storedRhythm.focusDuration { diffs.insert(.focusDuration) }
-        if !liveEditedFieldsThisSegment.contains(.shortBreakDuration),
+        if !isLiveEdited(.shortBreakDuration, applied: applied),
            latched.shortBreakDuration != storedRhythm.shortBreakDuration { diffs.insert(.shortBreakDuration) }
-        if !liveEditedFieldsThisSegment.contains(.longBreakDuration),
+        if !isLiveEdited(.longBreakDuration, applied: applied),
            latched.longBreakDuration != storedRhythm.longBreakDuration { diffs.insert(.longBreakDuration) }
-        if !liveEditedFieldsThisSegment.contains(.focusesBeforeLongBreak),
+        if !isLiveEdited(.focusesBeforeLongBreak, applied: applied),
            latched.focusesBeforeLongBreak != storedRhythm.focusesBeforeLongBreak { diffs.insert(.focusesBeforeLongBreak) }
-        if !liveEditedFieldsThisSegment.contains(.overtimeEnabled),
+        if !isLiveEdited(.overtimeEnabled, applied: applied),
            latched.overtimeEnabled != storedRhythm.overtimeEnabled { diffs.insert(.overtimeEnabled) }
         return diffs
     }
@@ -475,7 +505,7 @@ final class SessionController {
         // out by this reset.
         let newCase = segmentCase(of: state)
         if priorCase != newCase, !isContinuationOfSameSegment(priorCase, newCase) {
-            liveEditedFieldsThisSegment = []
+            rhythmAtSegmentStart = lastAppliedSettings
             isOneShotOverrideSegment = false
         }
         syncTickLoop()

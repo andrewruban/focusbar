@@ -135,6 +135,13 @@ struct SettingsView: View {
     /// happens to open. `nil` by default so tests that don't exercise the write path need no stub.
     let persistence: SessionPersistenceCoordinator?
 
+    /// Convenience wrapper that builds a FRESH `SettingsFormModel` internally (review round 3, H9)
+    /// — used by tests that don't need to drive a specific `focusText`/error state through the
+    /// view's own model. NOT the production initializer (doc corrected, review round 7, R7-9): a
+    /// fresh model built here would be a DIFFERENT instance than the one `SettingsWindowController`'s
+    /// `resyncContent` hook reaches into on a later `show()` (round 6, RD6-11) — production must
+    /// keep using `init(model:...)` below, constructing its `SettingsFormModel` once, outside this
+    /// view, so `resyncContent` can revisit the SAME instance.
     init(
         settingsController: SettingsController, sessionController: SessionController,
         storedRhythmAtLaunch: AppSettings, persistence: SessionPersistenceCoordinator? = nil
@@ -145,12 +152,13 @@ struct SettingsView: View {
         )
     }
 
-    /// Test-only seam (review round 3, H9): the production initializer above always builds a
-    /// FRESH `SettingsFormModel` internally, with no way for a test to reach in and drive a
-    /// specific `focusText`/error state through the view's OWN model — the same gap
-    /// `FocusPickerModel`/`FocusPickerView` already has, which is why neither view's rendering has
-    /// ever been exercised end-to-end. This overload lets a test inject an already-erred model so
-    /// the inline-error `Text` in `durationField` can be proven to actually render.
+    /// The production initializer (doc corrected, review round 7, R7-9 — previously labeled
+    /// "test-only", the reverse of its real role since round 6's RD6-11 fix): `FocusBarApp.swift`'s
+    /// `wirePersistence` constructs ONE `SettingsFormModel` outside this view and passes it in here,
+    /// so `SettingsWindowController.resyncContent` can reach back into that SAME instance on a later
+    /// `show()` and resync stale field text/errors left from a prior visit. It is also what lets a
+    /// test inject an already-erred model so the inline-error `Text` in `durationField` can be
+    /// proven to actually render — the same seam, used both ways.
     init(
         model: SettingsFormModel, sessionController: SessionController,
         storedRhythmAtLaunch: AppSettings, persistence: SessionPersistenceCoordinator? = nil

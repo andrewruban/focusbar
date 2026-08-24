@@ -8,8 +8,6 @@ enum RhythmPreset: CaseIterable, Equatable {
     case classic
     case sprint
 
-    static let `default`: RhythmPreset = .deepWork
-
     var displayName: String {
         switch self {
         case .deepWork: return "Deep Work"

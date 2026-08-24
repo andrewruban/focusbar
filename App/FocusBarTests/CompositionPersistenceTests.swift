@@ -2,6 +2,7 @@ import Testing
 import Foundation
 import AppKit
 import SwiftUI
+import SwiftData
 import FocusCore
 import FocusData
 @testable import FocusBar
@@ -443,6 +444,33 @@ struct CompositionPersistenceTests {
         withExtendedLifetime(controller) {}
     }
 
+    @Test("a second close attempt while the first commit is still in flight does not spawn a second, overlapping write (review round 7, R7-6)")
+    func overlappingCloseAttemptsDoNotDoubleCommit() async throws {
+        let clock = TestClock()
+        let store = SessionStore(container: try makeTestContainer())
+        let settingsStore = SpySettingsStoring()
+        await settingsStore.setWriteDelay(.milliseconds(100))
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
+        let wiring = await AppComposition.wirePersistence(
+            controller: controller, menuBar: menuBar, store: store, settingsStore: settingsStore,
+            storeIsDurable: true
+        )
+
+        let windowController = wiring.settingsWindowController
+        windowController.show()
+
+        // A repeated ⌘W while the first commit is still mid-flight (the write has a 100ms delay,
+        // nothing here waits for it) — `isCommittingClose` must refuse the second attempt outright
+        // rather than spawning a second overlapping `commitOnClose()` task.
+        _ = windowController.windowShouldClose(windowController.window!)
+        _ = windowController.windowShouldClose(windowController.window!)
+
+        try await Task.sleep(for: .milliseconds(200)) // let the one genuine write land
+        let saved = await settingsStore.savedSettings
+        #expect(saved.count == 1, "two overlapping close attempts must produce exactly one write, not two")
+        withExtendedLifetime(controller) {}
+    }
+
     @Test("makePersistence wires the coordinator to observe the given controller")
     func makePersistenceWiresObservation() async throws {
         let container = try makeTestContainer()
@@ -508,6 +536,40 @@ struct CompositionSettingsWiringTests {
         default:
             Issue.record("expected the focus to complete into a running break, got \(controller.state)")
         }
+    }
+
+    @Test("a corrupted stored field is sanitized end-to-end through wirePersistence — a started segment never latches it (AC-04b, review round 7, R7-5)")
+    func corruptedStoredFieldNeverReachesAStartedSegment() async throws {
+        let container = try makeTestContainer()
+        let context = ModelContext(container)
+        context.insert(StoredSettings(
+            focusSeconds: -1, // corrupted
+            shortBreakSeconds: 300, longBreakSeconds: 900,
+            focusesBeforeLongBreak: 4, overtimeEnabled: false, autoStartEnabled: true
+        ))
+        try context.save()
+        let settingsStore = SettingsStore(container: container)
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
+
+        let wiring = await AppComposition.wirePersistence(
+            controller: controller, menuBar: menuBar,
+            store: SessionStore(container: container), settingsStore: settingsStore,
+            storeIsDurable: true
+        )
+
+        #expect(
+            wiring.settingsController.focusDuration == RhythmPreset.deepWork.focusDuration,
+            "sanity: the settings controller itself was seeded with the sanitized value"
+        )
+
+        // The real production path: `start` latches whatever `wirePersistence` actually seeded
+        // into the RUNNING `SessionController`, not a value this test constructs by hand.
+        controller.start(focusDuration: wiring.settingsController.focusDuration, title: nil)
+
+        #expect(
+            controller.state == .focus(remaining: RhythmPreset.deepWork.focusDuration),
+            "the corrupted -1s field must never reach a running segment — bypassing the coordinator's validation on the launch path (calling settingsStore.loadSettings() directly instead of loadSettingsAtLaunch) would latch the corrupted value here with the rest of the gate green"
+        )
     }
 
     @Test("committing a rhythm edit forwards it to the RUNNING SessionController, not only to the store (AC-06/AC-07, review round 4, F4)")
@@ -698,6 +760,36 @@ struct CompositionSettingsWiringTests {
             wiring.settingsWindowController.hasWindow,
             "clicking the ACTUAL rendered button — not calling openSettingsAction() directly — must open the settings window; a decoy action swapped onto the button while openSettingsAction stays intact would only be caught here"
         )
+    }
+
+    @Test("wirePersistence wires the settings window's resyncContent hook to the SAME form model its content renders (round 6, RD6-11; composition-level coverage, review round 7, R7-4)")
+    func wirePersistenceWiresResyncContentToTheRealFormModel() async throws {
+        let container = try makeTestContainer()
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
+        let wiring = await AppComposition.wirePersistence(
+            controller: controller, menuBar: menuBar,
+            store: SessionStore(container: container), settingsStore: SettingsStore(container: container),
+            storeIsDurable: true
+        )
+
+        wiring.settingsWindowController.show()
+
+        // An invalid entry, staged directly on the SAME `SettingsFormModel` instance
+        // `wirePersistence` handed to the window's content — left uncommitted-to-the-controller
+        // (it never passes validation) but still sitting in the model's own text/error state.
+        wiring.settingsFormModel.focusText = "-5"
+        wiring.settingsFormModel.commitFocusText()
+        #expect(wiring.settingsFormModel.focusError != nil, "sanity: the model must have refused the value")
+
+        wiring.settingsWindowController.window?.performClose(nil)
+        try await Task.sleep(for: .milliseconds(50))
+        wiring.settingsWindowController.show()
+
+        #expect(
+            wiring.settingsFormModel.focusText != "-5",
+            "reopening through the REAL production wiring must resync the field text from the stored rhythm — removing wirePersistence's own `resyncContent` assignment leaves the rejected \"-5\" showing forever, with the whole gate otherwise green"
+        )
+        #expect(wiring.settingsFormModel.focusError == nil, "reopening must clear the stale inline error along with the stale text")
     }
 
     @Test("wirePersistence wires the settings window's onWillShow to refresh the pending notice before it opens (review round 4, F15)")

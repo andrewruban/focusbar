@@ -21,6 +21,28 @@ struct RhythmDurationValidatorTests {
         #expect(RhythmDurationValidator.validate(text) == .invalid(RhythmDurationValidator.errorMessage))
     }
 
+    @Test("the floor-rule message states the actual rule in plain language, not just a placeholder string (AC-03, review round 7, R7-12)")
+    func errorMessageStatesTheRuleInPlainLanguage() {
+        // Comparing against the production constant alone (as `invalidText` above does) cannot
+        // catch the constant itself being emptied or genericized — AC-03 requires the copy to
+        // "explain in plain language that a positive length is required".
+        #expect(!RhythmDurationValidator.errorMessage.isEmpty)
+        #expect(
+            RhythmDurationValidator.errorMessage.localizedCaseInsensitiveContains("positive"),
+            "must name the actual rule (a positive length), matching AC-03's own wording"
+        )
+    }
+
+    @Test("the overflow-ceiling message states its own distinct reason in plain language, not just a placeholder string (AC-03, review round 7, R7-12)")
+    func overflowErrorMessageStatesItsOwnReason() {
+        #expect(!RhythmDurationValidator.overflowErrorMessage.isEmpty)
+        #expect(
+            RhythmDurationValidator.overflowErrorMessage.localizedCaseInsensitiveContains("large")
+                || RhythmDurationValidator.overflowErrorMessage.localizedCaseInsensitiveContains("too big"),
+            "must name the actual reason (too large to store), never reusing errorMessage's \"positive length\" wording (review round 2, G9)"
+        )
+    }
+
     @Test("a duration is never rejected for being too large, short of the crash-safety overflow ceiling (AC-03; review round 2, G9 amends the exception)")
     func noUpperBound() {
         if case .valid = RhythmDurationValidator.validate("100000") {
@@ -63,6 +85,15 @@ struct LongBreakThresholdValidatorTests {
     )
     func invalidThreshold(_ text: String) {
         #expect(LongBreakThresholdValidator.validate(text) == .invalid(LongBreakThresholdValidator.errorMessage))
+    }
+
+    @Test("the threshold message names the actual rule in plain language, not just a placeholder string (AC-04, review round 7, R7-12)")
+    func errorMessageNamesTheRule() {
+        #expect(!LongBreakThresholdValidator.errorMessage.isEmpty)
+        #expect(
+            LongBreakThresholdValidator.errorMessage.localizedCaseInsensitiveContains("at least one focus"),
+            "AC-04: must name the rule rather than silently clamping — \"at least one focus must precede a long break\""
+        )
     }
 
     @Test("a stored threshold below one is rejected with the same rule (AC-04b)")

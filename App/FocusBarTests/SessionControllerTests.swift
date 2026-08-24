@@ -41,6 +41,27 @@ import FocusCore
 
         #expect(recorded?.title == "deep-work block")
     }
+
+    @Test("a start rejected by the engine (non-positive duration) leaves state idle, and a later genuine start behaves as an ordinary fresh segment (review round 7, R7-8)")
+    func rejectedStartLeavesStateUntouched() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        let stored = AppSettings.mvpDefaults(focusDuration: .seconds(1500))
+        sut.applyCommittedSettings(stored, isLaunchSeed: true)
+
+        sut.start(focusDuration: .zero, title: nil) // rejected by the engine (AC-07)
+        #expect(sut.state == .idle, "the caught error must leave state exactly as it was")
+
+        // A genuine start afterward, at the stored duration, must behave as an ordinary,
+        // non-override first segment — not one contaminated by bookkeeping the rejected attempt
+        // might otherwise have set.
+        sut.start(focusDuration: .seconds(1500), title: nil)
+        #expect(sut.state == .focus(remaining: .seconds(1500)))
+        #expect(
+            sut.restoredValuesDiffering(fromStoredRhythm: stored).isEmpty,
+            "no override, no restore — an ordinary segment must report no AC-09 differences"
+        )
+    }
 }
 
 /// T9 — forwarding a committed rhythm to the live engine, and the AC-06/AC-07 timing state.
@@ -243,6 +264,25 @@ import FocusCore
         )
     }
 
+    @Test("ending a focus early rests at awaitingNext with no pending-boundary note — AC-07's third explicit non-boundary, distinct from convertToBreak's (review round 7, R7-7)")
+    func endingEarlyRestsWithNoPendingAutoStartNote() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        sut.applyCommittedSettings(makeCommitted(autoStartEnabled: false))
+        sut.start(focusDuration: .seconds(1500), title: nil)
+
+        sut.applyCommittedSettings(makeCommitted(autoStartEnabled: true))
+        #expect(sut.hasPendingAutoStartChange, "sanity: the note is showing while the focus is still running")
+
+        sut.endEarly()
+
+        #expect(sut.state == .awaitingNext(next: .shortBreak), "AC-07: the session rests, waiting for the Engineer")
+        #expect(
+            !sut.hasPendingAutoStartChange,
+            "no segment is active while resting at awaitingNext — unlike convertToBreak (which lands in a still-RUNNING break, so auto-start still governs a real upcoming boundary), nothing here will read auto-start automatically; startNext() is an explicit Engineer action that simply reads whatever is currently committed, owing no advance notice"
+        )
+    }
+
     @Test("a launch-seed commit (no live Engineer edit) never raises the AC-06 note by itself (review round 2, G3)")
     func launchSeedAloneRaisesNoPendingSegmentNote() {
         let clock = TestClock()
@@ -419,6 +459,49 @@ import FocusCore
         #expect(
             !sut.hasPendingSegmentRhythmChange,
             "shortBreakDuration is back to its committed-and-latched value; focusDuration was never live-edited — only AC-09's already-standing note explains its difference, and this must not duplicate it"
+        )
+    }
+
+    @Test("a live edit that round-trips back to the segment-start value clears AC-06's note AND restores AC-09's already-standing note for the SAME field (review round 7, R7-1)")
+    func roundTrippedEditOnTheAffectedFieldRestoresTheRestoredDifferenceNote() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        let launchStored = makeCommitted(focusDuration: .seconds(1500))
+        sut.applyCommittedSettings(launchStored, isLaunchSeed: true)
+        sut.start(focusDuration: .seconds(1500), title: nil) // latched.focusDuration = 1500s
+
+        // The stored rhythm changed while this segment stayed active — restored as a launch seed,
+        // AC-09's territory, not AC-06's.
+        let changedStoredRhythm = makeCommitted(focusDuration: .seconds(3000))
+        sut.applyCommittedSettings(changedStoredRhythm, isLaunchSeed: true)
+        #expect(
+            sut.restoredValuesDiffering(fromStoredRhythm: changedStoredRhythm) == [.focusDuration],
+            "sanity: AC-09 must already be reporting the focus-length difference"
+        )
+        #expect(!sut.hasPendingSegmentRhythmChange, "sanity: nothing has been live-edited yet")
+
+        // A genuine live edit to the SAME field AC-09's note is already covering.
+        sut.applyCommittedSettings(makeCommitted(focusDuration: .seconds(2400)))
+        #expect(
+            sut.hasPendingSegmentRhythmChange,
+            "a genuine live edit must raise AC-06's note"
+        )
+        #expect(
+            sut.restoredValuesDiffering(fromStoredRhythm: makeCommitted(focusDuration: .seconds(2400))).isEmpty,
+            "the field is now AC-06's territory — AC-09 must stay silent about it while the edit is live"
+        )
+
+        // The Engineer commits the field right back to the value it held before ANY edit this
+        // segment (3000s) — the net effect across the whole segment is zero.
+        sut.applyCommittedSettings(changedStoredRhythm)
+
+        #expect(
+            !sut.hasPendingSegmentRhythmChange,
+            "the round trip nets to zero — nothing is genuinely pending from an Engineer edit any more (round 7, R7-1: membership-based gating left this true forever once touched)"
+        )
+        #expect(
+            sut.restoredValuesDiffering(fromStoredRhythm: changedStoredRhythm) == [.focusDuration],
+            "AC-09's note must resume: the field's value is exactly what it was before any edit this segment, still differing from what the running segment latched"
         )
     }
 
@@ -793,13 +876,20 @@ import FocusCore
         sut.start(focusDuration: .seconds(600), title: nil) // a one-shot override, shorter than stored
 
         #expect(sut.state == .focus(remaining: .seconds(600)), "the override itself reaches the engine untouched")
-        // overtimeEnabled: false (stored) means crossing zero completes the focus rather than
-        // entering overtime — proves the other five values came from the stored rhythm, not
-        // mvpDefaults (which has overtime on).
+        // overtimeEnabled: false + autoStartEnabled: true (both stored, not mvpDefaults' fixed
+        // overtime-on/auto-start-off) means crossing zero completes the focus AND chains straight
+        // into a running break — proves the other five values came from the stored rhythm, not
+        // mvpDefaults. An exhaustive switch (review round 7, R7-15) — the prior `if case .overtime`
+        // negative-only check passed even for a frozen `.focus(remaining:)` that never advanced.
         for _ in 0..<600 { clock.advance(by: .seconds(1)) }
         _ = sut.tick()
-        if case .overtime = sut.state {
+        switch sut.state {
+        case .breakRunning:
+            break // expected: overtime off completes the focus, stored auto-start chains the break
+        case .overtime:
             Issue.record("overtimeEnabled: false from the stored rhythm must govern, not mvpDefaults' fixed 'on'")
+        default:
+            Issue.record("expected the focus to complete into a running break, got \(sut.state)")
         }
     }
 

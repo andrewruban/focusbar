@@ -88,6 +88,32 @@ struct SettingsStoreTests {
         #expect(loaded.focusesBeforeLongBreak == 3) // untouched, still valid
     }
 
+    @Test("a stored duration past the crash-safety overflow ceiling never traps — it surfaces as non-positive instead (review round 7, R7-13)")
+    func overflowingStoredFieldNeverTraps() async throws {
+        let container = try makeTestStoreContainer()
+        let context = ModelContext(container)
+        // `Duration.seconds(_:)` traps on a value whose Int64-seconds conversion overflows —
+        // the exact branch F11/F22 exist to guard, previously covered only on the NaN half.
+        context.insert(makeStoredSettings(shortBreakSeconds: SettingsStore.maxFiniteSeconds * 10))
+        try context.save()
+
+        let store = SettingsStore(container: container)
+        let loaded = try #require(try await store.loadSettings())
+        #expect(loaded.shortBreakDuration <= .zero)
+    }
+
+    @Test("a stored duration exactly at the overflow ceiling is still accepted — only strictly past it is not (review round 7, R7-13)")
+    func atTheOverflowCeilingBoundaryIsStillAccepted() async throws {
+        let container = try makeTestStoreContainer()
+        let context = ModelContext(container)
+        context.insert(makeStoredSettings(shortBreakSeconds: SettingsStore.maxFiniteSeconds - 1))
+        try context.save()
+
+        let store = SettingsStore(container: container)
+        let loaded = try #require(try await store.loadSettings())
+        #expect(loaded.shortBreakDuration == .seconds(SettingsStore.maxFiniteSeconds - 1))
+    }
+
     @Test("a non-finite stored duration never traps — it surfaces as non-positive instead")
     func nonFiniteFieldNeverTraps() async throws {
         let container = try makeTestStoreContainer()

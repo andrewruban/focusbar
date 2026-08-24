@@ -83,6 +83,7 @@ struct CompositionDegradedStoreTests {
         let coordinator = AppComposition.makePersistence(
             controller: controller,
             store: SessionStore(container: container),
+            settingsStore: SettingsStore(container: container),
             storeIsDurable: false
         )
 
@@ -112,8 +113,15 @@ struct CompositionDegradedStoreTests {
         ))
         settingsController.onCommit = { [weak coordinator] settings in await coordinator?.commitSettings(settings) ?? true }
         settingsController.selectPreset(.sprint)
-        await settingsController.commitOnClose()
+        // `selectPreset` above already mutated `focusDuration` synchronously, before this commit
+        // ever ran — the OLD assertion here (checking only `focusDuration`) could not fail from
+        // anything on the commit path. AC-11's actual promise is that the edit is BOTH accepted in
+        // memory AND its failure to persist durably is reported — assert the commit's own outcome
+        // too (review round 7, R7-14).
+        let committed = await settingsController.commitOnClose()
+        #expect(committed == false, "AC-11: a commit against a degraded store must report it was not made durable")
         #expect(settingsController.focusDuration == RhythmPreset.sprint.focusDuration, "editing the rhythm in-memory must not be blocked by a degraded store")
+        #expect(coordinator.pendingSettingsNotice == .settingsWriteFailure, "the settings-scoped seam must surface the write failure")
 
         withExtendedLifetime(controller) {}
     }

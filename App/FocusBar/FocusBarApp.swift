@@ -55,6 +55,11 @@ enum AppComposition {
         /// a placeholder later replaced.
         let settingsController: SettingsController
         let settingsWindowController: SettingsWindowController
+        /// The SAME `SettingsFormModel` instance `settingsWindowController`'s hosted content
+        /// renders — exposed (review round 7, R7-4) so a test can drive a staged field edit/error
+        /// through it and observe `resyncContent`'s effect across a close/reopen, the same way
+        /// `openSettingsAction` below is exposed to drive the popover's Settings affordance.
+        let settingsFormModel: SettingsFormModel
         /// The SAME closure instance passed as `PopoverView.onOpenSettings` in the popover swap
         /// below — exposed so a test can invoke exactly what the popover's "Settings…" button
         /// would (review round 4, F6: the wiring that connects the popover's affordance to
@@ -173,7 +178,7 @@ enum AppComposition {
         return PersistenceWiring(
             coordinator: coordinator, lifecycleObserver: observer, restored: restored,
             settingsController: settingsController, settingsWindowController: settingsWindowController,
-            openSettingsAction: openSettingsAction
+            settingsFormModel: settingsFormModel, openSettingsAction: openSettingsAction
         )
     }
 
@@ -448,16 +453,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // immediately, skipping both the restore wait and `flushBeforeExit()` (review 2026-08-22,
         // F10). Publishing first closes it: the guard sees a real coordinator throughout.
         //
-        // THIS CALL SITE — not `makeStores` itself — is the actual reachable production caller,
-        // and it is unmechanized (review round 5, NEW-8): `isRunningUnitTests` guards this whole
-        // block off under `xcodebuild test` (see the guard a few lines above), so
-        // `CompositionPersistenceTests.makeStoresSharesOnePhysicalContainer` (F7) proves `makeStores`
-        // is single-container but cannot see a future edit that inlines a SECOND `ModelContainer(…)`
-        // call right here, one frame up. A source-text scan was tried and reverted (round 5): the
-        // sandboxed test host cannot read arbitrary files outside its container without hanging on a
-        // TCC prompt, so a text-based structural check is not safe to add without also relaxing the
-        // App Sandbox entitlement — a bigger tradeoff than this DoD line, deliberately not made here.
-        // Tracked as debt in `sad.md` §11 rather than mechanized.
+        // THIS CALL SITE — not `makeStores` itself — is the actual reachable production caller:
+        // `isRunningUnitTests` guards this whole block off under `xcodebuild test` (see the guard a
+        // few lines above), so `CompositionPersistenceTests.makeStoresSharesOnePhysicalContainer`
+        // (F7) proves `makeStores` is single-container but cannot see a future edit that inlines a
+        // SECOND `ModelContainer(…)` call right here, one frame up. An in-process test was tried and
+        // reverted (round 5): the sandboxed test host cannot read arbitrary files outside its
+        // container without hanging on a TCC prompt. The guard that DOES cover this call site lives
+        // outside the sandbox instead — `make vet`'s `check-single-settings-container` target, a
+        // build-time grep over this file, wired into `make test`'s prerequisites since review round
+        // 7 (R7-3) so it runs on every gate, not only a developer's manual `make vet`.
         let stores = AppComposition.makeStores(from: resolved)
         let coordinator = AppComposition.makePersistence(
             controller: controller, store: stores.session, settingsStore: stores.settings,

@@ -365,7 +365,23 @@ final class SessionPersistenceCoordinator {
             undurableNotices.insert(.settingsUnreadable)
             offerNoticeCandidate(.settingsUnreadable)
         }
-        guard let loaded else { return Self.deepWorkFallback }
+        guard let loaded else {
+            // `loaded == nil` with no throw is ordinarily just "no row yet" (a genuine fresh
+            // install) — silent by design (data-model.md). But when the store itself is degraded
+            // (`!isStoreDurable`, review round 7, R7-2), a nil read is indistinguishable from a
+            // fresh install for the WRONG reason: the fallback in-memory container never had the
+            // Engineer's row to begin with, so their real rhythm is being silently replaced with
+            // Deep Work's numbers. `.historyUnavailable` (set by `markStoreNotDurable()`) already
+            // tells the Engineer their HISTORY is at risk; it says nothing about the RHYTHM, so
+            // this queues the rhythm-scoped notice too — same copy, same recovery value, as the
+            // genuine-throw branch above, because from the Engineer's chair the two are the same
+            // fact: nothing durable could be read, so Deep Work's defaults were used instead.
+            if !isStoreDurable {
+                undurableNotices.insert(.settingsUnreadable)
+                offerNoticeCandidate(.settingsUnreadable)
+            }
+            return Self.deepWorkFallback
+        }
 
         var anyFieldInvalid = false
         let focusDuration = Self.validatedOrDeepWorkFallback(loaded.focusDuration, deepWork: RhythmPreset.deepWork.focusDuration, invalid: &anyFieldInvalid)

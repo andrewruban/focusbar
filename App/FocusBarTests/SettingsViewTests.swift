@@ -124,6 +124,21 @@ struct SettingsTimingNoteCopyTests {
     func notesAreDistinct() {
         #expect(SettingsTimingNoteFormatter.nextSegmentNote != SettingsTimingNoteFormatter.nextBoundaryNote)
     }
+
+    @Test("the notes state their own actual timing in plain language, not just distinct placeholder strings (review round 7, R7-12)")
+    func notesStateTheirOwnTiming() {
+        // `notesAreDistinct` above only proves the two constants differ — emptying both to "" and
+        // "x" would still pass it. AC-06 promises "the change is stated as applying from the next
+        // segment"; AC-07 promises the settings window "describes that timing distinctly rather
+        // than repeating the next-segment wording."
+        #expect(!SettingsTimingNoteFormatter.nextSegmentNote.isEmpty)
+        #expect(SettingsTimingNoteFormatter.nextSegmentNote.localizedCaseInsensitiveContains("next"))
+        #expect(!SettingsTimingNoteFormatter.nextBoundaryNote.isEmpty)
+        #expect(
+            !SettingsTimingNoteFormatter.nextBoundaryNote.localizedCaseInsensitiveContains("next focus or break"),
+            "AC-07: must not repeat AC-06's next-segment wording verbatim"
+        )
+    }
 }
 
 @Suite("RestoredRhythmField display copy (AC-09)")
