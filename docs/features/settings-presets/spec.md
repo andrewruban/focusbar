@@ -2,7 +2,7 @@
 status: Draft
 owner: "Andrii R"
 reviewers: ["Tech Lead", "Security Lead"]
-updated_at: "2026-08-23"
+updated_at: "2026-08-24"
 feature_size: "M"
 ---
 
@@ -222,8 +222,12 @@ the values it actually ran on
 segment — a focus running out with overtime off, the Engineer finishing an overtime, or a break running
 out — which is sooner than a duration change, and the settings window describes that timing distinctly
 rather than repeating the next-segment wording. Ending a focus early, converting to a break, and
-reopening the app are explicitly **not** such boundaries: after those, the session rests and waits for
-the Engineer regardless of the toggle
+reopening the app are explicitly **not** such boundaries. Ending a focus early and reopening the app
+both leave the session resting, waiting for the Engineer regardless of the toggle; converting to a
+break opens the break the Engineer explicitly asked for, not one auto-start chose — the session is not
+resting, but the toggle still played no part in what happened, so this is not the "sooner than a
+duration change" case either (amended, review round 8, R8-7: the engine opens the break immediately on
+`convertToBreak`, so "the session rests" was true of only two of the three cases)
 
 ### AC-08 (US-05) — domain invariant (a one-shot override stays one-shot)
 
@@ -343,7 +347,7 @@ user-visible location, and is never transmitted off the device
       the popover, or both? Default now: an inline note in the settings window naming the values in
       force for the current segment, shown only while they differ; the popover is unchanged. — owner:
       PM, due: before `sdd:tasks`. **Closed** (review round 4, F21 — the default shipped and this was
-      carried open past its due date): `SettingsView.timingNotes` (`nextSegmentNote`/`nextBoundaryNote`)
+      carried open past its due date): `SettingsView.timingNoteTexts` (`nextSegmentNote`/`nextBoundaryNote`)
       is exactly this — the popover carries no equivalent note.
 - [x] Is Custom purely derived by comparing the four numbers, or is a marker stored? Default now: purely
       derived — nothing extra is stored, so a stored label can never disagree with the numbers. —

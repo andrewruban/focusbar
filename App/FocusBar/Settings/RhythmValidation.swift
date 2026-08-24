@@ -61,10 +61,24 @@ enum ValidatedThreshold: Equatable {
 enum LongBreakThresholdValidator {
     static let errorMessage = "at least one focus must precede a long break"
 
+    /// A DISTINCT message for a count past `Int`'s range (review round 8, R8-6) — mirrors
+    /// `RhythmDurationValidator.overflowErrorMessage`'s reasoning: `errorMessage` claims the input
+    /// is below one, which is untrue of an overflowing (and therefore huge, positive) count, and
+    /// contradicts AC-04's own "no upper bound" text.
+    static let overflowErrorMessage = "that count is too large to store"
+
     static func validate(_ text: String) -> ValidatedThreshold {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
-        guard let value = Int(trimmed), value >= 1 else { return .invalid(errorMessage) }
-        return .valid(value)
+        if let value = Int(trimmed) {
+            return value >= 1 ? .valid(value) : .invalid(errorMessage)
+        }
+        // `Int(trimmed)` fails both for non-numeric text and for a numeric string past Int's range —
+        // distinguished via `Double` so an overflowing-but-positive count gets its own honest
+        // message instead of the untrue "at least one" (mirrors AC-03/G9's overflow handling).
+        if let asDouble = Double(trimmed), asDouble.isFinite, asDouble >= 1 {
+            return .invalid(overflowErrorMessage)
+        }
+        return .invalid(errorMessage)
     }
 
     static func validate(stored value: Int) -> ValidatedThreshold {

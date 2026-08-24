@@ -9,12 +9,13 @@ import FocusData
 /// sessions stored". test-plan.md's "## NFR validation (load)" section assigned this to T11 and it
 /// was never written (review 2026-08-05, F14).
 ///
-/// Measured scope: `restore()` against an already-open, pre-seeded 1000-record store — not
-/// launch-to-first-render through the real composition root. `ModelContainer` construction and
-/// migration-plan resolution (paid on the real launch path, `AppComposition.makeStoreContainer`)
-/// are outside this budget and are **currently unmeasured and untracked**: a schema change that
-/// makes opening a 1000-record store expensive would blow the §6 budget in production without
-/// failing this test (review round 18, F161).
+/// `restoreLatencyAtOneThousandRecords` below measures `restore()` against an already-open,
+/// pre-seeded 1000-record store — not launch-to-first-render through the real composition root.
+/// `ModelContainer` construction and migration-plan resolution were once outside any budget in
+/// this suite (review round 18, F161) — that gap is now closed by this suite's own
+/// `launchToCorrectStateIncludingStoreOpen`, which drives the real launch path including store
+/// open (T15; corrected here, review round 8, R8-15, after this header was found still claiming
+/// the gap as open a sibling test in the same file had already closed).
 ///
 /// That is a *different* cost from `spec.md` §8's F18 item, which tracks the whole-history
 /// `loadHistory` decode — that one runs inside `restore()` via `checkHistoryForDamage`, so it is

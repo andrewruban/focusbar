@@ -2,7 +2,7 @@
 status: Draft
 owner: "Backend Lead"
 reviewers: ["Tech Lead"]
-updated_at: "2026-08-22"
+updated_at: "2026-08-24"
 feature_size: "M"
 ---
 
@@ -64,8 +64,11 @@ the adapter never inserting a second row (an upsert-only API surface on `Setting
 makes "exactly one row" true — no database-level singleton primitive exists to lean on instead. No
 `CHECK` constraints on the four floor-only rules (`> 0` / `>= 1`): the repo's other tables don't use
 `CHECK` either, and `AC-03`/`AC-04` are enforced by the settings window on input, `AC-04b` by
-`SettingsStore`/`SettingsController` on read-back — the same input-boundary-validation convention
-`FocusCore` already follows.
+`SessionPersistenceCoordinator.loadSettingsAtLaunch` (via `RhythmDurationValidator`/
+`LongBreakThresholdValidator`) on read-back — corrected, review round 8, R8-17: `SettingsStore`
+only sanitizes a non-finite/out-of-range *seconds* value down to `.zero` before the floor check
+ever runs; it does not itself enforce the floor rule, and `SettingsController` performs no
+validation at all — the same input-boundary-validation convention `FocusCore` already follows.
 
 ## What is deliberately **not** a stored entity
 

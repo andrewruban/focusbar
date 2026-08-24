@@ -30,6 +30,11 @@ struct SettingsWindowControllerTests {
         let sut = SettingsWindowController(settingsController: makeSettingsController()) {
             AnyView(EmptyView())
         }
+        // Discard the window this case creates (review round 8, R8-10 — extends R7-17's fix,
+        // previously applied to only one of these cases): `isReleasedWhenClosed = false` (the
+        // production singleton-window guarantee) means the window otherwise stays alive, visible,
+        // and activating the app for the rest of the run.
+        defer { sut.window?.close() }
 
         sut.show()
         let first = sut.window
@@ -45,6 +50,7 @@ struct SettingsWindowControllerTests {
         let sut = SettingsWindowController(settingsController: makeSettingsController()) {
             AnyView(EmptyView())
         }
+        defer { sut.window?.close() } // review round 8, R8-10
         sut.show()
         // `canBecomeKey` is a static property of any titled NSWindow and stays true even if
         // `show()` never called `makeKeyAndOrderFront` — `isKeyWindow` is the actual outcome AC-01b
@@ -123,6 +129,7 @@ struct SettingsWindowControllerTests {
                 storedRhythmAtLaunch: settingsController.stagedSettings
             ))
         }
+        defer { sut.window?.close() } // review round 8, R8-10
         sut.show()
         let contentView = try #require(sut.window?.contentView)
         contentView.layoutSubtreeIfNeeded()
@@ -179,6 +186,7 @@ struct SettingsWindowControllerTests {
         let sut = SettingsWindowController(settingsController: settingsController) {
             AnyView(EmptyView())
         }
+        defer { sut.window?.close() } // review round 8, R8-10 — the assertions below leave it open by design
         sut.show()
 
         sut.window?.performClose(nil)

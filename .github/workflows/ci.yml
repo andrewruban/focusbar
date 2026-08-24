@@ -1,13 +1,17 @@
 # CI — build + test on every PR and push to main (ROADMAP.md Month 1 DevOps).
 #
-# Two jobs mirror the two local gates:
-#   core — `make test`: FocusCore package suite via SwiftPM (Swift Testing).
-#          The Makefile's CLT-only search-path flags are no-ops on the runner's full Xcode.
-#   app  — XcodeGen → `xcodebuild test`: FocusBar target build + 45 app tests.
+# Two jobs (review round 8, R8-20 corrected this comment — `make test` has run
+# check-single-settings-container + the FocusCore/FocusData package suites + the full app bundle
+# since review round 7, R7-3, not "FocusCore package suite" alone as this comment previously
+# claimed; the app-bundle test count is 300+, not 45):
+#   core — `make test`: the AC-12 container guard, both SwiftPM package suites, AND the app
+#          bundle (test-app depends on xcodegen — installed here for that reason, not only for
+#          Xcode's own benefit). The Makefile's CLT-only search-path flags are no-ops on the
+#          runner's full Xcode.
+#   app  — XcodeGen → `xcodebuild test` directly (not through `make`): a second, independent run
+#          of the app bundle that also produces the .xcresult artifact monthly reports collect
+#          (see scripts/reports/collect-evidence.sh) — `make test-app` alone doesn't produce one.
 #          Code signing is disabled in project.yml, so no certificates are needed.
-#
-# The app job uploads the .xcresult bundle so monthly reports can collect it
-# into reports/YYYY-MM/test-results/ (see scripts/reports/collect-evidence.sh).
 
 name: CI
 
@@ -24,13 +28,18 @@ concurrency:
 
 jobs:
   core:
-    name: FocusCore tests (SwiftPM)
+    name: make test (packages + app bundle + AC-12 guard)
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Swift version
         run: swift --version
-      - name: Run FocusCore test suite
+      - name: Install XcodeGen
+        # `make test` depends on `test-app`, which runs `xcodegen generate` (review round 8,
+        # R8-20) — without this, whether the job could even reach the package suites depended on
+        # xcodegen happening to be preinstalled on the runner image, which was never verified.
+        run: brew install xcodegen
+      - name: Run make test
         run: make test
 
   app:
@@ -49,6 +58,7 @@ jobs:
             -project FocusBar.xcodeproj \
             -scheme FocusBar \
             -destination 'platform=macOS' \
+            -parallel-testing-enabled NO \
             -resultBundlePath TestResults.xcresult \
             | tee xcodebuild-test.log
       - name: Upload test results

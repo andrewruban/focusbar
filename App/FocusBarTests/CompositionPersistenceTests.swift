@@ -444,6 +444,45 @@ struct CompositionPersistenceTests {
         withExtendedLifetime(controller) {}
     }
 
+    @Test("handleShouldTerminate — the seam applicationShouldTerminate calls — derives awaitingSettingsCommit from the settings window controller itself, not a hand-passed handle (review round 8, R8-4b)")
+    func handleShouldTerminateDerivesSettingsCommitFromWindowController() async throws {
+        let clock = TestClock()
+        let store = SessionStore(container: try makeTestContainer())
+        let settingsStore = SpySettingsStoring()
+        await settingsStore.setWriteDelay(.milliseconds(100))
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
+        let notificationCenter = NotificationCenter()
+        let wiring = await AppComposition.wirePersistence(
+            controller: controller, menuBar: menuBar, store: store, settingsStore: settingsStore,
+            storeIsDurable: true, notificationCenter: notificationCenter
+        )
+
+        let windowController = wiring.settingsWindowController
+        windowController.show()
+        _ = windowController.windowShouldClose(windowController.window!)
+        #expect(windowController.pendingCloseCommit != nil, "sanity: the close produced a handle for handleShouldTerminate to find")
+
+        var replyCount = 0
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            _ = AppComposition.handleShouldTerminate(
+                coordinator: wiring.coordinator,
+                launchRestoreTask: wiring.restored,
+                settingsWindowController: windowController
+            ) { _ in
+                replyCount += 1
+                continuation.resume()
+            }
+        }
+
+        #expect(replyCount == 1)
+        let saved = await settingsStore.savedSettings
+        #expect(
+            saved.count == 1,
+            "handleShouldTerminate must derive settingsWindowController.pendingCloseCommit itself and await it — a broken derivation (e.g. passing nil) would let this reply before the write landed"
+        )
+        withExtendedLifetime(controller) {}
+    }
+
     @Test("a second close attempt while the first commit is still in flight does not spawn a second, overlapping write (review round 7, R7-6)")
     func overlappingCloseAttemptsDoNotDoubleCommit() async throws {
         let clock = TestClock()
@@ -538,13 +577,18 @@ struct CompositionSettingsWiringTests {
         }
     }
 
-    @Test("a corrupted stored field is sanitized end-to-end through wirePersistence — a started segment never latches it (AC-04b, review round 7, R7-5)")
+    @Test("corrupted stored fields are sanitized end-to-end through wirePersistence — a started segment never latches any of them (AC-04b, review round 7, R7-5; strengthened round 8, R8-11)")
     func corruptedStoredFieldNeverReachesAStartedSegment() async throws {
         let container = try makeTestContainer()
         let context = ModelContext(container)
+        // THREE corrupted fields at once (review round 8, R8-11 — the prior version corrupted only
+        // `focusSeconds`, leaving `shortBreakSeconds`/`longBreakSeconds` never exercised on this
+        // end-to-end path), leaving `focusesBeforeLongBreak` and both toggles valid so the test can
+        // isolate the duration-field sanitization from the threshold validator's own path.
         context.insert(StoredSettings(
             focusSeconds: -1, // corrupted
-            shortBreakSeconds: 300, longBreakSeconds: 900,
+            shortBreakSeconds: -1, // corrupted
+            longBreakSeconds: .nan, // corrupted
             focusesBeforeLongBreak: 4, overtimeEnabled: false, autoStartEnabled: true
         ))
         try context.save()
@@ -566,10 +610,50 @@ struct CompositionSettingsWiringTests {
         // into the RUNNING `SessionController`, not a value this test constructs by hand.
         controller.start(focusDuration: wiring.settingsController.focusDuration, title: nil)
 
+        // `lastAppliedSettings` — not the argument just echoed back above — is what
+        // `PopoverView.focusPicker` offers and what every LATER segment in the cycle latches
+        // (`start`'s own doc: "the other five values come from... lastAppliedSettings"). Checking
+        // only the argument-echo, as the prior version of this test did, cannot distinguish
+        // "wirePersistence actually sanitized the stored row" from "start's own fallback happened
+        // to produce the same number" — this checks the field a later segment would actually read.
+        let applied = try #require(controller.lastAppliedSettings)
+        #expect(applied.focusDuration == RhythmPreset.deepWork.focusDuration, "the corrupted focus field must never reach lastAppliedSettings")
+        #expect(applied.shortBreakDuration == RhythmPreset.deepWork.shortBreakDuration, "the corrupted short-break field must never reach lastAppliedSettings")
+        #expect(applied.longBreakDuration == RhythmPreset.deepWork.longBreakDuration, "the NaN long-break field must never reach lastAppliedSettings")
+
         #expect(
             controller.state == .focus(remaining: RhythmPreset.deepWork.focusDuration),
             "the corrupted -1s field must never reach a running segment — bypassing the coordinator's validation on the launch path (calling settingsStore.loadSettings() directly instead of loadSettingsAtLaunch) would latch the corrupted value here with the rest of the gate green"
         )
+    }
+
+    @Test("a settings commit that times out on close surfaces AC-10's notice through the REAL coordinator wiring, not just a hand-wired stub (review round 8, R8-1)")
+    func timedOutCloseCommitSurfacesNoticeThroughProductionWiring() async throws {
+        let clock = TestClock()
+        let store = SessionStore(container: try makeTestContainer())
+        let settingsStore = SpySettingsStoring()
+        await settingsStore.setWriteDelay(.seconds(10)) // never resolves within the injected timeout below
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
+        let wiring = await AppComposition.wirePersistence(
+            controller: controller, menuBar: menuBar, store: store, settingsStore: settingsStore,
+            storeIsDurable: true, settingsCommitTimeout: .milliseconds(30)
+        )
+
+        let windowController = wiring.settingsWindowController
+        windowController.show()
+        _ = windowController.windowShouldClose(windowController.window!)
+        try await Task.sleep(for: .milliseconds(100)) // past the 30ms injected timeout
+
+        #expect(
+            wiring.coordinator.consecutiveSettingsWriteFailures >= 1,
+            "the timeout must count as a failure on the REAL coordinator, not only on a stub the test wires by hand"
+        )
+        await wiring.coordinator.refreshPendingNotice()
+        #expect(
+            wiring.coordinator.pendingSettingsNotice == .settingsWriteFailure,
+            "AC-10's notice must surface through the actual composition-root wiring — before R8-1's fix, this stayed nil through the whole visit"
+        )
+        withExtendedLifetime(controller) {}
     }
 
     @Test("committing a rhythm edit forwards it to the RUNNING SessionController, not only to the store (AC-06/AC-07, review round 4, F4)")
@@ -904,5 +988,26 @@ struct CompositionSettingsWiringTests {
         // target/action pair, not by calling the target directly.
         _ = settingsItem.target?.perform(settingsItem.action, with: settingsItem)
         #expect(windowController.hasWindow, "the menu item's own target/action must route to opening the settings window")
+    }
+
+    @Test("installAppMenu — the seam applicationDidFinishLaunching calls — actually assigns NSApp.mainMenu, not only builds a menu nobody installs (AC-01b, review round 8, R8-4a)")
+    func installAppMenuAssignsNSAppMainMenu() {
+        let originalMainMenu = NSApp.mainMenu
+        defer { NSApp.mainMenu = originalMainMenu }
+
+        let settingsController = SettingsController(loaded: AppSettings(
+            focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
+            longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4,
+            overtimeEnabled: true, autoStartEnabled: false
+        ))
+        let windowController = SettingsWindowController(settingsController: settingsController) { AnyView(EmptyView()) }
+        NSApp.mainMenu = nil
+
+        let target = AppComposition.installAppMenu(windowController: windowController)
+
+        let settingsItem = try! #require(NSApp.mainMenu?.items.first?.submenu?.items.first { $0.keyEquivalent == "," })
+        #expect(settingsItem.target === target, "the installed menu must carry the same target this call returned")
+        _ = settingsItem.target?.perform(settingsItem.action, with: settingsItem)
+        #expect(windowController.hasWindow, "invoking the item actually installed on NSApp.mainMenu must route to the real window controller")
     }
 }

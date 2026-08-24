@@ -97,7 +97,12 @@ enum AppComposition {
         storeIsDurable: Bool,
         notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
         coordinator existingCoordinator: SessionPersistenceCoordinator? = nil,
-        restoreTask existingRestoreTask: Task<Void, Never>? = nil
+        restoreTask existingRestoreTask: Task<Void, Never>? = nil,
+        /// Threaded into `SettingsWindowController`'s own `commitTimeout` (review round 8, R8-1) —
+        /// a test can inject a short bound to exercise the timeout path without a real 5s wait,
+        /// mirroring `terminate`'s own injectable `restoreTimeout`/`flushTimeout`. Production keeps
+        /// the same default `SettingsWindowController` already used.
+        settingsCommitTimeout: Duration = AppComposition.terminateRestoreTimeout
     ) async -> PersistenceWiring {
         let coordinator = existingCoordinator ?? makePersistence(
             controller: controller, store: store, settingsStore: settingsStore, storeIsDurable: storeIsDurable
@@ -138,12 +143,20 @@ enum AppComposition {
             controller?.applyCommittedSettings(settings)
             return succeeded
         }
+        // review round 8, R8-1: a hung write's timeout never reached `onCommit` above, so nothing
+        // told the coordinator the attempt failed — AC-10's notice stayed silent through the whole
+        // visit.
+        settingsController.onCommitTimeout = { [weak coordinator] in
+            coordinator?.noteSettingsCommitTimedOut()
+        }
         // Built once, outside the content closure (round 6, RD6-11): `makeContent()` below runs
         // only on the window's FIRST `show()` — reusing the SAME `SettingsFormModel` instance here
         // is what lets `resyncContent` reach back into it on every LATER `show()`, rather than the
         // model living only inside a closure the window controller can never revisit.
         let settingsFormModel = SettingsFormModel(controller: settingsController)
-        let settingsWindowController = SettingsWindowController(settingsController: settingsController) {
+        let settingsWindowController = SettingsWindowController(
+            settingsController: settingsController, commitTimeout: settingsCommitTimeout
+        ) {
             [weak controller, weak coordinator] in
             guard let controller else { return AnyView(EmptyView()) }
             return AnyView(SettingsView(
@@ -275,6 +288,28 @@ enum AppComposition {
         return .terminateLater
     }
 
+    /// `applicationShouldTerminate`'s full body (review round 8, R8-4b): extracted because nothing
+    /// could reach the delegate method directly — no test constructs `AppDelegate` (see its own
+    /// comment on `isRunningUnitTests`) — so a broken derivation of `awaitingSettingsCommit` (the
+    /// exact wiring F12 depends on: `settingsWindowController?.pendingCloseCommit`) was asserted by
+    /// no test; `terminateAwaitsSettingsCloseCommitBeforeReplying` passed the handle to `terminate`
+    /// by hand instead of letting production derive it from the window controller. Mirrors
+    /// `wirePersistence`'s own extraction (F34) for the same reason.
+    @MainActor
+    static func handleShouldTerminate(
+        coordinator: SessionPersistenceCoordinator?,
+        launchRestoreTask: Task<Void, Never>?,
+        settingsWindowController: SettingsWindowController?,
+        reply: @escaping @MainActor (Bool) -> Void
+    ) -> NSApplication.TerminateReply {
+        terminate(
+            coordinator: coordinator,
+            awaiting: launchRestoreTask,
+            awaitingSettingsCommit: settingsWindowController?.pendingCloseCommit,
+            reply: reply
+        )
+    }
+
     /// A `ModelContainer` plus whether it is the real on-disk one.
     struct ResolvedStore {
         let container: ModelContainer
@@ -329,7 +364,7 @@ enum AppComposition {
     /// `wirePersistence` directly, so a future edit introducing a second container there could not
     /// have been caught by anything (review round 4, F7: mutation-verified, gate stayed green).
     /// Pulling the two-line construction out to a named, directly-callable function makes it
-    /// reachable by `CompositionPersistenceTests.makeStoresSharesOnePhysicalContainer`.
+    /// reachable by `CompositionSettingsWiringTests.makeStoresSharesOnePhysicalContainer`.
     static func makeStores(from resolved: ResolvedStore) -> (session: SessionStore, settings: SettingsStore) {
         (SessionStore(container: resolved.container), SettingsStore(container: resolved.container))
     }
@@ -364,6 +399,22 @@ extension AppComposition {
         settingsItem.target = target
         appMenu.addItem(settingsItem)
         return mainMenu
+    }
+
+    /// Builds the target + menu bound to `windowController` and installs it as `NSApp.mainMenu`
+    /// (review round 8, R8-4a): extracted from `applicationDidFinishLaunching`'s `Task` tail
+    /// because nothing could reach it there — no test observed PRODUCTION performing the
+    /// `NSApp.mainMenu` assignment, only tests that built their own target and called
+    /// `makeAppMenu` directly (mutation-verified: deleting the delegate's whole target+assignment
+    /// block left the gate green). Mirrors `wirePersistence`'s own extraction (F34) for the same
+    /// reason. Returns the target so the caller can retain it — an `NSMenuItem`'s `target` is not
+    /// itself a strong reference.
+    @MainActor
+    @discardableResult
+    static func installAppMenu(windowController: SettingsWindowController) -> SettingsMenuTarget {
+        let target = SettingsMenuTarget { [weak windowController] in windowController?.show() }
+        NSApp.mainMenu = makeAppMenu(target: target)
+        return target
     }
 }
 
@@ -455,7 +506,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         //
         // THIS CALL SITE — not `makeStores` itself — is the actual reachable production caller:
         // `isRunningUnitTests` guards this whole block off under `xcodebuild test` (see the guard a
-        // few lines above), so `CompositionPersistenceTests.makeStoresSharesOnePhysicalContainer`
+        // few lines above), so `CompositionSettingsWiringTests.makeStoresSharesOnePhysicalContainer`
         // (F7) proves `makeStores` is single-container but cannot see a future edit that inlines a
         // SECOND `ModelContainer(…)` call right here, one frame up. An in-process test was tried and
         // reverted (round 5): the sandboxed test host cannot read arbitrary files outside its
@@ -489,20 +540,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.lifecycleObserver = wiring.lifecycleObserver
             self.settingsController = wiring.settingsController
             self.settingsWindowController = wiring.settingsWindowController
-
-            let target = SettingsMenuTarget { [weak windowController = wiring.settingsWindowController] in
-                windowController?.show()
-            }
-            self.settingsMenuTarget = target
-            NSApp.mainMenu = AppComposition.makeAppMenu(target: target)
+            self.settingsMenuTarget = AppComposition.installAppMenu(windowController: wiring.settingsWindowController)
         }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        AppComposition.terminate(
+        AppComposition.handleShouldTerminate(
             coordinator: persistenceCoordinator,
-            awaiting: launchRestoreTask,
-            awaitingSettingsCommit: settingsWindowController?.pendingCloseCommit
+            launchRestoreTask: launchRestoreTask,
+            settingsWindowController: settingsWindowController
         ) { success in
             NSApp.reply(toApplicationShouldTerminate: success)
         }

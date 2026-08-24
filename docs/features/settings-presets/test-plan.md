@@ -2,7 +2,7 @@
 status: Draft
 owner: "Andrii R"
 reviewers: ["Tech Lead", "Backend Lead"]
-updated_at: "2026-08-22"
+updated_at: "2026-08-24"
 feature_size: "M"
 ---
 

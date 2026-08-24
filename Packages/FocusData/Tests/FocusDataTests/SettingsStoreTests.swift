@@ -102,8 +102,8 @@ struct SettingsStoreTests {
         #expect(loaded.shortBreakDuration <= .zero)
     }
 
-    @Test("a stored duration exactly at the overflow ceiling is still accepted — only strictly past it is not (review round 7, R7-13)")
-    func atTheOverflowCeilingBoundaryIsStillAccepted() async throws {
+    @Test("a stored duration one second below the overflow ceiling is still accepted (review round 7, R7-13; renamed round 8, R8-9 — the ceiling itself is strictly excluded, see the sibling test below)")
+    func justBelowTheOverflowCeilingIsStillAccepted() async throws {
         let container = try makeTestStoreContainer()
         let context = ModelContext(container)
         context.insert(makeStoredSettings(shortBreakSeconds: SettingsStore.maxFiniteSeconds - 1))
@@ -112,6 +112,25 @@ struct SettingsStoreTests {
         let store = SettingsStore(container: container)
         let loaded = try #require(try await store.loadSettings())
         #expect(loaded.shortBreakDuration == .seconds(SettingsStore.maxFiniteSeconds - 1))
+    }
+
+    @Test("a stored duration exactly AT the overflow ceiling is rejected, not accepted — safeDuration's guard is a strict less-than (review round 8, R8-9)")
+    func exactlyAtTheOverflowCeilingIsRejected() async throws {
+        // The prior test's name claimed this case ("exactly at the ceiling") was still accepted,
+        // but `safeDuration`'s own guard is `abs(seconds) < maxFiniteSeconds` — strict, so equality
+        // is excluded. That prior test in fact stored `maxFiniteSeconds - 1`, one below the
+        // boundary it named; this test covers the boundary itself.
+        let container = try makeTestStoreContainer()
+        let context = ModelContext(container)
+        context.insert(makeStoredSettings(shortBreakSeconds: SettingsStore.maxFiniteSeconds))
+        try context.save()
+
+        let store = SettingsStore(container: container)
+        let loaded = try #require(try await store.loadSettings())
+        #expect(
+            loaded.shortBreakDuration <= .zero,
+            "a value exactly at the ceiling must be treated the same as one past it — sanitized to .zero, not latched"
+        )
     }
 
     @Test("a non-finite stored duration never traps — it surfaces as non-positive instead")

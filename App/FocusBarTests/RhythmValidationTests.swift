@@ -1,5 +1,6 @@
 import Testing
 import FocusCore
+import FocusData
 @testable import FocusBar
 
 /// T4: AC-03 (duration floor) and AC-04 (threshold floor) — the same floor-only rule applies
@@ -49,6 +50,29 @@ struct RhythmDurationValidatorTests {
             // accepted
         } else {
             Issue.record("a large duration must not be rejected")
+        }
+    }
+
+    @Test("minutes converting to seconds AT OR PAST the shared ceiling are rejected; minutes clearly below it are accepted (review round 8, R8-9)")
+    func atOrPastTheCeilingIsRejectedJustBelowIsAccepted() {
+        // Hitting the ceiling's EXACT floating-point value through a minutes-typed string is not
+        // meaningful to assert — `minutes * 60` round-trips through Double, so the nearest
+        // representable value straddles the ceiling by a few ULPs either way depending on the
+        // input's own decimal representation. What matters, and what this pins, is the same
+        // strict-less-than semantics `SettingsStore.safeDuration`'s sibling test now covers
+        // directly in seconds: a value AT OR PAST the ceiling must never be `.valid`.
+        let maxSeconds = SettingsStore.maxFiniteSeconds
+        let pastMinutes = String((maxSeconds + 1) / 60)
+        guard case .invalid(let message) = RhythmDurationValidator.validate(pastMinutes) else {
+            Issue.record("a value at or past the ceiling must be rejected")
+            return
+        }
+        #expect(message == RhythmDurationValidator.overflowErrorMessage)
+
+        let belowMinutes = String((maxSeconds - 1000) / 60)
+        guard case .valid = RhythmDurationValidator.validate(belowMinutes) else {
+            Issue.record("a value clearly below the ceiling must still be accepted")
+            return
         }
     }
 
@@ -105,5 +129,11 @@ struct LongBreakThresholdValidatorTests {
     @Test("a valid stored threshold round-trips")
     func validStoredThreshold() {
         #expect(LongBreakThresholdValidator.validate(stored: 4) == .valid(4))
+    }
+
+    @Test("an integer-overflow input is rejected with a DISTINCT message, not the untrue 'at least one' wording — AC-04's own 'no upper bound' claim, mirroring AC-03/G9's overflowErrorMessage (review round 8, R8-6)")
+    func overflowingCountRejectedWithDistinctMessage() {
+        #expect(LongBreakThresholdValidator.validate("99999999999999999999") == .invalid(LongBreakThresholdValidator.overflowErrorMessage))
+        #expect(LongBreakThresholdValidator.overflowErrorMessage != LongBreakThresholdValidator.errorMessage)
     }
 }

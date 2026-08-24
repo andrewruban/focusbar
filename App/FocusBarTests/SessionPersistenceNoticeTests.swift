@@ -98,4 +98,40 @@ struct NoticeBannerViewTests {
         let text = NoticeBannerView.text(for: .restoreBanner)
         #expect(text.localizedCaseInsensitiveContains("resum"))
     }
+
+    @Test("AC-11's history-unreadable copy states BOTH halves of the required claim, not just distinctness (review round 8, R8-5)")
+    func historyUnavailableCopyStatesBothHalves() {
+        // `distinctCopyPerKind` above only proves this string differs from every other kind's — a
+        // mutation reducing it to any other non-empty placeholder ("x1") still passes that test.
+        // AC-11 requires the message to say the history "could not be opened and has not been
+        // discarded" — both halves, since the second is what tells the Engineer nothing was lost.
+        let text = NoticeBannerView.text(for: .historyUnavailable)
+        #expect(text.localizedCaseInsensitiveContains("history"))
+        #expect(
+            text.localizedCaseInsensitiveContains("open") || text.localizedCaseInsensitiveContains("read"),
+            "must name the actual failure — the history couldn't be opened"
+        )
+        #expect(
+            text.localizedCaseInsensitiveContains("discard") || text.localizedCaseInsensitiveContains("hasn't"),
+            "must state the history was NOT discarded, distinguishing this from a session-loss warning (AC-11 vs AC-10)"
+        )
+    }
+
+    @Test("AC-04b's total-read-failure copy names the rhythm and the fallback, not just distinctness (review round 8, R8-5)")
+    func settingsUnreadableCopyNamesRhythmAndFallback() {
+        let text = NoticeBannerView.text(for: .settingsUnreadable)
+        #expect(text.localizedCaseInsensitiveContains("rhythm"))
+        #expect(
+            text.localizedCaseInsensitiveContains("read") || text.localizedCaseInsensitiveContains("couldn't"),
+            "must name the actual failure — nothing could be read at all"
+        )
+        #expect(
+            text.localizedCaseInsensitiveContains("deep work") || text.localizedCaseInsensitiveContains("default"),
+            "must name the recovery value used, distinguishing a total read failure from .corruptedSettings' partial one"
+        )
+        #expect(
+            text != NoticeBannerView.text(for: .corruptedSettings),
+            "AC-04b: a total read failure ('nothing was read') is a distinct fault from a per-field fallback ('part of') and must not share copy (review round 3, H4)"
+        )
+    }
 }

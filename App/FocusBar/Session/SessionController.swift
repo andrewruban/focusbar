@@ -318,7 +318,18 @@ final class SessionController {
     /// was closed, so `restoredValuesDiffering` must exclude `.focusDuration` while this is `true`
     /// (review round 2, G3). Reset to `false` on every segment-case change (`refresh()`); set by
     /// `start(focusDuration:title:)` itself, AFTER calling `refresh()`.
-    @ObservationIgnored private var isOneShotOverrideSegment = false
+    ///
+    /// `internal`, not `private` (review round 8, R8-4c): while `hasActiveSegment` is `false`
+    /// (i.e. `.idle`), nothing public reads this — `restoredValuesDiffering` and
+    /// `hasPendingSegmentRhythmChange` both gate on `hasActiveSegment` first — so a value R7-8's
+    /// throw-path guard left dirty after a REJECTED `start` is otherwise unobservable until the
+    /// NEXT genuine segment start, which unconditionally re-derives it anyway (`refresh()` resets
+    /// it to `false`, then `start`'s own success-path assignment supersedes that). `@testable
+    /// import` needs this visibility so a test can assert the value directly, in the narrow window
+    /// where the bug actually lives, instead of only through a later segment that would mask it
+    /// regardless of whether the guard is present. Mirrors `SessionPersistenceCoordinator`'s
+    /// `onDrainBegan` precedent for the same reason.
+    @ObservationIgnored var isOneShotOverrideSegment = false
 
     /// Whether a segment is currently active — counting or paused. `.idle` has nothing latched to
     /// compare against (a commit there simply becomes tomorrow's starting point, no note owed);
@@ -480,10 +491,14 @@ final class SessionController {
         if !wasActive && hasActiveSegment {
             // A new segment just started from rest: whatever is currently committed becomes its
             // baseline, so `hasPendingAutoStartChange` starts this segment clear and only flips once
-            // a LATER commit changes auto-start again.
+            // a LATER commit changes auto-start again. Unconditional — this always overwrites
+            // whatever `autoStartInEffectAtSegmentStart` held while resting, which is why there is
+            // no separate `!hasActiveSegment → nil` reset branch here: `hasPendingAutoStartChange`
+            // and its `against:` sibling both gate on `hasActiveSegment` first, so a stale value
+            // sitting there while inactive is read by nothing (review round 8, R8-8 — deleted after
+            // mutation-proving the whole app-bundle gate stays green with it removed; R7-7's
+            // `endingEarlyRestsWithNoPendingAutoStartNote` was pinning this exact unreachable line).
             autoStartInEffectAtSegmentStart = lastAppliedSettings?.autoStartEnabled
-        } else if !hasActiveSegment {
-            autoStartInEffectAtSegmentStart = nil
         } else if consultsAutoStart {
             // Active → active, but through a boundary that genuinely read live `autoStartEnabled`
             // (a focus/break completing via `tick`, or `finishOvertime`) — auto-start's current

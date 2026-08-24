@@ -51,6 +51,10 @@ import FocusCore
 
         sut.start(focusDuration: .zero, title: nil) // rejected by the engine (AC-07)
         #expect(sut.state == .idle, "the caught error must leave state exactly as it was")
+        #expect(
+            sut.isOneShotOverrideSegment == false,
+            "review round 8, R8-4c: asserted directly, in the window where the pre-R7-8 bug actually lived — reverting start's do/catch to an unconditional try? + engine.updateSettings(base) + isOneShotOverrideSegment = (focusDuration != base.focusDuration) sets this true here (.zero != the stored 1500s base), even though the start was rejected and nothing should have changed"
+        )
 
         // A genuine start afterward, at the stored duration, must behave as an ordinary,
         // non-override first segment — not one contaminated by bookkeeping the rejected attempt
@@ -277,10 +281,16 @@ import FocusCore
         sut.endEarly()
 
         #expect(sut.state == .awaitingNext(next: .shortBreak), "AC-07: the session rests, waiting for the Engineer")
-        #expect(
-            !sut.hasPendingAutoStartChange,
-            "no segment is active while resting at awaitingNext — unlike convertToBreak (which lands in a still-RUNNING break, so auto-start still governs a real upcoming boundary), nothing here will read auto-start automatically; startNext() is an explicit Engineer action that simply reads whatever is currently committed, owing no advance notice"
-        )
+        // `hasPendingAutoStartChange` gates on `hasActiveSegment` first, so this is guaranteed the
+        // moment `state` becomes `.awaitingNext` — it does not exercise any separate bookkeeping
+        // reset (review round 8, R8-8: the `!hasActiveSegment → nil` reset this test used to pin
+        // was mutation-proven unreachable and deleted from `refresh()`; nothing reads
+        // `autoStartInEffectAtSegmentStart` while inactive). Kept as a direct statement of AC-07's
+        // behavioral claim — unlike convertToBreak (which lands in a still-RUNNING break, so
+        // auto-start still governs a real upcoming boundary), nothing here reads auto-start
+        // automatically; startNext() is an explicit Engineer action that simply reads whatever is
+        // currently committed, owing no advance notice.
+        #expect(!sut.hasPendingAutoStartChange)
     }
 
     @Test("a launch-seed commit (no live Engineer edit) never raises the AC-06 note by itself (review round 2, G3)")

@@ -135,6 +135,11 @@ struct SettingsTimingNoteCopyTests {
         #expect(SettingsTimingNoteFormatter.nextSegmentNote.localizedCaseInsensitiveContains("next"))
         #expect(!SettingsTimingNoteFormatter.nextBoundaryNote.isEmpty)
         #expect(
+            SettingsTimingNoteFormatter.nextBoundaryNote.localizedCaseInsensitiveContains("carries itself")
+                || SettingsTimingNoteFormatter.nextBoundaryNote.localizedCaseInsensitiveContains("following segment"),
+            "AC-07: must name the actual timing (the current session next carrying itself into the following segment), not just any non-empty string — mutation-proven (review round 8, R8-12): blanking the constant to a placeholder previously left the whole gate green"
+        )
+        #expect(
             !SettingsTimingNoteFormatter.nextBoundaryNote.localizedCaseInsensitiveContains("next focus or break"),
             "AC-07: must not repeat AC-06's next-segment wording verbatim"
         )

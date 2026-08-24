@@ -2,10 +2,13 @@ import Foundation
 import Observation
 import FocusCore
 
-/// The **only** path to the `SessionStoring` store (ADR-0004, sad.md §5) — every write, whether
-/// triggered by a transition, restore, wake, or exit, goes through this type. That is not
-/// tidiness: it is the component that counts *consecutive* write failures for AC-10, so a write
-/// that bypassed it would be a failure nothing counts.
+/// The **only** path to EITHER durable store — `SessionStoring` and, since T6, `SettingsStoring`
+/// too (ADR-0004, sad.md §5; widened review round 8, R8-18, which found this doc still scoped to
+/// one store after the other was added — `commitSettings`'s own doc already stated the wider
+/// truth) — every write, whether triggered by a transition, restore, wake, exit, or a settings
+/// commit, goes through this type. That is not tidiness: it is the component that counts
+/// *consecutive* write failures for AC-10, independently for each store, so a write that bypassed
+/// it would be a failure nothing counts.
 @MainActor
 @Observable
 final class SessionPersistenceCoordinator {
@@ -470,6 +473,22 @@ final class SessionPersistenceCoordinator {
         undurableNotices.insert(.settingsWriteFailure)
         offerNoticeCandidate(.settingsWriteFailure)
         return false
+    }
+
+    /// Told that a settings commit-on-close attempt timed out (review round 8, R8-1) — the write
+    /// itself may still land later (the loser of `SettingsWindowController.commitOrTimeout`'s race
+    /// keeps running in the background, per that function's own doc), but AC-10 requires the
+    /// Engineer see a failure notice at the moment they closed the window on unconfirmed data, not
+    /// silently after the fact. Before this existed, the timeout branch resumed `false` without
+    /// telling the coordinator anything: `pendingSettingsNotice` stayed `nil` and
+    /// `consecutiveSettingsWriteFailures` stayed 0 for the whole visit, contradicting
+    /// `commitOrTimeout`'s own doc comment ("the Engineer sees the same failure notice a fast
+    /// rejection would show"). Mirrors `commitSettings`'s failure bookkeeping without touching the
+    /// store, since no store call is involved on this path.
+    func noteSettingsCommitTimedOut() {
+        consecutiveSettingsWriteFailures += 1
+        undurableNotices.insert(.settingsWriteFailure)
+        offerNoticeCandidate(.settingsWriteFailure)
     }
 
     /// Wires this coordinator to observe `controller`'s state changes. Called once, from the

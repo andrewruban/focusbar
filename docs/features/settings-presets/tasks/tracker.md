@@ -26,9 +26,11 @@
 ## Known incomplete, despite `done` above (review 2026-08-22, F18; review round 2, G7; review round 4, F19; round 6, RD6-5)
 
 `done` above means "the task's code + automated tests landed," not "every DoD line is checked."
-Four DoD items were never actually met and cannot be silently carried as `done` — the repo-wide
+Four DoD items were never actually met and cannot be silently carried as `done` — the
 single-container check under T14, previously the second unmet line there, was closed by round 6's
-`make vet` mechanization (RD6-6; see `tasks/T14-wire-composition-root.md`):
+`make vet` mechanization (RD6-6) and has run on every `make test` since round 7 (R7-3; see
+`tasks/T14-wire-composition-root.md`). Corrected round 8, R8-16: the check is scoped to
+`FocusBarApp.swift` only, not "repo-wide" as this note previously (over)claimed:
 
 - **T12** — "Manual click-through once merged" (window-level keyboard focus + no-Dock-icon check,
   `tasks/T12-settings-window-controller.md`), feeding spec §6's **Settings window first paint

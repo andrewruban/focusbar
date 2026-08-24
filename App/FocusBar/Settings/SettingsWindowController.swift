@@ -185,8 +185,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 let succeeded = await settingsController.commitOnClose()
                 await winner.resume(with: succeeded)
             }
-            Task {
+            Task { @MainActor in
                 try? await Task.sleep(for: timeout)
+                // Told explicitly (review round 8, R8-1) — without this, a timeout resumed `false`
+                // with nothing telling the coordinator, so `pendingSettingsNotice` stayed `nil` and
+                // the AC-10 counter stayed 0 for the rest of the visit, contradicting this
+                // function's own doc.
+                settingsController.onCommitTimeout?()
                 await winner.resume(with: false)
             }
         }

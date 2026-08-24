@@ -45,13 +45,20 @@ test-packages:
 # not SwiftPM. The project is generated from project.yml, so regenerate before testing to
 # pick up any newly added test file.
 #
-# `-parallel-testing-enabled NO` is load-bearing, not caution (review round 7, R7-16): the two
-# NFR benchmarks in this bundle — RestoreLatencyTests (≤500ms restore, ≤2000ms migration) and
-# SettingsWriteLatencyBenchmarkTests — time a real wall-clock window. RestoreLatencyTests' own
-# `.serialized` trait only keeps ITS cases from running concurrently with EACH OTHER; nothing
-# stopped Swift Testing's default cross-suite concurrency from interleaving other suites' work
-# inside that same timed window, making a red result indistinguishable from contention. Mirrors
-# `test-packages`' own `--no-parallel`, the same class of concern one layer up.
+# `-parallel-testing-enabled NO` is carried into CI too now (review round 8, R8-3), so the local
+# and CI gates run the identical command — but its actual effect on cross-suite isolation is
+# UNVERIFIED, not "load-bearing" as round 7 (R7-16) claimed: a direct measurement (running the
+# full app bundle with and without the flag, comparing every test-start/test-end event) found
+# IDENTICAL wall-clock timing and concurrency in both cases on this host. `-parallel-testing-
+# enabled` is documented as controlling xcodebuild's own multi-destination/multi-bundle
+# parallelism, not Swift Testing's in-process task-based scheduler — the two may simply be
+# different levers. RestoreLatencyTests' own `.serialized` trait only keeps ITS cases from
+# running concurrently with EACH OTHER; nothing currently stops Swift Testing's default
+# cross-suite concurrency from interleaving other suites' work inside RestoreLatencyTests' timed
+# windows (≤500ms restore, ≤2000ms migration), making a red result indistinguishable from
+# contention. Tracked as open debt in sad.md §11 — a real fix needs either an `.xctestplan` with
+# per-target parallelization disabled, or restructuring the timed suites under one `.serialized`
+# parent, neither attempted here yet.
 test-app:
 	xcodegen generate
 	set -o pipefail; xcodebuild test \
@@ -70,12 +77,18 @@ vet: check-single-settings-container
 # caller, `applicationDidFinishLaunching`, both derive `SessionStore`/`SettingsStore` from
 # that SAME resolved container and construct no `ModelContainer` of their own. A future edit
 # that inlines a second container anywhere in the file — including at the production call
-# site `CompositionPersistenceTests.makeStoresSharesOnePhysicalContainer` (F7) cannot see,
+# site `CompositionSettingsWiringTests.makeStoresSharesOnePhysicalContainer` (F7) cannot see,
 # since it never runs `applicationDidFinishLaunching` — pushes this count to 4 and fails here.
+#
+# Matches BOTH `ModelContainer(` and `.init(` bound to a `ModelContainer`-typed value (review
+# round 8, R8-2): the grep used to match only the bare-initializer spelling, so a second
+# container spelled `ModelContainer.init(` — or assigned through a typed `let x: ModelContainer
+# = try .init(...)` — walked straight past it. Mutation-verified: both spellings now trip the
+# guard.
 check-single-settings-container:
-	@count=$$(grep -v '^\s*//' App/FocusBar/FocusBarApp.swift | grep -c 'ModelContainer('); \
+	@count=$$(grep -v '^\s*//' App/FocusBar/FocusBarApp.swift | grep -Ec 'ModelContainer(\(|\.init\()'); \
 	if [ "$$count" -ne 3 ]; then \
-		echo "error: expected exactly 3 ModelContainer( call sites in FocusBarApp.swift (all inside makeStoreContainer), found $$count — a second container for settings would violate AC-12"; \
+		echo "error: expected exactly 3 ModelContainer( / .init( call sites in FocusBarApp.swift (all inside makeStoreContainer), found $$count — a second container for settings would violate AC-12"; \
 		exit 1; \
 	fi
 

@@ -595,6 +595,25 @@ struct SessionPersistenceCoordinatorSettingsWriteTests {
             "a write the Engineer is told failed must not simultaneously report zero consecutive failures"
         )
     }
+
+    @Test("a settings commit that times out counts as a failure and surfaces AC-10's notice, exactly as a fast rejection would (review round 8, R8-1)")
+    func timedOutCommitCountsAsFailureAndSurfacesNotice() async throws {
+        let store = SpySessionStoring()
+        let settingsStore = SpySettingsStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+
+        // No store call is involved on the timeout path — the write itself is still racing in the
+        // background (`SettingsWindowController.commitOrTimeout`'s doc) — so this is called
+        // directly, the same way the timeout branch calls it.
+        coordinator.noteSettingsCommitTimedOut()
+
+        #expect(coordinator.consecutiveSettingsWriteFailures == 1)
+        await coordinator.refreshPendingNotice()
+        #expect(
+            coordinator.pendingSettingsNotice == .settingsWriteFailure,
+            "a timeout must surface the same AC-10 notice a fast rejection would — silence here is exactly what R8-1 found: the Engineer sees nothing at all"
+        )
+    }
 }
 
 @MainActor
