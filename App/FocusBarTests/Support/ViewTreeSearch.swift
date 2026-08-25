@@ -17,3 +17,15 @@ func findAllButtons(in root: NSView) -> [NSButton] {
     for subview in root.subviews { result.append(contentsOf: findAllButtons(in: subview)) }
     return result
 }
+
+/// The `NSTextField` sibling of `findAllButtons` above (review round 11, R11-4) — unlike a
+/// SwiftUI `Button`'s label, a SwiftUI `TextField`'s placeholder DOES reach AppKit's own
+/// `placeholderString` on the bridged `NSTextField`, so this is verifiable headlessly, in a real
+/// hosted window, in a way `findAllButtons`'s label search is not.
+@MainActor
+func findAllTextFields(in root: NSView) -> [NSTextField] {
+    var result: [NSTextField] = []
+    if let field = root as? NSTextField { result.append(field) }
+    for subview in root.subviews { result.append(contentsOf: findAllTextFields(in: subview)) }
+    return result
+}

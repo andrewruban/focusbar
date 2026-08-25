@@ -325,17 +325,6 @@ final class SessionPersistenceCoordinator {
     @ObservationIgnored
     private(set) var consecutiveSettingsWriteFailures = 0
 
-    /// True from `noteSettingsCommitTimedOut()` until the SAME close attempt's real outcome
-    /// (success or failure) resolves through `commitSettings` (review round 10, R10-3): the two
-    /// can tell the coordinator about the same underlying write — the timeout speculatively, the
-    /// real result authoritatively — and without this, a write that timed out and THEN genuinely
-    /// failed was counted twice for one attempt (R9-1 only fixed the opposite ordering, where the
-    /// real write succeeds after the timeout already fired). Consulted, then cleared, by
-    /// `commitSettings`'s own failure branches so the real outcome always wins the count without
-    /// re-adding to it.
-    @ObservationIgnored
-    private var hasUnresolvedTimeoutFailure = false
-
     init(store: any SessionStoring, settingsStore: (any SettingsStoring)? = nil) {
         self.store = store
         self.settingsStore = settingsStore
@@ -456,7 +445,6 @@ final class SessionPersistenceCoordinator {
             // consecutive failures, the two disagreeing about the same event.
             if isStoreDurable {
                 consecutiveSettingsWriteFailures = 0
-                hasUnresolvedTimeoutFailure = false
                 undurableNotices.remove(.settingsWriteFailure)
                 // Checked against `pendingSettingsNotice`, not `pendingNotice` (NEW-1b): a session
                 // notice can outrank `.settingsWriteFailure` in the GLOBAL ranking while it is still
@@ -471,20 +459,9 @@ final class SessionPersistenceCoordinator {
             // Falls through: the write "succeeded" against a non-durable store, which is itself a
             // failure to persist the rhythm — counted here so the counter and the notice agree
             // about the same event (review round 3, H14).
-            //
-            // Both branches below skip the increment if the timeout side of THIS SAME attempt
-            // already counted it (review round 10, R10-3) — a write that timed out and then
-            // genuinely failed is still ONE failed write, not two; R9-1 only fixed the opposite
-            // ordering, where the real write succeeds after the timeout already fired.
-            if !hasUnresolvedTimeoutFailure {
-                consecutiveSettingsWriteFailures += 1
-            }
-            hasUnresolvedTimeoutFailure = false
+            consecutiveSettingsWriteFailures += 1
         } catch {
-            if !hasUnresolvedTimeoutFailure {
-                consecutiveSettingsWriteFailures += 1
-            }
-            hasUnresolvedTimeoutFailure = false
+            consecutiveSettingsWriteFailures += 1
         }
         // Either the write threw, or it "succeeded" against a non-durable (in-memory-fallback)
         // store — which discards the rhythm just as surely as a thrown error would. Both land on
@@ -508,14 +485,20 @@ final class SessionPersistenceCoordinator {
     /// `commitOrTimeout`'s own doc comment ("the Engineer sees the same failure notice a fast
     /// rejection would show"). Mirrors `commitSettings`'s failure bookkeeping without touching the
     /// store, since no store call is involved on this path.
+    ///
+    /// **Known, accepted double-count** (review round 10, R10-3; the attempted fix reverted round
+    /// 11, R11-2): if the same underlying write BOTH times out here AND later genuinely fails
+    /// through `commitSettings`, the counter increments twice for one attempt. Round 10 tried
+    /// reconciling the two with a boolean flag; that flag had no attempt identity, so it also
+    /// introduced a stuck-`true` case that silently swallowed a LATER, unrelated genuine failure —
+    /// a worse defect than the one it fixed, since `consecutiveSettingsWriteFailures` has no
+    /// production reader today (`onCommitTimeout` below fires the notice unconditionally,
+    /// independent of this counter) but its own doc promises exactness. A correct fix needs a real
+    /// per-attempt token threaded from `SettingsWindowController.commitOrTimeout` through both this
+    /// method and `commitSettings` — worth doing if a reader of this counter is ever added; not
+    /// worth the state until then.
     func noteSettingsCommitTimedOut() {
         consecutiveSettingsWriteFailures += 1
-        // Marks this count as provisional — the real write is still racing in the background and
-        // its own eventual outcome (via `commitSettings`) is what should own the count going
-        // forward: cleared there on success (self-heals to 0) or consulted-then-cleared on a
-        // genuine failure so the same underlying write is never counted twice (review round 10,
-        // R10-3).
-        hasUnresolvedTimeoutFailure = true
         undurableNotices.insert(.settingsWriteFailure)
         offerNoticeCandidate(.settingsWriteFailure)
     }

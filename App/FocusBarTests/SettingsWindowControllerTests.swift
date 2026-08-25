@@ -55,20 +55,24 @@ struct SettingsWindowControllerTests {
             AnyView(EmptyView())
         }
         defer { sut.window?.close() } // review round 8, R8-10
+        // Counts `activateApp` invocations rather than reading `NSApp.isActive` (review round 11,
+        // R11-6 — R10's C4 fix read `NSApp.isActive`, which is process-global and stays `true`
+        // once ANY earlier test in the run has activated the app, so neither call site was
+        // actually guarded, even run in isolation). Counting per `show()` call isolates each of
+        // `show()`'s two branches.
+        var activateCount = 0
+        sut.activateApp = { activateCount += 1 }
+
         sut.show()
         // `canBecomeKey` is a static property of any titled NSWindow and stays true even if
         // `show()` never called `makeKeyAndOrderFront` — `isKeyWindow` is the actual outcome AC-01b
         // requires ("taking focus"), not merely the window's own eligibility to receive it.
         #expect(sut.window?.isKeyWindow == true)
         #expect(sut.window?.isVisible == true)
-        // `NSApp.activate` is a SEPARATE call from `makeKeyAndOrderFront` on both `show()` branches
-        // — asserted here too (review round 10, R10 minors — C4) since neither call site was
-        // individually guarded before: deleting only the first-show activate, or only the
-        // reuse-branch one, each left this test green on its own.
-        #expect(NSApp.isActive, "the first show() must activate the app, not only key its own window")
+        #expect(activateCount == 1, "the first-show branch must activate the app")
 
-        sut.show() // the reuse branch — a SEPARATE NSApp.activate call site
-        #expect(NSApp.isActive, "re-showing an already-open window must activate the app too")
+        sut.show() // the reuse branch — a SEPARATE call site
+        #expect(activateCount == 2, "the reuse branch must activate the app too")
     }
 
     @Test("closing the window runs the SettingsController commit-on-close path exactly once")

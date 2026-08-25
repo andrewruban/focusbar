@@ -26,6 +26,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// cheap and `SettingsView` re-renders reactively via `@Observable` the moment it resolves.
     var onWillShow: (() -> Void)?
 
+    /// Injectable activation hook (review round 11, R11-6), defaulting to the real
+    /// `NSApp.activate`. `show()`'s two branches (first-show, reuse) each call this once — a test
+    /// asserting `NSApp.isActive` after the fact cannot tell which branch actually activated,
+    /// since `isActive` is process-global and stays `true` once ANY earlier test in the same run
+    /// has activated the app; counting invocations of this closure isolates each branch instead.
+    var activateApp: () -> Void = { NSApp.activate(ignoringOtherApps: true) }
+
     /// Resyncs the hosted content's own form-field text (and clears any stale inline error) before
     /// a REUSED window is brought forward (round 6, RD6-11): `makeContent()` below runs only once,
     /// on the window's first `show()` — on every later `show()` the SAME `SettingsView`/
@@ -55,7 +62,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         if let window {
             resyncContent?()
             window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+            activateApp()
             return
         }
         let hosting = NSHostingController(rootView: makeContent())
@@ -67,7 +74,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         newWindow.isReleasedWhenClosed = false
         window = newWindow
         newWindow.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        activateApp()
     }
 
     /// The close-commit's own handle, retained (not fire-and-forget) so `AppComposition.terminate`

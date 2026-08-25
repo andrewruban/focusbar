@@ -53,7 +53,15 @@ final class SettingsFormModel {
 
     func commitThresholdText() {
         switch LongBreakThresholdValidator.validate(thresholdText) {
-        case .valid(let value): thresholdError = nil; controller.setFocusesBeforeLongBreak(value)
+        case .valid(let value):
+            thresholdError = nil
+            controller.setFocusesBeforeLongBreak(value)
+            // Resyncs the displayed text to the accepted VALUE, not the raw typed spelling
+            // (review round 11, R11-12): R10-1 widened acceptance to whole numbers spelled in a
+            // way `Int.init(String)` doesn't parse (`"1e3"` commits as `1000`) — without this, the
+            // field kept showing the raw `"1e3"` after a successful commit, diverging from what
+            // was actually staged.
+            thresholdText = String(value)
         case .invalid(let message): thresholdError = message
         }
     }

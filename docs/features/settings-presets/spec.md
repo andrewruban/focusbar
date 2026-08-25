@@ -2,7 +2,7 @@
 status: Draft
 owner: "Andrii R"
 reviewers: ["Tech Lead", "Security Lead"]
-updated_at: "2026-08-24"
+updated_at: "2026-08-25"
 feature_size: "M"
 ---
 
@@ -181,7 +181,13 @@ message, never the "a positive length is required" one, since that value genuine
 **Then** the system blocks it and states plainly that at least one focus must precede a long break —
 naming the rule rather than silently clamping, because a threshold of zero would make every break a long
 one. The threshold is a whole number with no upper bound — only "at least one" is enforced, mirroring the
-durations' floor-only validation
+durations' floor-only validation. As with AC-03, the one exception is a crash-safety ceiling far past any
+realistic count (`Int`'s own range): a value past it is refused with its own distinct message, never the
+"at least one focus" one, since that value genuinely is at least one; a value that parses but is not a
+whole number (e.g. typed in scientific notation with a fractional component) gets a third, equally
+distinct message naming that rule instead (review round 8, R8-6; round 9, R9-3; round 10, R10-1; round
+11, R11-3 — amended here the same way AC-03 was amended in round 2, G9: the code's ceiling has existed
+since round 8, this text never caught up)
 
 ### AC-04b (US-03) — domain invariant (a corrupted stored value is never latched)
 

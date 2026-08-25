@@ -835,6 +835,7 @@ struct CompositionSettingsWiringTests {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("focusbar-settings-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) } // review round 11, R11-9
         let url = dir.appendingPathComponent("store.sqlite")
 
         do {
@@ -1009,6 +1010,7 @@ struct CompositionSettingsWiringTests {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("focusbar-makestores-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) } // review round 11, R11-9
         let url = dir.appendingPathComponent("store.sqlite")
 
         // The REAL production entry point (`applicationDidFinishLaunching` calls this exact

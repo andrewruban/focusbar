@@ -71,37 +71,58 @@ vet: check-single-settings-container
 # AC-12 mechanization (review round 5, NEW-8; round 6, RD6-6): a plain text-count guard, run
 # OUTSIDE the App Sandbox as a build-time script — not an in-process xcodebuild test, which
 # round 5 tried and reverted because the sandboxed test host hangs on a TCC prompt reading
-# arbitrary source files. `FocusBarApp.swift` legitimately calls `ModelContainer(` exactly
-# three times, all inside `AppComposition.makeStoreContainer` (the on-disk attempt, the
-# no-URL default, and the in-memory fallback) — `makeStores(from:)` and its one production
-# caller, `applicationDidFinishLaunching`, both derive `SessionStore`/`SettingsStore` from
-# that SAME resolved container and construct no `ModelContainer` of their own. A future edit
-# that inlines a second container anywhere in the file — including at the production call
-# site `CompositionSettingsWiringTests.makeStoresSharesOnePhysicalContainer` (F7) cannot see,
-# since it never runs `applicationDidFinishLaunching` — pushes this count to 4 and fails here.
+# arbitrary source files.
 #
-# Matches FOUR spellings (review round 10, R10-2 — round 9's R9-2 fix caught only the first
-# three): `ModelContainer(`, `ModelContainer.init(`, a typed-let/var of type `ModelContainer`
-# initialized through a bare `.init(` on the right-hand side (`let x: ModelContainer = try
-# .init(...)`), and — new this round — a function or computed property whose DECLARED RETURN TYPE
-# is `ModelContainer` (`-> ModelContainer`). Round 10 mutation-proved a helper shaped
-# `static func makeSettingsOnlyContainer(_:) throws -> ModelContainer { try .init(for: schema) }`
-# carries none of the first three spellings on any single line — its own construction is a bare
-# `.init(` with no `ModelContainer` token anywhere near it — yet is exactly a second container.
-# Swift requires an explicit return-type annotation on every named `func` (unlike closures), so
-# `-> ModelContainer` is unavoidable in source for ANY such helper, direct or indirect.
-# `makeStoreContainer` itself returns `ResolvedStore`, not `ModelContainer` — this alternative
-# adds no false hits against today's code.
+# Redesigned (review round 11, R11-1) from spelling enumeration to a TOKEN-SCOPE scan, after
+# four straight rounds (R8-2, R9-2, R10-2) each patched one more spelling of "construct a
+# ModelContainer" — a computed property (`static var x: ModelContainer { try .init(...) }`,
+# round 11's own bypass) carries none of the four previously-matched spellings, and the next
+# one wouldn't either. The question a spelling list can never fully answer — "is this text a
+# ModelContainer construction?" — has an easier, exactly-answerable sibling: "does the literal
+# token `ModelContainer` appear anywhere in this small file outside the one function that's
+# allowed to mention it at all?" `FocusBarApp.swift` has exactly one legitimate zone: the
+# `ResolvedStore` struct (whose `container: ModelContainer` field only ever holds the ONE
+# instance `makeStoreContainer` below it builds) through the end of `makeStoreContainer` itself
+# (the on-disk attempt, the no-URL default, the in-memory fallback). `makeStores(from:)` and its
+# one production caller, `applicationDidFinishLaunching`, both derive `SessionStore`/
+# `SettingsStore` from that SAME resolved container and mention `ModelContainer` nowhere — any
+# future edit that does, ANY spelling, is exactly the AC-12 violation this guards against.
 #
-# This remains a text scan, not a parser: it cannot see a `ModelContainer` built through a
-# type-erased return (e.g. `-> Any`, `-> some P`) or reflection. That residual is accepted and
-# tracked in sad.md §11, not claimed as closed.
-# Mutation-verified: all four spellings now trip the guard; a plain `-> ResolvedStore` (today's
-# real signature) does not.
+# The zone's bounds are computed structurally (awk brace-depth counting from `static func
+# makeStoreContainer`'s own line to where its brace depth returns to 0), not by a second guess
+# at spelling — comment lines are stripped first (`grep -v '^\s*//'`) so doc-comment mentions of
+# the word never count on either side of the line.
+#
+# Residual, honestly: still a text scan, not a parser — it cannot see a `ModelContainer` built
+# through a type-erased return (`-> Any`, `-> some P`) or reflection, where the literal token
+# never appears in this file at all. Tracked in sad.md §11.
+# Mutation-verified (round 11): the round-10 computed-property bypass, a typealias-then-use, and
+# a second construction appended to an already-matching line all now trip the guard; the current
+# 5 legitimate in-zone mentions (the struct field + the function's own 4) do not.
 check-single-settings-container:
-	@count=$$(grep -v '^\s*//' App/FocusBar/FocusBarApp.swift | grep -Ec 'ModelContainer(\(|\.init\()|:\s*ModelContainer\??\s*=\s*(try[?!]?\s*)?\.init\(|->\s*ModelContainer\??'); \
-	if [ "$$count" -ne 3 ]; then \
-		echo "error: expected exactly 3 ModelContainer( / .init( / typed-let-.init( / ->ModelContainer call sites in FocusBarApp.swift (all inside makeStoreContainer), found $$count — a second container for settings would violate AC-12"; \
+	@f=App/FocusBar/FocusBarApp.swift; \
+	read start end <<< "$$(awk ' \
+		/struct ResolvedStore \{/ { start=NR } \
+		/static func makeStoreContainer/ { infunc=1 } \
+		infunc { \
+			depth += gsub(/\{/,"{") - gsub(/\}/,"}"); \
+			if (depth==0) { end=NR; infunc=0 } \
+		} \
+		END { print start, end } \
+	' "$$f")"; \
+	if [ -z "$$start" ] || [ -z "$$end" ]; then \
+		echo "error: could not locate the ResolvedStore/makeStoreContainer zone in $$f — AC-12 guard cannot run"; \
+		exit 1; \
+	fi; \
+	total=$$(grep -v '^\s*//' "$$f" | grep -Ec '\bModelContainer\b'); \
+	inside=$$(sed -n "$${start},$${end}p" "$$f" | grep -v '^\s*//' | grep -Ec '\bModelContainer\b'); \
+	outside=$$((total - inside)); \
+	if [ "$$outside" -ne 0 ]; then \
+		echo "error: ModelContainer is mentioned $$outside time(s) outside makeStoreContainer's zone (lines $$start-$$end) in $$f — a second container for settings would violate AC-12"; \
+		exit 1; \
+	fi; \
+	if [ "$$inside" -ne 5 ]; then \
+		echo "error: expected exactly 5 ModelContainer mentions inside makeStoreContainer's zone (lines $$start-$$end), found $$inside — the guard's own expected shape has drifted"; \
 		exit 1; \
 	fi
 

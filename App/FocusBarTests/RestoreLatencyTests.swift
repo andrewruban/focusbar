@@ -105,11 +105,12 @@ struct RestoreLatencyTests {
             Issue.record("expected the seeded live snapshot to have restored .focus, got \(controller.state)")
         }
         // spec §6 and test-plan.md both word this row as "launch to correct MENU-BAR state" —
-        // asserted on the controller's state alone until now, never on the menu-bar title the row
-        // actually names (review round 10, R10 minors — D2).
+        // asserted positively against the real TitleFormatter output (review round 11, R11-7: the
+        // round-10 fix's `!contains("Ready")` passes for ANY non-idle string, including a blank
+        // title or the wrong non-idle state — it checks "not idle", not "correct").
         #expect(
-            menuBar.statusItem.button?.attributedTitle.string.contains("Ready") == false,
-            "the menu-bar title itself must reflect the restored .focus state, not just the controller"
+            menuBar.statusItem.button?.attributedTitle.string == TitleFormatter.attributedTitle(for: controller.state).string,
+            "the menu-bar title itself must match what the restored state actually formats to, not merely avoid the idle string"
         )
         withExtendedLifetime(controller) {}
     }

@@ -621,8 +621,8 @@ struct SessionPersistenceCoordinatorSettingsWriteTests {
         )
     }
 
-    @Test("a genuine write failure that ALSO raced past the timeout counts as exactly ONE failure, not two (review round 10, R10-3 — R9-1's fix only gated the false-notice-on-success ordering, leaving this one double-counted)")
-    func timedOutThenGenuinelyFailingWriteCountsOnce() async throws {
+    @Test("a genuine write failure that ALSO raced past the timeout counts twice — a known, accepted double-count, not silently reconciled (review round 11, R11-2 reverts round 10's R10-3 attempt: the reconciliation flag had no attempt identity, so it also silently swallowed an UNRELATED later attempt's genuine failure whenever an earlier write timed out and never resolved — a worse defect than the double-count it fixed, on a counter with no production reader today — see noteSettingsCommitTimedOut's doc)")
+    func timedOutThenGenuinelyFailingWriteCountsTwiceByDesign() async throws {
         let store = SpySessionStoring()
         let settingsStore = SpySettingsStoring()
         await settingsStore.setShouldThrowOnWrite(true)
@@ -632,6 +632,11 @@ struct SessionPersistenceCoordinatorSettingsWriteTests {
         // wins the race first, and the real (still-running-in-the-background) write is the one
         // that ultimately fails: `noteSettingsCommitTimedOut()` fires first (the timeout side),
         // then the real `commitSettings` call resolves afterward with the write's genuine outcome.
+        // The identical sequence also models the case R11-2 specifically found broken in round
+        // 10's reverted fix: a permanently-hung write (attempt A) followed by a wholly separate,
+        // later close attempt (attempt B) whose own write genuinely fails — with no attempt
+        // identity anywhere in this API, both scenarios are the same two calls, and BOTH failures
+        // must count.
         coordinator.noteSettingsCommitTimedOut()
         #expect(coordinator.consecutiveSettingsWriteFailures == 1, "sanity: the timeout itself counts once")
 
@@ -639,12 +644,12 @@ struct SessionPersistenceCoordinatorSettingsWriteTests {
 
         #expect(!succeeded)
         #expect(
-            coordinator.consecutiveSettingsWriteFailures == 1,
-            "one genuinely failed write must not be counted twice just because the timeout also fired for the same attempt"
+            coordinator.consecutiveSettingsWriteFailures == 2,
+            "the counter has no production reader today, so a rare double-count on one race is accepted rather than chased with more reconciliation state that risks silently swallowing a genuinely separate failure instead"
         )
     }
 
-    @Test("a write that times out and then genuinely SUCCEEDS still self-heals to zero (unchanged by R10-3's fix)")
+    @Test("a write that times out and then genuinely SUCCEEDS still self-heals to zero (unaffected by R11-2's revert — the success branch's reset was never gated on the removed flag)")
     func timedOutThenGenuinelySucceedingWriteSelfHeals() async throws {
         let store = SpySessionStoring()
         let settingsStore = SpySettingsStoring()
@@ -906,6 +911,7 @@ struct SettingsPresetsFaultInjectionTests {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("focusbar-corrupt-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) } // review round 11, R11-9
         let url = dir.appendingPathComponent("store.sqlite")
         try Data("not a valid sqlite file".utf8).write(to: url)
 

@@ -172,6 +172,17 @@ struct LongBreakThresholdValidatorTests {
         #expect(LongBreakThresholdValidator.validate(text) == .invalid(LongBreakThresholdValidator.overflowErrorMessage))
     }
 
+    @Test(
+        "a NEGATIVE non-finite parse is rejected with the FLOOR message, not the untrue 'too large to store' wording — review round 11, R11-3: R10-1's fix reordered the finiteness check ahead of the sign check specifically to fix POSITIVE overflow (\"1e309\"), and this is the adjacent negative case its own new test didn't cover",
+        arguments: ["-1e309", "-1e400", "-inf", "-infinity"]
+    )
+    func negativeNonFiniteRejectedWithFloorMessage(_ text: String) {
+        #expect(
+            LongBreakThresholdValidator.validate(text) == .invalid(LongBreakThresholdValidator.errorMessage),
+            "a value below one, however it's spelled, is a floor violation — never 'too large', which is untrue of a negative value"
+        )
+    }
+
     @Test("the not-a-whole-number message states its own distinct reason in plain language, not just a placeholder string (review round 10, R10 minors — A2: R9-3 added the message but only asserted its distinctness, the shortcoming R9-5 fixed for its sibling in the same commit)")
     func notWholeNumberErrorMessageStatesItsOwnReason() {
         #expect(!LongBreakThresholdValidator.notWholeNumberErrorMessage.isEmpty)

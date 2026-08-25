@@ -81,6 +81,7 @@ struct SessionPersistenceNoticeTests {
     }
 }
 
+@MainActor
 @Suite("NoticeBannerView — copy per notice kind")
 struct NoticeBannerViewTests {
 
@@ -91,6 +92,20 @@ struct NoticeBannerViewTests {
         for text in texts {
             #expect(!text.isEmpty)
         }
+    }
+
+    @Test(
+        "displayText — the exact property body BINDS Text(...) to, not a copy — routes through the same text(for:) every other copy test asserts against (review round 11, R11-5: every existing copy test called text(for:) directly, so body's own Text argument could be swapped to a placeholder with the whole gate green — mirrors SettingsView.timingNoteTexts' pattern for this exact reason)",
+        arguments: PendingNotice.allCases
+    )
+    func displayTextRoutesThroughTheSameFunctionBodyWouldUse(_ notice: PendingNotice) {
+        let sut = NoticeBannerView(notice: notice, onDismiss: {})
+        #expect(sut.displayText == NoticeBannerView.text(for: notice))
+    }
+
+    @Test("the Dismiss button's title states what it does, not a placeholder (review round 11, R11-5)")
+    func dismissButtonTitleStatesItsAction() {
+        #expect(NoticeBannerView.dismissButtonTitle == "Dismiss")
     }
 
     @Test("the restore banner copy confirms a resumed session, not an error")

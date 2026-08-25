@@ -90,6 +90,22 @@ struct SettingsFormModelTests {
         #expect(controller.focusesBeforeLongBreak == 3, "an invalid commit must never reach the controller")
     }
 
+    @Test("a threshold accepted via R10-1's widened non-Int-parseable spelling resyncs the field to the accepted VALUE, not the raw typed text (review round 11, R11-12)")
+    func acceptedThresholdResyncsFieldToTheCommittedValue() {
+        let controller = makeController()
+        let model = SettingsFormModel(controller: controller)
+
+        model.thresholdText = "1e3"
+        model.commitThresholdText()
+
+        #expect(model.thresholdError == nil)
+        #expect(controller.focusesBeforeLongBreak == 1000)
+        #expect(
+            model.thresholdText == "1000",
+            "the field must show what was actually staged (1000), not the raw spelling the Engineer typed (\"1e3\") — the two diverging is invisible to the Engineer until they look away and back"
+        )
+    }
+
     @Test("the active preset or Custom updates live as fields change (AC-01/AC-05)")
     func activePresetUpdatesLive() {
         let controller = makeController()
@@ -373,15 +389,54 @@ struct SettingsViewRenderingTests {
         #expect(sut.activeRhythmLabel == "Deep Work")
     }
 
-    @Test("every field/toggle label and the window heading state what they actually are, not just non-empty placeholders (review round 10, R10 minors — B2: R9-9 pinned only the window title and the ⌘, item title, deliberately leaving this remainder)")
-    func labelsStateTheirOwnFields() {
+    @Test("the four rhythm field labels/constants each state their own field, not a swappable neighbor's (review round 11, R11-4 — the threshold label was assertable by a check equally true of the long-break label, so swapping the two passed)")
+    func labelConstantsAreNotInterchangeable() {
         #expect(SettingsView.headingText == "Settings")
         #expect(SettingsView.focusFieldLabel.localizedCaseInsensitiveContains("focus"))
         #expect(SettingsView.shortBreakFieldLabel.localizedCaseInsensitiveContains("short break"))
         #expect(SettingsView.longBreakFieldLabel.localizedCaseInsensitiveContains("long break"))
-        #expect(SettingsView.thresholdFieldLabel.localizedCaseInsensitiveContains("long break"))
+        #expect(!SettingsView.longBreakFieldLabel.localizedCaseInsensitiveContains("focuses"))
+        #expect(SettingsView.thresholdFieldLabel.localizedCaseInsensitiveContains("focuses"))
+        #expect(!SettingsView.thresholdFieldLabel.localizedCaseInsensitiveContains("long break (minutes)"))
         #expect(SettingsView.overtimeToggleLabel.localizedCaseInsensitiveContains("overtime"))
         #expect(SettingsView.autoStartToggleLabel.localizedCaseInsensitiveContains("auto-start"))
+    }
+
+    @Test("the four rhythm fields render with their OWN label as the real, hosted NSTextField's placeholder — not merely as unused constants (review round 11, R11-4: R10's label constants were asserted only as values, never as what body actually hands the TextField — all seven were swappable to \"x\" with the whole app bundle green)")
+    func fieldLabelsRenderAsThePlaceholderOnTheRealHostedTextFields() throws {
+        let stored = makeStoredRhythm()
+        let sessionController = SessionController(clock: TestClock())
+        let settingsController = makeSettingsController(loaded: stored)
+        let windowController = SettingsWindowController(settingsController: settingsController) {
+            AnyView(SettingsView(
+                settingsController: settingsController, sessionController: sessionController,
+                storedRhythmAtLaunch: stored
+            ))
+        }
+        defer { windowController.window?.close() }
+        windowController.show()
+        let contentView = try #require(windowController.window?.contentView)
+        contentView.layoutSubtreeIfNeeded()
+
+        let fields = findAllTextFields(in: contentView)
+        let placeholders = Set(fields.compactMap(\.placeholderString))
+        #expect(
+            placeholders.isSuperset(of: [
+                SettingsView.focusFieldLabel, SettingsView.shortBreakFieldLabel,
+                SettingsView.longBreakFieldLabel, SettingsView.thresholdFieldLabel,
+            ]),
+            "each rhythm field's real, hosted NSTextField must carry its own constant as its placeholder — a swap or a blank here is what the constants-only assertion above cannot catch"
+        )
+        // `.accessibilityLabel(label)` itself (review round 10's B4, silently unaddressed —
+        // re-verified round 11, R11-8) is STILL unreachable even from these real, hosted
+        // `fields` — `fields.map { $0.accessibilityLabel() }` returns `nil` for all four,
+        // confirming the finding at this suite's tail empirically rather than by assertion alone.
+        // The heading (`Text`) and the two `Toggle` labels are an honest residual, recorded here
+        // rather than silently — matching B3's precedent (`popoverRenderedSettingsButtonOpensTheRealWindow`).
+        // SwiftUI's `Text` renders no AppKit text control at all, and a SwiftUI `Toggle`'s label
+        // has the same "renders as a nested SwiftUI layer, not an AppKit `title`/`stringValue`"
+        // shape `findAllButtons`'s own doc already documents for `Button` — neither is
+        // introspectable through this window's real, hosted AppKit tree.
     }
 
     @Test("overtimeBinding — the EXACT Binding the rendered Toggle carries — both reads the controller's value and writes an edit through to it (AC-01/AC-02, review round 5, NEW-1a)")
@@ -699,9 +754,12 @@ struct SettingsViewRenderingTests {
     }
 
     // G8's accessibility-label fix (SettingsView.swift's `durationField`) has no automated test
-    // here: `NSHostingView`'s bridged AppKit accessibility tree is empty until the view is attached
-    // to a real on-screen window (confirmed empirically — `accessibilityChildren()` returns `nil`
-    // after only `hosting.layout()`), so this remains a manual VoiceOver check, tracked alongside
-    // spec §6's other still-`unmeasured` accessibility row (`tasks/tracker.md`'s known-incomplete
-    // list, owner Andrii R) rather than claimed as automatically verified.
+    // here: neither a bare `NSHostingView` after only `.layout()` NOR a real, on-screen, hosted
+    // `NSWindow` (re-verified round 11, R11-8, via `fieldLabelsRenderAsThePlaceholderOnTheRealHostedTextFields`
+    // above — `accessibilityLabel()` on the real `NSTextField`s it finds still returns `nil`)
+    // exposes SwiftUI's `.accessibilityLabel(label)` through AppKit's accessibility protocol in
+    // this headless test host. Round 10 silently left this unaddressed despite recording "None
+    // deferred, none dismissed" — this remains a manual VoiceOver check, tracked alongside spec
+    // §6's other still-`unmeasured` accessibility row (`tasks/tracker.md`'s known-incomplete list,
+    // owner Andrii R) rather than claimed as automatically verified.
 }

@@ -30,8 +30,11 @@ final class SettingsController {
     /// against the real write (review round 9, R9-1) — see `SettingsWindowController.
     /// commitOrTimeout`. The real write is still racing in the background and reaches `onCommit`
     /// above whenever it eventually resolves; this call is a PROVISIONAL failure signal so the
-    /// Engineer isn't left waiting silently until then, and `SessionPersistenceCoordinator`
-    /// reconciles the two so one underlying write is never counted twice (review round 10, R10-3).
+    /// Engineer isn't left waiting silently until then. If the real write later ALSO genuinely
+    /// fails, `SessionPersistenceCoordinator.consecutiveSettingsWriteFailures` counts both — a
+    /// known, accepted double-count with no production reader today (see
+    /// `noteSettingsCommitTimedOut`'s doc; round 10's attempted reconciliation was reverted round
+    /// 11, R11-2, after it introduced a worse under-count).
     /// `nil` by default so tests that don't wire a coordinator need no stub.
     @ObservationIgnored var onCommitTimeout: (() -> Void)?
 

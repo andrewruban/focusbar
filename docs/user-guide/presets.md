@@ -23,8 +23,8 @@ preset exactly, the app shows your rhythm as **Custom** — there's always a lab
 known-good preset with one click.
 
 A duration must be a positive number of minutes (fractional values are fine — e.g. `12.5`); the
-focuses-before-a-long-break count must be at least 1. Invalid entries are refused inline with a
-plain-language explanation, and your previously saved rhythm is left untouched.
+focuses-before-a-long-break count must be a whole number, at least 1. Invalid entries are refused
+inline with a plain-language explanation, and your previously saved rhythm is left untouched.
 
 ## When a change takes effect
 

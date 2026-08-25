@@ -90,16 +90,24 @@ enum LongBreakThresholdValidator {
         // `Int(trimmed)` fails for non-numeric text AND for any numeric spelling `Int.init(String)`
         // doesn't accept — including whole numbers like `"1e3"`/`"3.0"` (review round 10, R10-1),
         // a genuine overflow, and a genuinely fractional value. `Double` distinguishes all four so
-        // each gets its own honest message; non-finite (`asDouble.isFinite == false`, e.g. an
-        // exponent past `Double`'s own range) is itself a form of overflow, not "too small".
+        // each gets its own honest message.
+        //
+        // The FLOOR check runs before the finiteness/overflow check (review round 11, R11-3):
+        // round 10's fix put finiteness first specifically to route a POSITIVE non-finite parse
+        // (`"1e309"`) to `overflowErrorMessage` instead of the untrue floor message — but that same
+        // ordering then routed a NEGATIVE non-finite parse (`"-inf"`, `"-1e400"`) to
+        // `overflowErrorMessage` too, which is equally untrue: a value below one is a floor
+        // violation, not "too large to store", however it's spelled. Checking the sign first
+        // handles both: `-infinity &gt;= 1` is false (floor message, correct), `+infinity &gt;= 1` is
+        // true and then fails the finiteness check below (overflow message, still correct).
         guard let asDouble = Double(trimmed), !asDouble.isNaN else {
+            return .invalid(errorMessage)
+        }
+        guard asDouble >= 1 else {
             return .invalid(errorMessage)
         }
         guard asDouble.isFinite, asDouble < Double(Int.max) else {
             return .invalid(overflowErrorMessage)
-        }
-        guard asDouble >= 1 else {
-            return .invalid(errorMessage)
         }
         guard asDouble.rounded(.towardZero) == asDouble else {
             return .invalid(notWholeNumberErrorMessage)

@@ -27,6 +27,7 @@ struct CompositionDegradedStoreTests {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("focusbar-composition-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) } // review round 11, R11-9
         let url = dir.appendingPathComponent("store.sqlite")
 
         let resolved = try AppComposition.makeStoreContainer(url: url)
