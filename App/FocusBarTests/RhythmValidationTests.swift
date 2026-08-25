@@ -136,4 +136,23 @@ struct LongBreakThresholdValidatorTests {
         #expect(LongBreakThresholdValidator.validate("99999999999999999999") == .invalid(LongBreakThresholdValidator.overflowErrorMessage))
         #expect(LongBreakThresholdValidator.overflowErrorMessage != LongBreakThresholdValidator.errorMessage)
     }
+
+    @Test("the overflow message states its own distinct reason in plain language, not just a placeholder string (review round 9, R9-5 — R8-6 added the message but only asserted its distinctness, the same shortcoming R8-5 fixed for notices)")
+    func overflowErrorMessageStatesItsOwnReason() {
+        #expect(!LongBreakThresholdValidator.overflowErrorMessage.isEmpty)
+        #expect(
+            LongBreakThresholdValidator.overflowErrorMessage.localizedCaseInsensitiveContains("large"),
+            "must name the actual reason (too large to store), never reducible to a placeholder"
+        )
+    }
+
+    @Test(
+        "a finite, in-range NON-INTEGER count is rejected with its OWN message — not 'too large to store' (untrue of e.g. 3.5) and not 'at least one focus' (also untrue, since 3.5 >= 1) — review round 9, R9-3: R8-6's overflow branch mis-fired on exactly this input, the same untrue-message class R8-6 was raised to fix",
+        arguments: ["3.5", "1.5", "1e3"]
+    )
+    func nonIntegerCountRejectedWithItsOwnMessage(_ text: String) {
+        #expect(LongBreakThresholdValidator.validate(text) == .invalid(LongBreakThresholdValidator.notWholeNumberErrorMessage))
+        #expect(LongBreakThresholdValidator.notWholeNumberErrorMessage != LongBreakThresholdValidator.overflowErrorMessage)
+        #expect(LongBreakThresholdValidator.notWholeNumberErrorMessage != LongBreakThresholdValidator.errorMessage)
+    }
 }

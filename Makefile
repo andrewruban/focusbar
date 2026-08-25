@@ -80,15 +80,16 @@ vet: check-single-settings-container
 # site `CompositionSettingsWiringTests.makeStoresSharesOnePhysicalContainer` (F7) cannot see,
 # since it never runs `applicationDidFinishLaunching` — pushes this count to 4 and fails here.
 #
-# Matches BOTH `ModelContainer(` and `.init(` bound to a `ModelContainer`-typed value (review
-# round 8, R8-2): the grep used to match only the bare-initializer spelling, so a second
-# container spelled `ModelContainer.init(` — or assigned through a typed `let x: ModelContainer
-# = try .init(...)` — walked straight past it. Mutation-verified: both spellings now trip the
-# guard.
+# Matches THREE spellings (review round 9, R9-2 — round 8's R8-2 fix caught only the first two):
+# `ModelContainer(`, `ModelContainer.init(`, and a typed-let/var of type `ModelContainer`
+# initialized through a bare `.init(` on the right-hand side — `let x: ModelContainer = try
+# .init(...)` — which the round-8 grep's "immediately after the literal `ModelContainer`" anchor
+# could not see, since the type name and the `.init(` call are separated by `= try`.
+# Mutation-verified: all three spellings now trip the guard.
 check-single-settings-container:
-	@count=$$(grep -v '^\s*//' App/FocusBar/FocusBarApp.swift | grep -Ec 'ModelContainer(\(|\.init\()'); \
+	@count=$$(grep -v '^\s*//' App/FocusBar/FocusBarApp.swift | grep -Ec 'ModelContainer(\(|\.init\()|:\s*ModelContainer\??\s*=\s*(try[?!]?\s*)?\.init\('); \
 	if [ "$$count" -ne 3 ]; then \
-		echo "error: expected exactly 3 ModelContainer( / .init( call sites in FocusBarApp.swift (all inside makeStoreContainer), found $$count — a second container for settings would violate AC-12"; \
+		echo "error: expected exactly 3 ModelContainer( / .init( / typed-let-.init( call sites in FocusBarApp.swift (all inside makeStoreContainer), found $$count — a second container for settings would violate AC-12"; \
 		exit 1; \
 	fi
 

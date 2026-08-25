@@ -162,6 +162,15 @@ struct RestoredRhythmFieldDisplayTests {
             .focusesBeforeLongBreak, .overtimeEnabled,
         ])
     }
+
+    @Test("each field's display name states the actual field it names, not a placeholder string (review round 9, R9-7 — only .focusDuration had a content assertion; the other four were placeholder-reducible with the gate green)")
+    func eachDisplayNameStatesItsOwnField() {
+        #expect(RestoredRhythmField.focusDuration.displayName == "focus length")
+        #expect(RestoredRhythmField.shortBreakDuration.displayName == "short break")
+        #expect(RestoredRhythmField.longBreakDuration.displayName == "long break")
+        #expect(RestoredRhythmField.focusesBeforeLongBreak.displayName == "focuses before a long break")
+        #expect(RestoredRhythmField.overtimeEnabled.displayName == "overtime")
+    }
 }
 
 /// T13 — instantiates the REAL `SettingsView`, not just its view-model (`SettingsFormModel`
@@ -357,6 +366,11 @@ struct SettingsViewRenderingTests {
 
         settingsController.setFocusDuration(.seconds(1))
         #expect(sut.activeRhythmLabel == "Custom", "an edited field must fall through to Custom, never keep reporting the last preset's name")
+
+        // Deep Work is the third named preset — Sprint and Classic are pinned above, but the
+        // default preset's own name had no equivalent assertion anywhere (review round 9, R9-8).
+        settingsController.selectPreset(.deepWork)
+        #expect(sut.activeRhythmLabel == "Deep Work")
     }
 
     @Test("overtimeBinding — the EXACT Binding the rendered Toggle carries — both reads the controller's value and writes an edit through to it (AC-01/AC-02, review round 5, NEW-1a)")

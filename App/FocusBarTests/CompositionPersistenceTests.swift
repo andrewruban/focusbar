@@ -422,6 +422,7 @@ struct CompositionPersistenceTests {
         )
 
         let windowController = wiring.settingsWindowController
+        defer { windowController.window?.close() } // review round 9, R9-6: every show()-calling case must tear its window down
         windowController.show() // realize the window so windowShouldClose has something to close
         _ = windowController.windowShouldClose(windowController.window!)
         let closeCommit = windowController.pendingCloseCommit
@@ -458,6 +459,7 @@ struct CompositionPersistenceTests {
         )
 
         let windowController = wiring.settingsWindowController
+        defer { windowController.window?.close() } // review round 9, R9-6
         windowController.show()
         _ = windowController.windowShouldClose(windowController.window!)
         #expect(windowController.pendingCloseCommit != nil, "sanity: the close produced a handle for handleShouldTerminate to find")
@@ -496,6 +498,7 @@ struct CompositionPersistenceTests {
         )
 
         let windowController = wiring.settingsWindowController
+        defer { windowController.window?.close() } // review round 9, R9-6
         windowController.show()
 
         // A repeated ⌘W while the first commit is still mid-flight (the write has a 100ms delay,
@@ -640,6 +643,7 @@ struct CompositionSettingsWiringTests {
         )
 
         let windowController = wiring.settingsWindowController
+        defer { windowController.window?.close() } // review round 9, R9-6 — the timeout path never closes the window itself
         windowController.show()
         _ = windowController.windowShouldClose(windowController.window!)
         try await Task.sleep(for: .milliseconds(100)) // past the 30ms injected timeout
@@ -652,6 +656,39 @@ struct CompositionSettingsWiringTests {
         #expect(
             wiring.coordinator.pendingSettingsNotice == .settingsWriteFailure,
             "AC-10's notice must surface through the actual composition-root wiring — before R8-1's fix, this stayed nil through the whole visit"
+        )
+        withExtendedLifetime(controller) {}
+    }
+
+    @Test("a settings commit that SUCCEEDS before the timeout must never raise AC-10's failure notice once the timeout elapses (review round 9, R9-1)")
+    func successfulCloseNeverRaisesAFalseFailureNoticePastTheTimeout() async throws {
+        let clock = TestClock()
+        let store = SessionStore(container: try makeTestContainer())
+        let settingsStore = SpySettingsStoring() // no delay: the write resolves well before the timeout
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
+        let wiring = await AppComposition.wirePersistence(
+            controller: controller, menuBar: menuBar, store: store, settingsStore: settingsStore,
+            storeIsDurable: true, settingsCommitTimeout: .milliseconds(30)
+        )
+
+        let windowController = wiring.settingsWindowController
+        defer { windowController.window?.close() } // review round 9, R9-6
+        windowController.show()
+        _ = windowController.windowShouldClose(windowController.window!)
+        try await Task.sleep(for: .milliseconds(100)) // past the 30ms timeout the fast write already beat
+
+        #expect(
+            await settingsStore.savedSettings.count == 1,
+            "sanity: the write itself must have actually landed before the timeout"
+        )
+        #expect(
+            wiring.coordinator.consecutiveSettingsWriteFailures == 0,
+            "a write that already succeeded must not be counted as a failure once the race's losing timeout task wakes up"
+        )
+        await wiring.coordinator.refreshPendingNotice()
+        #expect(
+            wiring.coordinator.pendingSettingsNotice == nil,
+            "AC-10 must never tell the Engineer a successful write failed — before this fix, every close eventually raised this notice once commitTimeout elapsed"
         )
         withExtendedLifetime(controller) {}
     }
@@ -812,6 +849,7 @@ struct CompositionSettingsWiringTests {
         // present in the rendered tree. A mutation deleting the second `setPopoverContent` swap (or
         // its `onOpenSettings:` argument) fails the structural half above; a mutation that keeps the
         // swap but breaks what the closure DOES fails this half.
+        defer { wiring.settingsWindowController.window?.close() } // review round 9, R9-6
         #expect(!wiring.settingsWindowController.hasWindow)
         wiring.openSettingsAction()
         #expect(wiring.settingsWindowController.hasWindow, "the popover's Settings affordance must open the singleton settings window")
@@ -838,6 +876,7 @@ struct CompositionSettingsWiringTests {
         #expect(buttons.count == 1, "the idle popover renders exactly one real NSButton — the \"Settings…\" affordance")
         let settingsButton = try #require(buttons.first)
 
+        defer { wiring.settingsWindowController.window?.close() } // review round 9, R9-6
         #expect(!wiring.settingsWindowController.hasWindow)
         settingsButton.performClick(nil)
         #expect(
@@ -856,6 +895,7 @@ struct CompositionSettingsWiringTests {
             storeIsDurable: true
         )
 
+        defer { wiring.settingsWindowController.window?.close() } // review round 9, R9-6
         wiring.settingsWindowController.show()
 
         // An invalid entry, staged directly on the SAME `SettingsFormModel` instance
@@ -894,6 +934,7 @@ struct CompositionSettingsWiringTests {
         try await SessionStore(container: container).setNoticePending(.damagedHistory, true)
         #expect(wiring.coordinator.pendingNotice == nil, "seeding the store directly must not itself update the coordinator's cached notice")
 
+        defer { wiring.settingsWindowController.window?.close() } // review round 9, R9-6
         wiring.settingsWindowController.show()
         try await Task.sleep(for: .milliseconds(30))
         #expect(
@@ -950,6 +991,7 @@ struct CompositionSettingsWiringTests {
             overtimeEnabled: true, autoStartEnabled: false
         ))
         let windowController = SettingsWindowController(settingsController: settingsController) { AnyView(EmptyView()) }
+        defer { windowController.window?.close() } // review round 9, R9-6
         var opened = false
         let target = SettingsMenuTarget {
             windowController.show()
@@ -960,6 +1002,10 @@ struct CompositionSettingsWiringTests {
         let settingsItem = menu.items.first?.submenu?.items.first { $0.keyEquivalent == "," }
         #expect(settingsItem != nil)
         #expect(settingsItem?.keyEquivalentModifierMask == .command)
+        #expect(
+            settingsItem?.title == "Settings…",
+            "AC-01b's only named settings entry point must read as a settings command (review round 9, R9-9 — this string was placeholder-reducible with the gate green)"
+        )
 
         _ = target.perform(settingsItem!.action!, with: nil)
         #expect(opened)
@@ -974,6 +1020,7 @@ struct CompositionSettingsWiringTests {
             overtimeEnabled: true, autoStartEnabled: false
         ))
         let windowController = SettingsWindowController(settingsController: settingsController) { AnyView(EmptyView()) }
+        defer { windowController.window?.close() } // review round 9, R9-6
         let target = SettingsMenuTarget { windowController.show() }
         let menu = AppComposition.makeAppMenu(target: target)
         let settingsItem = try! #require(menu.items.first?.submenu?.items.first { $0.keyEquivalent == "," })
@@ -1001,6 +1048,7 @@ struct CompositionSettingsWiringTests {
             overtimeEnabled: true, autoStartEnabled: false
         ))
         let windowController = SettingsWindowController(settingsController: settingsController) { AnyView(EmptyView()) }
+        defer { windowController.window?.close() } // review round 9, R9-6
         NSApp.mainMenu = nil
 
         let target = AppComposition.installAppMenu(windowController: windowController)

@@ -39,6 +39,10 @@ struct SettingsWindowControllerTests {
         sut.show()
         let first = sut.window
         #expect(first != nil)
+        #expect(
+            first?.title == "Settings",
+            "AC-01b names the settings window by what it's for (review round 9, R9-9 — this string was placeholder-reducible with the gate green)"
+        )
 
         sut.show()
         let second = sut.window
@@ -67,6 +71,7 @@ struct SettingsWindowControllerTests {
         let sut = SettingsWindowController(settingsController: settingsController) {
             AnyView(EmptyView())
         }
+        defer { sut.window?.close() } // review round 9, R9-10
         sut.show()
 
         sut.window?.performClose(nil)
@@ -94,6 +99,7 @@ struct SettingsWindowControllerTests {
                 storedRhythmAtLaunch: settingsController.stagedSettings
             ))
         }
+        defer { sut.window?.close() } // review round 9, R9-10
         sut.show()
 
         // Typed, but `onCommit`/`commitFocusText()` never fires — the field's own `TextField`
@@ -159,6 +165,7 @@ struct SettingsWindowControllerTests {
             ))
         }
         sut.resyncContent = { model.resyncFromController() }
+        defer { sut.window?.close() } // review round 9, R9-10
         sut.show()
 
         // An invalid entry, left uncommitted-to-the-controller (it never passes validation) but
@@ -204,6 +211,7 @@ struct SettingsWindowControllerTests {
         let sut = SettingsWindowController(settingsController: settingsController) {
             AnyView(EmptyView())
         }
+        defer { sut.window?.close() } // review round 9, R9-10
         sut.show()
 
         sut.window?.performClose(nil)
@@ -238,6 +246,7 @@ struct SettingsWindowControllerTests {
         let sut = SettingsWindowController(settingsController: settingsController, commitTimeout: .milliseconds(30)) {
             AnyView(EmptyView())
         }
+        defer { sut.window?.close() } // review round 9, R9-10
         sut.show()
 
         sut.window?.performClose(nil)
@@ -265,6 +274,7 @@ struct SettingsWindowControllerTests {
         let sut = SettingsWindowController(settingsController: settingsController) {
             AnyView(EmptyView())
         }
+        defer { sut.window?.close() } // review round 9, R9-10
         sut.show()
         sut.window?.performClose(nil)
         try await Task.sleep(for: .milliseconds(50))
@@ -288,6 +298,7 @@ struct SettingsWindowControllerTests {
         let sut = SettingsWindowController(settingsController: settingsController) {
             AnyView(EmptyView())
         }
+        defer { sut.window?.close() } // review round 9, R9-10
         sut.show()
 
         sut.window?.performClose(nil)
@@ -317,6 +328,7 @@ struct SettingsWindowControllerTests {
         let sut = SettingsWindowController(settingsController: settingsController) {
             AnyView(EmptyView())
         }
+        defer { sut.window?.close() } // review round 9, R9-10
         sut.show()
 
         sut.window?.performClose(nil)
@@ -337,6 +349,7 @@ struct SettingsWindowControllerTests {
         let sut = SettingsWindowController(settingsController: settingsController) {
             AnyView(EmptyView())
         }
+        defer { sut.window?.close() } // review round 9, R9-10
         sut.show()
 
         sut.window?.performClose(nil)

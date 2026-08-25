@@ -187,12 +187,15 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             }
             Task { @MainActor in
                 try? await Task.sleep(for: timeout)
-                // Told explicitly (review round 8, R8-1) — without this, a timeout resumed `false`
-                // with nothing telling the coordinator, so `pendingSettingsNotice` stayed `nil` and
-                // the AC-10 counter stayed 0 for the rest of the visit, contradicting this
-                // function's own doc.
-                settingsController.onCommitTimeout?()
-                await winner.resume(with: false)
+                // Only tell the coordinator when THIS side actually won the race (review round 9,
+                // R9-1) — `resume(with:)` reports whether it took the continuation. Round 8's fix
+                // called this unconditionally, so a write that had already succeeded still raised
+                // AC-10's failure notice once `timeout` elapsed, and a genuine failure was counted
+                // twice (once here, once by `commitSettings` itself).
+                let timedOut = await winner.resume(with: false)
+                if timedOut {
+                    settingsController.onCommitTimeout?()
+                }
             }
         }
     }
@@ -203,9 +206,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 private actor FirstResumeWins {
     private var continuation: CheckedContinuation<Bool, Never>?
     init(continuation: CheckedContinuation<Bool, Never>) { self.continuation = continuation }
-    func resume(with value: Bool) {
-        guard let continuation else { return }
+    /// Returns whether THIS call actually resumed the continuation (review round 9, R9-1) — the
+    /// caller uses that to know whether it was the side that won the race, distinct from the value
+    /// being resumed with.
+    @discardableResult
+    func resume(with value: Bool) -> Bool {
+        guard let continuation else { return false }
         self.continuation = nil
         continuation.resume(returning: value)
+        return true
     }
 }

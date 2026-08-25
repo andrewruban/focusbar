@@ -497,7 +497,9 @@ final class SessionController {
             // and its `against:` sibling both gate on `hasActiveSegment` first, so a stale value
             // sitting there while inactive is read by nothing (review round 8, R8-8 — deleted after
             // mutation-proving the whole app-bundle gate stays green with it removed; R7-7's
-            // `endingEarlyRestsWithNoPendingAutoStartNote` was pinning this exact unreachable line).
+            // `endingEarlyRestsWithNoPendingAutoStartNote` was pinning this exact unreachable line;
+            // strengthened round 9, R9-4, to actually exercise this reset via a subsequent
+            // `startNext()` rather than only the trivially-gated inactive state).
             autoStartInEffectAtSegmentStart = lastAppliedSettings?.autoStartEnabled
         } else if consultsAutoStart {
             // Active → active, but through a boundary that genuinely read live `autoStartEnabled`

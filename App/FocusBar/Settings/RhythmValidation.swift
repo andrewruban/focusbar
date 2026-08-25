@@ -67,18 +67,29 @@ enum LongBreakThresholdValidator {
     /// contradicts AC-04's own "no upper bound" text.
     static let overflowErrorMessage = "that count is too large to store"
 
+    /// A DISTINCT message for a finite, in-range value that is simply not a whole number (review
+    /// round 9, R9-3): R8-6's fix routed ANY `Int(trimmed)` failure short of below-one through
+    /// `Double` and, if merely finite and `>= 1`, called it `overflowErrorMessage` — true of
+    /// `"1e30"` but false of `"3.5"`, which is neither too large nor below one, just fractional.
+    /// The threshold field shares the same fractional-friendly text entry AC-03 requires for
+    /// durations, so a value like this is a realistic entry, not an edge case.
+    static let notWholeNumberErrorMessage = "that must be a whole number"
+
     static func validate(_ text: String) -> ValidatedThreshold {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         if let value = Int(trimmed) {
             return value >= 1 ? .valid(value) : .invalid(errorMessage)
         }
-        // `Int(trimmed)` fails both for non-numeric text and for a numeric string past Int's range —
-        // distinguished via `Double` so an overflowing-but-positive count gets its own honest
-        // message instead of the untrue "at least one" (mirrors AC-03/G9's overflow handling).
-        if let asDouble = Double(trimmed), asDouble.isFinite, asDouble >= 1 {
+        // `Int(trimmed)` fails for non-numeric text, for a numeric string past Int's range, AND for
+        // an in-range fractional value — distinguished via `Double` so each gets its own honest
+        // message instead of a shared one that is untrue of at least one of the three.
+        guard let asDouble = Double(trimmed), asDouble.isFinite, asDouble >= 1 else {
+            return .invalid(errorMessage)
+        }
+        guard asDouble < Double(Int.max) else {
             return .invalid(overflowErrorMessage)
         }
-        return .invalid(errorMessage)
+        return .invalid(notWholeNumberErrorMessage)
     }
 
     static func validate(stored value: Int) -> ValidatedThreshold {

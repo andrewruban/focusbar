@@ -281,16 +281,32 @@ import FocusCore
         sut.endEarly()
 
         #expect(sut.state == .awaitingNext(next: .shortBreak), "AC-07: the session rests, waiting for the Engineer")
-        // `hasPendingAutoStartChange` gates on `hasActiveSegment` first, so this is guaranteed the
-        // moment `state` becomes `.awaitingNext` — it does not exercise any separate bookkeeping
-        // reset (review round 8, R8-8: the `!hasActiveSegment → nil` reset this test used to pin
-        // was mutation-proven unreachable and deleted from `refresh()`; nothing reads
-        // `autoStartInEffectAtSegmentStart` while inactive). Kept as a direct statement of AC-07's
-        // behavioral claim — unlike convertToBreak (which lands in a still-RUNNING break, so
-        // auto-start still governs a real upcoming boundary), nothing here reads auto-start
-        // automatically; startNext() is an explicit Engineer action that simply reads whatever is
-        // currently committed, owing no advance notice.
+        // `hasPendingAutoStartChange` gates on `hasActiveSegment` first, so this alone is guaranteed
+        // the moment `state` becomes `.awaitingNext` and proves nothing about `refresh()`'s own
+        // bookkeeping (review round 8, R8-8: the `!hasActiveSegment → nil` reset this test used to
+        // pin was mutation-proven unreachable and deleted). The scenario below continues past a
+        // subsequent `startNext()` to actually exercise the reset that DOES matter — round 8's own
+        // recorded resolution for this finding, applied in round 9 (R9-4).
         #expect(!sut.hasPendingAutoStartChange)
+
+        // The stored rhythm's auto-start is still `true` from the mid-focus commit above; the ended
+        // focus's own (now-stale) baseline was `false`. If the next genuine segment start did not
+        // freshly re-baseline against what is currently committed — `refresh()`'s
+        // `!wasActive && hasActiveSegment` branch — this would spuriously read as still pending the
+        // instant the break opens, even though nothing has changed since.
+        sut.startNext()
+
+        #expect(sut.state == .breakRunning(.shortBreak, remaining: .seconds(600)), "sanity: startNext() actually opened the next segment")
+        #expect(
+            !sut.hasPendingAutoStartChange,
+            "a freshly started segment must re-baseline against what's currently committed, not carry forward the ended focus's stale baseline"
+        )
+
+        sut.applyCommittedSettings(makeCommitted(autoStartEnabled: false))
+        #expect(
+            sut.hasPendingAutoStartChange,
+            "a genuinely new commit against the new segment's own baseline must still be detected"
+        )
     }
 
     @Test("a launch-seed commit (no live Engineer edit) never raises the AC-06 note by itself (review round 2, G3)")
