@@ -630,6 +630,61 @@ struct CompositionSettingsWiringTests {
         )
     }
 
+    @Test("wirePersistence's own isLaunchSeed: true, at its one real call site, must reach a segment already restored active before the settings load returns — proving AC-06's note stays silent and AC-09's restored-differences note fires, through PRODUCTION wiring rather than a hand-mirrored isLaunchSeed call (review round 10, R10-4)")
+    func launchSeedReachesAnAlreadyRestoredSegment() async throws {
+        let container = try makeTestContainer()
+
+        // An interrupted focus, latched with makeSnapshot's defaults (short break 300s).
+        try await SessionStore(container: container).saveLiveSnapshot(
+            makeSnapshot(state: .focus(remaining: .seconds(1200)), capturedAt: Date()),
+            markingPending: nil
+        )
+        // The stored rhythm changed while the app was closed — short break is now 600s, not the
+        // 300s the interrupted focus actually latched — giving AC-09 something real to report.
+        let settingsStore = SettingsStore(container: container)
+        try await settingsStore.saveSettings(AppSettings(
+            focusDuration: .seconds(1500), shortBreakDuration: .seconds(600),
+            longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4,
+            overtimeEnabled: true, autoStartEnabled: false
+        ))
+
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
+        let coordinator = AppComposition.makePersistence(
+            controller: controller, store: SessionStore(container: container),
+            settingsStore: settingsStore, storeIsDurable: true
+        )
+        // Forces the exact ordering `wirePersistence`'s own structure allows but does not
+        // guarantee (review round 10, R10-4): the restore fully completes — the segment is
+        // already active — BEFORE `wirePersistence` reaches its `loadSettingsAtLaunch()` /
+        // `applyCommittedSettings(_, isLaunchSeed: true)` call, by pre-building and awaiting the
+        // restore task and handing both the already-restored coordinator and the completed task
+        // to the SAME `wirePersistence` production code every real launch calls — round 9's
+        // `SettingsRestoreMatrixTests` mirrors this ordering with a hand-written `isLaunchSeed`
+        // call instead, which cannot catch a break in `wirePersistence`'s OWN argument.
+        let preRestore = Task { @MainActor in await coordinator.restore() }
+        _ = await preRestore.value
+        #expect(controller.state == .focus(remaining: .seconds(1200)), "sanity: the segment is already active before wirePersistence's settings-load call runs")
+
+        let wiring = await AppComposition.wirePersistence(
+            controller: controller, menuBar: menuBar,
+            store: SessionStore(container: container), settingsStore: settingsStore,
+            storeIsDurable: true, coordinator: coordinator, restoreTask: preRestore
+        )
+
+        let view = SettingsView(
+            settingsController: wiring.settingsController, sessionController: controller,
+            storedRhythmAtLaunch: wiring.settingsController.stagedSettings
+        )
+        #expect(
+            view.timingNoteTexts.isEmpty,
+            "a launch-restore into an already-active segment must never be mistaken for a live Engineer edit — if isLaunchSeed:true failed to reach rhythmAtSegmentStart here, AC-06's 'applies from your next segment' note would falsely fire the instant the app opened"
+        )
+        #expect(
+            view.restoredDifferencesText != nil,
+            "the restored session's own short-break value must still be reported as differing from the now-changed stored rhythm (AC-09) — this is the note the false AC-06 note above would otherwise stand in for"
+        )
+    }
+
     @Test("a settings commit that times out on close surfaces AC-10's notice through the REAL coordinator wiring, not just a hand-wired stub (review round 8, R8-1)")
     func timedOutCloseCommitSurfacesNoticeThroughProductionWiring() async throws {
         let clock = TestClock()
@@ -649,8 +704,8 @@ struct CompositionSettingsWiringTests {
         try await Task.sleep(for: .milliseconds(100)) // past the 30ms injected timeout
 
         #expect(
-            wiring.coordinator.consecutiveSettingsWriteFailures >= 1,
-            "the timeout must count as a failure on the REAL coordinator, not only on a stub the test wires by hand"
+            wiring.coordinator.consecutiveSettingsWriteFailures == 1,
+            "the timeout must count as EXACTLY one failure on the REAL coordinator (review round 10, R10-3/D1 — a looser >= 1 here could not have caught the double-count R10-3 fixed)"
         )
         await wiring.coordinator.refreshPendingNotice()
         #expect(
@@ -875,6 +930,12 @@ struct CompositionSettingsWiringTests {
         let buttons = findAllButtons(in: contentView)
         #expect(buttons.count == 1, "the idle popover renders exactly one real NSButton — the \"Settings…\" affordance")
         let settingsButton = try #require(buttons.first)
+        // NOT `settingsButton.title == "Settings…"` (attempted, review round 10, R10 minors — B3):
+        // `findAllButtons`'s own doc explains why — SwiftUI's AppKit-backed Button renders its label
+        // as a nested SwiftUI text layer, not AppKit's own `title` property, so `.title` comes back
+        // empty headlessly regardless of what the button actually shows. Unlike the ⌘, `NSMenuItem`
+        // R9-9 pinned (a genuine AppKit control), this one has no text-based assertion available
+        // outside a real window-server connection.
 
         defer { wiring.settingsWindowController.window?.close() } // review round 9, R9-6
         #expect(!wiring.settingsWindowController.hasWindow)

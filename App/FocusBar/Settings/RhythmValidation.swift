@@ -73,6 +73,13 @@ enum LongBreakThresholdValidator {
     /// `"1e30"` but false of `"3.5"`, which is neither too large nor below one, just fractional.
     /// The threshold field shares the same fractional-friendly text entry AC-03 requires for
     /// durations, so a value like this is a realistic entry, not an edge case.
+    ///
+    /// R9-3's OWN fix routed on whether `Int(trimmed)` could PARSE the text, not on whether the
+    /// value is actually an integer (review round 10, R10-1) — so a whole number spelled in a way
+    /// `Int.init(String)` doesn't accept (`"1e3"`, `"3.0"`, `"4.00"`) was rejected with this exact
+    /// message, untrue of an input that genuinely is a whole number. `validate(_:)` below now
+    /// checks integrality directly (`asDouble.rounded(.towardZero) == asDouble`), so this message
+    /// fires only for a value that truly has a fractional part.
     static let notWholeNumberErrorMessage = "that must be a whole number"
 
     static func validate(_ text: String) -> ValidatedThreshold {
@@ -80,16 +87,24 @@ enum LongBreakThresholdValidator {
         if let value = Int(trimmed) {
             return value >= 1 ? .valid(value) : .invalid(errorMessage)
         }
-        // `Int(trimmed)` fails for non-numeric text, for a numeric string past Int's range, AND for
-        // an in-range fractional value — distinguished via `Double` so each gets its own honest
-        // message instead of a shared one that is untrue of at least one of the three.
-        guard let asDouble = Double(trimmed), asDouble.isFinite, asDouble >= 1 else {
+        // `Int(trimmed)` fails for non-numeric text AND for any numeric spelling `Int.init(String)`
+        // doesn't accept — including whole numbers like `"1e3"`/`"3.0"` (review round 10, R10-1),
+        // a genuine overflow, and a genuinely fractional value. `Double` distinguishes all four so
+        // each gets its own honest message; non-finite (`asDouble.isFinite == false`, e.g. an
+        // exponent past `Double`'s own range) is itself a form of overflow, not "too small".
+        guard let asDouble = Double(trimmed), !asDouble.isNaN else {
             return .invalid(errorMessage)
         }
-        guard asDouble < Double(Int.max) else {
+        guard asDouble.isFinite, asDouble < Double(Int.max) else {
             return .invalid(overflowErrorMessage)
         }
-        return .invalid(notWholeNumberErrorMessage)
+        guard asDouble >= 1 else {
+            return .invalid(errorMessage)
+        }
+        guard asDouble.rounded(.towardZero) == asDouble else {
+            return .invalid(notWholeNumberErrorMessage)
+        }
+        return .valid(Int(asDouble))
     }
 
     static func validate(stored value: Int) -> ValidatedThreshold {

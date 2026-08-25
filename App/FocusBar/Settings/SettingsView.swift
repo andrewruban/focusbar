@@ -169,9 +169,20 @@ struct SettingsView: View {
         self.persistence = persistence
     }
 
+    /// The window's own heading (review round 10, R10 minors — B2): a named constant, not an
+    /// inline literal in `body`, so a test can pin the exact string rather than only its rendered
+    /// height — the same treatment R9-9 already gave the window title and the ⌘, menu item title.
+    static let headingText = "Settings"
+    static let focusFieldLabel = "Focus (minutes)"
+    static let shortBreakFieldLabel = "Short break (minutes)"
+    static let longBreakFieldLabel = "Long break (minutes)"
+    static let thresholdFieldLabel = "Focuses before long break"
+    static let overtimeToggleLabel = "Overtime"
+    static let autoStartToggleLabel = "Auto-start next segment"
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Settings")
+            Text(Self.headingText)
                 .font(.headline)
 
             if let persistence, let notice = persistence.pendingSettingsNotice {
@@ -180,13 +191,13 @@ struct SettingsView: View {
 
             presetPicker
 
-            durationField("Focus (minutes)", text: $model.focusText, error: model.focusError, onCommit: model.commitFocusText)
-            durationField("Short break (minutes)", text: $model.shortBreakText, error: model.shortBreakError, onCommit: model.commitShortBreakText)
-            durationField("Long break (minutes)", text: $model.longBreakText, error: model.longBreakError, onCommit: model.commitLongBreakText)
-            durationField("Focuses before long break", text: $model.thresholdText, error: model.thresholdError, onCommit: model.commitThresholdText)
+            durationField(Self.focusFieldLabel, text: $model.focusText, error: model.focusError, onCommit: model.commitFocusText)
+            durationField(Self.shortBreakFieldLabel, text: $model.shortBreakText, error: model.shortBreakError, onCommit: model.commitShortBreakText)
+            durationField(Self.longBreakFieldLabel, text: $model.longBreakText, error: model.longBreakError, onCommit: model.commitLongBreakText)
+            durationField(Self.thresholdFieldLabel, text: $model.thresholdText, error: model.thresholdError, onCommit: model.commitThresholdText)
 
-            Toggle("Overtime", isOn: overtimeBinding)
-            Toggle("Auto-start next segment", isOn: autoStartBinding)
+            Toggle(Self.overtimeToggleLabel, isOn: overtimeBinding)
+            Toggle(Self.autoStartToggleLabel, isOn: autoStartBinding)
 
             ForEach(timingNoteTexts, id: \.self) { text in
                 Text(text)

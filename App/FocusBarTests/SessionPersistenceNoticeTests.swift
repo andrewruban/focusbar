@@ -99,6 +99,43 @@ struct NoticeBannerViewTests {
         #expect(text.localizedCaseInsensitiveContains("resum"))
     }
 
+    @Test("AC-10's session-write-failure copy names the session, and is content-distinct from the settings-write-failure copy it must never be mistaken for (review round 10, R10 minors — B1)")
+    func writeFailureCopyNamesSessionAndDiffersFromSettingsFailure() {
+        // `distinctCopyPerKind` only proves the two strings differ character-for-character — a
+        // mutation swapping which ROLE each string names (session vs settings) while keeping both
+        // non-empty and distinct would still pass it. AC-10 requires the two be tellable apart by
+        // what they actually SAY, not merely that they differ.
+        let sessionText = NoticeBannerView.text(for: .writeFailure)
+        let settingsText = NoticeBannerView.text(for: .settingsWriteFailure)
+        #expect(
+            sessionText.localizedCaseInsensitiveContains("session"),
+            "must name what's at risk — the current SESSION, not the rhythm"
+        )
+        #expect(
+            settingsText.localizedCaseInsensitiveContains("rhythm"),
+            "must name what's at risk — the RHYTHM, not the session"
+        )
+        #expect(!sessionText.localizedCaseInsensitiveContains("rhythm"), "a session-loss warning must never mention the rhythm — that's what would let it be misread as a settings failure")
+        #expect(!settingsText.localizedCaseInsensitiveContains("session"), "a settings-write failure must never mention the session — that's what would let it be misread as session loss")
+    }
+
+    @Test("AC-11's damaged-history copy names the actual fault — records unreadable, not the store closed or the app broken (review round 10, R10 minors — B1)")
+    func damagedHistoryCopyNamesRecords() {
+        let text = NoticeBannerView.text(for: .damagedHistory)
+        #expect(text.localizedCaseInsensitiveContains("record") || text.localizedCaseInsensitiveContains("history"))
+        #expect(
+            text.localizedCaseInsensitiveContains("read") || text.localizedCaseInsensitiveContains("couldn't"),
+            "must name the actual failure — records could not be read"
+        )
+    }
+
+    @Test("the unrestorable-state copy names the actual fault — a prior session reset, not a generic failure (review round 10, R10 minors — B1)")
+    func unrestorableStateCopyNamesTheReset() {
+        let text = NoticeBannerView.text(for: .unrestorableState)
+        #expect(text.localizedCaseInsensitiveContains("session"))
+        #expect(text.localizedCaseInsensitiveContains("reset") || text.localizedCaseInsensitiveContains("restor"))
+    }
+
     @Test("AC-11's history-unreadable copy states BOTH halves of the required claim, not just distinctness (review round 8, R8-5)")
     func historyUnavailableCopyStatesBothHalves() {
         // `distinctCopyPerKind` above only proves this string differs from every other kind's — a

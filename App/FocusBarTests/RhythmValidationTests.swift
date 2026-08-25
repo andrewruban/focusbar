@@ -148,11 +148,36 @@ struct LongBreakThresholdValidatorTests {
 
     @Test(
         "a finite, in-range NON-INTEGER count is rejected with its OWN message — not 'too large to store' (untrue of e.g. 3.5) and not 'at least one focus' (also untrue, since 3.5 >= 1) — review round 9, R9-3: R8-6's overflow branch mis-fired on exactly this input, the same untrue-message class R8-6 was raised to fix",
-        arguments: ["3.5", "1.5", "1e3"]
+        arguments: ["3.5", "1.5", "2.0000001"]
     )
     func nonIntegerCountRejectedWithItsOwnMessage(_ text: String) {
         #expect(LongBreakThresholdValidator.validate(text) == .invalid(LongBreakThresholdValidator.notWholeNumberErrorMessage))
         #expect(LongBreakThresholdValidator.notWholeNumberErrorMessage != LongBreakThresholdValidator.overflowErrorMessage)
         #expect(LongBreakThresholdValidator.notWholeNumberErrorMessage != LongBreakThresholdValidator.errorMessage)
+    }
+
+    @Test(
+        "a whole number written in a non-Int-parseable spelling is still ACCEPTED, not rejected as 'not a whole number' — review round 10, R10-1: R9-3's own fix mis-fired on exactly this input, the same untrue-message class recurring a fourth time (G9 → R8-6 → R9-3 → R10-1)",
+        arguments: [("1e3", 1000), ("3.0", 3), ("4.00", 4), ("1E2", 100)]
+    )
+    func wholeNumberInScientificOrDecimalNotationIsAccepted(_ text: String, _ expected: Int) {
+        #expect(LongBreakThresholdValidator.validate(text) == .valid(expected))
+    }
+
+    @Test(
+        "a parse that overflows to a non-finite Double is rejected with the OVERFLOW message, not the untrue 'at least one focus' wording — review round 10, R10-1",
+        arguments: ["1e309", "1e400"]
+    )
+    func nonFiniteOverflowRejectedWithOverflowMessage(_ text: String) {
+        #expect(LongBreakThresholdValidator.validate(text) == .invalid(LongBreakThresholdValidator.overflowErrorMessage))
+    }
+
+    @Test("the not-a-whole-number message states its own distinct reason in plain language, not just a placeholder string (review round 10, R10 minors — A2: R9-3 added the message but only asserted its distinctness, the shortcoming R9-5 fixed for its sibling in the same commit)")
+    func notWholeNumberErrorMessageStatesItsOwnReason() {
+        #expect(!LongBreakThresholdValidator.notWholeNumberErrorMessage.isEmpty)
+        #expect(
+            LongBreakThresholdValidator.notWholeNumberErrorMessage.localizedCaseInsensitiveContains("whole"),
+            "must name the actual reason (a whole number is required), never reducible to a placeholder"
+        )
     }
 }

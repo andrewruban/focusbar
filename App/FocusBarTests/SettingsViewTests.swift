@@ -213,8 +213,8 @@ struct SettingsViewRenderingTests {
     /// (review round 3, H7/H9): the round-2 suite drove a single scenario that made
     /// `hasPendingSegmentRhythmChange` and `restoredValuesDiffering` true SIMULTANEOUSLY and
     /// asserted only `withNote > baseline`, so deleting EITHER note's `Text` from `body` still left
-    /// the OTHER note's height increase intact — mutation-verified: both `timingNotes` and
-    /// `restoredDifferencesNote` could be deleted from `SettingsView.body` with the whole app
+    /// the OTHER note's height increase intact — mutation-verified: both `timingNoteTexts` and
+    /// `restoredDifferencesText` could be deleted from `SettingsView.body` with the whole app
     /// bundle green. Isolating the precondition per test means deleting the one note under test is
     /// the ONLY way to make ITS test pass while the others still fail, so no single deletion can
     /// hide behind an unrelated note that happens to share the same scenario.
@@ -371,6 +371,17 @@ struct SettingsViewRenderingTests {
         // default preset's own name had no equivalent assertion anywhere (review round 9, R9-8).
         settingsController.selectPreset(.deepWork)
         #expect(sut.activeRhythmLabel == "Deep Work")
+    }
+
+    @Test("every field/toggle label and the window heading state what they actually are, not just non-empty placeholders (review round 10, R10 minors — B2: R9-9 pinned only the window title and the ⌘, item title, deliberately leaving this remainder)")
+    func labelsStateTheirOwnFields() {
+        #expect(SettingsView.headingText == "Settings")
+        #expect(SettingsView.focusFieldLabel.localizedCaseInsensitiveContains("focus"))
+        #expect(SettingsView.shortBreakFieldLabel.localizedCaseInsensitiveContains("short break"))
+        #expect(SettingsView.longBreakFieldLabel.localizedCaseInsensitiveContains("long break"))
+        #expect(SettingsView.thresholdFieldLabel.localizedCaseInsensitiveContains("long break"))
+        #expect(SettingsView.overtimeToggleLabel.localizedCaseInsensitiveContains("overtime"))
+        #expect(SettingsView.autoStartToggleLabel.localizedCaseInsensitiveContains("auto-start"))
     }
 
     @Test("overtimeBinding — the EXACT Binding the rendered Toggle carries — both reads the controller's value and writes an edit through to it (AC-01/AC-02, review round 5, NEW-1a)")

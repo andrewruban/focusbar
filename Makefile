@@ -80,16 +80,28 @@ vet: check-single-settings-container
 # site `CompositionSettingsWiringTests.makeStoresSharesOnePhysicalContainer` (F7) cannot see,
 # since it never runs `applicationDidFinishLaunching` — pushes this count to 4 and fails here.
 #
-# Matches THREE spellings (review round 9, R9-2 — round 8's R8-2 fix caught only the first two):
-# `ModelContainer(`, `ModelContainer.init(`, and a typed-let/var of type `ModelContainer`
-# initialized through a bare `.init(` on the right-hand side — `let x: ModelContainer = try
-# .init(...)` — which the round-8 grep's "immediately after the literal `ModelContainer`" anchor
-# could not see, since the type name and the `.init(` call are separated by `= try`.
-# Mutation-verified: all three spellings now trip the guard.
+# Matches FOUR spellings (review round 10, R10-2 — round 9's R9-2 fix caught only the first
+# three): `ModelContainer(`, `ModelContainer.init(`, a typed-let/var of type `ModelContainer`
+# initialized through a bare `.init(` on the right-hand side (`let x: ModelContainer = try
+# .init(...)`), and — new this round — a function or computed property whose DECLARED RETURN TYPE
+# is `ModelContainer` (`-> ModelContainer`). Round 10 mutation-proved a helper shaped
+# `static func makeSettingsOnlyContainer(_:) throws -> ModelContainer { try .init(for: schema) }`
+# carries none of the first three spellings on any single line — its own construction is a bare
+# `.init(` with no `ModelContainer` token anywhere near it — yet is exactly a second container.
+# Swift requires an explicit return-type annotation on every named `func` (unlike closures), so
+# `-> ModelContainer` is unavoidable in source for ANY such helper, direct or indirect.
+# `makeStoreContainer` itself returns `ResolvedStore`, not `ModelContainer` — this alternative
+# adds no false hits against today's code.
+#
+# This remains a text scan, not a parser: it cannot see a `ModelContainer` built through a
+# type-erased return (e.g. `-> Any`, `-> some P`) or reflection. That residual is accepted and
+# tracked in sad.md §11, not claimed as closed.
+# Mutation-verified: all four spellings now trip the guard; a plain `-> ResolvedStore` (today's
+# real signature) does not.
 check-single-settings-container:
-	@count=$$(grep -v '^\s*//' App/FocusBar/FocusBarApp.swift | grep -Ec 'ModelContainer(\(|\.init\()|:\s*ModelContainer\??\s*=\s*(try[?!]?\s*)?\.init\('); \
+	@count=$$(grep -v '^\s*//' App/FocusBar/FocusBarApp.swift | grep -Ec 'ModelContainer(\(|\.init\()|:\s*ModelContainer\??\s*=\s*(try[?!]?\s*)?\.init\(|->\s*ModelContainer\??'); \
 	if [ "$$count" -ne 3 ]; then \
-		echo "error: expected exactly 3 ModelContainer( / .init( / typed-let-.init( call sites in FocusBarApp.swift (all inside makeStoreContainer), found $$count — a second container for settings would violate AC-12"; \
+		echo "error: expected exactly 3 ModelContainer( / .init( / typed-let-.init( / ->ModelContainer call sites in FocusBarApp.swift (all inside makeStoreContainer), found $$count — a second container for settings would violate AC-12"; \
 		exit 1; \
 	fi
 

@@ -66,7 +66,7 @@ struct SettingsRestoreMatrixTests {
         let loadedRhythm = await coordinator.loadSettingsAtLaunch()
         // Mirrors `AppComposition.wirePersistence`'s own launch-seed call (review round 3, H13):
         // without this, `controller.lastAppliedSettings` stays `nil` throughout, and the
-        // comparison `SettingsView.restoredDifferencesNote` ACTUALLY uses in production
+        // comparison `SettingsView.restoredDifferencesText` ACTUALLY uses in production
         // (`lastAppliedSettings ?? storedRhythmAtLaunch`) is never exercised — only the lower-level
         // method with an argument passed explicitly, bypassing the seeding step T14 performs.
         controller.applyCommittedSettings(loadedRhythm, isLaunchSeed: true)

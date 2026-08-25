@@ -30,6 +30,7 @@ struct RestoreLatencyTests {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("focusbar-latency-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) } // review round 10, R10 minors — E1
         let container = try makeTestContainer(at: dir.appendingPathComponent("store.sqlite"))
         let store = SessionStore(container: container)
 
@@ -67,6 +68,7 @@ struct RestoreLatencyTests {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("focusbar-launch-latency-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) } // review round 10, R10 minors — E1
         let url = dir.appendingPathComponent("store.sqlite")
 
         // Seed 1000 completed sessions plus a live snapshot, as `restoreLatencyAtOneThousandRecords`
@@ -102,6 +104,13 @@ struct RestoreLatencyTests {
         if case .focus = controller.state {} else {
             Issue.record("expected the seeded live snapshot to have restored .focus, got \(controller.state)")
         }
+        // spec §6 and test-plan.md both word this row as "launch to correct MENU-BAR state" —
+        // asserted on the controller's state alone until now, never on the menu-bar title the row
+        // actually names (review round 10, R10 minors — D2).
+        #expect(
+            menuBar.statusItem.button?.attributedTitle.string.contains("Ready") == false,
+            "the menu-bar title itself must reflect the restored .focus state, not just the controller"
+        )
         withExtendedLifetime(controller) {}
     }
 
@@ -114,6 +123,7 @@ struct RestoreLatencyTests {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("focusbar-upgrade-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) } // review round 10, R10 minors — E1
         let url = dir.appendingPathComponent("store.sqlite")
 
         // Seed under SchemaV1 alone — no StoredSettings table exists yet, matching a real

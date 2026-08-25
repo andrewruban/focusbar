@@ -25,11 +25,14 @@ final class SettingsController {
     /// `nil` by default so tests that don't exercise commit need no stub.
     @ObservationIgnored var onCommit: ((AppSettings) async -> Bool)?
 
-    /// Fires when `commitOnClose()`'s underlying write timed out (review round 8, R8-1). The
-    /// timeout branch of `SettingsWindowController.commitOrTimeout` resumes `false` without ever
-    /// calling `onCommit` above — that write is still racing in the background — so nothing else
-    /// tells the coordinator the attempt failed. `nil` by default so tests that don't wire a
-    /// coordinator need no stub.
+    /// Fires when `commitOnClose()`'s underlying write has not resolved by the injected timeout
+    /// (review round 8, R8-1), gated to fire only when the timeout side actually won the race
+    /// against the real write (review round 9, R9-1) — see `SettingsWindowController.
+    /// commitOrTimeout`. The real write is still racing in the background and reaches `onCommit`
+    /// above whenever it eventually resolves; this call is a PROVISIONAL failure signal so the
+    /// Engineer isn't left waiting silently until then, and `SessionPersistenceCoordinator`
+    /// reconciles the two so one underlying write is never counted twice (review round 10, R10-3).
+    /// `nil` by default so tests that don't wire a coordinator need no stub.
     @ObservationIgnored var onCommitTimeout: (() -> Void)?
 
     /// The active preset or Custom (CONTEXT.md "Active preset" / "Custom"), derived from the four

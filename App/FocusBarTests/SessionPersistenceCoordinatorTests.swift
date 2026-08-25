@@ -458,7 +458,7 @@ struct SessionPersistenceCoordinatorSettingsWriteTests {
         #expect(NoticeBannerView.text(for: .settingsWriteFailure) != NoticeBannerView.text(for: .writeFailure))
     }
 
-    @Test("a successful settings write resets the settings counter")
+    @Test("a successful settings write resets the settings counter AND clears the pending notice (review round 10, R10 minors — C2 strengthens the notice half, previously untested)")
     func successResetsSettingsCounter() async throws {
         let store = SpySessionStoring()
         let settingsStore = SpySettingsStoring()
@@ -467,10 +467,16 @@ struct SessionPersistenceCoordinatorSettingsWriteTests {
 
         await coordinator.commitSettings(makeAppSettings())
         #expect(coordinator.consecutiveSettingsWriteFailures == 1)
+        await coordinator.refreshPendingNotice()
+        #expect(coordinator.pendingSettingsNotice == .settingsWriteFailure, "sanity: the failure notice is showing before recovery")
 
         await settingsStore.setShouldThrowOnWrite(false)
         await coordinator.commitSettings(makeAppSettings())
         #expect(coordinator.consecutiveSettingsWriteFailures == 0)
+        #expect(
+            coordinator.pendingSettingsNotice == nil,
+            "a since-recovered write must clear the notice too, without an intervening manual refreshPendingNotice() call — commitSettings's own success branch is what's under test here, not the refresh mechanism"
+        )
     }
 
     @Test("a settings write that succeeds against a non-durable (in-memory-fallback) store still warns the Engineer, even after the launch notice was dismissed (review 2026-08-22, F14)")
@@ -614,6 +620,44 @@ struct SessionPersistenceCoordinatorSettingsWriteTests {
             "a timeout must surface the same AC-10 notice a fast rejection would — silence here is exactly what R8-1 found: the Engineer sees nothing at all"
         )
     }
+
+    @Test("a genuine write failure that ALSO raced past the timeout counts as exactly ONE failure, not two (review round 10, R10-3 — R9-1's fix only gated the false-notice-on-success ordering, leaving this one double-counted)")
+    func timedOutThenGenuinelyFailingWriteCountsOnce() async throws {
+        let store = SpySessionStoring()
+        let settingsStore = SpySettingsStoring()
+        await settingsStore.setShouldThrowOnWrite(true)
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+
+        // Models `commitOrTimeout`'s exact ordering when the write is slow enough that the timeout
+        // wins the race first, and the real (still-running-in-the-background) write is the one
+        // that ultimately fails: `noteSettingsCommitTimedOut()` fires first (the timeout side),
+        // then the real `commitSettings` call resolves afterward with the write's genuine outcome.
+        coordinator.noteSettingsCommitTimedOut()
+        #expect(coordinator.consecutiveSettingsWriteFailures == 1, "sanity: the timeout itself counts once")
+
+        let succeeded = await coordinator.commitSettings(makeAppSettings())
+
+        #expect(!succeeded)
+        #expect(
+            coordinator.consecutiveSettingsWriteFailures == 1,
+            "one genuinely failed write must not be counted twice just because the timeout also fired for the same attempt"
+        )
+    }
+
+    @Test("a write that times out and then genuinely SUCCEEDS still self-heals to zero (unchanged by R10-3's fix)")
+    func timedOutThenGenuinelySucceedingWriteSelfHeals() async throws {
+        let store = SpySessionStoring()
+        let settingsStore = SpySettingsStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+
+        coordinator.noteSettingsCommitTimedOut()
+        #expect(coordinator.consecutiveSettingsWriteFailures == 1)
+
+        let succeeded = await coordinator.commitSettings(makeAppSettings())
+
+        #expect(succeeded)
+        #expect(coordinator.consecutiveSettingsWriteFailures == 0, "a write that eventually lands durably must clear the provisional timeout failure")
+    }
 }
 
 @MainActor
@@ -659,6 +703,11 @@ struct SessionPersistenceCoordinatorSettingsRestoreTests {
         #expect(loaded.shortBreakDuration == RhythmPreset.deepWork.shortBreakDuration)
         #expect(loaded.longBreakDuration == RhythmPreset.deepWork.longBreakDuration)
         #expect(loaded.focusesBeforeLongBreak == RhythmPreset.deepWork.focusesBeforeLongBreak)
+        // The two toggles aren't pinned via RhythmPreset (presets don't carry them) — asserted
+        // directly against the fallback's own documented values (review round 10, R10 minors —
+        // C3: previously unpinned, only the four numbers were).
+        #expect(loaded.overtimeEnabled == true)
+        #expect(loaded.autoStartEnabled == false)
         #expect(coordinator.pendingNotice == nil)
     }
 
@@ -734,6 +783,8 @@ struct SessionPersistenceCoordinatorSettingsRestoreTests {
         let loaded = await coordinator.loadSettingsAtLaunch()
 
         #expect(loaded.focusDuration == RhythmPreset.deepWork.focusDuration, "still falls back to Deep Work's numbers")
+        #expect(loaded.overtimeEnabled == true, "the toggle defaults fall back too, not only the four numbers (review round 10, R10 minors — C3)")
+        #expect(loaded.autoStartEnabled == false)
         #expect(
             coordinator.pendingNotice == .historyUnavailable,
             "sanity: the higher-ranked history notice `markStoreNotDurable()` already queued must still win the popover's single slot"

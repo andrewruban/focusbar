@@ -26,18 +26,22 @@ struct SettingsWriteLatencyBenchmarkTests {
     }
 
     /// A real on-disk container in a temp directory, mirroring `StorageBudgetTests.makeOnDiskStore`
-    /// — write/read latency against an in-memory container measures the wrong thing.
-    private func makeOnDiskStore() throws -> SettingsStore {
+    /// — write/read latency against an in-memory container measures the wrong thing. Returns the
+    /// directory too (review round 10, R10 minors — E1) so the caller can remove it once done —
+    /// this helper's own return happens before the caller's work, so a `defer` in here would
+    /// delete the directory out from under the store it just built.
+    private func makeOnDiskStore() throws -> (store: SettingsStore, dir: URL) {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("focusbar-settings-latency-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let container = try makeStoreContainer(at: dir.appendingPathComponent("store.sqlite"))
-        return SettingsStore(container: container)
+        return (SettingsStore(container: container), dir)
     }
 
     @Test("saveSettings meets the ≤ 50 ms budget (p95, 100 iterations)")
     func saveLatency() async throws {
-        let store = try makeOnDiskStore()
+        let (store, dir) = try makeOnDiskStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
         var samples: [Double] = []
         samples.reserveCapacity(100)
 
@@ -57,7 +61,8 @@ struct SettingsWriteLatencyBenchmarkTests {
 
     @Test("loadSettings meets the ≤ 50 ms budget (p95, 100 iterations)")
     func loadLatency() async throws {
-        let store = try makeOnDiskStore()
+        let (store, dir) = try makeOnDiskStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
         try await store.saveSettings(makeSettings(0))
 
         var samples: [Double] = []

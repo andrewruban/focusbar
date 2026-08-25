@@ -61,6 +61,14 @@ struct SettingsWindowControllerTests {
         // requires ("taking focus"), not merely the window's own eligibility to receive it.
         #expect(sut.window?.isKeyWindow == true)
         #expect(sut.window?.isVisible == true)
+        // `NSApp.activate` is a SEPARATE call from `makeKeyAndOrderFront` on both `show()` branches
+        // — asserted here too (review round 10, R10 minors — C4) since neither call site was
+        // individually guarded before: deleting only the first-show activate, or only the
+        // reuse-branch one, each left this test green on its own.
+        #expect(NSApp.isActive, "the first show() must activate the app, not only key its own window")
+
+        sut.show() // the reuse branch — a SEPARATE NSApp.activate call site
+        #expect(NSApp.isActive, "re-showing an already-open window must activate the app too")
     }
 
     @Test("closing the window runs the SettingsController commit-on-close path exactly once")
