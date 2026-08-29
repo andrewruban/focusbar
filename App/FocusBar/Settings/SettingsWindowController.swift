@@ -32,14 +32,21 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// since `isActive` is process-global and stays `true` once ANY earlier test in the same run
     /// has activated the app; counting invocations of this closure isolates each branch instead.
     ///
-    /// Residual, honestly (review round 12, R12-11): only the *count* of calls is asserted
-    /// (`SettingsWindowControllerTests.windowBecomesKeyOnShow`), never that the DEFAULT closure
-    /// itself is the one production actually runs — no test overrides it in `AppComposition`, and
-    /// a repo-wide grep finds no other assertion on `NSApp.isActive`/`NSApp.activate`. Emptying the
-    /// default body (`{ }`) leaves the whole gate green. Production is not overridden anywhere
-    /// (`FocusBarApp.swift`'s `wirePersistence` constructs `SettingsWindowController` with only the
-    /// `settingsController`/`commitTimeout` arguments), so the real activation genuinely runs — this
-    /// is a coverage gap in the test, not a behavior gap in the app.
+    /// Corrected (review round 13, R13-8): round 12's own claim above — "emptying the default body
+    /// leaves the whole gate green" — is factually wrong, mutation-disproven by re-running it
+    /// against this exact default value three separate times. Emptying it (`{ }`) DOES fail the
+    /// gate, via `SettingsWindowControllerTests.windowBecomesKeyOnShow`'s `isKeyWindow` assertion —
+    /// but only INDIRECTLY: that test overrides `activateApp` on its own `sut` instance and never
+    /// touches the DEFAULT closure directly. What actually breaks is that `isKeyWindow` only turns
+    /// true in this headless test host once EARLIER tests in the SAME suite (`noWindowBeforeFirstShow`,
+    /// `showTwiceReusesTheSameWindow`, etc. — every case that never overrides `activateApp`) have
+    /// already called this default closure and genuinely activated the process; emptying it removes
+    /// that priming, so `windowBecomesKeyOnShow`'s own real `NSApp.activate` call — running later,
+    /// in the same process — no longer has enough of a head start to take effect inside the test's
+    /// short `RunLoop` spin. See that test's own doc comment for the rest of this mechanism. This
+    /// remains a coverage gap in the narrow sense R12-11 meant (no test isolates JUST this closure's
+    /// default value the way `activateCount` isolates each `show()` branch) — but it is not an
+    /// UNTESTED one; it is caught, just by a suite-ordering dependency rather than a direct assertion.
     var activateApp: () -> Void = { NSApp.activate(ignoringOtherApps: true) }
 
     /// Resyncs the hosted content's own form-field text (and clears any stale inline error) before

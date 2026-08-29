@@ -68,81 +68,19 @@ test-app:
 vet: check-single-settings-container
 	$(foreach pkg,$(PKGS),swift build --package-path $(pkg) &&) true
 
-# AC-12 mechanization (review round 5, NEW-8; round 6, RD6-6): a plain text-count guard, run
+# AC-12 mechanization (review round 5, NEW-8; round 6, RD6-6): a plain text-scan guard, run
 # OUTSIDE the App Sandbox as a build-time script — not an in-process xcodebuild test, which
 # round 5 tried and reverted because the sandboxed test host hangs on a TCC prompt reading
 # arbitrary source files.
 #
-# Redesigned (review round 11, R11-1) from spelling enumeration to a TOKEN-SCOPE scan, after
-# four straight rounds (R8-2, R9-2, R10-2) each patched one more spelling of "construct a
-# ModelContainer" — a computed property (`static var x: ModelContainer { try .init(...) }`,
-# round 11's own bypass) carries none of the four previously-matched spellings, and the next
-# one wouldn't either. The question a spelling list can never fully answer — "is this text a
-# ModelContainer construction?" — has an easier, exactly-answerable sibling: "does the literal
-# token `ModelContainer` appear anywhere in this small file outside the one function that's
-# allowed to mention it at all?" `FocusBarApp.swift` has exactly one legitimate zone: the
-# `ResolvedStore` struct (whose `container: ModelContainer` field only ever holds the ONE
-# instance `makeStoreContainer` below it builds) through the end of `makeStoreContainer` itself
-# (the on-disk attempt, the no-URL default, the in-memory fallback). `makeStores(from:)` and its
-# one production caller, `applicationDidFinishLaunching`, both derive `SessionStore`/
-# `SettingsStore` from that SAME resolved container and mention `ModelContainer` nowhere — any
-# future edit that does, ANY spelling, is exactly the AC-12 violation this guards against.
-#
-# The zone's bounds are computed structurally (awk brace-depth counting from `static func
-# makeStoreContainer`'s own line to where its brace depth returns to 0), not by a second guess
-# at spelling — comment lines are stripped first (`grep -v '^\s*//'`) so doc-comment mentions of
-# the word never count on either side of the line.
-#
-# Residual, honestly: still a text scan, not a parser — it cannot see a `ModelContainer` built
-# through a type-erased return (`-> Any`, `-> some P`) or reflection, where the literal token
-# never appears anywhere at all; nor a brace inside a string literal or interpolation within the
-# zone (would mis-locate the zone boundary). Tracked in sad.md §11.
-#
-# Two more bypasses closed (review round 12, R12-1/R12-2 — round 11's redesign closed the
-# SPELLING axis but left two others open):
-# - Counts OCCURRENCES (`grep -Eo … | wc -l`), not matching LINES (`grep -Ec`): the old line-count
-#   form couldn't see a second, genuinely separate construction appended to an already-matching
-#   line inside the zone — mutation-proven, guard passed, whole gate green.
-# - Scans EVERY `.swift` file under `App/FocusBar`, not one hardcoded filename: a second container
-#   built in a brand-new file — never mentioning `ModelContainer` in `FocusBarApp.swift` at all —
-#   previously passed untouched, mutation-proven with a real second on-disk store wired at the one
-#   reachable production call site.
-# Mutation-verified (round 12): both bypasses above now trip the guard; the round-11 bypasses
-# (computed property, typealias-then-use, line-appended construction) still do too.
+# Extracted into `scripts/check-single-settings-container.sh` (review round 13) once the logic
+# outgrew a maintainable `$$`-escaped Make recipe — this is the guard's fourth redesign across
+# eight straight rounds (R8-2, R9-2, R10-2, R11-1, R12-1/R12-2, R13-1..R13-4) each finding one
+# more bypass; the script's own header carries the full history and the current residuals
+# (still a text scan, not a parser — a type-erased/reflection-built container, or the literal
+# token appearing only inside a string literal, both remain invisible). Tracked in sad.md §11.
 check-single-settings-container:
-	@zonefile=App/FocusBar/FocusBarApp.swift; \
-	read start end <<< "$$(awk ' \
-		/struct ResolvedStore \{/ { start=NR } \
-		/static func makeStoreContainer/ { infunc=1 } \
-		infunc { \
-			depth += gsub(/\{/,"{") - gsub(/\}/,"}"); \
-			if (depth==0) { end=NR; infunc=0 } \
-		} \
-		END { print start, end } \
-	' "$$zonefile")"; \
-	if [ -z "$$start" ] || [ -z "$$end" ]; then \
-		echo "error: could not locate the ResolvedStore/makeStoreContainer zone in $$zonefile — AC-12 guard cannot run"; \
-		exit 1; \
-	fi; \
-	total_outside=0; \
-	for f in $$(find App/FocusBar -name '*.swift'); do \
-		if [ "$$f" = "$$zonefile" ]; then \
-			inside=$$(sed -n "$${start},$${end}p" "$$f" | grep -v '^\s*//' | grep -Eo '\bModelContainer\b' | wc -l | tr -d ' '); \
-			count=$$(grep -v '^\s*//' "$$f" | grep -Eo '\bModelContainer\b' | wc -l | tr -d ' '); \
-			outside=$$((count - inside)); \
-			if [ "$$inside" -ne 5 ]; then \
-				echo "error: expected exactly 5 ModelContainer mentions inside makeStoreContainer's zone (lines $$start-$$end) in $$zonefile, found $$inside — if this is a legitimate refactor (not a new construction), update the expected count in this recipe after confirming no second store was actually added"; \
-				exit 1; \
-			fi; \
-		else \
-			outside=$$(grep -v '^\s*//' "$$f" | grep -Eo '\bModelContainer\b' | wc -l | tr -d ' '); \
-		fi; \
-		total_outside=$$((total_outside + outside)); \
-	done; \
-	if [ "$$total_outside" -ne 0 ]; then \
-		echo "error: ModelContainer is mentioned $$total_outside time(s) outside makeStoreContainer's zone across App/FocusBar — a second container for settings would violate AC-12"; \
-		exit 1; \
-	fi
+	@./scripts/check-single-settings-container.sh
 
 build: vet
 

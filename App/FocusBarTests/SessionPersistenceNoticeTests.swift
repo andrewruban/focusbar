@@ -95,23 +95,27 @@ struct NoticeBannerViewTests {
         }
     }
 
-    @Test(
-        "displayText — the exact property body BINDS Text(...) to, not a copy — routes through the same text(for:) every other copy test asserts against (review round 11, R11-6: every existing copy test called text(for:) directly, so body's own Text argument could be swapped to a placeholder with the whole gate green — mirrors SettingsView.timingNoteTexts' pattern for this exact reason)",
-        arguments: PendingNotice.allCases
-    )
-    func displayTextRoutesThroughTheSameFunctionBodyWouldUse(_ notice: PendingNotice) {
-        let sut = NoticeBannerView(notice: notice, onDismiss: {})
-        #expect(sut.displayText == NoticeBannerView.text(for: notice))
-    }
-
-    /// Closes what the property test above cannot (review round 12, R12-3): `displayText ==
-    /// text(for:)` is true BY DEFINITION (`displayText`'s own body is `Self.text(for: notice)`),
-    /// so it cannot fail no matter what `body`'s `Text(...)` argument actually is — round 11's own
-    /// mutation-proof (swap `body`'s `Text`/`Button` content to placeholders, whole gate stays
-    /// green) survived that test entirely. This hosts the REAL view and measures what SwiftUI
+    /// Round 11 (R11-6) added a `displayText` property (`Self.text(for: notice)`) purely so a
+    /// test could assert `body` "binds" to it — but `displayText == text(for:)` is true BY
+    /// DEFINITION, so that test could never fail no matter what `body`'s `Text(...)` argument
+    /// actually was; round 11's own mutation-proof (swap `body`'s content to a placeholder, whole
+    /// gate stays green) survived that test entirely. Removed round 13 (R13-5's cleanup) along
+    /// with the property itself — this hosts the REAL view and measures what SwiftUI
     /// actually lays out: each notice's copy is a different length, so `NSHostingView.fittingSize`
     /// — computed AppKit layout, not a string comparison — differs per kind; collapsing every
     /// kind's `Text` to one placeholder collapses every width to the same fixed value too.
+    /// Residual, honestly (review round 13, R13-11): `Set(widths).count == allCases.count` only
+    /// proves the 8 widths are PAIRWISE distinct — it cannot tell "every kind renders its own copy"
+    /// from "two kinds' copy got SWAPPED", since a swap between two cases still leaves all 8 values
+    /// distinct as a set, just reassigned. Mutation-confirmed: swapping `.restoreBanner` and
+    /// `.writeFailure`'s rendered text at `body`'s own render site left this test green. Test-
+    /// adequacy also flagged the 11pt minimum pairwise gap this measures as thin under font/display
+    /// scaling. Both gaps are already closed by `hostedWidthMatchesAnIndependentlyComposedReference`
+    /// below (added review round 13, R13-5), which compares each case's real width against a
+    /// reference built from THAT SAME case's own `text(for:)` — the exact swap mutation above fails
+    /// it for both `.restoreBanner` and `.writeFailure`, independent of pairwise distinctness. This
+    /// test is kept for what it still adds on its own: a cheap, non-parameterized "nothing
+    /// collapsed to empty/placeholder" smoke check across all 8 kinds at once.
     @Test("each notice's real, hosted width reflects its own copy — not a shared placeholder's (review round 12, R12-3)")
     func hostedWidthReflectsEachNoticesOwnCopy() {
         let widths = PendingNotice.allCases.map { notice -> CGFloat in
@@ -131,6 +135,41 @@ struct NoticeBannerViewTests {
     @Test("the Dismiss button's title states what it does, not a placeholder (review round 11, R11-6)")
     func dismissButtonTitleStatesItsAction() {
         #expect(NoticeBannerView.dismissButtonTitle == "Dismiss")
+    }
+
+    /// Closes what `hostedWidthReflectsEachNoticesOwnCopy` above could not (review round 13,
+    /// R13-5): round 12's own resolution said "assert all three properties" but only fixed the
+    /// `Text` half — a `Button` title placeholder shifts every notice's width by the SAME fixed
+    /// amount, so `Set(widths).count == 8` still holds; mutation-proven three times independently
+    /// (`Button("x", …)` in `body` left the whole app bundle green). This builds an INDEPENDENT
+    /// reference view, out of the same two production constants `body` is supposed to bind to,
+    /// with the identical layout `body` uses — if `body`'s own `Button` ever diverges from
+    /// `Self.dismissButtonTitle` (or its `Text` from `displayText`), the real hosted width no
+    /// longer matches a reference honestly built from those same two constants.
+    @Test("the banner's total hosted width matches an independently-composed reference built from the SAME two production constants — not a placeholder for either (review round 13, R13-5)", arguments: PendingNotice.allCases)
+    func hostedWidthMatchesAnIndependentlyComposedReference(_ notice: PendingNotice) {
+        let real = NSHostingView(rootView: NoticeBannerView(notice: notice, onDismiss: {}))
+        real.layout()
+
+        let reference = NSHostingView(rootView:
+            HStack {
+                Text(NoticeBannerView.text(for: notice))
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button(NoticeBannerView.dismissButtonTitle, action: {})
+                    .buttonStyle(.borderless)
+            }
+            .padding(10)
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+            .padding([.horizontal, .top], 12)
+        )
+        reference.layout()
+
+        #expect(
+            real.fittingSize.width == reference.fittingSize.width,
+            "body's rendered width must match a reference honestly composed from text(for:) AND dismissButtonTitle — a placeholder swap on EITHER production argument would diverge from this reference even though it might not diverge from another notice's own real width"
+        )
     }
 
     @Test("the restore banner copy confirms a resumed session, not an error")

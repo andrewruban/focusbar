@@ -247,6 +247,26 @@ struct SettingsViewRenderingTests {
         return hosting.fittingSize.width
     }
 
+    /// `width`'s sibling for the case width itself cannot discriminate (review round 13, R13-6):
+    /// `nextSegmentNote` (49 chars) is narrower than the form's OTHER content, so it never becomes
+    /// the widest row and never moves `fittingSize.width` — measured, blanking JUST that note left
+    /// the unconstrained width unchanged from baseline. Constraining the hosted view to a width
+    /// narrower than its own natural content (220pt, chosen empirically: comfortably forces BOTH
+    /// notes to wrap while still fitting the field rows) makes the NOTE's own text the thing that
+    /// determines how many lines it wraps to, and therefore the view's HEIGHT — independent of
+    /// what else in the form happens to be wider when unconstrained.
+    private func wrappedHeight(
+        sessionController: SessionController, settingsController: SettingsController, storedRhythmAtLaunch: AppSettings
+    ) -> CGFloat {
+        let hosting = NSHostingView(rootView: SettingsView(
+            settingsController: settingsController,
+            sessionController: sessionController,
+            storedRhythmAtLaunch: storedRhythmAtLaunch
+        ).frame(width: 220))
+        hosting.layout()
+        return hosting.fittingSize.height
+    }
+
 
     /// Every test below drives EXACTLY ONE of the three notes true and leaves the other two false
     /// (review round 3, H7/H9): the round-2 suite drove a single scenario that made
@@ -309,7 +329,7 @@ struct SettingsViewRenderingTests {
         #expect(!sessionController.hasPendingSegmentRhythmChange(against: settingsController.stagedSettings), "no rhythm field was touched, only auto-start")
     }
 
-    @Test("the next-segment and next-boundary notes render their OWN distinct wording — not one shared placeholder for both (AC-06/AC-07, review round 12, R12-4)")
+    @Test("the next-segment and next-boundary notes render their OWN distinct wording — not one shared placeholder for both (AC-06/AC-07, review round 12, R12-4; round 13, R13-6)")
     func timingNotesRenderTheirOwnDistinctWidths() {
         // Both scenarios start from a rhythm that ALREADY matches no preset — "Custom" — so
         // `activeRhythmLabel` reads identically in both and cannot itself shift the measured
@@ -350,6 +370,44 @@ struct SettingsViewRenderingTests {
         #expect(
             segmentWidth != boundaryWidth,
             "SettingsTimingNoteFormatter.nextSegmentNote (\(SettingsTimingNoteFormatter.nextSegmentNote.count) chars) and .nextBoundaryNote (\(SettingsTimingNoteFormatter.nextBoundaryNote.count) chars) are very different lengths — body rendering a single shared placeholder for both (round 11's own undetected mutation) would collapse these to the same width"
+        )
+
+        // The unconstrained WIDTH comparison above only proves `nextBoundaryNote` (91 chars)
+        // renders something — `nextSegmentNote` (49 chars) is narrower than the form's OTHER
+        // content, so it never becomes the widest row and never moves `fittingSize.width` at all;
+        // measured, blanking JUST that note left the unconstrained width unchanged from baseline
+        // (review round 13, R13-6). A width-CONSTRAINED (wrapped) height comparison against a
+        // same-rhythm, no-note baseline closes that: forcing wrap makes the note's OWN text length
+        // the thing that determines how many lines it takes, independent of what else is wider.
+        let baselineController = SessionController(clock: TestClock())
+        baselineController.applyCommittedSettings(customStored, isLaunchSeed: true)
+        baselineController.start(focusDuration: customStored.focusDuration, title: nil)
+        let baselineWrappedHeight = wrappedHeight(
+            sessionController: baselineController,
+            settingsController: makeSettingsController(loaded: customStored),
+            storedRhythmAtLaunch: customStored
+        )
+        let segmentWrappedHeight = wrappedHeight(
+            sessionController: segmentController, settingsController: segmentSettingsController, storedRhythmAtLaunch: customStored
+        )
+        // `!=` alone is not enough (measured, and mutation-confirmed): ANY non-empty row —
+        // including a one-character placeholder, or even `Text("")`, which SwiftUI still reserves
+        // a line's height for — adds SOME height over a zero-row baseline, so a mutation swapping
+        // `nextSegmentNote`'s real text for a short placeholder still satisfies `!=` and slipped
+        // through undetected. The real 49-char string genuinely wraps to TWO lines at this width;
+        // a one-line placeholder (including a truly blank string) does not. `wrapThreshold` below
+        // is not a synthetic isolated-line estimate — an isolated `VStack{ Text("x") }` measured
+        // 13.0pt of marginal cost here, but a genuinely BLANK row measured inside the real form
+        // (review round 13, R13-6's own mutation test) cost 22.0pt, not 13.0pt — some interaction
+        // with this VStack's other rows means an isolated reference does not transfer. The
+        // threshold is instead pinned directly between the two REAL, measured deltas at this exact
+        // scenario/width: the true two-line render costs 34.0pt over baseline; the undetected
+        // mutation (a blank row in the same position) cost 22.0pt. 28.0 sits with a comfortable
+        // margin on both sides of that measured gap.
+        let wrapThreshold: CGFloat = 28.0
+        #expect(
+            segmentWrappedHeight - baselineWrappedHeight > wrapThreshold,
+            "nextSegmentNote must WRAP TO MORE THAN ONE LINE at this width, past its own no-note baseline (measured: the real two-line render costs 34.0pt; a blanked-out placeholder for JUST this note — round 13's own undetected mutation — costs only 22.0pt, which is what let it survive the previous `!=` comparison)"
         )
     }
 
@@ -493,6 +551,40 @@ struct SettingsViewRenderingTests {
         // default preset's own name had no equivalent assertion anywhere (review round 9, R9-8).
         settingsController.selectPreset(.deepWork)
         #expect(sut.activeRhythmLabel == "Deep Work")
+    }
+
+    /// The test above only proves `activeRhythmLabel` COMPUTES the right string — never that
+    /// `presetPicker`'s own `Text(activeRhythmLabel)` render call site actually uses it, the same
+    /// gap R13-5/R13-6 closed for the notice banner and the timing notes. `test-plan.md`'s AC-05
+    /// row (review round 6, RD6-D) called a render-site check for this "not achievable here",
+    /// reasoning that `.bordered`-style `Button`s don't materialize as introspectable AppKit
+    /// controls in this headless host — true of the PRESET BUTTONS, but not of this `Text`, which
+    /// the hosted-width technique (established round 12, R12-3/R12-4) proves is achievable the same
+    /// way it did for `NoticeBannerView` and the timing notes (review round 13, R13-9): "Deep Work"
+    /// (9 chars) and "Custom" (6 chars) are different lengths, so a real, hosted render of each
+    /// must lay out to a different width if `body` genuinely binds this `Text` to the property.
+    @Test("the preset picker's active-rhythm label renders at its OWN render site, not a placeholder — real hosted widths differ between \"Deep Work\" and \"Custom\" (AC-01/AC-05, review round 13, R13-9)")
+    func activeRhythmLabelRendersAtItsOwnRenderSite() {
+        let stored = makeStoredRhythm()
+        let sessionController = SessionController(clock: TestClock())
+
+        let deepWorkSettingsController = makeSettingsController(loaded: stored)
+        deepWorkSettingsController.selectPreset(.deepWork)
+        let deepWorkWidth = width(
+            sessionController: sessionController, settingsController: deepWorkSettingsController, storedRhythmAtLaunch: stored
+        )
+
+        let customSettingsController = makeSettingsController(loaded: stored)
+        customSettingsController.selectPreset(.deepWork)
+        customSettingsController.setFocusDuration(.seconds(1))
+        let customWidth = width(
+            sessionController: sessionController, settingsController: customSettingsController, storedRhythmAtLaunch: stored
+        )
+
+        #expect(
+            deepWorkWidth != customWidth,
+            "\"Deep Work\" and \"Custom\" are different lengths — body rendering a placeholder for activeRhythmLabel at its render site (rather than genuinely binding to the property) would collapse these to the same width"
+        )
     }
 
     @Test("the four rhythm field labels/constants each state their own field, not a swappable neighbor's (review round 11, R11-4 — the threshold label was assertable by a check equally true of the long-break label, so swapping the two passed)")
@@ -655,6 +747,37 @@ struct SettingsViewRenderingTests {
         )
 
         #expect(sut.restoredDifferencesText == "This session is running on its own focus length — set before your rhythm last changed.")
+    }
+
+    /// The single-field case above cannot tell field ORDER or the `", "` separator from any other
+    /// arrangement — with only one name in the list, there is nothing to order or separate. Three
+    /// NON-adjacent fields (skipping `shortBreakDuration` and `focusesBeforeLongBreak` in between)
+    /// pins both: the names must appear in `RestoredRhythmField.allCases`' own declared order, not
+    /// insertion/diff-detection order, and joined by exactly `", "` (review round 13, R13-10) — a
+    /// mutation reversing the list or swapping the separator for `" / "` previously passed every
+    /// existing test undetected.
+    @Test("restoredDifferencesText joins THREE differing fields in allCases' own order with the exact \", \" separator, not just any arrangement (AC-09, review round 13, R13-10)")
+    func restoredDifferencesTextOrdersAndSeparatesThreeFields() {
+        let launchStored = makeStoredRhythm()
+        let changedStoredRhythm = AppSettings(
+            focusDuration: .seconds(3000), shortBreakDuration: launchStored.shortBreakDuration,
+            longBreakDuration: .seconds(2400), focusesBeforeLongBreak: launchStored.focusesBeforeLongBreak,
+            overtimeEnabled: !launchStored.overtimeEnabled, autoStartEnabled: launchStored.autoStartEnabled
+        )
+        let sessionController = SessionController(clock: TestClock())
+        sessionController.applyCommittedSettings(launchStored, isLaunchSeed: true)
+        sessionController.start(focusDuration: launchStored.focusDuration, title: nil)
+        sessionController.applyCommittedSettings(changedStoredRhythm, isLaunchSeed: true)
+
+        let sut = SettingsView(
+            settingsController: makeSettingsController(loaded: changedStoredRhythm),
+            sessionController: sessionController, storedRhythmAtLaunch: launchStored
+        )
+
+        #expect(
+            sut.restoredDifferencesText
+                == "This session is running on its own focus length, long break, overtime — set before your rhythm last changed."
+        )
     }
 
     @Test("an invalid duration renders the inline error text, growing the view versus a valid commit (AC-03, review round 3, H9)")
