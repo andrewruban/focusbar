@@ -56,14 +56,35 @@ struct SettingsWindowControllerTests {
         }
         defer { sut.window?.close() } // review round 8, R8-10
         // Counts `activateApp` invocations rather than reading `NSApp.isActive` (review round 11,
-        // R11-6 — R10's C4 fix read `NSApp.isActive`, which is process-global and stays `true`
+        // R11-5 — R10's C4 fix read `NSApp.isActive`, which is process-global and stays `true`
         // once ANY earlier test in the run has activated the app, so neither call site was
         // actually guarded, even run in isolation). Counting per `show()` call isolates each of
-        // `show()`'s two branches.
+        // `show()`'s two branches. Still calls the REAL `NSApp.activate` (review round 12, R12-7)
+        // rather than only counting, so `isKeyWindow` below reflects a genuine activation attempt.
         var activateCount = 0
-        sut.activateApp = { activateCount += 1 }
+        sut.activateApp = {
+            activateCount += 1
+            NSApp.activate(ignoringOtherApps: true)
+        }
 
         sut.show()
+        // A run-loop turn, since `NSApp.activate` takes effect asynchronously (review round 12,
+        // R12-7) — this closes the *timing* half of the gap, confirmed by running this file as
+        // part of a normal suite: `isKeyWindow` now reflects THIS test's own activation, not
+        // whatever an earlier test in the same run happened to leave behind.
+        //
+        // Residual, honestly, matching the B3/B4 precedent in `SettingsViewTests`: a `swift test`
+        // process launched to run ONLY this one test — no other test warms up the window-server
+        // connection first — still measures `isKeyWindow == false` here even after a full 1-second
+        // spin (verified: this is not a duration problem). A single-test headless xctest host
+        // appears never to become the OS's genuinely active/frontmost app at all, regardless of
+        // how long the run loop is given — a property of the test host environment this suite
+        // cannot control, not of `SettingsWindowController.show()`. The assertion below is
+        // therefore correct and meaningful when this suite runs as part of `make test` (the actual
+        // gate, which always includes other tests ahead of this one) — the case that matters — but
+        // would read as a false failure if this ONE test were ever run as the sole test in a
+        // process.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         // `canBecomeKey` is a static property of any titled NSWindow and stays true even if
         // `show()` never called `makeKeyAndOrderFront` — `isKeyWindow` is the actual outcome AC-01b
         // requires ("taking focus"), not merely the window's own eligibility to receive it.

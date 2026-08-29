@@ -224,6 +224,29 @@ struct SettingsViewRenderingTests {
         return hosting.fittingSize.height
     }
 
+    /// `height`'s sibling (review round 12, R12-4): neither `timingNoteTexts` nor
+    /// `restoredDifferencesText` had ever had their RENDERED wording checked against what they
+    /// actually compute — only that SOME text renders (via `height`) and that the property itself
+    /// computes the right string in isolation (never observing `body`'s own `Text(...)` argument).
+    /// `SettingsView`'s VStack imposes no `.frame(width:)` of its own, and the two field-row
+    /// elements that DO have a fixed width (`durationField`'s 80pt `TextField`, the toggles) never
+    /// vary — so, exactly as `NoticeBannerView`'s width already proved per notice kind, a note row
+    /// whose own text is the widest content in the form drives the WHOLE hosted view's fitting
+    /// width. Two different note strings (or two different sets of restored-differing field names)
+    /// must therefore lay out to two different widths if `body` genuinely renders each one's own
+    /// text — a single shared placeholder for both would collapse them to the same width.
+    private func width(
+        sessionController: SessionController, settingsController: SettingsController, storedRhythmAtLaunch: AppSettings
+    ) -> CGFloat {
+        let hosting = NSHostingView(rootView: SettingsView(
+            settingsController: settingsController,
+            sessionController: sessionController,
+            storedRhythmAtLaunch: storedRhythmAtLaunch
+        ))
+        hosting.layout()
+        return hosting.fittingSize.width
+    }
+
 
     /// Every test below drives EXACTLY ONE of the three notes true and leaves the other two false
     /// (review round 3, H7/H9): the round-2 suite drove a single scenario that made
@@ -286,6 +309,50 @@ struct SettingsViewRenderingTests {
         #expect(!sessionController.hasPendingSegmentRhythmChange(against: settingsController.stagedSettings), "no rhythm field was touched, only auto-start")
     }
 
+    @Test("the next-segment and next-boundary notes render their OWN distinct wording — not one shared placeholder for both (AC-06/AC-07, review round 12, R12-4)")
+    func timingNotesRenderTheirOwnDistinctWidths() {
+        // Both scenarios start from a rhythm that ALREADY matches no preset — "Custom" — so
+        // `activeRhythmLabel` reads identically in both and cannot itself shift the measured
+        // width. (First attempt at this test started both from `makeStoredRhythm()`, which matches
+        // `.classic` exactly: staging a duration edit to trigger `nextSegmentNote` flips the label
+        // to "Custom" while the auto-start-only edit for `nextBoundaryNote` leaves it "Classic" —
+        // two DIFFERENT confounding labels, not the note text, were what the widths actually
+        // differed on; mutation-verified the hard way, by watching this test survive both note
+        // `Text`s being blanked to `"x"`.)
+        let customStored = AppSettings(
+            focusDuration: .seconds(1234), shortBreakDuration: .seconds(321),
+            longBreakDuration: .seconds(999), focusesBeforeLongBreak: 5,
+            overtimeEnabled: true, autoStartEnabled: false
+        )
+
+        let segmentController = SessionController(clock: TestClock())
+        segmentController.applyCommittedSettings(customStored, isLaunchSeed: true)
+        segmentController.start(focusDuration: customStored.focusDuration, title: nil)
+        let segmentSettingsController = makeSettingsController(loaded: customStored)
+        segmentSettingsController.setShortBreakDuration(.seconds(120))
+        let segmentWidth = width(
+            sessionController: segmentController, settingsController: segmentSettingsController, storedRhythmAtLaunch: customStored
+        )
+
+        let boundaryController = SessionController(clock: TestClock())
+        boundaryController.applyCommittedSettings(customStored, isLaunchSeed: true)
+        boundaryController.start(focusDuration: customStored.focusDuration, title: nil)
+        let boundarySettingsController = makeSettingsController(loaded: customStored)
+        boundarySettingsController.setAutoStartEnabled(!customStored.autoStartEnabled)
+        let boundaryWidth = width(
+            sessionController: boundaryController, settingsController: boundarySettingsController, storedRhythmAtLaunch: customStored
+        )
+
+        #expect(
+            segmentSettingsController.activeRhythm == boundarySettingsController.activeRhythm,
+            "sanity: both scenarios must show the SAME active-rhythm label (\"Custom\") so it cannot be the thing the widths below differ on"
+        )
+        #expect(
+            segmentWidth != boundaryWidth,
+            "SettingsTimingNoteFormatter.nextSegmentNote (\(SettingsTimingNoteFormatter.nextSegmentNote.count) chars) and .nextBoundaryNote (\(SettingsTimingNoteFormatter.nextBoundaryNote.count) chars) are very different lengths — body rendering a single shared placeholder for both (round 11's own undetected mutation) would collapse these to the same width"
+        )
+    }
+
     @Test("the restored-differences note renders alone when a restored segment differs from the CURRENT stored rhythm, with no edit staged (AC-09, review round 3, H7)")
     func restoredDifferencesNoteRendersAloneWithNoStagedEdit() {
         let launchStored = makeStoredRhythm()
@@ -324,6 +391,45 @@ struct SettingsViewRenderingTests {
         #expect(withNote > baseline, "the restored-differences note must render even with nothing staged this window")
         #expect(!sessionController.hasPendingSegmentRhythmChange, "no live commit has happened this run — the segment-rhythm note must stay silent")
         #expect(!sessionController.hasPendingSegmentRhythmChange(against: changedStoredRhythm), "an unedited fresh load must not itself preview the segment-rhythm note")
+    }
+
+    @Test("restoredDifferencesText renders the ACTUAL field names that differ — one differing field's note is narrower than three's, not one shared placeholder for both (AC-09, review round 12, R12-4)")
+    func restoredDifferencesNoteRendersItsOwnFieldNames() {
+        func widthWithDiffering(_ changed: (AppSettings) -> AppSettings) -> CGFloat {
+            let launchStored = makeStoredRhythm()
+            let changedStoredRhythm = changed(launchStored)
+            let sessionController = SessionController(clock: TestClock())
+            sessionController.applyCommittedSettings(launchStored, isLaunchSeed: true)
+            sessionController.start(focusDuration: launchStored.focusDuration, title: nil)
+            sessionController.applyCommittedSettings(changedStoredRhythm, isLaunchSeed: true)
+            return width(
+                sessionController: sessionController,
+                settingsController: makeSettingsController(loaded: changedStoredRhythm),
+                storedRhythmAtLaunch: launchStored
+            )
+        }
+
+        // ONE field differs — "focus length".
+        let oneFieldWidth = widthWithDiffering { stored in
+            AppSettings(
+                focusDuration: .seconds(3000), shortBreakDuration: stored.shortBreakDuration,
+                longBreakDuration: stored.longBreakDuration, focusesBeforeLongBreak: stored.focusesBeforeLongBreak,
+                overtimeEnabled: stored.overtimeEnabled, autoStartEnabled: stored.autoStartEnabled
+            )
+        }
+        // THREE fields differ — "focus length, short break, long break".
+        let threeFieldsWidth = widthWithDiffering { stored in
+            AppSettings(
+                focusDuration: .seconds(3000), shortBreakDuration: .seconds(120),
+                longBreakDuration: .seconds(1200), focusesBeforeLongBreak: stored.focusesBeforeLongBreak,
+                overtimeEnabled: stored.overtimeEnabled, autoStartEnabled: stored.autoStartEnabled
+            )
+        }
+
+        #expect(
+            oneFieldWidth != threeFieldsWidth,
+            "a comma-joined list of three field names is longer than one — body rendering a fixed placeholder regardless of WHICH or HOW MANY fields differ would collapse these to the same width"
+        )
     }
 
     /// Structural, not height-based (review round 3, H9): `body`'s static return type is a
@@ -419,14 +525,24 @@ struct SettingsViewRenderingTests {
         contentView.layoutSubtreeIfNeeded()
 
         let fields = findAllTextFields(in: contentView)
-        let placeholders = Set(fields.compactMap(\.placeholderString))
-        #expect(
-            placeholders.isSuperset(of: [
-                SettingsView.focusFieldLabel, SettingsView.shortBreakFieldLabel,
-                SettingsView.longBreakFieldLabel, SettingsView.thresholdFieldLabel,
-            ]),
-            "each rhythm field's real, hosted NSTextField must carry its own constant as its placeholder — a swap or a blank here is what the constants-only assertion above cannot catch"
-        )
+        // Positional, not set-based (review round 12, R12-6): `isSuperset(of:)` only proves the
+        // SET of four placeholders is present, so exchanging which field carries which label
+        // (focus mislabelled "Short break (minutes)" and vice versa) left the set unchanged and
+        // this test green — mutation-proven. `body` renders the four `durationField` calls in a
+        // fixed literal order (focus, short break, long break, threshold), and `findAllTextFields`
+        // walks the view tree depth-first in that same render order, so each found field is paired
+        // with the ONE label it must carry, not merely checked against the whole set.
+        #expect(fields.count == 4, "sanity: exactly the four rhythm fields must be found")
+        let expectedLabels = [
+            SettingsView.focusFieldLabel, SettingsView.shortBreakFieldLabel,
+            SettingsView.longBreakFieldLabel, SettingsView.thresholdFieldLabel,
+        ]
+        for (field, expectedLabel) in zip(fields, expectedLabels) {
+            #expect(
+                field.placeholderString == expectedLabel,
+                "a field at this position in the rendered form must carry exactly its own label — a swap with a neighbor is what the set-based check above cannot catch"
+            )
+        }
         // `.accessibilityLabel(label)` itself (review round 10's B4, silently unaddressed —
         // re-verified round 11, R11-8) is STILL unreachable even from these real, hosted
         // `fields` — `fields.map { $0.accessibilityLabel() }` returns `nil` for all four,

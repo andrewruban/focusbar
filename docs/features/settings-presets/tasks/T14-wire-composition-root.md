@@ -34,21 +34,20 @@ uses — no second location, no separate boundary.
 - [ ] The app launches, opens settings, edits and commits a rhythm change, quits, and relaunches with
       the same rhythm offered back — against the real (non-mock) store. **Still unchecked** — manual,
       against the real app bundle, not yet run (review round 4, F19).
-- [x] A build-time check confirms no second `ModelContainer` call site is added to `FocusBarApp.swift`
+- [x] A build-time check confirms no second `ModelContainer` construction is added to `App/FocusBar`
       for settings. **Closed** (review round 4, F7; downgraded round 5, NEW-8; resolved round 6,
-      RD6-6; scope corrected round 7, R7-10): `AppComposition.makeStores(from:)` is proven
-      single-container by `CompositionSettingsWiringTests.makeStoresSharesOnePhysicalContainer`
-      against the real production entry point. The remaining gap — the one production call site that
-      reaches it, `applicationDidFinishLaunching`, guarded off under `xcodebuild test` by
-      `isRunningUnitTests` — is now covered too: `make vet`'s `check-single-settings-container` target
-      counts `ModelContainer(` call sites in `FocusBarApp.swift` as a plain build-time shell script,
-      OUTSIDE the App Sandbox entirely (round 5's attempt ran it as an in-process `xcodebuild test`
-      case, which is what hit the TCC prompt). Mutation-verified: inlining a second
-      `ModelContainer(…)` at the production call site turns `make vet` red. Wired into `make test`'s
-      prerequisites since round 7 (R7-3), so it now runs on every gate invocation, not only a
-      developer's manual `make vet`. Scoped to `FocusBarApp.swift` only, not the whole repo — a
-      second `ModelContainer` elsewhere in the tree, or a second store *location*, is not caught by
-      this grep; this line's wording is corrected to say so rather than claim "repo-wide."
+      RD6-6; scope corrected round 7, R7-10; mechanism REDESIGNED round 12, R12-1/R12-2 after four
+      rounds — R8-2, R9-2, R10-2, R11-1 — each found the growing spelling enumeration missed one
+      more construction shape): `AppComposition.makeStores(from:)` is proven single-container by
+      `CompositionSettingsWiringTests.makeStoresSharesOnePhysicalContainer` against the real
+      production entry point. `make vet`'s `check-single-settings-container` target no longer
+      enumerates spellings — it counts every OCCURRENCE (not matching line) of the `ModelContainer`
+      token outside `makeStoreContainer`'s own line range, scanning every `.swift` file under
+      `App/FocusBar` (not one hardcoded filename), as a plain build-time shell script OUTSIDE the App
+      Sandbox entirely (round 5's attempt ran it as an in-process `xcodebuild test` case, which is
+      what hit the TCC prompt). Mutation-verified against all seven historical bypass shapes.
+      Residual, honestly: still a text scan, not a parser — a type-erased return or reflection-built
+      container, where the literal token never appears at all, is not caught; tracked in `sad.md` §11.
 - [ ] `AppDelegate.isRunningUnitTests` continues to skip all of this wiring, exactly as the existing
       session-persistence composition-root code does.
 - [ ] lint + vet clean.

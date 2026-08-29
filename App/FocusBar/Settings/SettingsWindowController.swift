@@ -26,11 +26,20 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// cheap and `SettingsView` re-renders reactively via `@Observable` the moment it resolves.
     var onWillShow: (() -> Void)?
 
-    /// Injectable activation hook (review round 11, R11-6), defaulting to the real
+    /// Injectable activation hook (review round 11, R11-5), defaulting to the real
     /// `NSApp.activate`. `show()`'s two branches (first-show, reuse) each call this once — a test
     /// asserting `NSApp.isActive` after the fact cannot tell which branch actually activated,
     /// since `isActive` is process-global and stays `true` once ANY earlier test in the same run
     /// has activated the app; counting invocations of this closure isolates each branch instead.
+    ///
+    /// Residual, honestly (review round 12, R12-11): only the *count* of calls is asserted
+    /// (`SettingsWindowControllerTests.windowBecomesKeyOnShow`), never that the DEFAULT closure
+    /// itself is the one production actually runs — no test overrides it in `AppComposition`, and
+    /// a repo-wide grep finds no other assertion on `NSApp.isActive`/`NSApp.activate`. Emptying the
+    /// default body (`{ }`) leaves the whole gate green. Production is not overridden anywhere
+    /// (`FocusBarApp.swift`'s `wirePersistence` constructs `SettingsWindowController` with only the
+    /// `settingsController`/`commitTimeout` arguments), so the real activation genuinely runs — this
+    /// is a coverage gap in the test, not a behavior gap in the app.
     var activateApp: () -> Void = { NSApp.activate(ignoringOtherApps: true) }
 
     /// Resyncs the hosted content's own form-field text (and clears any stale inline error) before

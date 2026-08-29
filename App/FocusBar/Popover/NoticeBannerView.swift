@@ -10,7 +10,7 @@ struct NoticeBannerView: View {
 
     static let dismissButtonTitle = "Dismiss"
 
-    /// The exact string `body` renders, non-private (review round 11, R11-5 — mirrors
+    /// The exact string `body` renders, non-private (review round 11, R11-6 — mirrors
     /// `SettingsView.timingNoteTexts`' pattern) so a test can assert body actually BINDS to this,
     /// not merely that `Self.text(for:)` computes the right thing in isolation: every existing
     /// copy test called `text(for:)` directly, so `body`'s own `Text(...)` argument could be

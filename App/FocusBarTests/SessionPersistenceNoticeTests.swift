@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import SwiftUI
 import FocusCore
 @testable import FocusBar
 
@@ -95,7 +96,7 @@ struct NoticeBannerViewTests {
     }
 
     @Test(
-        "displayText — the exact property body BINDS Text(...) to, not a copy — routes through the same text(for:) every other copy test asserts against (review round 11, R11-5: every existing copy test called text(for:) directly, so body's own Text argument could be swapped to a placeholder with the whole gate green — mirrors SettingsView.timingNoteTexts' pattern for this exact reason)",
+        "displayText — the exact property body BINDS Text(...) to, not a copy — routes through the same text(for:) every other copy test asserts against (review round 11, R11-6: every existing copy test called text(for:) directly, so body's own Text argument could be swapped to a placeholder with the whole gate green — mirrors SettingsView.timingNoteTexts' pattern for this exact reason)",
         arguments: PendingNotice.allCases
     )
     func displayTextRoutesThroughTheSameFunctionBodyWouldUse(_ notice: PendingNotice) {
@@ -103,7 +104,31 @@ struct NoticeBannerViewTests {
         #expect(sut.displayText == NoticeBannerView.text(for: notice))
     }
 
-    @Test("the Dismiss button's title states what it does, not a placeholder (review round 11, R11-5)")
+    /// Closes what the property test above cannot (review round 12, R12-3): `displayText ==
+    /// text(for:)` is true BY DEFINITION (`displayText`'s own body is `Self.text(for: notice)`),
+    /// so it cannot fail no matter what `body`'s `Text(...)` argument actually is — round 11's own
+    /// mutation-proof (swap `body`'s `Text`/`Button` content to placeholders, whole gate stays
+    /// green) survived that test entirely. This hosts the REAL view and measures what SwiftUI
+    /// actually lays out: each notice's copy is a different length, so `NSHostingView.fittingSize`
+    /// — computed AppKit layout, not a string comparison — differs per kind; collapsing every
+    /// kind's `Text` to one placeholder collapses every width to the same fixed value too.
+    @Test("each notice's real, hosted width reflects its own copy — not a shared placeholder's (review round 12, R12-3)")
+    func hostedWidthReflectsEachNoticesOwnCopy() {
+        let widths = PendingNotice.allCases.map { notice -> CGFloat in
+            let hosting = NSHostingView(rootView: NoticeBannerView(notice: notice, onDismiss: {}))
+            hosting.layout()
+            return hosting.fittingSize.width
+        }
+        #expect(
+            Set(widths).count == PendingNotice.allCases.count,
+            "every notice kind must lay out to its OWN width — a shared placeholder in body would collapse every width to the same value, which is exactly what round 11's mutation-proof and round 12 found undetected"
+        )
+        for width in widths {
+            #expect(width > 0)
+        }
+    }
+
+    @Test("the Dismiss button's title states what it does, not a placeholder (review round 11, R11-6)")
     func dismissButtonTitleStatesItsAction() {
         #expect(NoticeBannerView.dismissButtonTitle == "Dismiss")
     }

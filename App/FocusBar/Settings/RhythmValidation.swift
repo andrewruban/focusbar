@@ -37,7 +37,16 @@ enum RhythmDurationValidator {
         guard seconds.isFinite, seconds < maxSeconds else {
             return .invalid(overflowErrorMessage)
         }
-        return .valid(.seconds(seconds))
+        let duration = Duration.seconds(seconds)
+        // `minutes > 0` on the raw Double is not sufficient (review round 12, R12-5): a subnormal
+        // value (e.g. `5e-324`) is positive and finite, but `Duration`'s own fixed-point
+        // representation (attosecond granularity) rounds it down to `.zero` — accepted here, it
+        // would then be rejected as `.corruptedSettings` on the very next launch by the read-back
+        // validator below, which correctly enforces `duration > .zero`.
+        guard duration > .zero else {
+            return .invalid(errorMessage)
+        }
+        return .valid(duration)
     }
 
     /// AC-04b, as used by `SessionPersistenceCoordinator.loadSettingsAtLaunch()`: `SettingsStore`
@@ -98,7 +107,7 @@ enum LongBreakThresholdValidator {
         // ordering then routed a NEGATIVE non-finite parse (`"-inf"`, `"-1e400"`) to
         // `overflowErrorMessage` too, which is equally untrue: a value below one is a floor
         // violation, not "too large to store", however it's spelled. Checking the sign first
-        // handles both: `-infinity &gt;= 1` is false (floor message, correct), `+infinity &gt;= 1` is
+        // handles both: `-infinity >= 1` is false (floor message, correct), `+infinity >= 1` is
         // true and then fails the finiteness check below (overflow message, still correct).
         guard let asDouble = Double(trimmed), !asDouble.isNaN else {
             return .invalid(errorMessage)

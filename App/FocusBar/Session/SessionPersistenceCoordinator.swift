@@ -321,6 +321,10 @@ final class SessionPersistenceCoordinator {
     /// sad.md §4 point 3): neither counter resets or increments the other, so a broken settings
     /// write can never mask session-loss accounting and vice versa. Reset to zero on any
     /// successful settings write.
+    ///
+    /// **Not exact on one specific race** — see `noteSettingsCommitTimedOut`'s doc: a write that
+    /// both times out and later genuinely fails is counted twice, a known, accepted debt (review
+    /// round 10 R10-3, reverted round 11 R11-2; tracked in `sad.md` §11).
     /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above for the rule.
     @ObservationIgnored
     private(set) var consecutiveSettingsWriteFailures = 0
@@ -492,7 +496,7 @@ final class SessionPersistenceCoordinator {
     /// reconciling the two with a boolean flag; that flag had no attempt identity, so it also
     /// introduced a stuck-`true` case that silently swallowed a LATER, unrelated genuine failure —
     /// a worse defect than the one it fixed, since `consecutiveSettingsWriteFailures` has no
-    /// production reader today (`onCommitTimeout` below fires the notice unconditionally,
+    /// production reader today (`SettingsController.onCommitTimeout` fires the notice unconditionally,
     /// independent of this counter) but its own doc promises exactness. A correct fix needs a real
     /// per-attempt token threaded from `SettingsWindowController.commitOrTimeout` through both this
     /// method and `commitSettings` — worth doing if a reader of this counter is ever added; not

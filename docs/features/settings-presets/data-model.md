@@ -2,7 +2,7 @@
 status: Draft
 owner: "Backend Lead"
 reviewers: ["Tech Lead"]
-updated_at: "2026-08-24"
+updated_at: "2026-08-25"
 feature_size: "M"
 ---
 
@@ -30,7 +30,7 @@ erDiagram
         double focusSeconds "> 0, validated on read-back — AC-03/AC-04b"
         double shortBreakSeconds "> 0, validated on read-back — AC-03/AC-04b"
         double longBreakSeconds "> 0, validated on read-back — AC-03/AC-04b"
-        int focusesBeforeLongBreak ">= 1, no upper bound — AC-04/AC-04b"
+        int focusesBeforeLongBreak ">= 1, no upper bound short of a crash-safety ceiling — AC-04/AC-04b"
         bool overtimeEnabled "independent of preset — US-08"
         bool autoStartEnabled "independent of preset, not latched by the engine — US-08"
     }
@@ -50,7 +50,7 @@ no join. Nothing in this feature reads or writes more than one entity in the sam
 | `focusSeconds` | `Double` | NOT NULL, > 0 | `AppSettings.focusDuration` converted to seconds, mirroring `StoredFocusSession`'s existing `Duration → Double` conversion (`SessionStore.asSeconds`). Fractional minutes (spec AC-03) round-trip as fractional seconds — no precision loss the picker doesn't already accept. |
 | `shortBreakSeconds` | `Double` | NOT NULL, > 0 | Same conversion; `AppSettings.shortBreakDuration`. |
 | `longBreakSeconds` | `Double` | NOT NULL, > 0 | Same conversion; `AppSettings.longBreakDuration`. |
-| `focusesBeforeLongBreak` | `Int` | NOT NULL, >= 1 | `AppSettings.focusesBeforeLongBreak`. No upper bound — AC-04 blocks only values below 1, naming the rule rather than clamping. |
+| `focusesBeforeLongBreak` | `Int` | NOT NULL, >= 1 | `AppSettings.focusesBeforeLongBreak`. No upper bound short of a crash-safety ceiling (`Int`'s own range) — AC-04 blocks values below 1, naming the rule rather than clamping, and separately blocks a non-whole-number or an overflowing count with their own distinct messages (`LongBreakThresholdValidator`). |
 | `overtimeEnabled` | `Bool` | NOT NULL | `AppSettings.overtimeEnabled`. Independent of preset (US-08): a preset switch never touches it. |
 | `autoStartEnabled` | `Bool` | NOT NULL | `AppSettings.autoStartEnabled`. Independent of preset (US-08). The engine reads this one live rather than latching it (`public-api.md` §1.7) — that is an engine-consumption detail, not a storage one; it still commits on the same commit-on-close boundary as the other five (sad.md §6 "Auto-start toggle changes while a focus is running"). |
 

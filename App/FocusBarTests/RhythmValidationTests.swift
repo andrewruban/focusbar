@@ -22,6 +22,17 @@ struct RhythmDurationValidatorTests {
         #expect(RhythmDurationValidator.validate(text) == .invalid(RhythmDurationValidator.errorMessage))
     }
 
+    @Test(
+        "a subnormal minutes value that underflows to a ZERO Duration is rejected, not silently accepted as a zero-length rhythm (review round 12, R12-5): `minutes > 0` passing on the raw Double does not mean `Duration.seconds(minutes * 60)` is nonzero — Duration's own attosecond-granularity representation rounds a small-enough nonzero value down to `.zero`, and a value the WRITE path accepted would then be rejected as `.corruptedSettings` on the very next launch",
+        arguments: ["5e-324", "1e-300", "4.9e-324"]
+    )
+    func subnormalMinutesRejectedNotAcceptedAsZero(_ text: String) {
+        #expect(
+            RhythmDurationValidator.validate(text) == .invalid(RhythmDurationValidator.errorMessage),
+            "must never accept a value that converts to a ZERO Duration — AC-03 requires a positive length, and a `.zero` result is exactly what the floor-only rule forbids"
+        )
+    }
+
     @Test("the floor-rule message states the actual rule in plain language, not just a placeholder string (AC-03, review round 7, R7-12)")
     func errorMessageStatesTheRuleInPlainLanguage() {
         // Comparing against the production constant alone (as `invalidText` above does) cannot

@@ -95,12 +95,22 @@ vet: check-single-settings-container
 #
 # Residual, honestly: still a text scan, not a parser — it cannot see a `ModelContainer` built
 # through a type-erased return (`-> Any`, `-> some P`) or reflection, where the literal token
-# never appears in this file at all. Tracked in sad.md §11.
-# Mutation-verified (round 11): the round-10 computed-property bypass, a typealias-then-use, and
-# a second construction appended to an already-matching line all now trip the guard; the current
-# 5 legitimate in-zone mentions (the struct field + the function's own 4) do not.
+# never appears anywhere at all; nor a brace inside a string literal or interpolation within the
+# zone (would mis-locate the zone boundary). Tracked in sad.md §11.
+#
+# Two more bypasses closed (review round 12, R12-1/R12-2 — round 11's redesign closed the
+# SPELLING axis but left two others open):
+# - Counts OCCURRENCES (`grep -Eo … | wc -l`), not matching LINES (`grep -Ec`): the old line-count
+#   form couldn't see a second, genuinely separate construction appended to an already-matching
+#   line inside the zone — mutation-proven, guard passed, whole gate green.
+# - Scans EVERY `.swift` file under `App/FocusBar`, not one hardcoded filename: a second container
+#   built in a brand-new file — never mentioning `ModelContainer` in `FocusBarApp.swift` at all —
+#   previously passed untouched, mutation-proven with a real second on-disk store wired at the one
+#   reachable production call site.
+# Mutation-verified (round 12): both bypasses above now trip the guard; the round-11 bypasses
+# (computed property, typealias-then-use, line-appended construction) still do too.
 check-single-settings-container:
-	@f=App/FocusBar/FocusBarApp.swift; \
+	@zonefile=App/FocusBar/FocusBarApp.swift; \
 	read start end <<< "$$(awk ' \
 		/struct ResolvedStore \{/ { start=NR } \
 		/static func makeStoreContainer/ { infunc=1 } \
@@ -109,20 +119,28 @@ check-single-settings-container:
 			if (depth==0) { end=NR; infunc=0 } \
 		} \
 		END { print start, end } \
-	' "$$f")"; \
+	' "$$zonefile")"; \
 	if [ -z "$$start" ] || [ -z "$$end" ]; then \
-		echo "error: could not locate the ResolvedStore/makeStoreContainer zone in $$f — AC-12 guard cannot run"; \
+		echo "error: could not locate the ResolvedStore/makeStoreContainer zone in $$zonefile — AC-12 guard cannot run"; \
 		exit 1; \
 	fi; \
-	total=$$(grep -v '^\s*//' "$$f" | grep -Ec '\bModelContainer\b'); \
-	inside=$$(sed -n "$${start},$${end}p" "$$f" | grep -v '^\s*//' | grep -Ec '\bModelContainer\b'); \
-	outside=$$((total - inside)); \
-	if [ "$$outside" -ne 0 ]; then \
-		echo "error: ModelContainer is mentioned $$outside time(s) outside makeStoreContainer's zone (lines $$start-$$end) in $$f — a second container for settings would violate AC-12"; \
-		exit 1; \
-	fi; \
-	if [ "$$inside" -ne 5 ]; then \
-		echo "error: expected exactly 5 ModelContainer mentions inside makeStoreContainer's zone (lines $$start-$$end), found $$inside — the guard's own expected shape has drifted"; \
+	total_outside=0; \
+	for f in $$(find App/FocusBar -name '*.swift'); do \
+		if [ "$$f" = "$$zonefile" ]; then \
+			inside=$$(sed -n "$${start},$${end}p" "$$f" | grep -v '^\s*//' | grep -Eo '\bModelContainer\b' | wc -l | tr -d ' '); \
+			count=$$(grep -v '^\s*//' "$$f" | grep -Eo '\bModelContainer\b' | wc -l | tr -d ' '); \
+			outside=$$((count - inside)); \
+			if [ "$$inside" -ne 5 ]; then \
+				echo "error: expected exactly 5 ModelContainer mentions inside makeStoreContainer's zone (lines $$start-$$end) in $$zonefile, found $$inside — if this is a legitimate refactor (not a new construction), update the expected count in this recipe after confirming no second store was actually added"; \
+				exit 1; \
+			fi; \
+		else \
+			outside=$$(grep -v '^\s*//' "$$f" | grep -Eo '\bModelContainer\b' | wc -l | tr -d ' '); \
+		fi; \
+		total_outside=$$((total_outside + outside)); \
+	done; \
+	if [ "$$total_outside" -ne 0 ]; then \
+		echo "error: ModelContainer is mentioned $$total_outside time(s) outside makeStoreContainer's zone across App/FocusBar — a second container for settings would violate AC-12"; \
 		exit 1; \
 	fi
 
