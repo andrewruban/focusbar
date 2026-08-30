@@ -1,13 +1,14 @@
 # CI — build + test on every PR and push to main (ROADMAP.md Month 1 DevOps).
 #
 # Two jobs (review round 8, R8-20 corrected this comment — `make test` has run
-# check-single-settings-container + the FocusCore/FocusData package suites + the full app bundle
-# since review round 7, R7-3, not "FocusCore package suite" alone as this comment previously
-# claimed; the app-bundle test count is 300+, not 45):
-#   core — `make test`: the AC-12 container guard, both SwiftPM package suites, AND the app
-#          bundle (test-app depends on xcodegen — installed here for that reason, not only for
-#          Xcode's own benefit). The Makefile's CLT-only search-path flags are no-ops on the
-#          runner's full Xcode.
+# the FocusCore/FocusData package suites + the full app bundle since review round 7, R7-3, not
+# "FocusCore package suite" alone as this comment previously claimed; the app-bundle test count
+# is 300+, not 45; round 14 retired the separate AC-12 text-scan guard step this comment used to
+# name — AC-12 is now enforced by an app-bundle test, so it runs as part of the app bundle below,
+# not as a distinct build-time script):
+#   core — `make test`: both SwiftPM package suites AND the app bundle (test-app depends on
+#          xcodegen — installed here for that reason, not only for Xcode's own benefit). The
+#          Makefile's CLT-only search-path flags are no-ops on the runner's full Xcode.
 #   app  — XcodeGen → `xcodebuild test` directly (not through `make`): a second, independent run
 #          of the app bundle that also produces the .xcresult artifact monthly reports collect
 #          (see scripts/reports/collect-evidence.sh) — `make test-app` alone doesn't produce one.
@@ -28,7 +29,7 @@ concurrency:
 
 jobs:
   core:
-    name: make test (packages + app bundle + AC-12 guard)
+    name: make test (packages + app bundle)
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4

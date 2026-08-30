@@ -32,21 +32,20 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// since `isActive` is process-global and stays `true` once ANY earlier test in the same run
     /// has activated the app; counting invocations of this closure isolates each branch instead.
     ///
-    /// Corrected (review round 13, R13-8): round 12's own claim above — "emptying the default body
-    /// leaves the whole gate green" — is factually wrong, mutation-disproven by re-running it
-    /// against this exact default value three separate times. Emptying it (`{ }`) DOES fail the
-    /// gate, via `SettingsWindowControllerTests.windowBecomesKeyOnShow`'s `isKeyWindow` assertion —
-    /// but only INDIRECTLY: that test overrides `activateApp` on its own `sut` instance and never
-    /// touches the DEFAULT closure directly. What actually breaks is that `isKeyWindow` only turns
-    /// true in this headless test host once EARLIER tests in the SAME suite (`noWindowBeforeFirstShow`,
-    /// `showTwiceReusesTheSameWindow`, etc. — every case that never overrides `activateApp`) have
-    /// already called this default closure and genuinely activated the process; emptying it removes
-    /// that priming, so `windowBecomesKeyOnShow`'s own real `NSApp.activate` call — running later,
-    /// in the same process — no longer has enough of a head start to take effect inside the test's
-    /// short `RunLoop` spin. See that test's own doc comment for the rest of this mechanism. This
-    /// remains a coverage gap in the narrow sense R12-11 meant (no test isolates JUST this closure's
-    /// default value the way `activateCount` isolates each `show()` branch) — but it is not an
-    /// UNTESTED one; it is caught, just by a suite-ordering dependency rather than a direct assertion.
+    /// Corrected twice over (review round 13, R13-8; round 14, R14-2): round 12 claimed emptying
+    /// the default body (`{ }`) leaves the whole gate green — false, round 13 found it caught,
+    /// via `SettingsWindowControllerTests.windowBecomesKeyOnShow`'s `isKeyWindow` assertion, but
+    /// only INDIRECTLY through a suite-ordering dependency (earlier tests' use of this same default
+    /// closure priming the process's activation state). Round 14 found that mechanism itself
+    /// unreliable even at full-suite scope — not merely order-dependent, but genuinely flaky in
+    /// this headless test host — and removed `isKeyWindow` from that test entirely (see its own doc
+    /// comment). With it gone, this default value's own body is honestly UNTESTED: `activateCount`
+    /// there only proves SOME closure is invoked once per `show()` branch, never that the DEFAULT
+    /// one specifically still wires to a real `NSApp.activate`. Accepted explicitly, current state
+    /// (R12-11's original coverage-gap framing, now true without qualification): production is not
+    /// overridden anywhere (`FocusBarApp.swift`'s `wirePersistence` constructs
+    /// `SettingsWindowController` with only the `settingsController`/`commitTimeout` arguments), so
+    /// the real activation genuinely runs — a narrow gap in the test, not in the app's behavior.
     var activateApp: () -> Void = { NSApp.activate(ignoringOtherApps: true) }
 
     /// Resyncs the hosted content's own form-field text (and clears any stale inline error) before

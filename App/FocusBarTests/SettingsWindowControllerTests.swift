@@ -68,33 +68,20 @@ struct SettingsWindowControllerTests {
         }
 
         sut.show()
-        // Corrected (review round 13, R13-7): round 12 (R12-7) credited THIS closure's own
-        // `NSApp.activate` call plus this `RunLoop` spin with making `isKeyWindow` below true.
-        // Mutation-tested and disproven — removing BOTH the real `NSApp.activate` call above and
-        // this spin still leaves `isKeyWindow == true` when this suite runs as part of `make test`.
-        // What actually makes it true is EARLIER tests in this same suite (`noWindowBeforeFirstShow`,
-        // `showTwiceReusesTheSameWindow`, and others that call `sut.show()` without overriding
-        // `activateApp`) already having called the DEFAULT `activateApp` closure — the same real
-        // `NSApp.activate` — and so already primed this process as the frontmost app by the time
-        // this test runs; this test's own call and spin ride on top of that, not the other way
-        // round. That makes the assertion below a genuine, if indirect, regression check on the
-        // DEFAULT closure staying wired to a real `NSApp.activate` (`SettingsWindowController
-        // .activateApp`'s R13-8 doc records the other half of this from the production side) —
-        // but also means it is a suite-ORDERING dependency, not a property of this call alone.
-        //
-        // Residual, honestly, matching the B3/B4 precedent in `SettingsViewTests`: a `swift test`
-        // process launched to run ONLY this one test — no earlier test to prime activation — still
-        // measures `isKeyWindow == false` here even after a full 1-second spin (verified: this is
-        // not a duration problem). The assertion below is therefore correct and meaningful when this
-        // suite runs as part of `make test` (the actual gate, which always runs the other cases in
-        // this suite first) — the case that matters — but would read as a false failure if this ONE
-        // test were ever run as the sole test in a process, or if suite/case ordering ever changed
-        // to run this one first.
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
-        // `canBecomeKey` is a static property of any titled NSWindow and stays true even if
-        // `show()` never called `makeKeyAndOrderFront` — `isKeyWindow` is the actual outcome AC-01b
-        // requires ("taking focus"), not merely the window's own eligibility to receive it.
-        #expect(sut.window?.isKeyWindow == true)
+        // `isKeyWindow` — the actual outcome AC-01b requires ("taking focus"), not merely
+        // `canBecomeKey`'s static eligibility — was asserted here through rounds 12-13, credited to
+        // this test's own `NSApp.activate` call and `RunLoop` spin (round 12, R12-7), then corrected
+        // to "actually caused by cumulative activation from earlier tests in the same suite" (round
+        // 13, R13-7). Neither premise held under mutation (review round 14, R14-2): explicitly
+        // priming activation BEFORE `sut` even exists, with its own spin, still measured
+        // `isKeyWindow == false` when this suite ran as the full 15-case group — this headless test
+        // host does not reliably become the OS's genuinely active/frontmost app AT ALL, priming or
+        // no priming, and round 14's own `make test` run hit the resulting false failure directly.
+        // Removed rather than patched a fourth time: AC-01b's "takes focus" claim is instead proven
+        // by `activateCount` below — that `show()` calls the seam through which real activation
+        // happens (`SettingsWindowController.activateApp`, wired to a real `NSApp.activate` by
+        // default) — which is deterministic and mutation-proven, unlike `isKeyWindow` here.
         #expect(sut.window?.isVisible == true)
         #expect(activateCount == 1, "the first-show branch must activate the app")
 

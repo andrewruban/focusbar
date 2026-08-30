@@ -144,8 +144,15 @@ struct NoticeBannerViewTests {
     /// (`Button("x", …)` in `body` left the whole app bundle green). This builds an INDEPENDENT
     /// reference view, out of the same two production constants `body` is supposed to bind to,
     /// with the identical layout `body` uses — if `body`'s own `Button` ever diverges from
-    /// `Self.dismissButtonTitle` (or its `Text` from `displayText`), the real hosted width no
+    /// `Self.dismissButtonTitle` (or its `Text` from `Self.text(for:)`), the real hosted width no
     /// longer matches a reference honestly built from those same two constants.
+    ///
+    /// Residual, honestly (review round 14, stage-2/test-adequacy): this reference RE-IMPLEMENTS
+    /// `body`'s layout modifiers (`.font`, `.fixedSize`, `.buttonStyle`, `.padding`, `.background`)
+    /// verbatim, so a pure restyle of `body` (e.g. `.padding(10)` → `.padding(12)`, no copy
+    /// touched) also fails this test — genuinely, not spuriously, since the reference and the real
+    /// view WOULD then differ, but the failure message below only names the copy-divergence half of
+    /// why. A restyle must update this reference alongside `body`.
     @Test("the banner's total hosted width matches an independently-composed reference built from the SAME two production constants — not a placeholder for either (review round 13, R13-5)", arguments: PendingNotice.allCases)
     func hostedWidthMatchesAnIndependentlyComposedReference(_ notice: PendingNotice) {
         let real = NSHostingView(rootView: NoticeBannerView(notice: notice, onDismiss: {}))
@@ -168,7 +175,7 @@ struct NoticeBannerViewTests {
 
         #expect(
             real.fittingSize.width == reference.fittingSize.width,
-            "body's rendered width must match a reference honestly composed from text(for:) AND dismissButtonTitle — a placeholder swap on EITHER production argument would diverge from this reference even though it might not diverge from another notice's own real width"
+            "body's rendered width must match a reference honestly composed from text(for:) AND dismissButtonTitle, laid out identically to body — a placeholder swap on EITHER production argument would diverge from this reference even though it might not diverge from another notice's own real width; so would a layout restyle of body that isn't mirrored here"
         )
     }
 

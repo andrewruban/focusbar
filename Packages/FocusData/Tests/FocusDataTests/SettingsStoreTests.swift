@@ -88,61 +88,100 @@ struct SettingsStoreTests {
         #expect(loaded.focusesBeforeLongBreak == 3) // untouched, still valid
     }
 
-    @Test("a stored duration past the crash-safety overflow ceiling never traps — it surfaces as non-positive instead (review round 7, R7-13)")
-    func overflowingStoredFieldNeverTraps() async throws {
+    /// Selects one of `AppSettings`' three duration columns, so the overflow/NaN-ceiling tests
+    /// below can be parameterized over all three instead of exercising only one (review round 14,
+    /// R14-6, test-adequacy): every test in this group previously drove `shortBreakSeconds` alone
+    /// — `loadSettings()` applies `safeDuration` identically to all three columns, but nothing
+    /// PROVED that; removing the overflow guard from `focusSeconds`'/`longBreakSeconds`'
+    /// initializers (keeping only the NaN-finiteness half) left `SettingsStoreTests` AND the app
+    /// bundle green, and `Duration.seconds(1e300)` is a genuine hard trap
+    /// (`Fatal error: Double value cannot be converted to _Int128`), not merely a wrong value — a
+    /// corrupted/legacy/hand-edited row with an out-of-range `focusSeconds` or `longBreakSeconds`
+    /// would crash the app at launch with the gate green.
+    enum DurationColumn: CaseIterable {
+        case focus, shortBreak, longBreak
+
+        func makeRow(_ seconds: Double) -> StoredSettings {
+            switch self {
+            case .focus: return makeStoredSettings(focusSeconds: seconds)
+            case .shortBreak: return makeStoredSettings(shortBreakSeconds: seconds)
+            case .longBreak: return makeStoredSettings(longBreakSeconds: seconds)
+            }
+        }
+
+        func duration(of settings: AppSettings) -> Duration {
+            switch self {
+            case .focus: return settings.focusDuration
+            case .shortBreak: return settings.shortBreakDuration
+            case .longBreak: return settings.longBreakDuration
+            }
+        }
+    }
+
+    @Test(
+        "a stored duration past the crash-safety overflow ceiling never traps, on ANY of the three duration columns — it surfaces as non-positive instead (review round 7, R7-13; parameterized round 14, R14-6)",
+        arguments: DurationColumn.allCases
+    )
+    func overflowingStoredFieldNeverTraps(_ column: DurationColumn) async throws {
         let container = try makeTestStoreContainer()
         let context = ModelContext(container)
         // `Duration.seconds(_:)` traps on a value whose Int64-seconds conversion overflows —
         // the exact branch F11/F22 exist to guard, previously covered only on the NaN half.
-        context.insert(makeStoredSettings(shortBreakSeconds: SettingsStore.maxFiniteSeconds * 10))
+        context.insert(column.makeRow(SettingsStore.maxFiniteSeconds * 10))
         try context.save()
 
         let store = SettingsStore(container: container)
         let loaded = try #require(try await store.loadSettings())
-        #expect(loaded.shortBreakDuration <= .zero)
+        #expect(column.duration(of: loaded) <= .zero)
     }
 
-    @Test("a stored duration one second below the overflow ceiling is still accepted (review round 7, R7-13; renamed round 8, R8-9 — the ceiling itself is strictly excluded, see the sibling test below)")
-    func justBelowTheOverflowCeilingIsStillAccepted() async throws {
+    @Test(
+        "a stored duration one second below the overflow ceiling is still accepted, on ANY of the three duration columns (review round 7, R7-13; renamed round 8, R8-9 — the ceiling itself is strictly excluded, see the sibling test below; parameterized round 14, R14-6)",
+        arguments: DurationColumn.allCases
+    )
+    func justBelowTheOverflowCeilingIsStillAccepted(_ column: DurationColumn) async throws {
         let container = try makeTestStoreContainer()
         let context = ModelContext(container)
-        context.insert(makeStoredSettings(shortBreakSeconds: SettingsStore.maxFiniteSeconds - 1))
+        context.insert(column.makeRow(SettingsStore.maxFiniteSeconds - 1))
         try context.save()
 
         let store = SettingsStore(container: container)
         let loaded = try #require(try await store.loadSettings())
-        #expect(loaded.shortBreakDuration == .seconds(SettingsStore.maxFiniteSeconds - 1))
+        #expect(column.duration(of: loaded) == .seconds(SettingsStore.maxFiniteSeconds - 1))
     }
 
-    @Test("a stored duration exactly AT the overflow ceiling is rejected, not accepted — safeDuration's guard is a strict less-than (review round 8, R8-9)")
-    func exactlyAtTheOverflowCeilingIsRejected() async throws {
+    @Test(
+        "a stored duration exactly AT the overflow ceiling is rejected, not accepted, on ANY of the three duration columns — safeDuration's guard is a strict less-than (review round 8, R8-9; parameterized round 14, R14-6)",
+        arguments: DurationColumn.allCases
+    )
+    func exactlyAtTheOverflowCeilingIsRejected(_ column: DurationColumn) async throws {
         // The prior test's name claimed this case ("exactly at the ceiling") was still accepted,
         // but `safeDuration`'s own guard is `abs(seconds) < maxFiniteSeconds` — strict, so equality
         // is excluded. That prior test in fact stored `maxFiniteSeconds - 1`, one below the
         // boundary it named; this test covers the boundary itself.
         let container = try makeTestStoreContainer()
         let context = ModelContext(container)
-        context.insert(makeStoredSettings(shortBreakSeconds: SettingsStore.maxFiniteSeconds))
+        context.insert(column.makeRow(SettingsStore.maxFiniteSeconds))
         try context.save()
 
         let store = SettingsStore(container: container)
         let loaded = try #require(try await store.loadSettings())
         #expect(
-            loaded.shortBreakDuration <= .zero,
+            column.duration(of: loaded) <= .zero,
             "a value exactly at the ceiling must be treated the same as one past it — sanitized to .zero, not latched"
         )
     }
 
-    @Test("a non-finite stored duration never traps — it surfaces as non-positive instead")
-    func nonFiniteFieldNeverTraps() async throws {
+    @Test("a non-finite stored duration never traps, on ANY of the three duration columns — it surfaces as non-positive instead (parameterized round 14, R14-6)", arguments: DurationColumn.allCases)
+    func nonFiniteFieldNeverTraps(_ column: DurationColumn) async throws {
         let container = try makeTestStoreContainer()
         let context = ModelContext(container)
-        context.insert(makeStoredSettings(shortBreakSeconds: .nan))
+        context.insert(column.makeRow(.nan))
         try context.save()
 
         let store = SettingsStore(container: container)
         let loaded = try #require(try await store.loadSettings())
-        #expect(loaded.shortBreakDuration <= .zero)
+        #expect(column.duration(of: loaded) <= .zero)
     }
 
     @Test("a sub-1 focusesBeforeLongBreak surfaces distinctly, independent of the duration fields (AC-04b)")

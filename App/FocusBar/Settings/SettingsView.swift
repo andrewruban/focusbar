@@ -224,8 +224,17 @@ struct SettingsView: View {
     private var presetPicker: some View {
         HStack {
             ForEach(RhythmPreset.allCases, id: \.self) { preset in
+                // `.borderless` (review round 14, R14-4), not `.bordered`: matches
+                // `PopoverView`'s already-shipped "Settings…" button, and — unlike `.bordered`,
+                // confirmed NOT to materialize as a real `NSButton` in this headless test host —
+                // bridges to one, closing a render-site gap stage-1 traceability found: the whole
+                // gate stayed green with `action: {}` here, since every existing test drove
+                // `presetAction(_:)`'s closure directly rather than observing the RENDERED
+                // button. `presetActionRealHostedButtonClickAdoptsThePreset` below now drives a
+                // real `performClick(nil)` the same way `popoverRenderedSettingsButtonOpensTheReal
+                // Window` already does for the popover's own `.borderless` button.
                 Button(preset.displayName, action: presetAction(preset))
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.borderless)
             }
             Spacer()
             Text(activeRhythmLabel)
@@ -235,10 +244,17 @@ struct SettingsView: View {
     }
 
     /// Exposed as a directly-callable, non-private closure — mirrors `PopoverView.focusPicker`
-    /// (review round 5, NEW-1a): a mutation replacing the button's action body with a no-op leaves
-    /// the whole gate green if the only tests drive `model.selectPreset` directly, since none of
-    /// them ever go through the RENDERED button's own action closure. A test that calls
-    /// `sut.presetAction(.classic)()` — the exact closure `body` hands the `Button` — closes that.
+    /// (review round 5, NEW-1a) — so a test can call `sut.presetAction(.classic)()` directly
+    /// without going through SwiftUI's rendering pipeline at all.
+    ///
+    /// Corrected (review round 14, R14-4, stage-1 traceability): the doc here previously claimed
+    /// that calling this closure directly "closes" the render-site gap — it does not, and never
+    /// did. `sut.presetAction(.classic)()` proves this FUNCTION returns a working closure; it says
+    /// nothing about whether `body`'s own `Button(preset.displayName, action: presetAction(preset))`
+    /// still passes that closure to the RENDERED button — a mutation to `action: {}` right there
+    /// left the whole gate green, since no test observed the rendered button, only this closure in
+    /// isolation. `presetActionRealHostedButtonClickAdoptsThePreset` (`SettingsViewTests.swift`)
+    /// closes that for real, via an actual `performClick(nil)` on the real, hosted `NSButton`.
     func presetAction(_ preset: RhythmPreset) -> () -> Void {
         { model.selectPreset(preset) }
     }

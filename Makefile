@@ -16,17 +16,25 @@ TESTING_FLAGS := -Xswiftc -F -Xswiftc $(FW) \
                  -Xlinker -rpath -Xlinker $(FW) \
                  -Xlinker -rpath -Xlinker $(INTEROP)
 
-.PHONY: test test-packages test-app vet check-single-settings-container build run run-signed app-path report
+.PHONY: test test-packages test-app vet build run run-signed app-path report
 
 # `test` is the gate. It must cover BOTH the SwiftPM packages and the app-level bundle
 # (App/FocusBarTests) — the app suite is where the persistence coordinator, the composition
 # root and the popover seam are tested, and a package-only gate silently ignores every one
-# of them. `check-single-settings-container` (AC-12) is also a prerequisite here, not only
-# of `vet` (review round 7, R7-3): it previously ran on no path `make test` or CI ever took,
-# so a second `ModelContainer` at the production call site passed cleanly everywhere except a
-# developer's own manual `make vet` — the guard was real but ran nowhere that mattered. It is
-# a plain grep with no build cost, so paying it on every `test` run is free.
-test: check-single-settings-container test-packages test-app
+# of them. This includes AC-12 (one physical settings container, no second store location):
+# review round 4 (F7) through round 13 mechanized that as a build-time `grep`-based text scan
+# (`check-single-settings-container.sh`), redesigned four times across rounds 8–13 as each
+# round found a new bypass. Round 14 retired it: a source-text scan can only ever approximate
+# "no second ModelContainer", and was defeated by ordinary Swift (leading-dot type inference,
+# an in-zone `typealias`, scope gaps) faster than it could be patched. AC-12 is now enforced by
+# `CompositionSettingsWiringTests.launchProductionStoreWiringSharesOnePhysicalContainer`, an
+# app-bundle test that calls the REAL production entry point
+# (`AppComposition.resolveLaunchStores`, which `applicationDidFinishLaunching` calls and
+# nothing else) and proves BEHAVIORALLY — by writing through both stores and reopening the
+# same URL from independent instances — that they share one physical file. See that function's
+# own doc comment and `sad.md` §11 for the full history and the residual this still doesn't
+# cover.
+test: test-packages test-app
 
 # `--no-parallel` is load-bearing, not caution. SwiftData/Core Data cannot load persistent
 # stores concurrently from a cold model: with parallel cases the FocusData bundle died with
@@ -65,22 +73,8 @@ test-app:
 	  -project FocusBar.xcodeproj -scheme FocusBar \
 	  -destination 'platform=macOS' -parallel-testing-enabled NO -quiet
 
-vet: check-single-settings-container
+vet:
 	$(foreach pkg,$(PKGS),swift build --package-path $(pkg) &&) true
-
-# AC-12 mechanization (review round 5, NEW-8; round 6, RD6-6): a plain text-scan guard, run
-# OUTSIDE the App Sandbox as a build-time script — not an in-process xcodebuild test, which
-# round 5 tried and reverted because the sandboxed test host hangs on a TCC prompt reading
-# arbitrary source files.
-#
-# Extracted into `scripts/check-single-settings-container.sh` (review round 13) once the logic
-# outgrew a maintainable `$$`-escaped Make recipe — this is the guard's fourth redesign across
-# eight straight rounds (R8-2, R9-2, R10-2, R11-1, R12-1/R12-2, R13-1..R13-4) each finding one
-# more bypass; the script's own header carries the full history and the current residuals
-# (still a text scan, not a parser — a type-erased/reflection-built container, or the literal
-# token appearing only inside a string literal, both remain invisible). Tracked in sad.md §11.
-check-single-settings-container:
-	@./scripts/check-single-settings-container.sh
 
 build: vet
 

@@ -939,7 +939,13 @@ final class SessionPersistenceCoordinator {
     func markStoreNotDurable() {
         isStoreDurable = false
         undurableNotices.insert(.historyUnavailable)
-        pendingNotice = .historyUnavailable
+        // Routed through the rank-respecting path (review round 14, stage-2 minor), not a blind
+        // assignment: today this is only ever reached at composition time
+        // (`AppComposition.makePersistence`), before `attach(to:)`/`restore()` ever run, so
+        // `pendingNotice` is always nil here in production — but that was call-site discipline,
+        // not a code-level guarantee, and `offerNoticeCandidate` already exists specifically so a
+        // notice can never silently downgrade a higher-ranked one already pending.
+        offerNoticeCandidate(.historyUnavailable)
     }
 
     /// Set once at composition time by `markStoreNotDurable()`; read by `commitSettings` so a

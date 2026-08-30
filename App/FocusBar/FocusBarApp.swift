@@ -368,6 +368,55 @@ enum AppComposition {
     static func makeStores(from resolved: ResolvedStore) -> (session: SessionStore, settings: SettingsStore) {
         (SessionStore(container: resolved.container), SettingsStore(container: resolved.container))
     }
+
+    /// Resolves the physical store and builds both storage adapters + the coordinator from it —
+    /// the ONE place `applicationDidFinishLaunching` constructs anything store-related, so there is
+    /// exactly one call site left where a second container could be introduced (review round 14,
+    /// R14-AC12).
+    ///
+    /// **Replaces `check-single-settings-container.sh`'s build-time text scan** (rounds 5–13),
+    /// which existed only because THIS sequence — `makeStoreContainer` then `makeStores` then
+    /// `makePersistence`, previously inlined directly in the delegate — was unreachable by any
+    /// test: `isRunningUnitTests` skips the whole `applicationDidFinishLaunching` block, and
+    /// `makeStores` alone being proven single-container was not the same claim as the DELEGATE
+    /// actually calling it rather than constructing a second container alongside it (`sad.md`'s
+    /// own history on this, and F7). A source-text scan can only ever approximate that claim by
+    /// pattern-matching the literal token `ModelContainer` — round 14 alone found it defeated by
+    /// leading-dot type inference (`.init(...)` never writes the token), an in-zone `typealias`,
+    /// a scope gap (`Packages/FocusCore` unscanned), and a comment-stripper/string-literal
+    /// interaction, on top of the four bypasses the same round's script rewrite had just fixed.
+    /// Naming this sequence and making the delegate call ONLY this closes the reachability gap
+    /// directly instead: `launchProductionStoreWiringSharesOnePhysicalContainer` (in
+    /// `CompositionSettingsWiringTests`) calls this SAME function — not a duplicate — with a real
+    /// on-disk container at a scratch URL, then reopens that URL from wholly independent store
+    /// instances to prove the session and settings writes landed in the SAME physical file. That
+    /// is the actual invariant AC-12 requires, tested behaviorally: it cannot be defeated by any
+    /// source-text pattern, because it does not read source text at all.
+    ///
+    /// Residual, honestly: this closes the gap for everything THIS function does, but a future
+    /// edit could still add a second, unrelated `ModelContainer` construction directly inside
+    /// `applicationDidFinishLaunching`, alongside (not replacing) its call to this function — that
+    /// remains uncaught, the same residual every other extraction in this file already carries
+    /// (`wirePersistence`, `installAppMenu`, `handleShouldTerminate`), none of which have ever had
+    /// a dedicated guard beyond the delegate's own body staying small and single-purpose. After
+    /// this refactor `applicationDidFinishLaunching`'s store-related code is one `guard let`
+    /// calling this function — there is no longer room for a second construction to slip in as a
+    /// small, easy-to-miss change the way there was in the ~40-line inline block this replaces.
+    @MainActor
+    static func resolveLaunchStores(
+        controller: SessionController, url: URL? = nil
+    ) -> (
+        resolved: ResolvedStore, stores: (session: SessionStore, settings: SettingsStore),
+        coordinator: SessionPersistenceCoordinator
+    )? {
+        guard let resolved = try? makeStoreContainer(url: url) else { return nil }
+        let stores = makeStores(from: resolved)
+        let coordinator = makePersistence(
+            controller: controller, store: stores.session, settingsStore: stores.settings,
+            storeIsDurable: resolved.isDurable
+        )
+        return (resolved, stores, coordinator)
+    }
 }
 
 /// The `@objc` target/action bridge a plain `NSMenuItem` needs (AC-01b's ⌘, command) — an
@@ -489,36 +538,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // If even the in-memory fallback cannot be built the process cannot persist anything at
         // all; the timer still runs, so launch the menu bar without persistence rather than crash.
-        guard let resolved = try? AppComposition.makeStoreContainer() else { return }
-        // T14: the same physical container backs both stores — one ModelContainer, no second
-        // location (AC-12). `wirePersistence` is now `async` (the settings load must complete
-        // before `SettingsController` exists), so the rest of launch wiring runs inside a Task —
-        // the menu bar above is already up, and this still lands before the Engineer can
-        // plausibly act (the same "before it can be acted on" guarantee `restore()` already has).
         //
-        // The coordinator itself is built and published to `persistenceCoordinator` synchronously,
-        // BEFORE the Task below and its first `await`: `applicationShouldTerminate` guards on
+        // THIS CALL SITE is the actual reachable production caller AC-12 requires stay
+        // single-container (review round 14, R14-AC12; history: round 4 F7, rounds 5–13's
+        // `check-single-settings-container.sh` text scan, retired this round): `isRunningUnitTests`
+        // guards this whole block off under `xcodebuild test` (see the guard a few lines above), so
+        // nothing exercises `applicationDidFinishLaunching` directly — but `resolveLaunchStores`
+        // itself now IS the whole store-construction sequence, and
+        // `CompositionSettingsWiringTests.launchProductionStoreWiringSharesOnePhysicalContainer`
+        // calls this exact function (not a duplicate) and proves, behaviorally, that it shares one
+        // physical container. See that function's own doc for the residual this still doesn't cover.
+        guard let (resolved, stores, coordinator) = AppComposition.resolveLaunchStores(controller: controller) else { return }
+        // T14: `wirePersistence` is now `async` (the settings load must complete before
+        // `SettingsController` exists), so the rest of launch wiring runs inside a Task — the menu
+        // bar above is already up, and this still lands before the Engineer can plausibly act (the
+        // same "before it can be acted on" guarantee `restore()` already has).
+        //
+        // The coordinator itself is published to `persistenceCoordinator` synchronously, BEFORE the
+        // Task below and its first `await`: `applicationShouldTerminate` guards on
         // `persistenceCoordinator == nil` to decide whether there is anything to flush, and a
         // build-then-publish-later ordering left a window — a ⌘Q landing between launch and the
         // Task's first suspension — where that guard saw `nil` and returned `.terminateNow`
         // immediately, skipping both the restore wait and `flushBeforeExit()` (review 2026-08-22,
         // F10). Publishing first closes it: the guard sees a real coordinator throughout.
-        //
-        // THIS CALL SITE — not `makeStores` itself — is the actual reachable production caller:
-        // `isRunningUnitTests` guards this whole block off under `xcodebuild test` (see the guard a
-        // few lines above), so `CompositionSettingsWiringTests.makeStoresSharesOnePhysicalContainer`
-        // (F7) proves `makeStores` is single-container but cannot see a future edit that inlines a
-        // SECOND `ModelContainer(…)` call right here, one frame up. An in-process test was tried and
-        // reverted (round 5): the sandboxed test host cannot read arbitrary files outside its
-        // container without hanging on a TCC prompt. The guard that DOES cover this call site lives
-        // outside the sandbox instead — `make vet`'s `check-single-settings-container` target, a
-        // build-time grep over this file, wired into `make test`'s prerequisites since review round
-        // 7 (R7-3) so it runs on every gate, not only a developer's manual `make vet`.
-        let stores = AppComposition.makeStores(from: resolved)
-        let coordinator = AppComposition.makePersistence(
-            controller: controller, store: stores.session, settingsStore: stores.settings,
-            storeIsDurable: resolved.isDurable
-        )
         self.persistenceCoordinator = coordinator
         // The restore task itself is ALSO built and published synchronously here, before any
         // `await` — not only inside `wirePersistence` once it eventually returns (review round 2,

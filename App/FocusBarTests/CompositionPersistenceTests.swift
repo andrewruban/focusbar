@@ -1005,20 +1005,26 @@ struct CompositionSettingsWiringTests {
         )
     }
 
-    @Test("AppComposition.makeStores builds the session and settings stores from ONE resolved container, not a second location (AC-12, review round 4, F7)")
-    func makeStoresSharesOnePhysicalContainer() async throws {
+    @Test("AppComposition.resolveLaunchStores — the exact function applicationDidFinishLaunching calls — shares ONE physical container between the session and settings stores, not a second location (AC-12, review round 4 F7; superseding the check-single-settings-container.sh text scan, review round 14, R14-AC12)")
+    func launchProductionStoreWiringSharesOnePhysicalContainer() async throws {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("focusbar-makestores-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) } // review round 11, R11-9
         let url = dir.appendingPathComponent("store.sqlite")
 
-        // The REAL production entry point (`applicationDidFinishLaunching` calls this exact
-        // function) — not a container the test builds and hands in, which is what every other
-        // test in this suite does and why a second-container mutation in production wiring was
-        // previously undetected by anything.
-        let resolved = try AppComposition.makeStoreContainer(url: url)
-        let stores = AppComposition.makeStores(from: resolved)
+        // The REAL production entry point — `applicationDidFinishLaunching` calls this exact
+        // function and nothing else for store construction (review round 14, R14-AC12) — not a
+        // container the test builds and hands in, which is what every other test in this suite
+        // does and why a second-container mutation in production wiring was previously undetected
+        // by anything. This is BEHAVIORAL, not a source-text pattern match: it cannot be defeated
+        // by type inference, aliasing, or any other syntactic bypass, because it never reads
+        // source at all — only whether the write actually round-trips through one physical file.
+        let (controller, _) = AppComposition.makeMenuBar(clock: TestClock())
+        guard let (_, stores, _) = AppComposition.resolveLaunchStores(controller: controller, url: url) else {
+            Issue.record("resolveLaunchStores must succeed against a writable scratch URL")
+            return
+        }
 
         try await stores.session.saveLiveSnapshot(
             makeSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: Date()), markingPending: nil
@@ -1030,9 +1036,10 @@ struct CompositionSettingsWiringTests {
         ))
 
         // Reopen the SAME url from scratch, through wholly independent store instances. If
-        // `makeStores` ever constructed a second container for settings, this settings read would
-        // come back nil (or from a different, undiscovered location) while the session read still
-        // succeeds — exactly the drift a mutation there would introduce with the gate otherwise green.
+        // `resolveLaunchStores` (or anything it calls) ever constructed a second container for
+        // settings, this settings read would come back nil (or from a different, undiscovered
+        // location) while the session read still succeeds — exactly the drift a mutation there
+        // would introduce with the gate otherwise green.
         let reopened = try AppComposition.makeStoreContainer(url: url)
         let rereadSession = SessionStore(container: reopened.container)
         let rereadSettings = SettingsStore(container: reopened.container)
