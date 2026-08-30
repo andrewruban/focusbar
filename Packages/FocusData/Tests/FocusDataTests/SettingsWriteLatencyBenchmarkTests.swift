@@ -65,6 +65,11 @@ struct SettingsWriteLatencyBenchmarkTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         try await store.saveSettings(makeSettings(0))
 
+        // Sanity, once, outside the timed loop (review round 17, stage-2): a degenerate load path
+        // returning `nil` immediately would still pass the p95 budget below while measuring
+        // nothing — "guard the port, not the primitive" applies to the RESULT, not only the timing.
+        #expect(try await store.loadSettings() != nil, "sanity: the row saved above must actually be readable, or every sample below is timing a no-op")
+
         var samples: [Double] = []
         samples.reserveCapacity(100)
 

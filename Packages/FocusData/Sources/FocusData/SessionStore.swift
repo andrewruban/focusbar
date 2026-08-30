@@ -79,16 +79,16 @@ public actor SessionStore: SessionStoring {
     }
 
     public func setNoticePending(_ notice: PendingNotice, _ isPending: Bool) throws {
-        // The three memory-only notices (settings-presets' T6/T7/T8) carry no column on this row
-        // and must never touch the store — `dismissNotice`'s blanket
-        // `store.setNoticePending(notice, false)` call passes whatever `pendingNotice` currently
-        // is, which CAN be one of these (a false comment here once claimed the opposite, review
-        // 2026-08-22, F15). Without this early return, dismissing one of them on a fresh install
-        // inserted a spurious notice-only row for a flag `apply(_:_:to:)` below then silently drops.
-        switch notice {
-        case .settingsWriteFailure, .corruptedSettings, .settingsUnreadable, .historyUnavailable: return
-        case .restoreBanner, .unrestorableState, .damagedHistory, .writeFailure: break
-        }
+        // The four memory-only notices (settings-presets' T6/T7/T8; corrected count, review round
+        // 17 — this comment previously said "three") carry no column on this row and must never
+        // touch the store — `dismissNotice`'s blanket `store.setNoticePending(notice, false)` call
+        // passes whatever `pendingNotice` currently is, which CAN be one of these (a false comment
+        // here once claimed the opposite, review 2026-08-22, F15). Without this early return,
+        // dismissing one of them on a fresh install inserted a spurious notice-only row for a flag
+        // `apply(_:_:to:)` below then silently drops. `!notice.isDurable`, not a second independent
+        // enumeration of the same four cases (review round 17, stage-2) — `PendingNotice.isDurable`
+        // is now the one place this class is named.
+        guard notice.isDurable else { return }
         let context = ModelContext(container)
         let row = try fetchSnapshotRow(in: context) ?? {
             // No session stored yet — carry the flag on a notice-only row (empty payload), which

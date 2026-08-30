@@ -195,6 +195,50 @@ enum AppComposition {
         )
     }
 
+    /// Everything `applicationDidFinishLaunching`'s Task tail retains, bundled as ONE value (review
+    /// round 17, test-adequacy): that Task previously assigned `lifecycleObserver`,
+    /// `settingsController`, `settingsWindowController`, and `settingsMenuTarget` as four SEPARATE
+    /// statements — mutation-proven, dropping the last two (keeping the first two) left the whole
+    /// gate green, since nothing exercises that closure at all (measured: 0% coverage). The
+    /// consequences are silent, not a crash: without a retained `settingsWindowController`,
+    /// `applicationShouldTerminate` → `handleShouldTerminate` derives `awaitingSettingsCommit` from
+    /// `nil` (`:308` below), reintroducing F12 — a ⌘Q during an in-flight settings commit no longer
+    /// waits for it; without a retained `settingsMenuTarget`, the ⌘, Settings command silently stops
+    /// working, since an `NSMenuItem`'s `target` is not itself a strong reference
+    /// (`installAppMenu`'s own doc). Bundling into one struct, assigned to ONE stored property,
+    /// closes the "assign three of four" bug class structurally: there is no longer a fourth
+    /// statement to forget.
+    struct LaunchTail {
+        let lifecycleObserver: AppLifecycleObserver
+        let settingsController: SettingsController
+        let settingsWindowController: SettingsWindowController
+        let settingsMenuTarget: SettingsMenuTarget
+    }
+
+    /// `wirePersistence` above, plus `installAppMenu`, as the ONE call
+    /// `applicationDidFinishLaunching`'s Task tail makes — see `LaunchTail`'s own doc for why.
+    /// Directly testable: a test can call this exact function (not a duplicate) and assert the
+    /// returned `settingsMenuTarget`'s ⌘, action shows the SAME `settingsWindowController` instance
+    /// the tail carries, closing the coverage gap `installAppMenu` alone (called and asserted only
+    /// with a hand-built `SettingsWindowController` in its own tests) could not: that it is THIS
+    /// launch's window controller, retained long enough to matter, not a detached one.
+    @MainActor
+    static func completeLaunchWiring(
+        controller: SessionController, menuBar: MenuBarController, store: any SessionStoring,
+        settingsStore: (any SettingsStoring)?, storeIsDurable: Bool,
+        coordinator: SessionPersistenceCoordinator, restoreTask: Task<Void, Never>
+    ) async -> LaunchTail {
+        let wiring = await wirePersistence(
+            controller: controller, menuBar: menuBar, store: store, settingsStore: settingsStore,
+            storeIsDurable: storeIsDurable, coordinator: coordinator, restoreTask: restoreTask
+        )
+        let target = installAppMenu(windowController: wiring.settingsWindowController)
+        return LaunchTail(
+            lifecycleObserver: wiring.lifecycleObserver, settingsController: wiring.settingsController,
+            settingsWindowController: wiring.settingsWindowController, settingsMenuTarget: target
+        )
+    }
+
     /// How long `terminate` waits for the launch restore before proceeding to flush anyway.
     ///
     /// SwiftData's underlying read is a blocking I/O call Swift's cooperative cancellation cannot
@@ -516,16 +560,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var controller: SessionController?
     private var menuBar: MenuBarController?
     private var persistenceCoordinator: SessionPersistenceCoordinator?
-    private var lifecycleObserver: AppLifecycleObserver?
     /// The launch restore's own handle, retained so `applicationShouldTerminate` can await it
     /// before ever flushing (F45's guard 1) — discarding it, as before, left a ⌘Q free to race the
     /// restore's disk read.
     private var launchRestoreTask: Task<Void, Never>?
     /// T14: the settings side of the launch wiring, retained for the app's lifetime alongside the
-    /// session side above.
-    private var settingsController: SettingsController?
-    private var settingsWindowController: SettingsWindowController?
-    private var settingsMenuTarget: SettingsMenuTarget?
+    /// session side above. ONE property, not four (review round 17, test-adequacy) — see
+    /// `AppComposition.LaunchTail`'s own doc for why: the four values it bundles used to be four
+    /// separate `private var`s assigned by four separate statements, and dropping the last two
+    /// silently broke ⌘Q-during-a-settings-commit and the ⌘, command with the whole gate green.
+    private var launchTail: AppComposition.LaunchTail?
 
     static func main() {
         let app = NSApplication.shared
@@ -608,7 +652,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // a durability/settings bug here would change nothing; that state lives in `coordinator`
             // (built by `resolveLaunchStores`, `App/FocusBarTests` covers its own threading via
             // `CompositionSettingsWiringTests.launchProductionStoreWiringThreadsDurabilityAndSettingsStoreIntoTheCoordinator`).
-            let wiring = await AppComposition.wirePersistence(
+            //
+            // ONE call, ONE assignment (review round 17, test-adequacy) — see `LaunchTail`'s own
+            // doc: four separate assignments here used to let two be silently dropped with the
+            // whole gate green.
+            self.launchTail = await AppComposition.completeLaunchWiring(
                 controller: controller,
                 menuBar: menuBar,
                 store: stores.session,
@@ -617,10 +665,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 coordinator: coordinator,
                 restoreTask: restoreTask
             )
-            self.lifecycleObserver = wiring.lifecycleObserver
-            self.settingsController = wiring.settingsController
-            self.settingsWindowController = wiring.settingsWindowController
-            self.settingsMenuTarget = AppComposition.installAppMenu(windowController: wiring.settingsWindowController)
         }
     }
 
@@ -628,7 +672,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppComposition.handleShouldTerminate(
             coordinator: persistenceCoordinator,
             launchRestoreTask: launchRestoreTask,
-            settingsWindowController: settingsWindowController
+            settingsWindowController: launchTail?.settingsWindowController
         ) { success in
             NSApp.reply(toApplicationShouldTerminate: success)
         }

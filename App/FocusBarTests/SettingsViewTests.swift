@@ -191,9 +191,11 @@ struct RestoredRhythmFieldDisplayTests {
 
 /// T13 — instantiates the REAL `SettingsView`, not just its view-model (`SettingsFormModel`
 /// above). Before this suite, `SettingsView` itself was rendered by zero tests — including
-/// `SettingsWindowControllerTests`, which hosts `AnyView(EmptyView())` throughout — so the
+/// `SettingsWindowControllerTests`, which at the time hosted only `AnyView(EmptyView())` — so the
 /// pending-note / restored-diff wiring inside `SettingsView.body` could regress with the whole
 /// gate green (review 2026-08-22, F7; this is what let F2's staleness bug through undetected).
+/// `SettingsWindowControllerTests` has since hosted the REAL `SettingsView` in several of its own
+/// cases too (review round 3, H13) — corrected present-tense claim, review round 17, stage-2.
 /// Measured by rendered height, the same idiom `CompositionPersistenceTests` uses for the
 /// notice-aware popover swap: a `Text` that shouldn't be there makes the hosted view taller.
 @MainActor
@@ -696,6 +698,28 @@ struct SettingsViewRenderingTests {
         )
     }
 
+    /// Residual, honestly (review round 17, test-adequacy — CONFIRMED by mutation): the test below
+    /// proves each field's label as its `TextField`'s PLACEHOLDER — visible only while the field is
+    /// EMPTY. Every field is seeded from the stored rhythm at `SettingsFormModel.init`, so in
+    /// normal use they are never empty, and the separate, always-visible `Text(label)` sitting
+    /// beside each field (`SettingsView.swift`'s `durationField`) is asserted by nothing:
+    /// `Text(label)` → `Text("")` leaves the whole app bundle green. The same gap, same root
+    /// cause, applies to the three preset buttons' TITLES (`Button(preset.displayName, ...)`) —
+    /// their ACTIONS are thoroughly proven (`presetActionRealHostedButtonClickAdoptsThePreset`
+    /// above), but swapping which preset's NAME labels which button, while leaving actions correct,
+    /// is caught by nothing either.
+    ///
+    /// Investigated, not merely asserted as closed: UNCONSTRAINED width discriminates only the
+    /// widest label (`thresholdFieldLabel`, "Focuses before long break") — the other three never
+    /// become the form's widest row. A width-CONSTRAINED wrap comparison (the `activeRhythmLabel`
+    /// technique) DOES measurably discriminate all four fields' labels at a narrow frame (measured:
+    /// a 160pt frame yields a clean 24–56pt height delta per field, blanked vs real) — but closing
+    /// it properly would mean either a fragile hardcoded expected-height constant (the exact
+    /// `wrapThreshold` brittleness round 15/16 already flagged and worked to avoid), or an
+    /// independently-composed reference re-implementing this view's much larger body (the
+    /// `hostedWidthMatchesAnIndependentlyComposedReference` fragility round 15 already flagged for
+    /// a MUCH smaller view). Deferred rather than shipped fragile — tracked here and in
+    /// `test-plan.md` rather than silently assumed closed.
     @Test("the four rhythm fields render with their OWN label as the real, hosted NSTextField's placeholder — not merely as unused constants (review round 11, R11-4: R10's label constants were asserted only as values, never as what body actually hands the TextField — all seven were swappable to \"x\" with the whole app bundle green)")
     func fieldLabelsRenderAsThePlaceholderOnTheRealHostedTextFields() throws {
         let stored = makeStoredRhythm()
@@ -972,11 +996,26 @@ struct SettingsViewRenderingTests {
             "the SECOND checkbox must reflect autoStartEnabled specifically — a render site bound to a placeholder (round 14's own undetected mutation, R14-3) would show the same state regardless of the controller's real value"
         )
 
-        // Residual, honestly: a real `performClick(nil)` on either checkbox does not flip its
-        // controller value in this headless host (probed) — only the GETTER half (the rendered
-        // control reflects state) is provable this way; the SETTER half is proven separately by
-        // `overtimeBindingReadsAndWrites`/`autoStartBindingReadsAndWrites` driving the `Binding`
-        // properties directly.
+        // Residual, honestly (review round 17, stage-1 + test-adequacy — three techniques tried and
+        // confirmed NOT to work, so this is recorded rather than silently left implied-closed):
+        // (1) a real `performClick(nil)` on either checkbox does not flip its controller value in
+        // this headless host; (2) `checkbox.state = ...; checkbox.sendAction(...)` — the AppKit
+        // pair that closed the analogous gap for text fields via `controlTextDidChange` — ALSO does
+        // not propagate for a SwiftUI `Toggle`'s bridged checkbox; only the GETTER half (the
+        // rendered control reflects state) is provable this way. The SETTER half is proven
+        // separately by `overtimeBindingReadsAndWrites`/`autoStartBindingReadsAndWrites` driving the
+        // `Binding` properties directly — a mutation swapping `body`'s BINDING for a placeholder is
+        // closed by the assertions above; a mutation swapping which LABEL decorates which position
+        // (`Toggle(Self.autoStartToggleLabel, isOn: overtimeBinding)` / `Toggle(Self
+        // .overtimeToggleLabel, isOn: autoStartBinding)` — bindings unchanged, only the visible text
+        // swapped, so the Engineer sees "Auto-start" next to the checkbox that actually toggles
+        // overtime) is NOT closed by anything: SwiftUI's `Toggle` bridges to a checkbox whose
+        // AppKit `title`/`accessibilityLabel` both come back empty (probed) — the label renders as
+        // a nested SwiftUI layer, the same shape `findAllButtons`'s own doc documents for `Button`
+        // — and (3) the unconstrained form width, which DOES discriminate the analogous gap for
+        // `activeRhythmLabelRendersAtItsOwnRenderSite`, measured IDENTICAL (273.0) with and without
+        // this exact label swap — neither toggle row is ever the form's widest content, regardless
+        // of which label decorates it. Tracked as an open residual, not silently assumed closed.
     }
 
     @Test("overtimeBinding — the EXACT Binding the rendered Toggle carries — both reads the controller's value and writes an edit through to it (AC-01/AC-02, review round 5, NEW-1a)")
@@ -1181,6 +1220,18 @@ struct SettingsViewRenderingTests {
     /// `rhythmFieldRealHostedTextFieldDisplaysAndCommits` above is — checks both the model's own
     /// per-field error property AND that the render site actually grows (the render-site half
     /// those two hand-written tests already established, now generalized).
+    ///
+    /// Residual, honestly (review round 17, stage-1): this proves an error renders SOMEWHERE, never
+    /// at its OWN field specifically — exchanging `error: model.shortBreakError` and `error: model
+    /// .longBreakError` between the two `durationField` calls (`SettingsView.swift`) is undetected,
+    /// since both fields' `.invalid` branch produces the IDENTICAL `RhythmDurationValidator
+    /// .errorMessage` string. Unlike the label-swap gap noted elsewhere in this file, this is not a
+    /// missed technique but a GENUINELY unclosable one by any layout signal: the rendered TEXT is
+    /// byte-identical whichever field it is attached to, so no width/height comparison — however
+    /// constructed — could ever distinguish the two. `NSHostingView`'s bridged accessibility tree
+    /// (which WOULD carry positional row identity) is also empty until attached to a real,
+    /// on-screen window, per this file's other established findings. Left open, not silently
+    /// assumed closed.
     @Test(
         "each rhythm field's invalid commit surfaces its OWN error, with its OWN plain-language message, and renders it (AC-03/AC-04, review round 16)",
         arguments: RhythmField.allCases

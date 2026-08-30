@@ -895,7 +895,7 @@ final class SessionPersistenceCoordinator {
         //     The settings-presets feature made auto-start Engineer-settable and persisted
         //     (`SettingsController.setAutoStartEnabled`, restored at launch via
         //     `loadSettingsAtLaunch`) — `mvpDefaults` is now only the never-normally-reached
-        //     fallback (`SessionController.mvpDefaults`'s own doc). For any Engineer who currently
+        //     fallback (`AppSettings.mvpDefaults`'s own doc). For any Engineer who currently
         //     has auto-start ON, point 1 does NOT bound the loop at all, same as F131 already
         //     described for that setting; point 2 below is the sole bound in that case, not merely
         //     a backstop "not normally needed".
@@ -1052,11 +1052,28 @@ final class SessionPersistenceCoordinator {
     }
 
     /// Mark a notice pending durably if the store will take it, in memory if it will not.
+    ///
+    /// Checks `notice.isDurable` FIRST (review round 17, stage-2), rather than always attempting
+    /// `store.setNoticePending` and reading a non-throwing return as proof of durability: for one
+    /// of the four memory-only kinds (`.settingsWriteFailure`, `.corruptedSettings`,
+    /// `.settingsUnreadable`, `.historyUnavailable`), `SessionStore.setNoticePending` is a
+    /// documented no-op — it returns successfully without writing anything, since those four carry
+    /// no column on the stored row. The OLD shape here would have called `undurableNotices.remove
+    /// (notice)` on that successful-but-empty return, silently ERASING the in-memory record of a
+    /// notice `markStoreNotDurable()` (or a future caller) had inserted — the notice would then
+    /// vanish from `allPendingNotices` on the next `refreshPendingNotice()`, unseen, the exact
+    /// thing ADR-0005 exists to prevent. Not reachable through any call site today (`queueNotice`
+    /// is currently called only with `.writeFailure`/`.damagedHistory`, both durable) — closed
+    /// before a FUTURE call site could trip it, rather than left to call-site discipline alone.
     private func queueNotice(_ notice: PendingNotice) async {
-        do {
-            try await store.setNoticePending(notice, true)
-            undurableNotices.remove(notice)
-        } catch {
+        if notice.isDurable {
+            do {
+                try await store.setNoticePending(notice, true)
+                undurableNotices.remove(notice)
+            } catch {
+                undurableNotices.insert(notice)
+            }
+        } else {
             undurableNotices.insert(notice)
         }
         if pendingNotice == nil || Self.rank(notice) < Self.rank(pendingNotice!) {

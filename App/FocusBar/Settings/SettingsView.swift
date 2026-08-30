@@ -24,9 +24,9 @@ final class SettingsFormModel {
 
     init(controller: SettingsController) {
         self.controller = controller
-        focusText = Self.minutesText(controller.focusDuration)
-        shortBreakText = Self.minutesText(controller.shortBreakDuration)
-        longBreakText = Self.minutesText(controller.longBreakDuration)
+        focusText = RhythmDurationValidator.minutesText(controller.focusDuration)
+        shortBreakText = RhythmDurationValidator.minutesText(controller.shortBreakDuration)
+        longBreakText = RhythmDurationValidator.minutesText(controller.longBreakDuration)
         thresholdText = String(controller.focusesBeforeLongBreak)
     }
 
@@ -85,21 +85,14 @@ final class SettingsFormModel {
     func resyncFromController() { syncTextFromController() }
 
     private func syncTextFromController() {
-        focusText = Self.minutesText(controller.focusDuration)
-        shortBreakText = Self.minutesText(controller.shortBreakDuration)
-        longBreakText = Self.minutesText(controller.longBreakDuration)
+        focusText = RhythmDurationValidator.minutesText(controller.focusDuration)
+        shortBreakText = RhythmDurationValidator.minutesText(controller.shortBreakDuration)
+        longBreakText = RhythmDurationValidator.minutesText(controller.longBreakDuration)
         thresholdText = String(controller.focusesBeforeLongBreak)
         focusError = nil
         shortBreakError = nil
         longBreakError = nil
         thresholdError = nil
-    }
-
-    private static func minutesText(_ duration: Duration) -> String {
-        let totalSeconds = Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
-        let minutes = totalSeconds / 60
-        if minutes == minutes.rounded() { return String(Int(minutes)) }
-        return String(format: "%.2f", minutes)
     }
 }
 

@@ -1108,6 +1108,56 @@ struct CompositionSettingsWiringTests {
         )
     }
 
+    /// Closes the gap `launchProductionStoreWiringThreadsDurabilityAndSettingsStoreIntoTheCoordinator`
+    /// above leaves open (review round 17, test-adequacy — CONFIRMED by mutation AND `xccov`
+    /// coverage, which measured 0% on the closure this replaced): `applicationDidFinishLaunching`'s
+    /// Task tail used to make FOUR separate assignments from `wirePersistence` + `installAppMenu`'s
+    /// results; dropping the LAST two (`settingsWindowController`, `settingsMenuTarget`) while
+    /// keeping the first two left the whole app bundle green, silently reintroducing F12 (a ⌘Q
+    /// during an in-flight settings commit no longer waits, since `handleShouldTerminate` derives
+    /// `awaitingSettingsCommit` from a `nil` window controller) and breaking the ⌘, command (an
+    /// `NSMenuItem`'s `target` is not itself a strong reference). `AppComposition.completeLaunchWiring`
+    /// — the function that now replaces those four assignments with one — bundles `wirePersistence`
+    /// and `installAppMenu` together specifically so this can call it directly and prove the
+    /// returned menu target genuinely opens the SAME `settingsWindowController` instance the same
+    /// call produced, not a decoy or a detached one.
+    @Test("AppComposition.completeLaunchWiring — the exact function applicationDidFinishLaunching's Task tail calls — retains a menu target that opens THIS launch's settings window, not a detached one (AC-01b, review round 17)")
+    func completeLaunchWiringMenuTargetOpensTheSameWindowController() async throws {
+        let originalMainMenu = NSApp.mainMenu
+        defer { NSApp.mainMenu = originalMainMenu }
+        NSApp.mainMenu = nil
+
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("focusbar-launchtail-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("store.sqlite")
+
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
+        let launch = try #require(AppComposition.resolveLaunchStores(controller: controller, url: url))
+        let restoreTask = Task { @MainActor in await launch.coordinator.restore() }
+
+        let tail = await AppComposition.completeLaunchWiring(
+            controller: controller, menuBar: menuBar, store: launch.stores.session,
+            settingsStore: launch.stores.settings, storeIsDurable: launch.resolved.isDurable,
+            coordinator: launch.coordinator, restoreTask: restoreTask
+        )
+        defer { tail.settingsWindowController.window?.close() }
+
+        let settingsItem = try #require(NSApp.mainMenu?.items.first?.submenu?.items.first { $0.keyEquivalent == "," })
+        #expect(
+            settingsItem.target === tail.settingsMenuTarget,
+            "the installed menu item must carry THIS launch's own menu target — a dropped or swapped assignment would leave this nil or a different instance"
+        )
+
+        #expect(!tail.settingsWindowController.hasWindow, "sanity: no window yet")
+        _ = settingsItem.target?.perform(settingsItem.action, with: settingsItem)
+        #expect(
+            tail.settingsWindowController.hasWindow,
+            "the ⌘, command, dispatched exactly as AppKit would, must open THIS launch's settingsWindowController — a menu target retaining a DIFFERENT (detached) window controller would leave this false while the menu item itself still fires"
+        )
+    }
+
     @Test("the Cmd+, app menu opens the singleton settings window")
     func settingsMenuCommandOpensTheWindow() {
         let settingsController = SettingsController(loaded: AppSettings(

@@ -34,7 +34,11 @@ public protocol SessionStoring: Sendable {
     /// row is excluded from `sessions`, never surfaced as a thrown error that would abort restore.
     func loadHistory() async throws -> HistoryLoadResult
 
-    /// Set or clear one of the four pending-notice flags (ADR-0005).
+    /// Set or clear a pending-notice flag (ADR-0005). Corrected (review round 17, stage-2): this
+    /// said "one of the four" when `PendingNotice` had four cases; it has eight now, and a
+    /// conformer is not required to durably persist all of them — see `PendingNotice.isDurable`'s
+    /// own doc. A non-throwing return here is proof of durability ONLY for a notice where
+    /// `isDurable` is `true`; for the others, a conformer may legitimately no-op.
     func setNoticePending(_ notice: PendingNotice, _ isPending: Bool) async throws
 
     /// The currently pending notices.
@@ -88,6 +92,22 @@ public enum PendingNotice: Sendable, Hashable, CaseIterable {
     /// different failure with a different truth (spec §1: "the gap is misattribution, not
     /// silence").
     case historyUnavailable
+
+    /// Whether a `SessionStoring` conformer is expected to durably record this flag across a
+    /// relaunch (review round 17, stage-2). `SessionStore` (`FocusData`) durably backs only the
+    /// first four cases above; the remaining four (settings-presets T6/T7/T8) are memory-only for
+    /// this launch by design (ADR-0005's "degrade to in-memory for this session" — there is no
+    /// column for them on the stored row, and `setNoticePending` documents itself as a deliberate
+    /// no-op there). A caller must not treat `setNoticePending`'s non-throwing return as proof of
+    /// durability for a notice where this is `false` — `SessionPersistenceCoordinator.queueNotice`
+    /// checks this before ever calling `setNoticePending`, rather than relying on every future call
+    /// site remembering which four are which.
+    public var isDurable: Bool {
+        switch self {
+        case .restoreBanner, .unrestorableState, .damagedHistory, .writeFailure: return true
+        case .settingsWriteFailure, .corruptedSettings, .settingsUnreadable, .historyUnavailable: return false
+        }
+    }
 }
 
 /// The result of a history load: the readable records, plus whether at least one row was

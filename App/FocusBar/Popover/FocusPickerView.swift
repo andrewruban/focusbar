@@ -1,5 +1,6 @@
 import SwiftUI
 import FocusCore
+import FocusData
 
 /// The AC-03 input guard, isolated as a pure function so it is testable without any view. Accepts a
 /// positive number of minutes (fractional allowed, e.g. `0.1` = 6 s); blocks empty / zero / negative
@@ -8,12 +9,27 @@ import FocusCore
 enum FocusDurationValidator {
     static let errorMessage = "a positive focus length is required"
 
+    /// Reuses `RhythmDurationValidator`'s overflow ceiling and message (review round 17, stage-2 —
+    /// a real, reachable crash, mutation/coverage-confirmed): this validator's own `minutes * 60`
+    /// conversion had NO overflow ceiling at all, despite this file's own doc above already
+    /// calling `RhythmDurationValidator` (`Settings/RhythmValidation.swift`) a "mirror" of this
+    /// one's shape. A large-enough input (e.g. `"1e20"` typed into the popover's "Custom minutes"
+    /// field) overflows `Duration.seconds(_:)`'s internal `Int64` conversion and crashes the app
+    /// outright — the EXACT defect `RhythmDurationValidator`'s ceiling (F11/F22) exists to prevent
+    /// on the settings form's duration fields, left unguarded here the whole time. The message is
+    /// shared rather than duplicated a third time, mirroring how `RhythmValidation.swift` already
+    /// reads `SettingsStore.maxFiniteSeconds` directly instead of an independent literal, for the
+    /// same drift reason.
     static func validate(_ text: String) -> ValidatedDuration {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         guard let minutes = Double(trimmed), minutes > 0, minutes.isFinite else {
             return .invalid(errorMessage)
         }
-        return .valid(.seconds(minutes * 60))
+        let seconds = minutes * 60
+        guard seconds.isFinite, seconds < SettingsStore.maxFiniteSeconds else {
+            return .invalid(RhythmDurationValidator.overflowErrorMessage)
+        }
+        return .valid(.seconds(seconds))
     }
 }
 
@@ -100,7 +116,7 @@ struct FocusPickerView: View {
                 .font(.headline)
 
             if let storedFocusDuration {
-                Button("Start (\(Self.minutesLabel(storedFocusDuration))m)") {
+                Button("Start (\(RhythmDurationValidator.minutesText(storedFocusDuration))m)") {
                     model.startQuickPick(storedFocusDuration) { onStart($0, model.titleOrNil) }
                 }
                 .buttonStyle(.borderedProminent)
@@ -133,12 +149,5 @@ struct FocusPickerView: View {
             }
         }
         .padding(12)
-    }
-
-    private static func minutesLabel(_ duration: Duration) -> String {
-        let totalSeconds = Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
-        let minutes = totalSeconds / 60
-        if minutes == minutes.rounded() { return String(Int(minutes)) }
-        return String(format: "%.2f", minutes)
     }
 }

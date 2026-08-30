@@ -8,8 +8,11 @@ import AppKit
 /// its label as a nested SwiftUI text layer rather than setting AppKit's own `title` property —
 /// `.title` (and, headlessly, the accessibility label — AX properties are not computed outside a
 /// real window-server connection) both come back empty, so this cannot match by visible text. It
-/// collects every `NSButton` instance instead; the caller picks the right one by position in the
-/// tree (there is exactly one in each of this suite's hosted contents) rather than by label.
+/// collects every `NSButton` instance instead — callers across multiple suites use this, not one
+/// (corrected, review round 17, stage-2: the prior "exactly one in each of this suite's hosted
+/// contents" claim is false and has been since round 14's `.borderless` preset buttons started
+/// bridging too — `SettingsViewTests.swift` routinely finds five). The caller must assert the
+/// expected count and pick the right one by position in the render-order tree, never by label.
 @MainActor
 func findAllButtons(in root: NSView) -> [NSButton] {
     var result: [NSButton] = []

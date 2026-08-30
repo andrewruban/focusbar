@@ -55,6 +55,20 @@ enum RhythmDurationValidator {
     static func validate(_ duration: Duration) -> ValidatedDuration {
         duration > .zero ? .valid(duration) : .invalid(errorMessage)
     }
+
+    /// The inverse of `validate`'s minutes parsing — a `Duration` back to the minutes text a field
+    /// displays. Shared (review round 17, stage-2) rather than duplicated a second time: this was
+    /// byte-identical between `SettingsFormModel.minutesText` (the settings form's four duration
+    /// fields) and `FocusPickerView.minutesLabel` (the popover's stored-duration primary action) —
+    /// both render THE SAME stored focus duration on two different surfaces, with nothing forcing
+    /// them to agree if one changed rounding/precision, the exact class of drift F22 was raised for
+    /// when `maxFiniteSeconds` was independently duplicated instead of shared.
+    static func minutesText(_ duration: Duration) -> String {
+        let totalSeconds = Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
+        let minutes = totalSeconds / 60
+        if minutes == minutes.rounded() { return String(Int(minutes)) }
+        return String(format: "%.2f", minutes)
+    }
 }
 
 /// The result of validating the long-break threshold: an accepted whole number, or the AC-04

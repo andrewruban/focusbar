@@ -182,6 +182,59 @@ import FocusCore
         )
     }
 
+    /// Hardens `SessionRhythmField.baseline`'s own claim (review round 17, test-adequacy): both
+    /// `committingAnySingleFieldFlagsNextSegment` above and its staged sibling below rest on
+    /// `baseline` genuinely matching what `sut.start(focusDuration: .seconds(1500), title: nil)`
+    /// latches via `AppSettings.mvpDefaults`'s fallback — previously asserted only indirectly, by
+    /// the NEIGHBORING `committingIdenticalSettingsRaisesNoNote` test happening to commit the same
+    /// numbers. Committing `baseline` itself here and requiring NO note is the direct claim.
+    @Test("SessionRhythmField.baseline matches what start() actually latches — the isolation the sibling tests above depend on")
+    func sessionRhythmFieldBaselineMatchesWhatStartLatches() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        sut.start(focusDuration: SessionRhythmField.baseline.focusDuration, title: nil)
+
+        sut.applyCommittedSettings(SessionRhythmField.baseline)
+
+        #expect(
+            !sut.hasPendingSegmentRhythmChange,
+            "baseline must be IDENTICAL to what start() latched — if it drifts, every isolated single-field test above would silently gain a second, unintended disjunct"
+        )
+    }
+
+    /// The STAGED sibling of the test above, for `hasPendingSegmentRhythmChange(against:)` — the
+    /// settings window's live-preview variant, compared against `lastAppliedSettings` rather than
+    /// what the segment latched (review round 17, stage-1: mutation-confirmed the same class of
+    /// gap round 16 fixed on the COMMITTED variant, unfixed here — deleting the
+    /// `longBreakDuration`/`focusesBeforeLongBreak`/`overtimeEnabled` disjuncts together left the
+    /// whole app bundle green, since every existing caller of this method drives only
+    /// `focusDuration` or `shortBreakDuration`). With a focus running, an Engineer who edits Long
+    /// break, the long-break threshold, or Overtime in the OPEN settings window got no
+    /// "applies from your next focus or break" note at all until closing and reopening the window
+    /// — exactly the live-preview gap this method's own doc says it exists to close. Reuses
+    /// `SessionRhythmField`'s existing baseline/changed machinery unchanged: `applyCommittedSettings`
+    /// makes `lastAppliedSettings` (the comparison target here) equal the SAME baseline `start()`
+    /// would otherwise have latched on its own.
+    @Test(
+        "staging a change to ANY ONE of the five rhythm fields in an open settings window flags the next-segment note — the STAGED sibling of the test above (AC-06, review round 17)",
+        arguments: SessionRhythmField.allCases
+    )
+    func stagingAnySingleFieldFlagsNextSegment(_ field: SessionRhythmField) {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        sut.applyCommittedSettings(SessionRhythmField.baseline, isLaunchSeed: true)
+        sut.start(focusDuration: SessionRhythmField.baseline.focusDuration, title: nil)
+        #expect(
+            !sut.hasPendingSegmentRhythmChange(against: SessionRhythmField.baseline),
+            "sanity: staging nothing changed must raise no note"
+        )
+
+        #expect(
+            sut.hasPendingSegmentRhythmChange(against: field.changed),
+            "staging a change to ONLY \(field) in the open settings window — every other field left matching what's currently applied — must still flag the live-preview note; a mutation deleting this field's own disjunct would leave this false"
+        )
+    }
+
     @Test("committing settings identical to what the running segment already latched raises no note")
     func committingIdenticalSettingsRaisesNoNote() {
         let clock = TestClock()
