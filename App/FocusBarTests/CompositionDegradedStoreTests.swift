@@ -27,6 +27,7 @@ struct CompositionDegradedStoreTests {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("focusbar-composition-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) } // review round 11, R11-9
         let url = dir.appendingPathComponent("store.sqlite")
 
         let resolved = try AppComposition.makeStoreContainer(url: url)
@@ -62,9 +63,13 @@ struct CompositionDegradedStoreTests {
             // quirk), that must not redden this gate — it isn't evidence of a leak, just of a file
             // this guard cannot inspect (review 2026-08-05 round 4, F49).
             guard let bytes = try? Data(contentsOf: stray, options: .mappedIfSafe) else { continue }
-            // A store file is a SQLite db; the entity tables are named Z<ENTITY>.
+            // A store file is a SQLite db; the entity tables are named Z<ENTITY>. `ZSTOREDSETTINGS`
+            // added (review round 4, F18): a settings-only container leak — possible since T14
+            // (`AppComposition.makeStores(from:)`) — would otherwise carry no session entity at all
+            // and slip past this guard undetected.
             let holdsOurEntities = bytes.range(of: Data("ZSTOREDFOCUSSESSION".utf8)) != nil
                 || bytes.range(of: Data("ZSTOREDLIVESNAPSHOT".utf8)) != nil
+                || bytes.range(of: Data("ZSTOREDSETTINGS".utf8)) != nil
             #expect(holdsOurEntities == false, """
                 \(stray.path) holds FocusBar's entities, so something resolved SwiftData's default \
                 location instead of the sandbox container (AC-08). Delete the file and find the caller.
@@ -72,13 +77,14 @@ struct CompositionDegradedStoreTests {
         }
     }
 
-    @Test("a coordinator told its store is not durable warns at the next popover open")
-    func degradedStoreQueuesWriteFailureNotice() async throws {
+    @Test("a coordinator told its store is not durable warns at the next popover open, correctly attributed (AC-11)")
+    func degradedStoreQueuesHistoryUnavailableNotice() async throws {
         let container = try makeTestContainer()
         let controller = SessionController(clock: TestClock())
         let coordinator = AppComposition.makePersistence(
             controller: controller,
             store: SessionStore(container: container),
+            settingsStore: SettingsStore(container: container),
             storeIsDurable: false
         )
 
@@ -87,10 +93,37 @@ struct CompositionDegradedStoreTests {
         controller.start(focusDuration: .seconds(1500), title: nil)
         try await Task.sleep(for: .milliseconds(30))
         #expect(coordinator.consecutiveFailures == 0, "the in-memory store does not fail writes")
+        // AC-11's "does not block" clause (review 2026-08-22, F9): a degraded store must not
+        // prevent the Engineer from actually using the app. Asserted explicitly here, not just
+        // implied by `start` not crashing.
+        #expect(controller.state == .focus(remaining: .seconds(1500)), "focus must still start against a degraded store")
 
         await coordinator.refreshPendingNotice()
-        #expect(coordinator.pendingNotice == .writeFailure,
-                "a session that will not survive quit must not be presented as protected")
+        // T8 misattribution fix: the truth is that the history could not be opened and has not
+        // been discarded — not that the current session may not be saved (spec AC-11).
+        #expect(coordinator.pendingNotice == .historyUnavailable,
+                "history that could not be opened must be reported as such, not as a session-write failure")
+        #expect(NoticeBannerView.text(for: .historyUnavailable) != NoticeBannerView.text(for: .writeFailure))
+
+        // The rhythm can still be edited in-memory, too — a `SettingsController` commit against
+        // the same degraded coordinator must not block or throw (F9).
+        let settingsController = SettingsController(loaded: AppSettings(
+            focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
+            longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4,
+            overtimeEnabled: true, autoStartEnabled: false
+        ))
+        settingsController.onCommit = { [weak coordinator] settings in await coordinator?.commitSettings(settings) ?? true }
+        settingsController.selectPreset(.sprint)
+        // `selectPreset` above already mutated `focusDuration` synchronously, before this commit
+        // ever ran — the OLD assertion here (checking only `focusDuration`) could not fail from
+        // anything on the commit path. AC-11's actual promise is that the edit is BOTH accepted in
+        // memory AND its failure to persist durably is reported — assert the commit's own outcome
+        // too (review round 7, R7-14).
+        let committed = await settingsController.commitOnClose()
+        #expect(committed == false, "AC-11: a commit against a degraded store must report it was not made durable")
+        #expect(settingsController.focusDuration == RhythmPreset.sprint.focusDuration, "editing the rhythm in-memory must not be blocked by a degraded store")
+        #expect(coordinator.pendingSettingsNotice == .settingsWriteFailure, "the settings-scoped seam must surface the write failure")
+
         withExtendedLifetime(controller) {}
     }
 

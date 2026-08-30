@@ -8,13 +8,15 @@ struct NoticeBannerView: View {
     let notice: PendingNotice
     let onDismiss: () -> Void
 
+    static let dismissButtonTitle = "Dismiss"
+
     var body: some View {
         HStack {
             Text(Self.text(for: notice))
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer()
-            Button("Dismiss", action: onDismiss)
+            Button(Self.dismissButtonTitle, action: onDismiss)
                 .buttonStyle(.borderless)
         }
         .padding(10)
@@ -34,6 +36,22 @@ struct NoticeBannerView: View {
             return "Some records in your history couldn't be read."
         case .writeFailure:
             return "This session currently can't be saved."
+        case .settingsWriteFailure:
+            return "Your rhythm couldn't be saved."
+        case .corruptedSettings:
+            // "Part of" (review round 3, H4): this is specifically the per-field fallback — every
+            // valid field is preserved, only the invalid one(s) reset to Deep Work's number. The
+            // round-2 fix (G9) reworded this away from "part of" to also cover a total read
+            // failure, which made THIS branch's copy untrue of its own dominant case; the total
+            // failure now has its own notice below.
+            return "Part of your saved rhythm couldn't be used, so those values were reset to the Deep Work default."
+        case .settingsUnreadable:
+            // The total-read-failure case (review round 3, H4): nothing was read, so nothing was
+            // preserved — distinct wording from `.corruptedSettings` above, which is a partial
+            // fallback.
+            return "Your saved rhythm couldn't be read, so Deep Work's defaults were used instead."
+        case .historyUnavailable:
+            return "Your history couldn't be opened and hasn't been discarded."
         }
     }
 }

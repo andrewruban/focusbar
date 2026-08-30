@@ -1,7 +1,9 @@
 import Testing
 import Foundation
 import AppKit
+import SwiftData
 import FocusCore
+import FocusData
 @testable import FocusBar
 
 /// A call-recording double for SessionStoring — proves what the coordinator does, not what a
@@ -76,6 +78,34 @@ actor SpySessionStoring: SessionStoring {
     func setShouldThrowOnWrite(_ value: Bool) { shouldThrowOnWrite = value }
     func setShouldThrowOnNoticeWrite(_ value: Bool) { shouldThrowOnNoticeWrite = value }
     func setStubbedHistoryError(_ error: Error?) { stubbedHistoryError = error }
+}
+
+/// T6's settings-write double — mirrors `SpySessionStoring`'s shape, scoped to the two
+/// `SettingsStoring` methods.
+actor SpySettingsStoring: SettingsStoring {
+    private(set) var savedSettings: [AppSettings] = []
+    var stubbedSettings: AppSettings?
+    var shouldThrowOnWrite = false
+    var shouldThrowOnRead = false
+    /// Artificial delay before `saveSettings` records the write — lets a test observe the write
+    /// still in flight (review 2026-08-22, F12's close-commit race).
+    var writeDelay: Duration = .zero
+
+    struct Failure: Error {}
+
+    func loadSettings() async throws -> AppSettings? {
+        if shouldThrowOnRead { throw Failure() }
+        return stubbedSettings
+    }
+    func saveSettings(_ settings: AppSettings) async throws {
+        if writeDelay > .zero { try? await Task.sleep(for: writeDelay) }
+        if shouldThrowOnWrite { throw Failure() }
+        savedSettings.append(settings)
+    }
+
+    func setShouldThrowOnWrite(_ value: Bool) { shouldThrowOnWrite = value }
+    func setShouldThrowOnRead(_ value: Bool) { shouldThrowOnRead = value }
+    func setWriteDelay(_ value: Duration) { writeDelay = value }
 }
 
 @MainActor
@@ -365,5 +395,555 @@ struct SessionPersistenceCoordinatorWakeTests {
         // syntactic use (the `init` call) could unregister it — via `deinit` — before the post
         // above ever lands (review 2026-08-05 round 4, F52).
         withExtendedLifetime(observer) {}
+    }
+}
+
+@MainActor
+@Suite("SessionPersistenceCoordinator — settings write path (T6, AC-10 settings variant)")
+struct SessionPersistenceCoordinatorSettingsWriteTests {
+
+    private func makeAppSettings() -> AppSettings {
+        AppSettings(
+            focusDuration: .seconds(3000), shortBreakDuration: .seconds(600),
+            longBreakDuration: .seconds(1800), focusesBeforeLongBreak: 3,
+            overtimeEnabled: true, autoStartEnabled: false
+        )
+    }
+
+    @Test("a settings write failure is counted on its own counter, independent of the session counter")
+    func settingsFailureCounterIsIndependent() async throws {
+        let store = SpySessionStoring()
+        let settingsStore = SpySettingsStoring()
+        await settingsStore.setShouldThrowOnWrite(true)
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+
+        await coordinator.commitSettings(makeAppSettings())
+
+        #expect(coordinator.consecutiveSettingsWriteFailures == 1)
+        #expect(coordinator.consecutiveFailures == 0, "the session counter must not move")
+    }
+
+    @Test("a session write failure never moves the settings counter, and vice versa")
+    func countersNeverCrossPollinate() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        let store = SpySessionStoring()
+        await store.setShouldThrowOnWrite(true)
+        let settingsStore = SpySettingsStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+        coordinator.attach(to: controller)
+
+        controller.start(focusDuration: .seconds(1500), title: nil) // a failed session write
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(coordinator.consecutiveFailures == 1)
+        #expect(coordinator.consecutiveSettingsWriteFailures == 0, "a session failure must not move the settings counter")
+
+        await settingsStore.setShouldThrowOnWrite(true)
+        await coordinator.commitSettings(makeAppSettings()) // a failed settings write
+        #expect(coordinator.consecutiveSettingsWriteFailures == 1)
+        #expect(coordinator.consecutiveFailures == 1, "a settings failure must not reset or move the session counter")
+    }
+
+    @Test("a settings write failure tells the Engineer, in text distinguishable from a session-unprotected warning")
+    func settingsFailureNoticeIsDistinct() async throws {
+        let store = SpySessionStoring()
+        let settingsStore = SpySettingsStoring()
+        await settingsStore.setShouldThrowOnWrite(true)
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+
+        await coordinator.commitSettings(makeAppSettings())
+
+        await coordinator.refreshPendingNotice()
+        #expect(coordinator.pendingNotice == .settingsWriteFailure)
+        #expect(NoticeBannerView.text(for: .settingsWriteFailure) != NoticeBannerView.text(for: .writeFailure))
+    }
+
+    @Test("a successful settings write resets the settings counter AND clears the pending notice (review round 10, R10 minors — C2 strengthens the notice half, previously untested)")
+    func successResetsSettingsCounter() async throws {
+        let store = SpySessionStoring()
+        let settingsStore = SpySettingsStoring()
+        await settingsStore.setShouldThrowOnWrite(true)
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+
+        await coordinator.commitSettings(makeAppSettings())
+        #expect(coordinator.consecutiveSettingsWriteFailures == 1)
+        await coordinator.refreshPendingNotice()
+        #expect(coordinator.pendingSettingsNotice == .settingsWriteFailure, "sanity: the failure notice is showing before recovery")
+
+        await settingsStore.setShouldThrowOnWrite(false)
+        await coordinator.commitSettings(makeAppSettings())
+        #expect(coordinator.consecutiveSettingsWriteFailures == 0)
+        #expect(
+            coordinator.pendingSettingsNotice == nil,
+            "a since-recovered write must clear the notice too, without an intervening manual refreshPendingNotice() call — commitSettings's own success branch is what's under test here, not the refresh mechanism"
+        )
+    }
+
+    @Test("a settings write that succeeds against a non-durable (in-memory-fallback) store still warns the Engineer, even after the launch notice was dismissed (review 2026-08-22, F14)")
+    func settingsWriteIntoNonDurableStoreReassertsWarningAfterDismissal() async throws {
+        let store = SpySessionStoring()
+        let settingsStore = SpySettingsStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+        coordinator.markStoreNotDurable()
+        #expect(coordinator.pendingNotice == .historyUnavailable)
+
+        // The Engineer dismisses the launch-time warning — a plausible action, since it looks
+        // like a one-time notice about history rather than an ongoing rhythm-loss risk.
+        await coordinator.dismissNotice()
+        #expect(coordinator.pendingNotice == nil)
+
+        // A settings write against the same undurable store "succeeds" (the in-memory container
+        // accepts everything) — but the rhythm just saved is exactly as doomed as before dismissal.
+        await coordinator.commitSettings(makeAppSettings())
+
+        #expect(
+            coordinator.pendingNotice == .settingsWriteFailure,
+            "a write into a non-durable store must re-warn about the RHYTHM specifically, not reuse .historyUnavailable's copy — that message names the history store's own open failure, a different cause, and reusing it here re-commits the exact misattribution AC-10 exists to prevent (review round 2, G4)"
+        )
+        #expect(
+            NoticeBannerView.text(for: coordinator.pendingNotice!) == "Your rhythm couldn't be saved.",
+            "the surfaced copy itself must say the RHYTHM wasn't saved, not that history is unavailable"
+        )
+    }
+
+    @Test("a settings write failure surfaces even while the launch history notice is still undismissed (review round 3, H6)")
+    func settingsFailureSurfacesWithoutDismissingHistoryNoticeFirst() async throws {
+        let store = SpySessionStoring()
+        let settingsStore = SpySettingsStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+        coordinator.markStoreNotDurable()
+        #expect(coordinator.pendingNotice == .historyUnavailable, "the launch-time history notice is pending, undismissed")
+
+        // The ordinary path: the Engineer never dismisses the history banner before editing
+        // settings. G4's own regression test only proved this by dismissing it first — the
+        // un-dismissed path, the common one, previously still showed `.historyUnavailable`.
+        await coordinator.commitSettings(makeAppSettings())
+
+        #expect(
+            coordinator.pendingNotice == .settingsWriteFailure,
+            "the settings failure must surface on its own — it must not be masked by an unrelated, already-pending history notice"
+        )
+        let fired = await coordinator.allPendingNotices
+        #expect(fired.contains(.historyUnavailable), "the history notice is still genuinely pending underneath, just not the one shown")
+    }
+
+    @Test("a settings write failure surfaces via pendingSettingsNotice even when a higher-ranked SESSION notice already occupies the global pendingNotice slot (review round 5, NEW-1b)")
+    func settingsFailureSurfacesViaSettingsScopedNoticeUnderAHigherRankedSessionNotice() async throws {
+        let store = SpySessionStoring()
+        await store.setShouldThrowOnWrite(true)
+        let settingsStore = SpySettingsStoring()
+        await settingsStore.setShouldThrowOnWrite(true)
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        coordinator.attach(to: controller)
+
+        // Two consecutive session-write failures queue `.writeFailure` — it outranks
+        // `.settingsWriteFailure` in the GLOBAL priority order.
+        controller.start(focusDuration: .seconds(1500), title: nil)
+        try await Task.sleep(for: .milliseconds(30))
+        controller.pause()
+        try await Task.sleep(for: .milliseconds(30))
+        await coordinator.refreshPendingNotice()
+        #expect(coordinator.pendingNotice == .writeFailure, "the session notice must already be the globally-ranked one")
+
+        // A settings write now fails too. The global `pendingNotice` correctly keeps showing the
+        // higher-ranked session notice (that ranking is correct for the popover) — but the settings
+        // window must still be told its own failure via the settings-scoped field, not silently
+        // show nothing.
+        let succeeded = await coordinator.commitSettings(makeAppSettings())
+        #expect(succeeded == false)
+
+        #expect(coordinator.pendingNotice == .writeFailure, "the global ranking is unaffected — a session notice still legitimately outranks a settings one for the popover")
+        #expect(
+            coordinator.pendingSettingsNotice == .settingsWriteFailure,
+            "the settings-scoped notice must surface the settings failure regardless of what outranks it globally"
+        )
+        withExtendedLifetime(controller) {}
+    }
+
+    @Test("dismissing the settings-scoped notice by value clears it even when it is not the globally-ranked pendingNotice (review round 5, NEW-1b)")
+    func dismissingSettingsScopedNoticeByValueClearsIt() async throws {
+        let store = SpySessionStoring()
+        await store.setShouldThrowOnWrite(true)
+        let settingsStore = SpySettingsStoring()
+        await settingsStore.setShouldThrowOnWrite(true)
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        coordinator.attach(to: controller)
+
+        controller.start(focusDuration: .seconds(1500), title: nil)
+        try await Task.sleep(for: .milliseconds(30))
+        controller.pause()
+        try await Task.sleep(for: .milliseconds(30))
+        await coordinator.commitSettings(makeAppSettings())
+        #expect(coordinator.pendingSettingsNotice == .settingsWriteFailure)
+
+        await coordinator.dismissNotice(.settingsWriteFailure)
+
+        #expect(coordinator.pendingSettingsNotice == nil, "dismissing the settings notice by value must clear it")
+        #expect(coordinator.pendingNotice == .writeFailure, "the unrelated, higher-ranked session notice must be untouched by dismissing the settings one")
+        withExtendedLifetime(controller) {}
+    }
+
+    @Test("a write into a non-durable store counts as a settings-write failure, not a silent zero (review round 3, H14)")
+    func nonDurableWriteCountsAsFailure() async throws {
+        let store = SpySessionStoring()
+        let settingsStore = SpySettingsStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+        coordinator.markStoreNotDurable()
+
+        await coordinator.commitSettings(makeAppSettings())
+
+        #expect(
+            coordinator.consecutiveSettingsWriteFailures == 1,
+            "a write the Engineer is told failed must not simultaneously report zero consecutive failures"
+        )
+    }
+
+    @Test("a settings commit that times out counts as a failure and surfaces AC-10's notice, exactly as a fast rejection would (review round 8, R8-1)")
+    func timedOutCommitCountsAsFailureAndSurfacesNotice() async throws {
+        let store = SpySessionStoring()
+        let settingsStore = SpySettingsStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+
+        // No store call is involved on the timeout path — the write itself is still racing in the
+        // background (`SettingsWindowController.commitOrTimeout`'s doc) — so this is called
+        // directly, the same way the timeout branch calls it.
+        coordinator.noteSettingsCommitTimedOut()
+
+        #expect(coordinator.consecutiveSettingsWriteFailures == 1)
+        await coordinator.refreshPendingNotice()
+        #expect(
+            coordinator.pendingSettingsNotice == .settingsWriteFailure,
+            "a timeout must surface the same AC-10 notice a fast rejection would — silence here is exactly what R8-1 found: the Engineer sees nothing at all"
+        )
+    }
+
+    @Test("a genuine write failure that ALSO raced past the timeout counts twice — a known, accepted double-count, not silently reconciled (review round 11, R11-2 reverts round 10's R10-3 attempt: the reconciliation flag had no attempt identity, so it also silently swallowed an UNRELATED later attempt's genuine failure whenever an earlier write timed out and never resolved — a worse defect than the double-count it fixed, on a counter with no production reader today — see noteSettingsCommitTimedOut's doc)")
+    func timedOutThenGenuinelyFailingWriteCountsTwiceByDesign() async throws {
+        let store = SpySessionStoring()
+        let settingsStore = SpySettingsStoring()
+        await settingsStore.setShouldThrowOnWrite(true)
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+
+        // Models `commitOrTimeout`'s exact ordering when the write is slow enough that the timeout
+        // wins the race first, and the real (still-running-in-the-background) write is the one
+        // that ultimately fails: `noteSettingsCommitTimedOut()` fires first (the timeout side),
+        // then the real `commitSettings` call resolves afterward with the write's genuine outcome.
+        // The identical sequence also models the case R11-2 specifically found broken in round
+        // 10's reverted fix: a permanently-hung write (attempt A) followed by a wholly separate,
+        // later close attempt (attempt B) whose own write genuinely fails — with no attempt
+        // identity anywhere in this API, both scenarios are the same two calls, and BOTH failures
+        // must count.
+        coordinator.noteSettingsCommitTimedOut()
+        #expect(coordinator.consecutiveSettingsWriteFailures == 1, "sanity: the timeout itself counts once")
+
+        let succeeded = await coordinator.commitSettings(makeAppSettings())
+
+        #expect(!succeeded)
+        #expect(
+            coordinator.consecutiveSettingsWriteFailures == 2,
+            "the counter has no production reader today, so a rare double-count on one race is accepted rather than chased with more reconciliation state that risks silently swallowing a genuinely separate failure instead"
+        )
+    }
+
+    @Test("a write that times out and then genuinely SUCCEEDS still self-heals to zero (unaffected by R11-2's revert — the success branch's reset was never gated on the removed flag)")
+    func timedOutThenGenuinelySucceedingWriteSelfHeals() async throws {
+        let store = SpySessionStoring()
+        let settingsStore = SpySettingsStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+
+        coordinator.noteSettingsCommitTimedOut()
+        #expect(coordinator.consecutiveSettingsWriteFailures == 1)
+
+        let succeeded = await coordinator.commitSettings(makeAppSettings())
+
+        #expect(succeeded)
+        #expect(coordinator.consecutiveSettingsWriteFailures == 0, "a write that eventually lands durably must clear the provisional timeout failure")
+    }
+}
+
+@MainActor
+@Suite("SessionPersistenceCoordinator — settings launch-restore (T7, AC-02/AC-04b)")
+struct SessionPersistenceCoordinatorSettingsRestoreTests {
+
+    private func makeAppSettings(
+        focusDuration: Duration = .seconds(1500),
+        shortBreakDuration: Duration = .seconds(300),
+        longBreakDuration: Duration = .seconds(900),
+        focusesBeforeLongBreak: Int = 4,
+        overtimeEnabled: Bool = false,
+        autoStartEnabled: Bool = true
+    ) -> AppSettings {
+        AppSettings(
+            focusDuration: focusDuration, shortBreakDuration: shortBreakDuration,
+            longBreakDuration: longBreakDuration, focusesBeforeLongBreak: focusesBeforeLongBreak,
+            overtimeEnabled: overtimeEnabled, autoStartEnabled: autoStartEnabled
+        )
+    }
+
+    @Test("a clean stored rhythm loads and is offered unchanged at launch (AC-02)")
+    func cleanRhythmLoadsUnchanged() async throws {
+        let settingsStore = SettingsStore(container: try makeTestContainer())
+        let clean = makeAppSettings()
+        try await settingsStore.saveSettings(clean)
+        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), settingsStore: settingsStore)
+
+        let loaded = await coordinator.loadSettingsAtLaunch()
+
+        #expect(loaded == clean)
+        #expect(coordinator.pendingNotice == nil)
+    }
+
+    @Test("no row present (fresh install) offers Deep Work with no notice")
+    func freshInstallOffersDeepWorkWithNoNotice() async throws {
+        let settingsStore = SettingsStore(container: try makeTestContainer())
+        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), settingsStore: settingsStore)
+
+        let loaded = await coordinator.loadSettingsAtLaunch()
+
+        #expect(loaded.focusDuration == RhythmPreset.deepWork.focusDuration)
+        #expect(loaded.shortBreakDuration == RhythmPreset.deepWork.shortBreakDuration)
+        #expect(loaded.longBreakDuration == RhythmPreset.deepWork.longBreakDuration)
+        #expect(loaded.focusesBeforeLongBreak == RhythmPreset.deepWork.focusesBeforeLongBreak)
+        // The two toggles aren't pinned via RhythmPreset (presets don't carry them) — asserted
+        // directly against the fallback's own documented values (review round 10, R10 minors —
+        // C3: previously unpinned, only the four numbers were).
+        #expect(loaded.overtimeEnabled == true)
+        #expect(loaded.autoStartEnabled == false)
+        #expect(coordinator.pendingNotice == nil)
+    }
+
+    @Test("a corrupted focus duration falls back to Deep Work's number for that field alone, with a distinct notice (AC-04b)")
+    func corruptedFieldFallsBackWithDistinctNotice() async throws {
+        let container = try makeTestContainer()
+        let context = ModelContext(container)
+        context.insert(StoredSettings(
+            focusSeconds: -1, // corrupted
+            shortBreakSeconds: 300, longBreakSeconds: 900,
+            focusesBeforeLongBreak: 4, overtimeEnabled: false, autoStartEnabled: true
+        ))
+        try context.save()
+        let settingsStore = SettingsStore(container: container)
+        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), settingsStore: settingsStore)
+
+        let loaded = await coordinator.loadSettingsAtLaunch()
+
+        #expect(loaded.focusDuration == RhythmPreset.deepWork.focusDuration, "the corrupted field falls back to Deep Work's number")
+        #expect(loaded.shortBreakDuration == .seconds(300), "an untouched valid field is never overwritten")
+        #expect(loaded.focusesBeforeLongBreak == 4)
+        #expect(loaded.overtimeEnabled == false)
+        #expect(loaded.autoStartEnabled == true)
+
+        await coordinator.refreshPendingNotice()
+        #expect(coordinator.pendingNotice == .corruptedSettings)
+        #expect(NoticeBannerView.text(for: .corruptedSettings) != NoticeBannerView.text(for: .unrestorableState))
+    }
+
+    @Test("a corrupted threshold below one falls back independently of the duration fields (AC-04b)")
+    func corruptedThresholdFallsBackIndependently() async throws {
+        let container = try makeTestContainer()
+        let context = ModelContext(container)
+        context.insert(StoredSettings(
+            focusSeconds: 1500, shortBreakSeconds: 300, longBreakSeconds: 900,
+            focusesBeforeLongBreak: 0, // corrupted
+            overtimeEnabled: false, autoStartEnabled: true
+        ))
+        try context.save()
+        let settingsStore = SettingsStore(container: container)
+        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), settingsStore: settingsStore)
+
+        let loaded = await coordinator.loadSettingsAtLaunch()
+
+        #expect(loaded.focusesBeforeLongBreak == RhythmPreset.deepWork.focusesBeforeLongBreak)
+        #expect(loaded.focusDuration == .seconds(1500), "the valid duration fields are untouched")
+    }
+
+    @Test("a settings read that THROWS against an open store falls back to Deep Work with a notice — distinct from the silent fresh-install path (review 2026-08-22, F4)")
+    func throwingReadFallsBackWithNotice() async throws {
+        let settingsStore = SpySettingsStoring()
+        await settingsStore.setShouldThrowOnRead(true)
+        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), settingsStore: settingsStore)
+
+        let loaded = await coordinator.loadSettingsAtLaunch()
+
+        #expect(loaded.focusDuration == RhythmPreset.deepWork.focusDuration)
+        #expect(
+            coordinator.pendingNotice == .settingsUnreadable,
+            "a throw against an open store is a real fault and must not be silently presented as a working, empty app — and, since NOTHING was read, must not reuse .corruptedSettings' \"part of\" wording (review round 3, H4)"
+        )
+    }
+
+    @Test("a nil read against a degraded (undurable) store is a real fault, not a fresh install, and must not be silently presented as one (review round 7, R7-2)")
+    func degradedStoreNilReadFallsBackWithNotice() async throws {
+        // No row was ever written and none ever could be — the store fell back to an in-memory
+        // container at composition time (`markStoreNotDurable()`), so `loadSettings()` returns
+        // `nil` with no throw, indistinguishable at the store level from a genuine fresh install.
+        let settingsStore = SettingsStore(container: try makeTestContainer())
+        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), settingsStore: settingsStore)
+        coordinator.markStoreNotDurable()
+
+        let loaded = await coordinator.loadSettingsAtLaunch()
+
+        #expect(loaded.focusDuration == RhythmPreset.deepWork.focusDuration, "still falls back to Deep Work's numbers")
+        #expect(loaded.overtimeEnabled == true, "the toggle defaults fall back too, not only the four numbers (review round 10, R10 minors — C3)")
+        #expect(loaded.autoStartEnabled == false)
+        #expect(
+            coordinator.pendingNotice == .historyUnavailable,
+            "sanity: the higher-ranked history notice `markStoreNotDurable()` already queued must still win the popover's single slot"
+        )
+        #expect(
+            coordinator.pendingSettingsNotice == .settingsUnreadable,
+            "the settings window's own seam must surface that the Engineer's rhythm was silently replaced with Deep Work's defaults — not conflated with the silent fresh-install path a healthy store takes, and not hidden behind the higher-ranked history notice"
+        )
+    }
+
+    @Test("the per-field fallback and the total-read-failure fallback fire genuinely distinct notices, with distinct copy (review round 3, H4)")
+    func perFieldAndTotalFailureNoticesAreDistinct() async throws {
+        let container = try makeTestContainer()
+        let context = ModelContext(container)
+        context.insert(StoredSettings(
+            focusSeconds: -1, // corrupted — the per-field branch
+            shortBreakSeconds: 300, longBreakSeconds: 900,
+            focusesBeforeLongBreak: 4, overtimeEnabled: false, autoStartEnabled: true
+        ))
+        try context.save()
+        let partialCoordinator = SessionPersistenceCoordinator(
+            store: SpySessionStoring(), settingsStore: SettingsStore(container: container)
+        )
+        _ = await partialCoordinator.loadSettingsAtLaunch()
+        await partialCoordinator.refreshPendingNotice()
+        #expect(partialCoordinator.pendingNotice == .corruptedSettings)
+
+        let unreadableSettingsStore = SpySettingsStoring()
+        await unreadableSettingsStore.setShouldThrowOnRead(true)
+        let totalFailureCoordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), settingsStore: unreadableSettingsStore)
+        _ = await totalFailureCoordinator.loadSettingsAtLaunch()
+        #expect(totalFailureCoordinator.pendingNotice == .settingsUnreadable)
+
+        #expect(
+            NoticeBannerView.text(for: .corruptedSettings) != NoticeBannerView.text(for: .settingsUnreadable),
+            "a partial fallback and a total read failure are different truths and must never share copy"
+        )
+        #expect(NoticeBannerView.text(for: .corruptedSettings).localizedCaseInsensitiveContains("part of"))
+    }
+}
+
+@MainActor
+@Suite("SessionPersistenceCoordinator — zero settings writes per tick (T15, spec §6)")
+struct SessionPersistenceCoordinatorZeroSettingsWritesTests {
+
+    @Test("a tick-driven countdown, with no settings commit, writes to the settings store zero times")
+    func tickDrivenCountdownWritesNoSettings() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        let store = SpySessionStoring()
+        let settingsStore = SpySettingsStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+        coordinator.attach(to: controller)
+
+        controller.start(focusDuration: .seconds(1500), title: nil)
+        try await Task.sleep(for: .milliseconds(20))
+
+        for _ in 0..<50 {
+            clock.advance(by: .seconds(1))
+            controller.tick()
+        }
+        try await Task.sleep(for: .milliseconds(20))
+
+        #expect(await settingsStore.savedSettings.isEmpty, "no settings commit happened — a tick must never write to the settings store")
+    }
+}
+
+/// T15 — fault-injection completeness: each of the four settings-presets failure modes fires
+/// exactly its own distinct notice, never another class's (spec AC-10/AC-11/AC-04b).
+@MainActor
+@Suite("Fault injection — one notice class per fault (T15)")
+struct SettingsPresetsFaultInjectionTests {
+
+    private func assertOnly(_ expected: PendingNotice, firesOn coordinator: SessionPersistenceCoordinator) async {
+        #expect(coordinator.pendingNotice == expected)
+        // The real underlying SET, not just the single value `pendingNotice` surfaces by priority
+        // (review 2026-08-22, F8) — checking `pendingNotice != other` for every other class is
+        // tautological once `pendingNotice == expected` already holds, since it is one nullable
+        // field; this instead proves no OTHER class quietly fired alongside the one that won.
+        let fired = await coordinator.allPendingNotices
+        #expect(fired == [expected], "exactly \(expected) must be pending — got \(fired)")
+    }
+
+    @Test("a forced settings-write failure fires .settingsWriteFailure alone")
+    func forcedSettingsWriteFailure() async throws {
+        let settingsStore = SpySettingsStoring()
+        await settingsStore.setShouldThrowOnWrite(true)
+        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), settingsStore: settingsStore)
+
+        await coordinator.commitSettings(AppSettings(
+            focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
+            longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4,
+            overtimeEnabled: true, autoStartEnabled: false
+        ))
+        await coordinator.refreshPendingNotice()
+
+        await assertOnly(.settingsWriteFailure, firesOn: coordinator)
+    }
+
+    @Test("a forced container-open failure fires .historyUnavailable alone")
+    func forcedContainerOpenFailure() async throws {
+        let container = try makeTestContainer()
+        let controller = SessionController(clock: TestClock())
+        let coordinator = AppComposition.makePersistence(
+            controller: controller, store: SessionStore(container: container), storeIsDurable: false
+        )
+        await coordinator.refreshPendingNotice()
+
+        await assertOnly(.historyUnavailable, firesOn: coordinator)
+        withExtendedLifetime(controller) {}
+    }
+
+    @Test("a forced upgrade-timeout (an on-disk store the real migration plan cannot open) fires .historyUnavailable alone")
+    func forcedUpgradeTimeout() async throws {
+        // No literal timeout primitive exists (T8's scope was the notice correction, not a new
+        // timeout mechanism) — a migration that "cannot complete" and a container that "cannot
+        // open" share the exact same fallback path in production (`makeStoreContainer`'s `try?`),
+        // so a garbage on-disk file exercises the identical failure this fault class describes.
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("focusbar-corrupt-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) } // review round 11, R11-9
+        let url = dir.appendingPathComponent("store.sqlite")
+        try Data("not a valid sqlite file".utf8).write(to: url)
+
+        let resolved = try AppComposition.makeStoreContainer(url: url)
+        #expect(!resolved.isDurable, "a garbage file must fail to open and fall back to in-memory")
+
+        let controller = SessionController(clock: TestClock())
+        let coordinator = AppComposition.makePersistence(
+            controller: controller, store: SessionStore(container: resolved.container), storeIsDurable: resolved.isDurable
+        )
+        await coordinator.refreshPendingNotice()
+
+        await assertOnly(.historyUnavailable, firesOn: coordinator)
+        withExtendedLifetime(controller) {}
+    }
+
+    @Test("a seeded corrupt settings value fires .corruptedSettings alone (AC-04b)")
+    func seededCorruptValue() async throws {
+        let container = try makeTestContainer()
+        let context = ModelContext(container)
+        context.insert(StoredSettings(
+            focusSeconds: -1, shortBreakSeconds: 300, longBreakSeconds: 900,
+            focusesBeforeLongBreak: 4, overtimeEnabled: true, autoStartEnabled: false
+        ))
+        try context.save()
+        let coordinator = SessionPersistenceCoordinator(
+            store: SpySessionStoring(), settingsStore: SettingsStore(container: container)
+        )
+
+        _ = await coordinator.loadSettingsAtLaunch()
+        await coordinator.refreshPendingNotice()
+
+        await assertOnly(.corruptedSettings, firesOn: coordinator)
     }
 }

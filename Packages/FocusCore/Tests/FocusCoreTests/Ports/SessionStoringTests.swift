@@ -63,6 +63,24 @@ struct SessionStoringTests {
         #expect(pending == [.restoreBanner, .writeFailure])
     }
 
+    /// AC-10/AC-11 (review round 17, stage-2): `PendingNotice.isDurable` is the one place a
+    /// caller (`SessionPersistenceCoordinator.queueNotice`) can tell, WITHOUT calling
+    /// `setNoticePending` and reading its non-throwing return as proof, whether a conformer is
+    /// actually expected to persist a given notice. Pinned exhaustively — a new case added without
+    /// updating this switch fails to compile, not silently defaults to one class or the other.
+    @Test("exactly the four session/history notices are durable; the four settings-presets ones are memory-only")
+    func isDurableClassifiesEveryCase() {
+        let durable: Set<PendingNotice> = [.restoreBanner, .unrestorableState, .damagedHistory, .writeFailure]
+        let memoryOnly: Set<PendingNotice> = [.settingsWriteFailure, .corruptedSettings, .settingsUnreadable, .historyUnavailable]
+        #expect(durable.union(memoryOnly) == Set(PendingNotice.allCases), "sanity: every case must be classified as exactly one or the other")
+        for notice in durable {
+            #expect(notice.isDurable, "\(notice) must be durable")
+        }
+        for notice in memoryOnly {
+            #expect(!notice.isDurable, "\(notice) must be memory-only")
+        }
+    }
+
     @Test("a notice passed to a write is set by that same write (ADR-0005)")
     func writeCarriesNotice() async throws {
         let store = InMemorySessionStoring()

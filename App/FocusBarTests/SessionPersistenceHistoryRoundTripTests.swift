@@ -34,6 +34,7 @@ struct SessionPersistenceHistoryRoundTripTests {
     @Test("a focus finished live is read back after relaunch with every field intact")
     func completedFocusSurvivesRelaunchFieldForField() async throws {
         let url = try makeStoreURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) } // review round 11, R11-9
         let clock = TestClock()
 
         // --- session 1: run a focus to completion through the real store ---
@@ -93,6 +94,7 @@ struct SessionPersistenceHistoryRoundTripTests {
     @Test("the snapshot flushed at ⌘Q is the one a relaunch reads back (spec §6)")
     func exitFlushPayloadSurvivesRelaunch() async throws {
         let url = try makeStoreURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) } // review round 11, R11-9
         let clock = TestClock()
 
         // --- session 1: a focus is running, then the Engineer quits ---

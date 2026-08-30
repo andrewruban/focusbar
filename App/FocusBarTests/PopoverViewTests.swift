@@ -1,0 +1,137 @@
+import Testing
+import Foundation
+import AppKit
+import SwiftUI
+import FocusCore
+@testable import FocusBar
+
+/// T8/T14 — the popover's focus picker (review round 3, H8: AC-08's "the next focus is offered
+/// the stored focus duration again" reached no production code — `FocusPickerView.quickPicks` was
+/// a hardcoded `[15, 25, 45, 60]` unrelated to the stored rhythm, and the only guarding test called
+/// `SessionController.start` directly, proving nothing about the picker itself).
+@MainActor
+@Suite("PopoverView — focus picker wiring (AC-08)")
+struct PopoverViewTests {
+
+    @Test("the popover's focus picker offers the stored focus duration, not a hardcoded quick-pick")
+    func popoverPickerOffersStoredFocusDuration() {
+        let controller = SessionController(clock: TestClock())
+        let stored = AppSettings(
+            focusDuration: .seconds(3000), shortBreakDuration: .seconds(600),
+            longBreakDuration: .seconds(1800), focusesBeforeLongBreak: 3,
+            overtimeEnabled: true, autoStartEnabled: false
+        )
+        controller.applyCommittedSettings(stored, isLaunchSeed: true)
+
+        let popover = PopoverView(controller: controller)
+
+        #expect(popover.focusPicker.storedFocusDuration == .seconds(3000))
+    }
+
+    @Test("committing the stored-duration action starts a focus of exactly that length")
+    func storedDurationActionStartsMatchingFocus() {
+        let controller = SessionController(clock: TestClock())
+        let stored = AppSettings(
+            focusDuration: .seconds(3000), shortBreakDuration: .seconds(600),
+            longBreakDuration: .seconds(1800), focusesBeforeLongBreak: 3,
+            overtimeEnabled: true, autoStartEnabled: false
+        )
+        controller.applyCommittedSettings(stored, isLaunchSeed: true)
+        let popover = PopoverView(controller: controller)
+
+        // Drives `onStart` DIRECTLY (corrected, review round 16, stage-2 — "re-drives the exact
+        // call" overclaimed this): the button's actual action is
+        // `model.startQuickPick(storedFocusDuration) { onStart($0, model.titleOrNil) }`
+        // (`FocusPickerView.swift`), not a bare `onStart` call — `startQuickPick` also clears any
+        // stale AC-03 error left from a prior invalid custom-minutes entry, and the real closure
+        // supplies `model.titleOrNil`, not a hardcoded `nil`. Neither is exercised here: dropping
+        // `startQuickPick` from the button (so a stale "a positive focus length is required"
+        // message keeps showing over a newly-started focus) leaves this test green. NOT a real,
+        // hosted `performClick(nil)` on the render site itself either (round 15, stage-1: the
+        // prior claim here — "a SwiftUI button tap cannot be simulated headlessly" — is false as a
+        // general statement; round 14's own work proved `.borderless` buttons DO bridge to a
+        // clickable `NSButton` in this exact host, e.g.
+        // `SettingsViewTests.presetActionRealHostedButtonClickAdoptsThePreset`). The real residual
+        // is narrower and style-specific: this button uses `.borderedProminent` — macOS's
+        // convention for a form's primary/default action — which, like `.bordered`, has not been
+        // confirmed to materialize as an introspectable `NSButton` here. Closing that render-site
+        // gap the way the preset buttons were closed would mean restyling a primary CTA purely for
+        // testability, a UX tradeoff not made for this button; tracked honestly as an open residual
+        // rather than silently assumed closed.
+        popover.focusPicker.onStart(popover.focusPicker.storedFocusDuration!, nil)
+
+        #expect(controller.state == .focus(remaining: .seconds(3000)))
+    }
+
+    @Test("with no rhythm ever seeded, the stored-duration action is absent rather than showing a bogus value")
+    func noSeedMeansNoStoredDurationAction() {
+        let controller = SessionController(clock: TestClock())
+        let popover = PopoverView(controller: controller)
+
+        #expect(popover.focusPicker.storedFocusDuration == nil)
+    }
+
+    /// Height, not just the property check above (review round 4, F8): `storedFocusDuration` being
+    /// non-nil proved the VALUE reached `FocusPickerView`, but nothing proved the primary button
+    /// itself actually renders — mutation-verified that deleting the whole
+    /// `if let storedFocusDuration { Button(...) }` block from `FocusPickerView.body` (keeping the
+    /// stored property untouched) left the whole app bundle green.
+    @Test("with a stored focus duration, the picker renders taller than with none — the primary button actually shows (AC-08, review round 4, F8)")
+    func storedDurationButtonRendersWhenSeeded() {
+        let unseeded = SessionController(clock: TestClock())
+        let withoutButton = NSHostingView(rootView: PopoverView(controller: unseeded))
+        withoutButton.layout()
+        let baseline = withoutButton.fittingSize.height
+
+        let seeded = SessionController(clock: TestClock())
+        seeded.applyCommittedSettings(AppSettings(
+            focusDuration: .seconds(3000), shortBreakDuration: .seconds(600),
+            longBreakDuration: .seconds(1800), focusesBeforeLongBreak: 3,
+            overtimeEnabled: true, autoStartEnabled: false
+        ), isLaunchSeed: true)
+        let withButton = NSHostingView(rootView: PopoverView(controller: seeded))
+        withButton.layout()
+        let withPrimaryAction = withButton.fittingSize.height
+
+        #expect(withPrimaryAction > baseline, "the stored-duration primary button must actually render, not just be reachable in code")
+    }
+}
+
+/// review round 3, H16 — AC-01b's Given ("no window currently visible") is exactly the state
+/// where a ⌘, key equivalent on `NSApp.mainMenu` is unreachable (FocusBar is not the active app),
+/// so the settings command needs an affordance INSIDE the popover too.
+@MainActor
+@Suite("PopoverView — settings affordance (AC-01b, H16)")
+struct PopoverViewSettingsAffordanceTests {
+
+    @Test("invoking the settings affordance calls the wired action exactly once")
+    func settingsAffordanceInvokesAction() {
+        let controller = SessionController(clock: TestClock())
+        var openCount = 0
+        let popover = PopoverView(controller: controller, onOpenSettings: { openCount += 1 })
+
+        popover.onOpenSettings?()
+
+        #expect(openCount == 1)
+    }
+
+    /// Height, not type-reflection (unlike the presetPicker guard in `SettingsViewTests`): the
+    /// affordance is behind `if let onOpenSettings { ... }`, and Swift resolves a ViewBuilder
+    /// conditional's STATIC type from the source code alone — `Optional<Content>` is present in
+    /// `body`'s compiled type whether the runtime value is `nil` or not, so the presence check
+    /// that works for `presetPicker` (unconditional) cannot distinguish wired-vs-unwired here.
+    @Test("with the settings action wired, the popover renders taller than with none — the affordance actually shows")
+    func settingsAffordanceRendersWhenWired() {
+        let controller = SessionController(clock: TestClock())
+
+        let withoutAction = NSHostingView(rootView: PopoverView(controller: controller))
+        withoutAction.layout()
+        let baseline = withoutAction.fittingSize.height
+
+        let withAction = NSHostingView(rootView: PopoverView(controller: controller, onOpenSettings: {}))
+        withAction.layout()
+        let withAffordance = withAction.fittingSize.height
+
+        #expect(withAffordance > baseline, "the Settings… row must actually render, not just be reachable in code")
+    }
+}

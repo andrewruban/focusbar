@@ -16,6 +16,9 @@ import FocusCore
 struct StorageBudgetTests {
 
     /// A real on-disk container in a temp directory — per-record growth is meaningless in memory.
+    /// Returns the directory too so the caller can remove it once done (review round 11, R11-9):
+    /// this helper's own return happens before the caller's measurements run, so a `defer` in here
+    /// would delete the directory out from under the store it just built.
     private func makeOnDiskStore() throws -> (SessionStore, URL) {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("focusbar-budget-\(UUID().uuidString)", isDirectory: true)
@@ -23,12 +26,6 @@ struct StorageBudgetTests {
         let container = try makeStoreContainer(at: dir.appendingPathComponent("store.sqlite"))
         return (SessionStore(container: container), dir)
     }
-
-    // The temp directory is still not deleted, but for a narrower reason than the note this
-    // replaces claimed: SwiftData keeps writing through a background queue after the last `await`
-    // returns, so tearing the store file out from under a live `ModelContainer` is its own hazard —
-    // unrelated to F29's crash, and not worth reintroducing to reclaim ~1 MB that
-    // `NSTemporaryDirectory()` reclaims anyway.
 
     /// Size of the durable store file only. The -wal / -shm companions are transient journal
     /// state that SQLite checkpoints away; charging retained per-record cost for them would
@@ -53,6 +50,7 @@ struct StorageBudgetTests {
     @Test("a completed session costs ≤ 2 KB on disk at the 200-character title bound (spec §6)")
     func perRecordStorageGrowth() async throws {
         let (store, dir) = try makeOnDiskStore()
+        defer { try? FileManager.default.removeItem(at: dir) } // review round 11, R11-9
         let title = String(repeating: "t", count: 200)   // the spec's stated bound
 
         // Warm-up: absorb the fixed page/WAL overhead.
@@ -80,7 +78,8 @@ struct StorageBudgetTests {
     /// path at all — it passed at p95 = 0.30 ms regardless of what SessionStore did (F14).
     @Test("the combined write meets the ≤ 50 ms budget through SessionStore itself (spec §6)")
     func writeLatencyThroughThePort() async throws {
-        let (store, _) = try makeOnDiskStore()
+        let (store, dir) = try makeOnDiskStore()
+        defer { try? FileManager.default.removeItem(at: dir) } // review round 11, R11-9
 
         var samples: [Double] = []
         for _ in 0..<100 {

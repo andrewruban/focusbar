@@ -7,7 +7,7 @@ import FocusCore
 /// per-case overrides, non-PII literals, matching the Packages/FocusCore/Tests convention.
 
 func makeTestStoreContainer() throws -> ModelContainer {
-    let config = ModelConfiguration(schema: Schema(versionedSchema: SchemaV1.self), isStoredInMemoryOnly: true)
+    let config = ModelConfiguration(schema: Schema(versionedSchema: SchemaV2.self), isStoredInMemoryOnly: true)
     return try makeContainer(configurations: config)
 }
 
@@ -15,7 +15,7 @@ func makeTestStoreContainer() throws -> ModelContainer {
 /// thing (storage growth, write latency; review round 21, F174).
 func makeStoreContainer(at url: URL) throws -> ModelContainer {
     try makeContainer(configurations: ModelConfiguration(
-        schema: Schema(versionedSchema: SchemaV1.self), url: url
+        schema: Schema(versionedSchema: SchemaV2.self), url: url
     ))
 }
 
@@ -32,7 +32,7 @@ private func makeContainer(configurations config: ModelConfiguration) throws -> 
     containerCreationLock.lock()
     defer { containerCreationLock.unlock() }
     return try ModelContainer(
-        for: Schema(versionedSchema: SchemaV1.self),
+        for: Schema(versionedSchema: SchemaV2.self),
         migrationPlan: SessionSchemaMigrationPlan.self,
         configurations: config
     )
@@ -72,4 +72,31 @@ func makeFocusSession(
 
 func makeCorruptSnapshotData() -> Data {
     Data("not valid json for a Snapshot".utf8)
+}
+
+/// Defaults to the Deep Work preset's numbers (data-model.md "Test fixtures") so most
+/// `StoredSettings` tests need no overrides.
+func makeStoredSettings(
+    focusSeconds: Double = 3000,
+    shortBreakSeconds: Double = 600,
+    longBreakSeconds: Double = 1800,
+    focusesBeforeLongBreak: Int = 3,
+    overtimeEnabled: Bool = true,
+    autoStartEnabled: Bool = false
+) -> StoredSettings {
+    StoredSettings(
+        focusSeconds: focusSeconds,
+        shortBreakSeconds: shortBreakSeconds,
+        longBreakSeconds: longBreakSeconds,
+        focusesBeforeLongBreak: focusesBeforeLongBreak,
+        overtimeEnabled: overtimeEnabled,
+        autoStartEnabled: autoStartEnabled
+    )
+}
+
+/// A `StoredSettings` row with one field deliberately out of range, exercising AC-04b's per-field
+/// fallback without hand-crafting a torn file (data-model.md "Test fixtures"; mirrors
+/// `makeCorruptSnapshotData()`'s role).
+func makeCorruptStoredSettings(focusSeconds: Double = -1) -> StoredSettings {
+    makeStoredSettings(focusSeconds: focusSeconds)
 }

@@ -79,6 +79,16 @@ public actor SessionStore: SessionStoring {
     }
 
     public func setNoticePending(_ notice: PendingNotice, _ isPending: Bool) throws {
+        // The four memory-only notices (settings-presets' T6/T7/T8; corrected count, review round
+        // 17 — this comment previously said "three") carry no column on this row and must never
+        // touch the store — `dismissNotice`'s blanket `store.setNoticePending(notice, false)` call
+        // passes whatever `pendingNotice` currently is, which CAN be one of these (a false comment
+        // here once claimed the opposite, review 2026-08-22, F15). Without this early return,
+        // dismissing one of them on a fresh install inserted a spurious notice-only row for a flag
+        // `apply(_:_:to:)` below then silently drops. `!notice.isDurable`, not a second independent
+        // enumeration of the same four cases (review round 17, stage-2) — `PendingNotice.isDurable`
+        // is now the one place this class is named.
+        guard notice.isDurable else { return }
         let context = ModelContext(container)
         let row = try fetchSnapshotRow(in: context) ?? {
             // No session stored yet — carry the flag on a notice-only row (empty payload), which
@@ -133,6 +143,17 @@ public actor SessionStore: SessionStoring {
         case .unrestorableState: row.unrestorableStatePending = isPending
         case .damagedHistory: row.damagedHistoryPending = isPending
         case .writeFailure: row.writeFailurePending = isPending
+        case .settingsWriteFailure, .corruptedSettings, .settingsUnreadable:
+            // Never reaches here in practice: `setNoticePending` above early-returns before
+            // calling this for these (they carry no column on this row, data-model.md) — but
+            // `dismissNotice`'s blanket clear DOES pass them to `setNoticePending` (review
+            // 2026-08-22, F15 — a prior version of this comment claimed it never did). This `break`
+            // is a defensive backstop, not evidence the case is unreachable.
+            break
+        case .historyUnavailable:
+            // Same shape: `setNoticePending` early-returns before this ever runs; kept as a
+            // defensive backstop.
+            break
         }
     }
 }

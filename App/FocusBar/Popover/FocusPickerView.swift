@@ -1,5 +1,6 @@
 import SwiftUI
 import FocusCore
+import FocusData
 
 /// The AC-03 input guard, isolated as a pure function so it is testable without any view. Accepts a
 /// positive number of minutes (fractional allowed, e.g. `0.1` = 6 s); blocks empty / zero / negative
@@ -8,12 +9,27 @@ import FocusCore
 enum FocusDurationValidator {
     static let errorMessage = "a positive focus length is required"
 
+    /// Reuses `RhythmDurationValidator`'s overflow ceiling and message (review round 17, stage-2 —
+    /// a real, reachable crash, mutation/coverage-confirmed): this validator's own `minutes * 60`
+    /// conversion had NO overflow ceiling at all, despite this file's own doc above already
+    /// calling `RhythmDurationValidator` (`Settings/RhythmValidation.swift`) a "mirror" of this
+    /// one's shape. A large-enough input (e.g. `"1e20"` typed into the popover's "Custom minutes"
+    /// field) overflows `Duration.seconds(_:)`'s internal `Int64` conversion and crashes the app
+    /// outright — the EXACT defect `RhythmDurationValidator`'s ceiling (F11/F22) exists to prevent
+    /// on the settings form's duration fields, left unguarded here the whole time. The message is
+    /// shared rather than duplicated a third time, mirroring how `RhythmValidation.swift` already
+    /// reads `SettingsStore.maxFiniteSeconds` directly instead of an independent literal, for the
+    /// same drift reason.
     static func validate(_ text: String) -> ValidatedDuration {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         guard let minutes = Double(trimmed), minutes > 0, minutes.isFinite else {
             return .invalid(errorMessage)
         }
-        return .valid(.seconds(minutes * 60))
+        let seconds = minutes * 60
+        guard seconds.isFinite, seconds < SettingsStore.maxFiniteSeconds else {
+            return .invalid(RhythmDurationValidator.overflowErrorMessage)
+        }
+        return .valid(.seconds(seconds))
     }
 }
 
@@ -78,6 +94,15 @@ final class FocusPickerModel {
 /// persisted (Month 3). Reuses native SwiftUI primitives — no new design-system component.
 struct FocusPickerView: View {
 
+    /// The Engineer's stored rhythm's focus length (review round 3, H8) — AC-08's "the next focus
+    /// is offered the stored focus duration again". `nil` only in the narrow window before launch
+    /// ever seeds a rhythm (`SessionController.lastAppliedSettings` is `nil`); production always
+    /// seeds it first (T14's `wirePersistence` guarantee), so the primary action is absent only in
+    /// that theoretical gap, never in practice. Before this, the picker's `quickPicks` were a fixed
+    /// `[15, 25, 45, 60]` unrelated to the stored rhythm — the stored focus length governed only
+    /// engine-chained segments, never a focus the Engineer actually started from this picker.
+    let storedFocusDuration: Duration?
+
     /// Handed a validated positive duration + the optional title when the user commits a valid focus.
     let onStart: (Duration, String?) -> Void
 
@@ -89,6 +114,13 @@ struct FocusPickerView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Start a focus")
                 .font(.headline)
+
+            if let storedFocusDuration {
+                Button("Start (\(RhythmDurationValidator.minutesText(storedFocusDuration))m)") {
+                    model.startQuickPick(storedFocusDuration) { onStart($0, model.titleOrNil) }
+                }
+                .buttonStyle(.borderedProminent)
+            }
 
             HStack {
                 ForEach(quickPicks, id: \.self) { minutes in
@@ -118,5 +150,4 @@ struct FocusPickerView: View {
         }
         .padding(12)
     }
-
 }

@@ -34,7 +34,11 @@ public protocol SessionStoring: Sendable {
     /// row is excluded from `sessions`, never surfaced as a thrown error that would abort restore.
     func loadHistory() async throws -> HistoryLoadResult
 
-    /// Set or clear one of the four pending-notice flags (ADR-0005).
+    /// Set or clear a pending-notice flag (ADR-0005). Corrected (review round 17, stage-2): this
+    /// said "one of the four" when `PendingNotice` had four cases; it has eight now, and a
+    /// conformer is not required to durably persist all of them — see `PendingNotice.isDurable`'s
+    /// own doc. A non-throwing return here is proof of durability ONLY for a notice where
+    /// `isDurable` is `true`; for the others, a conformer may legitimately no-op.
     func setNoticePending(_ notice: PendingNotice, _ isPending: Bool) async throws
 
     /// The currently pending notices.
@@ -53,13 +57,57 @@ public extension SessionStoring {
     }
 }
 
-/// The four notice kinds a `SessionPersistenceCoordinator` can queue (ADR-0005, spec
-/// AC-01/05/05b/10). Queued, not timed — each waits for the next popover open.
+/// The notice kinds a `SessionPersistenceCoordinator` can queue (ADR-0005, spec AC-01/05/05b/10).
+/// Queued, not timed — each waits for the next popover open. Verify a change against
+/// `PendingNotice.allCases`, not against a remembered count — a fixed number here has gone stale
+/// before (review round 2, G15).
 public enum PendingNotice: Sendable, Hashable, CaseIterable {
     case restoreBanner
     case unrestorableState
     case damagedHistory
     case writeFailure
+    /// settings-presets T6, AC-10 (settings variant): a settings write that could not be made
+    /// durable — distinct from `writeFailure` (the session one) so a broken settings write is
+    /// never read as, and never masks, a session-loss warning.
+    case settingsWriteFailure
+    /// settings-presets T7, AC-04b: a stored rhythm read back at launch had one or more FIELDS
+    /// fail the same floor rule the settings window enforces on input — the other fields, and both
+    /// toggles, are left exactly as stored; only the invalid field(s) fall back to Deep Work's
+    /// number, and this notice says so ("part of"). Distinct from `unrestorableState` (a whole
+    /// *session* reset) and from `settingsUnreadable` below (nothing at all could be read) — this
+    /// one is specifically the partial case (review round 3, H4: an earlier copy fix collapsed
+    /// this case's wording into the total-failure one, making it untrue of its own dominant branch).
+    case corruptedSettings
+    /// settings-presets T7, AC-04b (review round 3, H4): the stored rhythm could not be READ AT
+    /// ALL at launch (`loadSettings()` threw) — nothing was read, so nothing was preserved; the
+    /// Engineer is offered Deep Work's full rhythm outright. Distinct from `corruptedSettings`
+    /// above (a partial, field-level fallback): conflating the two under one case's copy made the
+    /// per-field branch claim a total reset that never happened.
+    case settingsUnreadable
+    /// settings-presets T8, AC-11 (misattribution fix): the stored history could not be opened or
+    /// brought up to date on launch (an unopenable on-disk container, or a migration that failed
+    /// or overran its budget), and has NOT been discarded — the app fell back to an in-memory
+    /// store for this launch only. Replaces the pre-existing misattribution that reused
+    /// `writeFailure`'s "current session may not be saved" text for this case, which is a
+    /// different failure with a different truth (spec §1: "the gap is misattribution, not
+    /// silence").
+    case historyUnavailable
+
+    /// Whether a `SessionStoring` conformer is expected to durably record this flag across a
+    /// relaunch (review round 17, stage-2). `SessionStore` (`FocusData`) durably backs only the
+    /// first four cases above; the remaining four (settings-presets T6/T7/T8) are memory-only for
+    /// this launch by design (ADR-0005's "degrade to in-memory for this session" — there is no
+    /// column for them on the stored row, and `setNoticePending` documents itself as a deliberate
+    /// no-op there). A caller must not treat `setNoticePending`'s non-throwing return as proof of
+    /// durability for a notice where this is `false` — `SessionPersistenceCoordinator.queueNotice`
+    /// checks this before ever calling `setNoticePending`, rather than relying on every future call
+    /// site remembering which four are which.
+    public var isDurable: Bool {
+        switch self {
+        case .restoreBanner, .unrestorableState, .damagedHistory, .writeFailure: return true
+        case .settingsWriteFailure, .corruptedSettings, .settingsUnreadable, .historyUnavailable: return false
+        }
+    }
 }
 
 /// The result of a history load: the readable records, plus whether at least one row was

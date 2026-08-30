@@ -21,7 +21,19 @@ TESTING_FLAGS := -Xswiftc -F -Xswiftc $(FW) \
 # `test` is the gate. It must cover BOTH the SwiftPM packages and the app-level bundle
 # (App/FocusBarTests) — the app suite is where the persistence coordinator, the composition
 # root and the popover seam are tested, and a package-only gate silently ignores every one
-# of them.
+# of them. This includes AC-12 (one physical settings container, no second store location):
+# review round 4 (F7) through round 13 mechanized that as a build-time `grep`-based text scan
+# (`check-single-settings-container.sh`), redesigned four times across rounds 8–13 as each
+# round found a new bypass. Round 14 retired it: a source-text scan can only ever approximate
+# "no second ModelContainer", and was defeated by ordinary Swift (leading-dot type inference,
+# an in-zone `typealias`, scope gaps) faster than it could be patched. AC-12 is now enforced by
+# `CompositionSettingsWiringTests.launchProductionStoreWiringSharesOnePhysicalContainer`, an
+# app-bundle test that calls the REAL production entry point
+# (`AppComposition.resolveLaunchStores`, which `applicationDidFinishLaunching` calls and
+# nothing else) and proves BEHAVIORALLY — by writing through both stores and reopening the
+# same URL from independent instances — that they share one physical file. See that function's
+# own doc comment and `sad.md` §11 for the full history and the three residuals this still
+# doesn't cover.
 test: test-packages test-app
 
 # `--no-parallel` is load-bearing, not caution. SwiftData/Core Data cannot load persistent
@@ -40,11 +52,26 @@ test-packages:
 # The app target is an Xcode bundle.unit-test (project.yml), so it runs through xcodebuild,
 # not SwiftPM. The project is generated from project.yml, so regenerate before testing to
 # pick up any newly added test file.
+#
+# `-parallel-testing-enabled NO` is carried into CI too now (review round 8, R8-3), so the local
+# and CI gates run the identical command — but its actual effect on cross-suite isolation is
+# UNVERIFIED, not "load-bearing" as round 7 (R7-16) claimed: a direct measurement (running the
+# full app bundle with and without the flag, comparing every test-start/test-end event) found
+# IDENTICAL wall-clock timing and concurrency in both cases on this host. `-parallel-testing-
+# enabled` is documented as controlling xcodebuild's own multi-destination/multi-bundle
+# parallelism, not Swift Testing's in-process task-based scheduler — the two may simply be
+# different levers. RestoreLatencyTests' own `.serialized` trait only keeps ITS cases from
+# running concurrently with EACH OTHER; nothing currently stops Swift Testing's default
+# cross-suite concurrency from interleaving other suites' work inside RestoreLatencyTests' timed
+# windows (≤500ms restore, ≤2000ms migration), making a red result indistinguishable from
+# contention. Tracked as open debt in sad.md §11 — a real fix needs either an `.xctestplan` with
+# per-target parallelization disabled, or restructuring the timed suites under one `.serialized`
+# parent, neither attempted here yet.
 test-app:
 	xcodegen generate
 	set -o pipefail; xcodebuild test \
 	  -project FocusBar.xcodeproj -scheme FocusBar \
-	  -destination 'platform=macOS' -quiet
+	  -destination 'platform=macOS' -parallel-testing-enabled NO -quiet
 
 vet:
 	$(foreach pkg,$(PKGS),swift build --package-path $(pkg) &&) true

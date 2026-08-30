@@ -5,6 +5,64 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ## [Unreleased]
 
+## [v0.3.0] — 2026-08-30 — "Settings presets"
+
+FocusBar's rhythm stops being hardcoded: the Month 3 roadmap milestone. Spec at
+`docs/features/settings-presets/`, full changelog at
+`docs/features/settings-presets/changelog.md`.
+
+**What:** three named rhythm presets (Deep Work default, Classic, Sprint) plus durable, tunable
+rhythm settings and two independent behaviour toggles, edited in the app's first real window. A
+change never alters a segment already running — it takes effect at the next segment (auto-start
+sooner, at the next boundary) — and the app states that timing rather than leaving it silent. A
+pre-start duration override applies to one focus only. Invalid input is refused inline naming the
+rule violated; a corrupted stored field falls back to Deep Work's default independently of its
+siblings; a settings-write failure and a history-open failure are reported with distinct messages
+that can never be mistaken for each other.
+
+**Why:** Month 2 made sessions durable; settings were the last piece of state that still evaporated
+on quit. See [spec](docs/features/settings-presets/spec.md) §1–§2. Key decisions:
+[ADR-0001](docs/features/settings-presets/adr/0001-host-swiftui-content-in-nswindow.md) (SwiftUI
+content hosted in a plain `NSWindow`, reusing the popover's hosting pattern),
+[ADR-0002](docs/features/settings-presets/adr/0002-extend-session-persistence-coordinator-for-settings.md)
+(settings writes extend the existing `SessionPersistenceCoordinator` with their own failure counter),
+[ADR-0003](docs/features/settings-presets/adr/0003-typed-columns-for-stored-settings.md) (typed
+columns, not a JSON blob, for per-field fallback).
+
+### Added
+- `App/FocusBar/Settings/`: `SettingsWindowController` (AppKit `NSWindow` hosting SwiftUI, single
+  instance, keyboard focus, commit-on-close), `SettingsView`, `SettingsController`,
+  `RhythmValidation.swift` (inline validation + crash-safety ceilings), `Presets.swift` (the three
+  named rhythms).
+- `FocusData` `SchemaV2`: `StoredSettings` (typed columns), the store's first-ever schema migration
+  (`docs/features/settings-presets/migrations/01_add_storedsettings`).
+- `SessionPersistenceCoordinator` extended with an independent settings-write failure counter (AC-10)
+  and a distinct history-cannot-open notice (AC-11).
+- 3 ADRs; 480 tests total across the branch (89 `FocusCore`, 40 `FocusData`, 351 app-level), 17 review
+  rounds against three reviewer lenses.
+
+### Fixed
+- N/A — first ship of this feature.
+
+### Migration Notes
+- `SchemaV1` → `SchemaV2` runs automatically on first launch after upgrade via
+  `SessionSchemaMigrationPlan.stages` — no manual step. Reverts cleanly, touching none of `SchemaV1`'s
+  existing data.
+
+### Deployment Notes
+- Runnable app. Verify: `make vet && make test` (green — packages + app bundle, 480 tests). The app
+  was built signed + sandboxed via `make run` and confirmed as a live, quittable process in this
+  session; full interactive AC walkthroughs (clicking presets, editing fields, relaunching) were
+  deferred — this session has no Accessibility/UI-scripting permission for `osascript`/System Events,
+  which only the user can grant. All spec ACs are covered by the 480 automated tests.
+
+### Rollback Plan
+- Revert the branch. `SchemaV2`'s migration is additive; rolling back leaves `SchemaV1` (live
+  snapshot, session history) untouched.
+
+**Acceptance criteria delivered:** AC-01, AC-01b, AC-02, AC-03, AC-04, AC-04b, AC-05, AC-06, AC-07,
+AC-08, AC-09, AC-10, AC-11, AC-12.
+
 ## [v0.2.0] — 2026-08-09 — "Session persistence"
 
 FocusBar stops being amnesiac: the trust gate (roadmap Month 2, N1 — "never lose a session"). Spec

@@ -11,6 +11,11 @@ struct PopoverView: View {
 
     let controller: SessionController
     var persistence: SessionPersistenceCoordinator?
+    /// Opens the settings window (review round 3, H16). Before this, the only entry point was a
+    /// ⌘, key equivalent on `NSApp.mainMenu` — but AC-01b's own Given is "no window currently
+    /// visible", the exact state where FocusBar is not the active app and ⌘, routes to whatever
+    /// IS frontmost instead. `nil` by default so tests that don't exercise settings need no stub.
+    var onOpenSettings: (() -> Void)?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -20,13 +25,34 @@ struct PopoverView: View {
                 }
             }
             if case .idle = controller.state {
-                FocusPickerView { duration, title in
-                    controller.start(focusDuration: duration, title: title)
-                }
+                focusPicker
             } else {
                 ControlsView(controller: controller)
             }
+            if let onOpenSettings {
+                Divider()
+                HStack {
+                    Spacer()
+                    Button("Settings…", action: onOpenSettings)
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+            }
         }
         .frame(minWidth: 260)
+    }
+
+    /// Extracted from `body` for testability (review round 3, H8): a plain, non-`private`
+    /// computed property so a test can construct a `PopoverView` and directly inspect the
+    /// `FocusPickerView` it would embed — proving the wiring actually reaches
+    /// `controller.lastAppliedSettings?.focusDuration`, not just that `SessionController.start`
+    /// accepts an override duration when called directly (the pre-existing AC-08 test proved only
+    /// that, tautologically, per its own flagged comment — the picker itself never called it).
+    var focusPicker: FocusPickerView {
+        FocusPickerView(storedFocusDuration: controller.lastAppliedSettings?.focusDuration) { duration, title in
+            controller.start(focusDuration: duration, title: title)
+        }
     }
 }

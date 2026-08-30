@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import SwiftData
 import FocusCore
 import FocusData
@@ -34,9 +35,10 @@ enum AppComposition {
     static func makePersistence(
         controller: SessionController,
         store: any SessionStoring,
+        settingsStore: (any SettingsStoring)? = nil,
         storeIsDurable: Bool = true
     ) -> SessionPersistenceCoordinator {
-        let coordinator = SessionPersistenceCoordinator(store: store)
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
         coordinator.attach(to: controller)
         if !storeIsDurable { coordinator.markStoreNotDurable() }
         return coordinator
@@ -48,26 +50,62 @@ enum AppComposition {
         let lifecycleObserver: AppLifecycleObserver
         /// The launch restore, exposed so a test can await it instead of sleeping.
         let restored: Task<Void, Never>
+        /// T14: the settings side of the launch wiring — constructed only once the stored rhythm
+        /// has loaded (see `wirePersistence` below), so it always starts from a real value, never
+        /// a placeholder later replaced.
+        let settingsController: SettingsController
+        let settingsWindowController: SettingsWindowController
+        /// The SAME `SettingsFormModel` instance `settingsWindowController`'s hosted content
+        /// renders — exposed (review round 7, R7-4) so a test can drive a staged field edit/error
+        /// through it and observe `resyncContent`'s effect across a close/reopen, the same way
+        /// `openSettingsAction` below is exposed to drive the popover's Settings affordance.
+        let settingsFormModel: SettingsFormModel
+        /// The SAME closure instance passed as `PopoverView.onOpenSettings` in the popover swap
+        /// below — exposed so a test can invoke exactly what the popover's "Settings…" button
+        /// would (review round 4, F6: the wiring that connects the popover's affordance to
+        /// `settingsWindowController.show()` was previously executed by no test at all).
+        let openSettingsAction: () -> Void
     }
 
     /// The whole launch wiring: coordinator, wake observer, the notice-aware popover swap, the
-    /// pre-open refresh hook, and the launch restore.
+    /// pre-open refresh hook, the launch restore, and (T14) the settings side — loading the stored
+    /// rhythm, seeding `controller`'s one-shot-override baseline (T11), and building the settings
+    /// controller + window.
     ///
     /// Extracted from `AppDelegate.applicationDidFinishLaunching` because nothing could reach it
     /// there. Once the delegate began skipping that block under the test harness, this wiring was
     /// executed by no test at all — deleting the wake observer, the popover swap, the hook or the
     /// restore left the entire gate green (review 2026-08-05 round 3, F34). The delegate now keeps
     /// only its guard and one call to this.
+    ///
+    /// `async` (T14): the settings load must complete before `SettingsController` exists, so there
+    /// is no window where it could be opened showing a not-yet-loaded placeholder. This runs right
+    /// after `makeMenuBar` — before the Engineer can plausibly interact with either the popover or
+    /// the settings command — the same "loads before it can be acted on" guarantee the session
+    /// restore below already gives, not a claim that the status item's own creation blocks on it.
+    ///
+    /// `coordinator`, when supplied, is used as-is instead of building a new one from `store` /
+    /// `settingsStore` — the caller has already constructed it synchronously and published it
+    /// (F10 below); tests that have no such pre-built coordinator omit it and fall back to the
+    /// original build-it-here behaviour.
     @MainActor
     static func wirePersistence(
         controller: SessionController,
         menuBar: MenuBarController,
         store: any SessionStoring,
+        settingsStore: (any SettingsStoring)? = nil,
         storeIsDurable: Bool,
-        notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter
-    ) -> PersistenceWiring {
-        let coordinator = makePersistence(
-            controller: controller, store: store, storeIsDurable: storeIsDurable
+        notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
+        coordinator existingCoordinator: SessionPersistenceCoordinator? = nil,
+        restoreTask existingRestoreTask: Task<Void, Never>? = nil,
+        /// Threaded into `SettingsWindowController`'s own `commitTimeout` (review round 8, R8-1) —
+        /// a test can inject a short bound to exercise the timeout path without a real 5s wait,
+        /// mirroring `terminate`'s own injectable `restoreTimeout`/`flushTimeout`. Production keeps
+        /// the same default `SettingsWindowController` already used.
+        settingsCommitTimeout: Duration = AppComposition.terminateRestoreTimeout
+    ) async -> PersistenceWiring {
+        let coordinator = existingCoordinator ?? makePersistence(
+            controller: controller, store: store, settingsStore: settingsStore, storeIsDurable: storeIsDurable
         )
         let observer = AppLifecycleObserver(coordinator: coordinator, notificationCenter: notificationCenter)
 
@@ -82,10 +120,122 @@ enum AppComposition {
         // Restore before the Engineer can interact with the popover. MenuBarController's existing
         // Observation hook (menu-bar-mvp ADR-0003) re-syncs the title automatically once
         // `reconcile` changes `controller.state` inside `restore()` — no extra glue needed here.
-        let restored = Task { @MainActor in await coordinator.restore() }
+        //
+        // `existingRestoreTask` (review round 2, G5): the caller builds and publishes this task
+        // synchronously, mirroring `existingCoordinator`'s own F10 fix — this function's remaining
+        // work (loading settings, building `SettingsController`) is `async`, so building the task
+        // HERE instead would leave `launchRestoreTask` unset in the caller for the whole of that
+        // work, the same "terminate sees nil" race F10 closed, just narrower.
+        let restored = existingRestoreTask ?? Task { @MainActor in await coordinator.restore() }
+
+        // T14: load the stored rhythm (AC-02) and seed `controller`'s one-shot-override baseline
+        // (T11) — a fresh install or a nil `settingsStore` both degrade to Deep Work, handled
+        // inside `loadSettingsAtLaunch` itself, so this call is always safe.
+        let loadedRhythm = await coordinator.loadSettingsAtLaunch()
+        // `isLaunchSeed: true` (review round 2, G2/G3): this restores the previously-saved rhythm,
+        // it is not an Engineer edit — without the flag, AC-06's "applies from next segment" note
+        // could falsely claim a live edit was queued the instant the app opened, whenever the
+        // stored rhythm had changed while it was closed (that IS AC-09's job to report, not AC-06's).
+        controller.applyCommittedSettings(loadedRhythm, isLaunchSeed: true)
+        let settingsController = SettingsController(loaded: loadedRhythm)
+        settingsController.onCommit = { [weak coordinator, weak controller] settings in
+            let succeeded = await coordinator?.commitSettings(settings) ?? true
+            controller?.applyCommittedSettings(settings)
+            return succeeded
+        }
+        // review round 8, R8-1: a hung write's timeout never reached `onCommit` above, so nothing
+        // told the coordinator the attempt failed — AC-10's notice stayed silent through the whole
+        // visit.
+        settingsController.onCommitTimeout = { [weak coordinator] in
+            coordinator?.noteSettingsCommitTimedOut()
+        }
+        // Built once, outside the content closure (round 6, RD6-11): `makeContent()` below runs
+        // only on the window's FIRST `show()` — reusing the SAME `SettingsFormModel` instance here
+        // is what lets `resyncContent` reach back into it on every LATER `show()`, rather than the
+        // model living only inside a closure the window controller can never revisit.
+        let settingsFormModel = SettingsFormModel(controller: settingsController)
+        let settingsWindowController = SettingsWindowController(
+            settingsController: settingsController, commitTimeout: settingsCommitTimeout
+        ) {
+            [weak controller, weak coordinator] in
+            guard let controller else { return AnyView(EmptyView()) }
+            return AnyView(SettingsView(
+                model: settingsFormModel,
+                sessionController: controller,
+                storedRhythmAtLaunch: loadedRhythm,
+                persistence: coordinator
+            ))
+        }
+        // review round 4, F15: without this, a notice that became pending while the window was
+        // closed (or was pending before construction) would not be picked up until some later
+        // popover open — mirrors `menuBar.onWillShowPopover` above.
+        settingsWindowController.onWillShow = { [weak coordinator] in
+            Task { @MainActor in await coordinator?.refreshPendingNotice() }
+        }
+        // round 6, RD6-11: a rejected value left in a field from a PRIOR visit (never validly
+        // committed, so the stored rhythm itself was untouched) must not still be showing, with its
+        // error, on the NEXT visit.
+        settingsWindowController.resyncContent = { [weak settingsFormModel] in
+            settingsFormModel?.resyncFromController()
+        }
+
+        // A second popover-content swap (review round 3, H16): `settingsWindowController` did not
+        // exist yet at the first swap above, so the popover's "Settings…" affordance could not be
+        // wired until now — AC-01b's Given is "no window currently visible", the exact state where
+        // a ⌘, key equivalent on `NSApp.mainMenu` is unreachable (FocusBar is not the active app).
+        let openSettingsAction: () -> Void = { [weak settingsWindowController] in settingsWindowController?.show() }
+        menuBar.setPopoverContent(PopoverView(
+            controller: controller, persistence: coordinator, onOpenSettings: openSettingsAction
+        ))
 
         return PersistenceWiring(
-            coordinator: coordinator, lifecycleObserver: observer, restored: restored
+            coordinator: coordinator, lifecycleObserver: observer, restored: restored,
+            settingsController: settingsController, settingsWindowController: settingsWindowController,
+            settingsFormModel: settingsFormModel, openSettingsAction: openSettingsAction
+        )
+    }
+
+    /// Everything `applicationDidFinishLaunching`'s Task tail retains, bundled as ONE value (review
+    /// round 17, test-adequacy): that Task previously assigned `lifecycleObserver`,
+    /// `settingsController`, `settingsWindowController`, and `settingsMenuTarget` as four SEPARATE
+    /// statements — mutation-proven, dropping the last two (keeping the first two) left the whole
+    /// gate green, since nothing exercises that closure at all (measured: 0% coverage). The
+    /// consequences are silent, not a crash: without a retained `settingsWindowController`,
+    /// `applicationShouldTerminate` → `handleShouldTerminate` derives `awaitingSettingsCommit` from
+    /// `nil` (`:308` below), reintroducing F12 — a ⌘Q during an in-flight settings commit no longer
+    /// waits for it; without a retained `settingsMenuTarget`, the ⌘, Settings command silently stops
+    /// working, since an `NSMenuItem`'s `target` is not itself a strong reference
+    /// (`installAppMenu`'s own doc). Bundling into one struct, assigned to ONE stored property,
+    /// closes the "assign three of four" bug class structurally: there is no longer a fourth
+    /// statement to forget.
+    struct LaunchTail {
+        let lifecycleObserver: AppLifecycleObserver
+        let settingsController: SettingsController
+        let settingsWindowController: SettingsWindowController
+        let settingsMenuTarget: SettingsMenuTarget
+    }
+
+    /// `wirePersistence` above, plus `installAppMenu`, as the ONE call
+    /// `applicationDidFinishLaunching`'s Task tail makes — see `LaunchTail`'s own doc for why.
+    /// Directly testable: a test can call this exact function (not a duplicate) and assert the
+    /// returned `settingsMenuTarget`'s ⌘, action shows the SAME `settingsWindowController` instance
+    /// the tail carries, closing the coverage gap `installAppMenu` alone (called and asserted only
+    /// with a hand-built `SettingsWindowController` in its own tests) could not: that it is THIS
+    /// launch's window controller, retained long enough to matter, not a detached one.
+    @MainActor
+    static func completeLaunchWiring(
+        controller: SessionController, menuBar: MenuBarController, store: any SessionStoring,
+        settingsStore: (any SettingsStoring)?, storeIsDurable: Bool,
+        coordinator: SessionPersistenceCoordinator, restoreTask: Task<Void, Never>
+    ) async -> LaunchTail {
+        let wiring = await wirePersistence(
+            controller: controller, menuBar: menuBar, store: store, settingsStore: settingsStore,
+            storeIsDurable: storeIsDurable, coordinator: coordinator, restoreTask: restoreTask
+        )
+        let target = installAppMenu(windowController: wiring.settingsWindowController)
+        return LaunchTail(
+            lifecycleObserver: wiring.lifecycleObserver, settingsController: wiring.settingsController,
+            settingsWindowController: wiring.settingsWindowController, settingsMenuTarget: target
         )
     }
 
@@ -163,6 +313,7 @@ enum AppComposition {
     static func terminate(
         coordinator: SessionPersistenceCoordinator?,
         awaiting restored: Task<Void, Never>?,
+        awaitingSettingsCommit settingsCommit: Task<Void, Never>? = nil,
         restoreTimeout: Duration = terminateRestoreTimeout,
         flushTimeout: Duration = terminateFlushTimeout,
         reply: @escaping @MainActor (Bool) -> Void
@@ -170,11 +321,37 @@ enum AppComposition {
         guard let coordinator else { return .terminateNow }
         Task { @MainActor in
             await awaitWithTimeout(restored, timeout: restoreTimeout)
+            // The settings window's close-commit (F12) races the same way the launch restore does
+            // (F45/F56 above) — bounded by the same restore timeout rather than a third constant,
+            // since it is the same class of "a stuck volume must not hang quit forever" bound.
+            await awaitWithTimeout(settingsCommit, timeout: restoreTimeout)
             let flush = Task { @MainActor in await coordinator.flushBeforeExit() }
             await awaitWithTimeout(flush, timeout: flushTimeout)
             reply(true)
         }
         return .terminateLater
+    }
+
+    /// `applicationShouldTerminate`'s full body (review round 8, R8-4b): extracted because nothing
+    /// could reach the delegate method directly — no test constructs `AppDelegate` (see its own
+    /// comment on `isRunningUnitTests`) — so a broken derivation of `awaitingSettingsCommit` (the
+    /// exact wiring F12 depends on: `settingsWindowController?.pendingCloseCommit`) was asserted by
+    /// no test; `terminateAwaitsSettingsCloseCommitBeforeReplying` passed the handle to `terminate`
+    /// by hand instead of letting production derive it from the window controller. Mirrors
+    /// `wirePersistence`'s own extraction (F34) for the same reason.
+    @MainActor
+    static func handleShouldTerminate(
+        coordinator: SessionPersistenceCoordinator?,
+        launchRestoreTask: Task<Void, Never>?,
+        settingsWindowController: SettingsWindowController?,
+        reply: @escaping @MainActor (Bool) -> Void
+    ) -> NSApplication.TerminateReply {
+        terminate(
+            coordinator: coordinator,
+            awaiting: launchRestoreTask,
+            awaitingSettingsCommit: settingsWindowController?.pendingCloseCommit,
+            reply: reply
+        )
     }
 
     /// A `ModelContainer` plus whether it is the real on-disk one.
@@ -203,7 +380,7 @@ enum AppComposition {
     /// unsandboxed test host, i.e. outside any container and in a user-visible, shared-by-default
     /// location — the exact thing AC-08 forbids (review 2026-08-05 round 2, F27).
     static func makeStoreContainer(url: URL? = nil) throws -> ResolvedStore {
-        let schema = Schema(versionedSchema: SchemaV1.self)
+        let schema = Schema(versionedSchema: SchemaV2.self)
         let onDisk: ModelContainer? = if let url {
             try? ModelContainer(
                 for: schema,
@@ -221,6 +398,143 @@ enum AppComposition {
             for: schema, migrationPlan: SessionSchemaMigrationPlan.self, configurations: inMemory
         )
         return ResolvedStore(container: fallback, isDurable: false)
+    }
+
+    /// Builds both storage adapters from ONE resolved container — one physical STORE FILE, the
+    /// invariant AC-12 actually cares about (not literally "no second `ModelContainer`
+    /// construction anywhere" — round 15, test-adequacy found a genuinely second `ModelContainer`
+    /// pointed at the SAME url still round-trips correctly, since SwiftData tolerates more than
+    /// one container over one file; that mutant is arguably AC-12-compliant, so this is a
+    /// wording-precision note, not an open gap). `applicationDidFinishLaunching` calls this exact
+    /// function rather than constructing `SessionStore`/`SettingsStore` inline: the inline shape
+    /// was correct but untested — `applicationDidFinishLaunching` itself is guarded off under the
+    /// test harness (`isRunningUnitTests`) and every composition test builds its own stores and
+    /// calls `wirePersistence` directly, so a future edit introducing a second container there
+    /// could not have been caught by anything (review round 4, F7: mutation-verified, gate stayed
+    /// green). Pulling the two-line construction out to a named, directly-callable function makes
+    /// it reachable by
+    /// `CompositionSettingsWiringTests.launchProductionStoreWiringSharesOnePhysicalContainer`
+    /// (renamed round 14; this citation itself went stale for one round — R14's own comment still
+    /// named the pre-rename `makeStoresSharesOnePhysicalContainer`, review round 15, stage-2).
+    static func makeStores(from resolved: ResolvedStore) -> (session: SessionStore, settings: SettingsStore) {
+        (SessionStore(container: resolved.container), SettingsStore(container: resolved.container))
+    }
+
+    /// Resolves the physical store and builds both storage adapters + the coordinator from it —
+    /// the ONE place `applicationDidFinishLaunching` constructs anything store-related, so there is
+    /// exactly one call site left where a second container could be introduced (review round 14,
+    /// R14-AC12).
+    ///
+    /// **Replaces `check-single-settings-container.sh`'s build-time text scan** (rounds 5–13),
+    /// which existed only because THIS sequence — `makeStoreContainer` then `makeStores` then
+    /// `makePersistence`, previously inlined directly in the delegate — was unreachable by any
+    /// test: `isRunningUnitTests` skips the whole `applicationDidFinishLaunching` block, and
+    /// `makeStores` alone being proven single-container was not the same claim as the DELEGATE
+    /// actually calling it rather than constructing a second container alongside it (`sad.md`'s
+    /// own history on this, and F7). A source-text scan can only ever approximate that claim by
+    /// pattern-matching the literal token `ModelContainer` — round 14 alone found it defeated by
+    /// leading-dot type inference (`.init(...)` never writes the token), an in-zone `typealias`,
+    /// a scope gap (`Packages/FocusCore` unscanned), and a comment-stripper/string-literal
+    /// interaction, on top of the four bypasses the same round's script rewrite had just fixed.
+    /// Naming this sequence and making the delegate call ONLY this closes the reachability gap
+    /// directly instead: `launchProductionStoreWiringSharesOnePhysicalContainer` (in
+    /// `CompositionSettingsWiringTests`) calls this SAME function — not a duplicate — with a real
+    /// on-disk container at a scratch URL, then reopens that URL from wholly independent store
+    /// instances to prove the session and settings writes landed in the SAME physical file. That
+    /// is the actual invariant AC-12 requires, tested behaviorally: it cannot be defeated by any
+    /// source-text pattern, because it does not read source text at all.
+    /// `launchProductionStoreWiringThreadsDurabilityAndSettingsStoreIntoTheCoordinator` (round 15)
+    /// closes the sibling gap that same test's own OMISSION left open: it discards the coordinator
+    /// this function returns, so nothing had proven `storeIsDurable`/`settingsStore` are threaded
+    /// through correctly rather than hardcoded — mutation-proven both ways this round.
+    ///
+    /// Residual, honestly — THREE gaps the retired text scan does not have a like-for-like
+    /// replacement for, named explicitly rather than left implicit (review round 15, all three
+    /// reviewers found at least one of these independently):
+    /// 1. A future edit could still add a second, unrelated `ModelContainer` construction directly
+    ///    inside `applicationDidFinishLaunching`, alongside (not replacing) its call to this
+    ///    function — uncaught, the same residual every other extraction in this file already
+    ///    carries (`wirePersistence`, `installAppMenu`, `handleShouldTerminate`), none of which
+    ///    have ever had a dedicated guard beyond the delegate's own body staying small and
+    ///    single-purpose. After this refactor that body's store-related code is one `guard let`
+    ///    calling this function — there is no longer room for a second construction to slip in as
+    ///    a small, easy-to-miss change the way there was in the ~40-line inline block this
+    ///    replaces.
+    /// 2. The retired script scanned every `.swift` file under `App/FocusBar` AND
+    ///    `Packages/FocusData/Sources` — this behavioral test constrains only THIS function's own
+    ///    call graph, so a second container built somewhere else entirely (e.g. inside
+    ///    `SettingsWindowController.swift`, writing a copy to a shared path) is caught by nothing
+    ///    today. Narrower in scope than what was retired, not merely differently-shaped.
+    /// 3. Every test that calls this function passes an explicit `url:`; production always passes
+    ///    `nil` (`applicationDidFinishLaunching` below), taking `makeStoreContainer`'s OTHER
+    ///    branch — the one that resolves inside the App Sandbox container at SwiftData's default,
+    ///    sandbox-relative location, which is what AC-12's "never a shared or user-visible
+    ///    location" half is actually about. That branch is exercised by zero tests through this
+    ///    function; `CompositionDegradedStoreTests.testRunWritesNoStoreToTheDefaultLocation` only
+    ///    catches a LEAK to the unsandboxed test host's own default location, a related but
+    ///    different property.
+    @MainActor
+    static func resolveLaunchStores(
+        controller: SessionController, url: URL? = nil
+    ) -> (
+        resolved: ResolvedStore, stores: (session: SessionStore, settings: SettingsStore),
+        coordinator: SessionPersistenceCoordinator
+    )? {
+        guard let resolved = try? makeStoreContainer(url: url) else { return nil }
+        let stores = makeStores(from: resolved)
+        let coordinator = makePersistence(
+            controller: controller, store: stores.session, settingsStore: stores.settings,
+            storeIsDurable: resolved.isDurable
+        )
+        return (resolved, stores, coordinator)
+    }
+}
+
+/// The `@objc` target/action bridge a plain `NSMenuItem` needs (AC-01b's ⌘, command) — an
+/// `NSMenuItem` cannot carry a Swift closure directly. Retained by `AppDelegate` for the app's
+/// lifetime; a menu item's `target` is not itself a strong reference.
+@MainActor
+final class SettingsMenuTarget: NSObject {
+    private let openSettings: () -> Void
+    init(openSettings: @escaping () -> Void) { self.openSettings = openSettings }
+    @objc func openSettingsAction() { openSettings() }
+}
+
+extension AppComposition {
+    /// The app's main menu (T14, AC-01b): FocusBar has no Dock icon and no other window, so this
+    /// menu exists purely to carry the ⌘, key equivalent — macOS only routes a key equivalent
+    /// through `NSApp.mainMenu`, there is no lower-level hook for an `.accessory` app. Setting
+    /// `NSApp.mainMenu` does not itself add a Dock icon or change `activationPolicy`.
+    @MainActor
+    static func makeAppMenu(target: SettingsMenuTarget) -> NSMenu {
+        let mainMenu = NSMenu()
+        let appMenuItem = NSMenuItem()
+        mainMenu.addItem(appMenuItem)
+        let appMenu = NSMenu()
+        appMenuItem.submenu = appMenu
+        let settingsItem = NSMenuItem(
+            title: "Settings…", action: #selector(SettingsMenuTarget.openSettingsAction), keyEquivalent: ","
+        )
+        settingsItem.keyEquivalentModifierMask = .command
+        settingsItem.target = target
+        appMenu.addItem(settingsItem)
+        return mainMenu
+    }
+
+    /// Builds the target + menu bound to `windowController` and installs it as `NSApp.mainMenu`
+    /// (review round 8, R8-4a): extracted from `applicationDidFinishLaunching`'s `Task` tail
+    /// because nothing could reach it there — no test observed PRODUCTION performing the
+    /// `NSApp.mainMenu` assignment, only tests that built their own target and called
+    /// `makeAppMenu` directly (mutation-verified: deleting the delegate's whole target+assignment
+    /// block left the gate green). Mirrors `wirePersistence`'s own extraction (F34) for the same
+    /// reason. Returns the target so the caller can retain it — an `NSMenuItem`'s `target` is not
+    /// itself a strong reference.
+    @MainActor
+    @discardableResult
+    static func installAppMenu(windowController: SettingsWindowController) -> SettingsMenuTarget {
+        let target = SettingsMenuTarget { [weak windowController] in windowController?.show() }
+        NSApp.mainMenu = makeAppMenu(target: target)
+        return target
     }
 }
 
@@ -246,11 +560,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var controller: SessionController?
     private var menuBar: MenuBarController?
     private var persistenceCoordinator: SessionPersistenceCoordinator?
-    private var lifecycleObserver: AppLifecycleObserver?
     /// The launch restore's own handle, retained so `applicationShouldTerminate` can await it
     /// before ever flushing (F45's guard 1) — discarding it, as before, left a ⌘Q free to race the
     /// restore's disk read.
     private var launchRestoreTask: Task<Void, Never>?
+    /// T14: the settings side of the launch wiring, retained for the app's lifetime alongside the
+    /// session side above. ONE property, not four (review round 17, test-adequacy) — see
+    /// `AppComposition.LaunchTail`'s own doc for why: the four values it bundles used to be four
+    /// separate `private var`s assigned by four separate statements, and dropping the last two
+    /// silently broke ⌘Q-during-a-settings-commit and the ⌘, command with the whole gate green.
+    private var launchTail: AppComposition.LaunchTail?
 
     static func main() {
         let app = NSApplication.shared
@@ -290,20 +609,71 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // If even the in-memory fallback cannot be built the process cannot persist anything at
         // all; the timer still runs, so launch the menu bar without persistence rather than crash.
-        guard let resolved = try? AppComposition.makeStoreContainer() else { return }
-        let wiring = AppComposition.wirePersistence(
-            controller: controller,
-            menuBar: menuBar,
-            store: SessionStore(container: resolved.container),
-            storeIsDurable: resolved.isDurable
-        )
-        self.persistenceCoordinator = wiring.coordinator
-        self.lifecycleObserver = wiring.lifecycleObserver
-        self.launchRestoreTask = wiring.restored
+        //
+        // THIS CALL SITE is the actual reachable production caller AC-12 requires stay
+        // single-container (review round 14, R14-AC12; history: round 4 F7, rounds 5–13's
+        // `check-single-settings-container.sh` text scan, retired this round): `isRunningUnitTests`
+        // guards this whole block off under `xcodebuild test` (see the guard a few lines above), so
+        // nothing exercises `applicationDidFinishLaunching` directly — but `resolveLaunchStores`
+        // itself now IS the whole store-construction sequence, and
+        // `CompositionSettingsWiringTests.launchProductionStoreWiringSharesOnePhysicalContainer`
+        // calls this exact function (not a duplicate) and proves, behaviorally, that it shares one
+        // physical file; a sibling test in the same suite proves it threads `storeIsDurable`/
+        // `settingsStore` into the coordinator it returns too (review round 15). See that
+        // function's own doc for the three residuals this still doesn't cover.
+        guard let (resolved, stores, coordinator) = AppComposition.resolveLaunchStores(controller: controller) else { return }
+        // T14: `wirePersistence` is now `async` (the settings load must complete before
+        // `SettingsController` exists), so the rest of launch wiring runs inside a Task — the menu
+        // bar above is already up, and this still lands before the Engineer can plausibly act (the
+        // same "before it can be acted on" guarantee `restore()` already has).
+        //
+        // The coordinator itself is published to `persistenceCoordinator` synchronously, BEFORE the
+        // Task below and its first `await`: `applicationShouldTerminate` guards on
+        // `persistenceCoordinator == nil` to decide whether there is anything to flush, and a
+        // build-then-publish-later ordering left a window — a ⌘Q landing between launch and the
+        // Task's first suspension — where that guard saw `nil` and returned `.terminateNow`
+        // immediately, skipping both the restore wait and `flushBeforeExit()` (review 2026-08-22,
+        // F10). Publishing first closes it: the guard sees a real coordinator throughout.
+        self.persistenceCoordinator = coordinator
+        // The restore task itself is ALSO built and published synchronously here, before any
+        // `await` — not only inside `wirePersistence` once it eventually returns (review round 2,
+        // G5): `wirePersistence` is `async` (it awaits the settings-load read), so a ⌘Q landing
+        // during that read used to still find `launchRestoreTask == nil`, a narrower version of the
+        // same race F10 closed for the coordinator above.
+        let restoreTask = Task { @MainActor in await coordinator.restore() }
+        self.launchRestoreTask = restoreTask
+        Task { @MainActor in
+            // `store:`/`settingsStore:`/`storeIsDurable:` below are dead at THIS call site (review
+            // round 15, stage-2): `wirePersistence`'s own doc above states the general rule
+            // ("coordinator, when supplied, is used as-is instead of building a new one from
+            // store/settingsStore") — since `coordinator:` is always supplied here, these three are
+            // always ignored, kept only because `resolveLaunchStores` already resolved them and
+            // `wirePersistence`'s signature still requires them. Editing one of these three to "fix"
+            // a durability/settings bug here would change nothing; that state lives in `coordinator`
+            // (built by `resolveLaunchStores`, `App/FocusBarTests` covers its own threading via
+            // `CompositionSettingsWiringTests.launchProductionStoreWiringThreadsDurabilityAndSettingsStoreIntoTheCoordinator`).
+            //
+            // ONE call, ONE assignment (review round 17, test-adequacy) — see `LaunchTail`'s own
+            // doc: four separate assignments here used to let two be silently dropped with the
+            // whole gate green.
+            self.launchTail = await AppComposition.completeLaunchWiring(
+                controller: controller,
+                menuBar: menuBar,
+                store: stores.session,
+                settingsStore: stores.settings,
+                storeIsDurable: resolved.isDurable,
+                coordinator: coordinator,
+                restoreTask: restoreTask
+            )
+        }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        AppComposition.terminate(coordinator: persistenceCoordinator, awaiting: launchRestoreTask) { success in
+        AppComposition.handleShouldTerminate(
+            coordinator: persistenceCoordinator,
+            launchRestoreTask: launchRestoreTask,
+            settingsWindowController: launchTail?.settingsWindowController
+        ) { success in
             NSApp.reply(toApplicationShouldTerminate: success)
         }
     }

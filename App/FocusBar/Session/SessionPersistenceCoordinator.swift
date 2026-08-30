@@ -2,15 +2,24 @@ import Foundation
 import Observation
 import FocusCore
 
-/// The **only** path to the `SessionStoring` store (ADR-0004, sad.md §5) — every write, whether
-/// triggered by a transition, restore, wake, or exit, goes through this type. That is not
-/// tidiness: it is the component that counts *consecutive* write failures for AC-10, so a write
-/// that bypassed it would be a failure nothing counts.
+/// The **only** path to EITHER durable store — `SessionStoring` and, since T6, `SettingsStoring`
+/// too (ADR-0004, sad.md §5; widened review round 8, R8-18, which found this doc still scoped to
+/// one store after the other was added — `commitSettings`'s own doc already stated the wider
+/// truth) — every write, whether triggered by a transition, restore, wake, exit, or a settings
+/// commit, goes through this type. That is not tidiness: it is the component that counts
+/// *consecutive* write failures for AC-10, independently for each store, so a write that bypassed
+/// it would be a failure nothing counts.
 @MainActor
 @Observable
 final class SessionPersistenceCoordinator {
 
     private let store: any SessionStoring
+    /// The settings adapter (T6, sad.md §4 point 3: "the coordinator gains a settings write path
+    /// and a **separate** consecutive-failure counter from the session one"). Optional with a
+    /// `nil` default so every existing `SessionPersistenceCoordinator(store:)` call site — the
+    /// session-persistence suite has dozens — keeps compiling unchanged; the composition root
+    /// (T14) is the only production caller that supplies a real one.
+    private let settingsStore: (any SettingsStoring)?
     /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc below for the rule (round 13,
     /// F145: three rounds running had closed an enumerated list instead of this rule, leaving
     /// properties like this one behind).
@@ -23,7 +32,30 @@ final class SessionPersistenceCoordinator {
     private(set) var pendingNotice: PendingNotice?
 
     /// The order a notice is shown in when more than one is pending — most urgent first.
-    private static let noticePriority: [PendingNotice] = [.unrestorableState, .writeFailure, .damagedHistory, .restoreBanner]
+    /// `.settingsWriteFailure` ranks above `.historyUnavailable` (review round 3, H6): the two are
+    /// unrelated failures (a settings commit vs. the history store's own launch open/migration),
+    /// and `.historyUnavailable` sat first only because it is set at launch — with the old order, a
+    /// settings write that failed *after* an undismissed launch-time history notice never surfaced
+    /// at all, which is exactly the "must never... mask one" AC-10 forbids, just from an unrelated
+    /// notice instead of `writeFailure`'s own session-loss warning. It stays below
+    /// `.unrestorableState`/`.writeFailure` (genuine session-loss) — that relationship is untouched.
+    private static let noticePriority: [PendingNotice] = [.unrestorableState, .writeFailure, .settingsWriteFailure, .historyUnavailable, .corruptedSettings, .settingsUnreadable, .damagedHistory, .restoreBanner]
+
+    /// The settings-scoped notice shown in the SETTINGS WINDOW, computed and ranked independently
+    /// of `pendingNotice` above (review round 5, NEW-1b). `pendingNotice` picks ONE notice across
+    /// every kind by a single global ranking — a session-level notice (e.g. `.unrestorableState`)
+    /// can legitimately outrank a settings write failure there, which is correct for the POPOVER
+    /// (only one notice fits) but wrong for the settings window: filtering that single globally-
+    /// ranked value to "is it settings-related" then finds nothing to show whenever a higher-ranked
+    /// session notice is already pending, silently hiding a genuine settings write failure — AC-10's
+    /// "tells the Engineer plainly" violated by the exact write it exists to report. This field
+    /// answers a narrower question — "which settings notice, if any, is pending" — entirely
+    /// independent of whatever session-level notice is also pending.
+    private(set) var pendingSettingsNotice: PendingNotice?
+
+    /// The order `pendingSettingsNotice` is picked in when more than one settings notice is
+    /// pending — a subsequence of `noticePriority` above, restricted to the three settings kinds.
+    private static let settingsNoticePriority: [PendingNotice] = [.settingsWriteFailure, .corruptedSettings, .settingsUnreadable]
 
     /// The last state *case* observed — compared by case, never by payload, since
     /// `.focus(remaining:)` changes its associated value every tick with no case change owed.
@@ -32,11 +64,13 @@ final class SessionPersistenceCoordinator {
     /// reads it either. **The rule this type follows, stated once so it never needs recounting:**
     /// every **mutable** stored property is `@ObservationIgnored` unless a view reads it directly —
     /// `let` properties (e.g. `store` above) are never instrumented by `@Observable` and need no
-    /// annotation. In this type the one view-read `var` is `pendingNotice` (the popover's seam); in
+    /// annotation. In this type the view-read `var`s are `pendingNotice` (the popover's seam) and
+    /// `pendingSettingsNotice` (the settings window's seam, review round 5, NEW-1b); in
     /// `SessionController` it is `state`. Three rounds in a row (11 F132, 12 F135, 13 F145) each
     /// closed a specific enumerated list of properties without re-deriving it from this rule, so the
-    /// list itself kept going stale as new properties were added (round 14, F151). Verify against
-    /// the rule, not against a count.
+    /// list itself kept going stale as new properties were added (round 14, F151; round 6, RD6-3 —
+    /// this list itself went stale again the moment `pendingSettingsNotice` was added). Verify
+    /// against the rule, not against a count.
     @ObservationIgnored
     private var lastCase: TimerStateCase?
 
@@ -283,8 +317,194 @@ final class SessionPersistenceCoordinator {
     @ObservationIgnored
     private var isApplyingControlledReconcile = false
 
-    init(store: any SessionStoring) {
+    /// Consecutive failed SETTINGS writes — fully independent of `consecutiveFailures` above (T6,
+    /// sad.md §4 point 3): neither counter resets or increments the other, so a broken settings
+    /// write can never mask session-loss accounting and vice versa. Reset to zero on any
+    /// successful settings write.
+    ///
+    /// **Not exact on one specific race** — see `noteSettingsCommitTimedOut`'s doc: a write that
+    /// both times out and later genuinely fails is counted twice, a known, accepted debt (review
+    /// round 10 R10-3, reverted round 11 R11-2; tracked in `sad.md` §11).
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above for the rule.
+    @ObservationIgnored
+    private(set) var consecutiveSettingsWriteFailures = 0
+
+    init(store: any SessionStoring, settingsStore: (any SettingsStoring)? = nil) {
         self.store = store
+        self.settingsStore = settingsStore
+    }
+
+    /// The fixed MVP numbers offered when no stored rhythm can be used — a fresh install, a
+    /// genuinely corrupted row, or a launch-read that threw (AC-04b).
+    private static let deepWorkFallback = AppSettings(
+        focusDuration: RhythmPreset.deepWork.focusDuration,
+        shortBreakDuration: RhythmPreset.deepWork.shortBreakDuration,
+        longBreakDuration: RhythmPreset.deepWork.longBreakDuration,
+        focusesBeforeLongBreak: RhythmPreset.deepWork.focusesBeforeLongBreak,
+        overtimeEnabled: true,
+        autoStartEnabled: false
+    )
+
+    /// Settings launch-restore (T7, AC-02/AC-04b). No row (fresh install) offers Deep Work's
+    /// numbers with no notice (data-model.md: "no seed row... read exactly like nothing stored
+    /// yet", same fallback value AC-04b uses for a genuinely corrupted row, two distinct causes
+    /// sharing one recovery value by design). A row present but failing the floor rule on one or
+    /// more of the four numbers falls back to Deep Work's number for just those fields — the
+    /// other fields, and both behaviour toggles, are never touched — and queues
+    /// `.corruptedSettings`. A fully valid row is offered back unchanged (AC-02).
+    func loadSettingsAtLaunch() async -> AppSettings {
+        guard let settingsStore else { return Self.deepWorkFallback }
+
+        // A THROW here is a genuinely broken read against an open store — distinct from `loaded ==
+        // nil`, the ordinary "no row yet" fresh-install case (data-model.md: both fall back to the
+        // same Deep Work numbers, but only the throw is a fault worth telling the Engineer about).
+        // Collapsing both into one `try?` silently presented a broken read exactly as a working,
+        // empty app — the outcome spec §2 forbids (review 2026-08-22, F4).
+        let loaded: AppSettings?
+        do {
+            loaded = try await settingsStore.loadSettings()
+        } catch {
+            // Nothing was read at all — distinct from the per-field fallback below, which
+            // preserves every valid field and only substitutes the invalid one(s) (review round 3,
+            // H4: the two used to share `.corruptedSettings`, whose copy then had to describe both
+            // a partial fallback and a total loss, and could only be true of one of them).
+            loaded = nil
+            undurableNotices.insert(.settingsUnreadable)
+            offerNoticeCandidate(.settingsUnreadable)
+        }
+        guard let loaded else {
+            // `loaded == nil` with no throw is ordinarily just "no row yet" (a genuine fresh
+            // install) — silent by design (data-model.md). But when the store itself is degraded
+            // (`!isStoreDurable`, review round 7, R7-2), a nil read is indistinguishable from a
+            // fresh install for the WRONG reason: the fallback in-memory container never had the
+            // Engineer's row to begin with, so their real rhythm is being silently replaced with
+            // Deep Work's numbers. `.historyUnavailable` (set by `markStoreNotDurable()`) already
+            // tells the Engineer their HISTORY is at risk; it says nothing about the RHYTHM, so
+            // this queues the rhythm-scoped notice too — same copy, same recovery value, as the
+            // genuine-throw branch above, because from the Engineer's chair the two are the same
+            // fact: nothing durable could be read, so Deep Work's defaults were used instead.
+            if !isStoreDurable {
+                undurableNotices.insert(.settingsUnreadable)
+                offerNoticeCandidate(.settingsUnreadable)
+            }
+            return Self.deepWorkFallback
+        }
+
+        var anyFieldInvalid = false
+        let focusDuration = Self.validatedOrDeepWorkFallback(loaded.focusDuration, deepWork: RhythmPreset.deepWork.focusDuration, invalid: &anyFieldInvalid)
+        let shortBreakDuration = Self.validatedOrDeepWorkFallback(loaded.shortBreakDuration, deepWork: RhythmPreset.deepWork.shortBreakDuration, invalid: &anyFieldInvalid)
+        let longBreakDuration = Self.validatedOrDeepWorkFallback(loaded.longBreakDuration, deepWork: RhythmPreset.deepWork.longBreakDuration, invalid: &anyFieldInvalid)
+        let focusesBeforeLongBreak: Int
+        switch LongBreakThresholdValidator.validate(stored: loaded.focusesBeforeLongBreak) {
+        case .valid(let value):
+            focusesBeforeLongBreak = value
+        case .invalid:
+            focusesBeforeLongBreak = RhythmPreset.deepWork.focusesBeforeLongBreak
+            anyFieldInvalid = true
+        }
+
+        if anyFieldInvalid {
+            undurableNotices.insert(.corruptedSettings)
+            offerNoticeCandidate(.corruptedSettings)
+        }
+
+        return AppSettings(
+            focusDuration: focusDuration,
+            shortBreakDuration: shortBreakDuration,
+            longBreakDuration: longBreakDuration,
+            focusesBeforeLongBreak: focusesBeforeLongBreak,
+            overtimeEnabled: loaded.overtimeEnabled,
+            autoStartEnabled: loaded.autoStartEnabled
+        )
+    }
+
+    private static func validatedOrDeepWorkFallback(_ duration: Duration, deepWork: Duration, invalid: inout Bool) -> Duration {
+        switch RhythmDurationValidator.validate(duration) {
+        case .valid(let value): return value
+        case .invalid:
+            invalid = true
+            return deepWork
+        }
+    }
+
+    /// The settings write path (T6) — `SettingsController.onCommit` (T5's seam) is wired to call
+    /// this from the composition root (T14), keeping this coordinator the only path to either
+    /// store (CLAUDE.md). Unlike the session counter, this notifies the Engineer on the very
+    /// FIRST failure, not the second: a commit-on-close write is rare (once per settings-window
+    /// visit), so waiting for a second failure could let a silently-lost edit go unremarked for
+    /// an entire visit — AC-10's "tells the Engineer plainly" is unconditional for settings.
+    /// Returns whether the write actually landed durably (review round 3, H15) — the settings
+    /// window keeps itself open on `false` rather than closing and hoping the popover eventually
+    /// shows the failure; see `SettingsWindowController.windowShouldClose(_:)`.
+    @discardableResult
+    func commitSettings(_ settings: AppSettings) async -> Bool {
+        guard let settingsStore else { return true }
+        do {
+            try await settingsStore.saveSettings(settings)
+            // The reset is gated on `isStoreDurable` (review round 3, H14): a write against a
+            // non-durable store "succeeds" from `saveSettings`'s point of view (the in-memory
+            // fallback accepts everything) but discards the rhythm exactly as surely as a thrown
+            // error, and falls straight through to `.settingsWriteFailure` below — resetting the
+            // counter here made that fall-through write show as a failure while claiming zero
+            // consecutive failures, the two disagreeing about the same event.
+            if isStoreDurable {
+                consecutiveSettingsWriteFailures = 0
+                undurableNotices.remove(.settingsWriteFailure)
+                // Checked against `pendingSettingsNotice`, not `pendingNotice` (NEW-1b): a session
+                // notice can outrank `.settingsWriteFailure` in the GLOBAL ranking while it is still
+                // the settings-scoped notice actually showing in the settings window, so refreshing
+                // only when the global field happened to equal it would leave a stale settings
+                // notice on screen after a since-recovered write.
+                if pendingSettingsNotice == .settingsWriteFailure {
+                    await refreshPendingNotice()
+                }
+                return true
+            }
+            // Falls through: the write "succeeded" against a non-durable store, which is itself a
+            // failure to persist the rhythm — counted here so the counter and the notice agree
+            // about the same event (review round 3, H14).
+            consecutiveSettingsWriteFailures += 1
+        } catch {
+            consecutiveSettingsWriteFailures += 1
+        }
+        // Either the write threw, or it "succeeded" against a non-durable (in-memory-fallback)
+        // store — which discards the rhythm just as surely as a thrown error would. Both land on
+        // `.settingsWriteFailure`, never `.historyUnavailable`: that notice names the HISTORY
+        // store's own open/migration failure, a different cause, and reusing it here re-committed
+        // the exact misattribution AC-10 exists to prevent (review 2026-08-22, F14; the reuse
+        // survived that fix and was caught again in review round 2, G4). Re-asserted on every such
+        // write so a dismissed notice doesn't let a later commit vanish silently.
+        undurableNotices.insert(.settingsWriteFailure)
+        offerNoticeCandidate(.settingsWriteFailure)
+        return false
+    }
+
+    /// Told that a settings commit-on-close attempt timed out (review round 8, R8-1) — the write
+    /// itself may still land later (the loser of `SettingsWindowController.commitOrTimeout`'s race
+    /// keeps running in the background, per that function's own doc), but AC-10 requires the
+    /// Engineer see a failure notice at the moment they closed the window on unconfirmed data, not
+    /// silently after the fact. Before this existed, the timeout branch resumed `false` without
+    /// telling the coordinator anything: `pendingSettingsNotice` stayed `nil` and
+    /// `consecutiveSettingsWriteFailures` stayed 0 for the whole visit, contradicting
+    /// `commitOrTimeout`'s own doc comment ("the Engineer sees the same failure notice a fast
+    /// rejection would show"). Mirrors `commitSettings`'s failure bookkeeping without touching the
+    /// store, since no store call is involved on this path.
+    ///
+    /// **Known, accepted double-count** (review round 10, R10-3; the attempted fix reverted round
+    /// 11, R11-2): if the same underlying write BOTH times out here AND later genuinely fails
+    /// through `commitSettings`, the counter increments twice for one attempt. Round 10 tried
+    /// reconciling the two with a boolean flag; that flag had no attempt identity, so it also
+    /// introduced a stuck-`true` case that silently swallowed a LATER, unrelated genuine failure —
+    /// a worse defect than the one it fixed, since `consecutiveSettingsWriteFailures` has no
+    /// production reader today (`SettingsController.onCommitTimeout` fires the notice unconditionally,
+    /// independent of this counter) but its own doc promises exactness. A correct fix needs a real
+    /// per-attempt token threaded from `SettingsWindowController.commitOrTimeout` through both this
+    /// method and `commitSettings` — worth doing if a reader of this counter is ever added; not
+    /// worth the state until then.
+    func noteSettingsCommitTimedOut() {
+        consecutiveSettingsWriteFailures += 1
+        undurableNotices.insert(.settingsWriteFailure)
+        offerNoticeCandidate(.settingsWriteFailure)
     }
 
     /// Wires this coordinator to observe `controller`'s state changes. Called once, from the
@@ -660,20 +880,31 @@ final class SessionPersistenceCoordinator {
         // stop it — and the wake observer is still installed, which is precisely the premise of this
         // function's own regression tests. The real bound is two-part:
         //  1. The supply of chain-moving events is finite — CONDITIONAL on `autoStartEnabled: false`
-        //     (`AppSettings.mvpDefaults`, `SessionController.swift`): a same-case tick owes no write
-        //     and moves neither chain (see `attach`'s closure), so only CASE-CROSSING ticks re-arm
-        //     the loop, and a segment sequence can cross a finite number of boundaries without a new
-        //     command (`.focus`→`.overtime` once, a focus expiring once, a break ending once) — ONLY
+        //     currently being in effect for THIS Engineer: a same-case tick owes no write and moves
+        //     neither chain (see `attach`'s closure), so only CASE-CROSSING ticks re-arm the loop,
+        //     and a segment sequence can cross a finite number of boundaries without a new command
+        //     (`.focus`→`.overtime` once, a focus expiring once, a break ending once) — ONLY
         //     because nothing auto-chains into the next segment (round 11, F131: an earlier version
         //     of this point omitted that condition; with auto-start on, `settleFocusBoundary` and
         //     `completeBreak`, `Packages/FocusCore/Sources/FocusCore/Engine/Transitions.swift`, chain
         //     focus↔break indefinitely, and point 1 alone would not bound the loop). Wakes are
         //     external OS events, not something this loop generates.
+        //
+        //     Corrected (review round 16, stage-2): this point previously cited `autoStartEnabled:
+        //     false` as `AppSettings.mvpDefaults`' fixed value, as though every launch had it off.
+        //     The settings-presets feature made auto-start Engineer-settable and persisted
+        //     (`SettingsController.setAutoStartEnabled`, restored at launch via
+        //     `loadSettingsAtLaunch`) — `mvpDefaults` is now only the never-normally-reached
+        //     fallback (`AppSettings.mvpDefaults`'s own doc). For any Engineer who currently
+        //     has auto-start ON, point 1 does NOT bound the loop at all, same as F131 already
+        //     described for that setting; point 2 below is the sole bound in that case, not merely
+        //     a backstop "not normally needed".
         //  2. `AppComposition.terminate` races this entire call against `terminateFlushTimeout`
         //     using `awaitWithTimeout`, which ABANDONS the loser rather than joining it — so even a
         //     pathologically re-armed loop cannot delay `reply(true)` past that bound, and the app
-        //     stays quittable. That is the guarantee the app actually rests on; point 1 is why it is
-        //     not normally needed.
+        //     stays quittable. That is the guarantee the app actually rests on; point 1 is a bound
+        //     only while auto-start is off — no longer the safe assumption it once was, now that
+        //     it's an Engineer setting rather than a fixed default.
         await drainPendingOperations()
 
         // Guard 2 of F45's fix (the composition root supplies guard 1: awaiting the launch restore's
@@ -711,10 +942,29 @@ final class SessionPersistenceCoordinator {
     /// Told at composition time that the store is the in-memory fallback: writes will succeed but
     /// nothing survives quit, so the write-failure counter can never notice. Warn immediately
     /// instead — AC-10's "never silently presents an unsaved session as a protected one" (F02).
+    ///
+    /// Uses `.historyUnavailable`, not `.writeFailure` (T8, AC-11 misattribution fix): the truth
+    /// of an in-memory fallback is that the on-disk history could not be opened (or a migration
+    /// failed/overran its budget) and has NOT been discarded — not that the current session may
+    /// not be saved, which is what the pre-fix code told the Engineer.
     func markStoreNotDurable() {
-        undurableNotices.insert(.writeFailure)
-        pendingNotice = .writeFailure
+        isStoreDurable = false
+        undurableNotices.insert(.historyUnavailable)
+        // Routed through the rank-respecting path (review round 14, stage-2 minor), not a blind
+        // assignment: today this is only ever reached at composition time
+        // (`AppComposition.makePersistence`), before `attach(to:)`/`restore()` ever run, so
+        // `pendingNotice` is always nil here in production — but that was call-site discipline,
+        // not a code-level guarantee, and `offerNoticeCandidate` already exists specifically so a
+        // notice can never silently downgrade a higher-ranked one already pending.
+        offerNoticeCandidate(.historyUnavailable)
     }
+
+    /// Set once at composition time by `markStoreNotDurable()`; read by `commitSettings` so a
+    /// settings write into the fallback container re-warns instead of reporting a clean success
+    /// (F14 above). `@ObservationIgnored` — no view reads it directly; see `lastCase`'s doc above
+    /// for the rule this follows (review round 2, G10: this property had drifted from it).
+    @ObservationIgnored
+    private var isStoreDurable = true
 
     /// Re-reads which notices are pending and picks the one to show, by priority. Called when the
     /// popover is about to open (spec AC-01/05/05b/10: "the next popover open").
@@ -724,9 +974,22 @@ final class SessionPersistenceCoordinator {
     /// needs warning about, so those are still shown, just not across a relaunch (ADR-0005's
     /// "degrade to in-memory for this session").
     func refreshPendingNotice() async {
-        let durable = (try? await store.pendingNotices()) ?? []
-        let pending = durable.union(undurableNotices)
+        let pending = await allPendingNotices
         pendingNotice = Self.noticePriority.first { pending.contains($0) }
+        pendingSettingsNotice = Self.settingsNoticePriority.first { pending.contains($0) }
+    }
+
+    /// Every notice currently pending, durable and in-memory together — not just the one
+    /// `pendingNotice` surfaces by priority. `pendingNotice` is a single nullable field, so a test
+    /// that only checks it against every OTHER class is tautological the moment the first
+    /// `== expected` assertion holds (review 2026-08-22, F8): this exposes the real underlying set,
+    /// which can genuinely hold more than one member even though only its highest-priority entry is
+    /// ever shown.
+    var allPendingNotices: Set<PendingNotice> {
+        get async {
+            let durable = (try? await store.pendingNotices()) ?? []
+            return durable.union(undurableNotices)
+        }
     }
 
     /// Durably clears the currently shown notice, then re-checks for another pending one.
@@ -741,6 +1004,15 @@ final class SessionPersistenceCoordinator {
     /// what this code does (review 2026-08-05 round 4, F50).
     func dismissNotice() async {
         guard let notice = pendingNotice else { return }
+        await dismissNotice(notice)
+    }
+
+    /// Dismisses a SPECIFIC notice, whether or not it is currently `pendingNotice` (review round 5,
+    /// NEW-1b): the settings window's dismiss button shows `pendingSettingsNotice`, which can
+    /// legitimately differ from the globally-ranked `pendingNotice` when a session notice outranks
+    /// it — dismissing via the no-argument overload above would then have cleared the WRONG
+    /// (session) notice, since it only ever looks at `pendingNotice`.
+    func dismissNotice(_ notice: PendingNotice) async {
         undurableNotices.remove(notice)
         try? await store.setNoticePending(notice, false)
         await refreshPendingNotice()
@@ -780,11 +1052,28 @@ final class SessionPersistenceCoordinator {
     }
 
     /// Mark a notice pending durably if the store will take it, in memory if it will not.
+    ///
+    /// Checks `notice.isDurable` FIRST (review round 17, stage-2), rather than always attempting
+    /// `store.setNoticePending` and reading a non-throwing return as proof of durability: for one
+    /// of the four memory-only kinds (`.settingsWriteFailure`, `.corruptedSettings`,
+    /// `.settingsUnreadable`, `.historyUnavailable`), `SessionStore.setNoticePending` is a
+    /// documented no-op — it returns successfully without writing anything, since those four carry
+    /// no column on the stored row. The OLD shape here would have called `undurableNotices.remove
+    /// (notice)` on that successful-but-empty return, silently ERASING the in-memory record of a
+    /// notice `markStoreNotDurable()` (or a future caller) had inserted — the notice would then
+    /// vanish from `allPendingNotices` on the next `refreshPendingNotice()`, unseen, the exact
+    /// thing ADR-0005 exists to prevent. Not reachable through any call site today (`queueNotice`
+    /// is currently called only with `.writeFailure`/`.damagedHistory`, both durable) — closed
+    /// before a FUTURE call site could trip it, rather than left to call-site discipline alone.
     private func queueNotice(_ notice: PendingNotice) async {
-        do {
-            try await store.setNoticePending(notice, true)
-            undurableNotices.remove(notice)
-        } catch {
+        if notice.isDurable {
+            do {
+                try await store.setNoticePending(notice, true)
+                undurableNotices.remove(notice)
+            } catch {
+                undurableNotices.insert(notice)
+            }
+        } else {
             undurableNotices.insert(notice)
         }
         if pendingNotice == nil || Self.rank(notice) < Self.rank(pendingNotice!) {
@@ -794,6 +1083,25 @@ final class SessionPersistenceCoordinator {
 
     private static func rank(_ notice: PendingNotice) -> Int {
         noticePriority.firstIndex(of: notice) ?? noticePriority.count
+    }
+
+    /// Offers `notice` as a candidate for both `pendingNotice` (global ranking) and, when it is one
+    /// of the three settings kinds, `pendingSettingsNotice` (settings-scoped ranking) — the call
+    /// site every settings-notice-setting branch above shares, so the two fields stay in sync there
+    /// (review round 5, NEW-1b). `queueNotice` below sets `pendingNotice` alone through a separate
+    /// path — harmless today since it is only ever called with non-settings kinds (`.writeFailure`,
+    /// `.damagedHistory`), but the "in sync" guarantee rests on that call-site discipline, not on
+    /// any code-level constraint (review round 6, RD6-4 — this comment previously overclaimed the
+    /// two fields "can never drift out of sync").
+    private func offerNoticeCandidate(_ notice: PendingNotice) {
+        if pendingNotice == nil || Self.rank(notice) < Self.rank(pendingNotice!) {
+            pendingNotice = notice
+        }
+        if let settingsRank = Self.settingsNoticePriority.firstIndex(of: notice) {
+            if pendingSettingsNotice == nil || settingsRank < (Self.settingsNoticePriority.firstIndex(of: pendingSettingsNotice!) ?? Int.max) {
+                pendingSettingsNotice = notice
+            }
+        }
     }
 }
 
