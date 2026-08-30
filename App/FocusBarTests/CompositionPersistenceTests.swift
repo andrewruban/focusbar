@@ -1053,6 +1053,61 @@ struct CompositionSettingsWiringTests {
         )
     }
 
+    /// The sibling gap the test above leaves open (review round 15, stage-1 + stage-2, independently
+    /// found): it discards `resolveLaunchStores`' third return value (the coordinator) entirely, so
+    /// nothing exercises whether `storeIsDurable: resolved.isDurable` and `settingsStore:
+    /// stores.settings` at `resolveLaunchStores`' own `makePersistence` call
+    /// (`FocusBarApp.swift:414-417`) are threaded through correctly, rather than a hardcoded `true`
+    /// or a dropped/`nil` settings store — both mutation-proven this round to leave `make test`
+    /// green through the OTHER test alone. Both are exactly the F02 class of defect (AC-10/AC-11):
+    /// a hardcoded `storeIsDurable: true` means a genuinely degraded launch never warns the
+    /// Engineer, and a dropped `settingsStore` means every launch silently reads Deep Work's
+    /// defaults regardless of what was actually stored (AC-02).
+    ///
+    /// Forces `makeStoreContainer`'s REAL fallback path — not a hand-passed `storeIsDurable: false`,
+    /// which every other degraded-store test in this file uses and which proves nothing about
+    /// whether `resolveLaunchStores` itself threads the resolved value through — by pointing the
+    /// store URL INSIDE a path segment that is a plain FILE, not a directory: SwiftData cannot open
+    /// a store there, so `try? ModelContainer(...)` genuinely returns `nil` and
+    /// `makeStoreContainer` takes its in-memory-fallback branch for real.
+    @Test("AppComposition.resolveLaunchStores threads BOTH storeIsDurable and settingsStore into the coordinator it returns — not just shares a physical container (AC-02/AC-10/AC-11, review round 15)")
+    func launchProductionStoreWiringThreadsDurabilityAndSettingsStoreIntoTheCoordinator() async throws {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("focusbar-degraded-launch-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let blockingFile = dir.appendingPathComponent("blocks-the-directory")
+        try Data().write(to: blockingFile)
+        // A path segment UNDER a plain file — not a directory FocusData could ever create a store
+        // inside.
+        let url = blockingFile.appendingPathComponent("store.sqlite")
+
+        let (controller, _) = AppComposition.makeMenuBar(clock: TestClock())
+        let launch = try #require(AppComposition.resolveLaunchStores(controller: controller, url: url))
+        #expect(!launch.resolved.isDurable, "sanity: this URL must genuinely force the in-memory fallback, or this test proves nothing about the durability half below")
+
+        await launch.coordinator.refreshPendingNotice()
+        #expect(
+            launch.coordinator.pendingNotice == .historyUnavailable,
+            "storeIsDurable must be threaded from the resolved container into the coordinator's markStoreNotDurable() — a hardcoded storeIsDurable: true at the production call site would leave the Engineer unwarned on a genuinely degraded launch (AC-11, the F02 class)"
+        )
+
+        // settingsStore threading, separately: write through the SAME settings store this launch
+        // resolved (still the in-memory container — writes succeed, nothing survives quit, which
+        // is exactly why the durability warning above matters), then read it back through the
+        // coordinator's own launch-load path.
+        try await launch.stores.settings.saveSettings(AppSettings(
+            focusDuration: .seconds(1234), shortBreakDuration: .seconds(300),
+            longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4,
+            overtimeEnabled: true, autoStartEnabled: false
+        ))
+        let loaded = await launch.coordinator.loadSettingsAtLaunch()
+        #expect(
+            loaded.focusDuration == .seconds(1234),
+            "settingsStore must be threaded into the coordinator, not dropped or nil'd — a nil settingsStore silently falls back to Deep Work's defaults, with the gate green, regardless of what was actually stored (AC-02)"
+        )
+    }
+
     @Test("the Cmd+, app menu opens the singleton settings window")
     func settingsMenuCommandOpensTheWindow() {
         let settingsController = SettingsController(loaded: AppSettings(

@@ -87,6 +87,22 @@ struct SettingsWindowControllerTests {
 
         sut.show() // the reuse branch — a SEPARATE call site
         #expect(activateCount == 2, "the reuse branch must activate the app too")
+
+        // The reuse branch's OWN `makeKeyAndOrderFront` call, isolated (review round 15, test-
+        // adequacy): `isVisible` above was only ever checked once, right after the FIRST `show()`
+        // — round 14's removal of `isKeyWindow` left NOTHING checking whether the reuse branch
+        // still brings a hidden window back forward. Mutation-proven: deleting
+        // `window.makeKeyAndOrderFront(nil)` from `show()`'s reuse branch entirely left the whole
+        // app bundle green. `orderOut(nil)`, not `close()` — this isolates the window-ordering
+        // behavior from the whole commit-on-close state machine `close()` would also exercise.
+        sut.window?.orderOut(nil)
+        #expect(sut.window?.isVisible == false, "sanity: orderOut must actually hide the window, or the check below proves nothing")
+        sut.show()
+        #expect(
+            sut.window?.isVisible == true,
+            "the reuse branch's own makeKeyAndOrderFront must bring a hidden window back forward — dropping it would leave a reopened settings window invisible with the gate green"
+        )
+        #expect(activateCount == 3, "this third show() call must also activate the app")
     }
 
     @Test("closing the window runs the SettingsController commit-on-close path exactly once")

@@ -356,15 +356,22 @@ enum AppComposition {
         return ResolvedStore(container: fallback, isDurable: false)
     }
 
-    /// Builds both storage adapters from ONE resolved container — no second `ModelContainer`, no
-    /// second store location (AC-12). `applicationDidFinishLaunching` calls this exact function
-    /// rather than constructing `SessionStore`/`SettingsStore` inline: the inline shape was correct
-    /// but untested — `applicationDidFinishLaunching` itself is guarded off under the test harness
-    /// (`isRunningUnitTests`) and every composition test builds its own stores and calls
-    /// `wirePersistence` directly, so a future edit introducing a second container there could not
-    /// have been caught by anything (review round 4, F7: mutation-verified, gate stayed green).
-    /// Pulling the two-line construction out to a named, directly-callable function makes it
-    /// reachable by `CompositionSettingsWiringTests.makeStoresSharesOnePhysicalContainer`.
+    /// Builds both storage adapters from ONE resolved container — one physical STORE FILE, the
+    /// invariant AC-12 actually cares about (not literally "no second `ModelContainer`
+    /// construction anywhere" — round 15, test-adequacy found a genuinely second `ModelContainer`
+    /// pointed at the SAME url still round-trips correctly, since SwiftData tolerates more than
+    /// one container over one file; that mutant is arguably AC-12-compliant, so this is a
+    /// wording-precision note, not an open gap). `applicationDidFinishLaunching` calls this exact
+    /// function rather than constructing `SessionStore`/`SettingsStore` inline: the inline shape
+    /// was correct but untested — `applicationDidFinishLaunching` itself is guarded off under the
+    /// test harness (`isRunningUnitTests`) and every composition test builds its own stores and
+    /// calls `wirePersistence` directly, so a future edit introducing a second container there
+    /// could not have been caught by anything (review round 4, F7: mutation-verified, gate stayed
+    /// green). Pulling the two-line construction out to a named, directly-callable function makes
+    /// it reachable by
+    /// `CompositionSettingsWiringTests.launchProductionStoreWiringSharesOnePhysicalContainer`
+    /// (renamed round 14; this citation itself went stale for one round — R14's own comment still
+    /// named the pre-rename `makeStoresSharesOnePhysicalContainer`, review round 15, stage-2).
     static func makeStores(from resolved: ResolvedStore) -> (session: SessionStore, settings: SettingsStore) {
         (SessionStore(container: resolved.container), SettingsStore(container: resolved.container))
     }
@@ -392,16 +399,36 @@ enum AppComposition {
     /// instances to prove the session and settings writes landed in the SAME physical file. That
     /// is the actual invariant AC-12 requires, tested behaviorally: it cannot be defeated by any
     /// source-text pattern, because it does not read source text at all.
+    /// `launchProductionStoreWiringThreadsDurabilityAndSettingsStoreIntoTheCoordinator` (round 15)
+    /// closes the sibling gap that same test's own OMISSION left open: it discards the coordinator
+    /// this function returns, so nothing had proven `storeIsDurable`/`settingsStore` are threaded
+    /// through correctly rather than hardcoded — mutation-proven both ways this round.
     ///
-    /// Residual, honestly: this closes the gap for everything THIS function does, but a future
-    /// edit could still add a second, unrelated `ModelContainer` construction directly inside
-    /// `applicationDidFinishLaunching`, alongside (not replacing) its call to this function — that
-    /// remains uncaught, the same residual every other extraction in this file already carries
-    /// (`wirePersistence`, `installAppMenu`, `handleShouldTerminate`), none of which have ever had
-    /// a dedicated guard beyond the delegate's own body staying small and single-purpose. After
-    /// this refactor `applicationDidFinishLaunching`'s store-related code is one `guard let`
-    /// calling this function — there is no longer room for a second construction to slip in as a
-    /// small, easy-to-miss change the way there was in the ~40-line inline block this replaces.
+    /// Residual, honestly — THREE gaps the retired text scan does not have a like-for-like
+    /// replacement for, named explicitly rather than left implicit (review round 15, all three
+    /// reviewers found at least one of these independently):
+    /// 1. A future edit could still add a second, unrelated `ModelContainer` construction directly
+    ///    inside `applicationDidFinishLaunching`, alongside (not replacing) its call to this
+    ///    function — uncaught, the same residual every other extraction in this file already
+    ///    carries (`wirePersistence`, `installAppMenu`, `handleShouldTerminate`), none of which
+    ///    have ever had a dedicated guard beyond the delegate's own body staying small and
+    ///    single-purpose. After this refactor that body's store-related code is one `guard let`
+    ///    calling this function — there is no longer room for a second construction to slip in as
+    ///    a small, easy-to-miss change the way there was in the ~40-line inline block this
+    ///    replaces.
+    /// 2. The retired script scanned every `.swift` file under `App/FocusBar` AND
+    ///    `Packages/FocusData/Sources` — this behavioral test constrains only THIS function's own
+    ///    call graph, so a second container built somewhere else entirely (e.g. inside
+    ///    `SettingsWindowController.swift`, writing a copy to a shared path) is caught by nothing
+    ///    today. Narrower in scope than what was retired, not merely differently-shaped.
+    /// 3. Every test that calls this function passes an explicit `url:`; production always passes
+    ///    `nil` (`applicationDidFinishLaunching` below), taking `makeStoreContainer`'s OTHER
+    ///    branch — the one that resolves inside the App Sandbox container at SwiftData's default,
+    ///    sandbox-relative location, which is what AC-12's "never a shared or user-visible
+    ///    location" half is actually about. That branch is exercised by zero tests through this
+    ///    function; `CompositionDegradedStoreTests.testRunWritesNoStoreToTheDefaultLocation` only
+    ///    catches a LEAK to the unsandboxed test host's own default location, a related but
+    ///    different property.
     @MainActor
     static func resolveLaunchStores(
         controller: SessionController, url: URL? = nil
@@ -547,7 +574,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // itself now IS the whole store-construction sequence, and
         // `CompositionSettingsWiringTests.launchProductionStoreWiringSharesOnePhysicalContainer`
         // calls this exact function (not a duplicate) and proves, behaviorally, that it shares one
-        // physical container. See that function's own doc for the residual this still doesn't cover.
+        // physical file; a sibling test in the same suite proves it threads `storeIsDurable`/
+        // `settingsStore` into the coordinator it returns too (review round 15). See that
+        // function's own doc for the three residuals this still doesn't cover.
         guard let (resolved, stores, coordinator) = AppComposition.resolveLaunchStores(controller: controller) else { return }
         // T14: `wirePersistence` is now `async` (the settings load must complete before
         // `SettingsController` exists), so the rest of launch wiring runs inside a Task — the menu
@@ -570,6 +599,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let restoreTask = Task { @MainActor in await coordinator.restore() }
         self.launchRestoreTask = restoreTask
         Task { @MainActor in
+            // `store:`/`settingsStore:`/`storeIsDurable:` below are dead at THIS call site (review
+            // round 15, stage-2): `wirePersistence`'s own doc above states the general rule
+            // ("coordinator, when supplied, is used as-is instead of building a new one from
+            // store/settingsStore") — since `coordinator:` is always supplied here, these three are
+            // always ignored, kept only because `resolveLaunchStores` already resolved them and
+            // `wirePersistence`'s signature still requires them. Editing one of these three to "fix"
+            // a durability/settings bug here would change nothing; that state lives in `coordinator`
+            // (built by `resolveLaunchStores`, `App/FocusBarTests` covers its own threading via
+            // `CompositionSettingsWiringTests.launchProductionStoreWiringThreadsDurabilityAndSettingsStoreIntoTheCoordinator`).
             let wiring = await AppComposition.wirePersistence(
                 controller: controller,
                 menuBar: menuBar,

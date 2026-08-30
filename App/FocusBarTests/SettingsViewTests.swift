@@ -565,12 +565,21 @@ struct SettingsViewRenderingTests {
     /// style change (R14-4) narrowed `presetPicker`'s own row enough that it stopped being the
     /// form's widest row, collapsing `deepWorkWidth`/`customWidth` to the same value (measured:
     /// both 273.0) and silently defeating that version of this test. Rewritten (R14-5) using the
-    /// SAME width-constrained wrap-detection technique R13-6 established for exactly this
-    /// failure mode: at a 240pt frame — empirically probed, the width where the two scenarios'
-    /// heights first diverge (240.0: 281.0 vs 265.0; every width from 260pt up converges back to
-    /// 241.0 for both) — "Deep Work" (9 chars) wraps `presetPicker`'s row to an extra line that
+    /// SAME width-constrained wrap-detection technique R13-6 established, at a single hardcoded
+    /// 240pt frame — "Deep Work" (9 chars) wraps `presetPicker`'s row to an extra line that
     /// "Custom" (6 chars) does not, making HEIGHT the discriminating signal instead of WIDTH.
-    @Test("the preset picker's active-rhythm label renders at its OWN render site, not a placeholder — real hosted heights differ between \"Deep Work\" and \"Custom\" at a width narrow enough to force a wrap (AC-01/AC-05, review round 13 R13-9; round 14 R14-5)")
+    ///
+    /// That single hardcoded width was itself fragile (review round 15, test-adequacy, measured by
+    /// sweeping 200–320pt in 5pt steps): the discriminating band is only ~225–245pt, NARROWER than
+    /// R14-5's own doc claimed ("every width from 260pt up converges" understated where
+    /// convergence actually starts), and the SIGN of the difference flips partway through that
+    /// band (225/230: deepWork &lt; custom; 235/240/245: deepWork &gt; custom) — a routine ~10pt
+    /// shift in the form's intrinsic width (a preset rename, a caption-font change, a spacing
+    /// tweak) would false-fail a test pinned to one point inside it. Rewritten again (round 15) to
+    /// scan a range and count how many sampled widths discriminate, rather than asserting ONE
+    /// specific width does — survives the band shifting by a few points, and doesn't care about
+    /// the sign flip since it only checks inequality.
+    @Test("the preset picker's active-rhythm label renders at its OWN render site, not a placeholder — real hosted heights differ between \"Deep Work\" and \"Custom\" at MULTIPLE widths narrow enough to force a wrap (AC-01/AC-05, review round 13 R13-9; round 14 R14-5; round 15)")
     func activeRhythmLabelRendersAtItsOwnRenderSite() {
         let stored = makeStoredRhythm()
         let sessionController = SessionController(clock: TestClock())
@@ -581,19 +590,20 @@ struct SettingsViewRenderingTests {
         customSettingsController.selectPreset(.deepWork)
         customSettingsController.setFocusDuration(.seconds(1))
 
-        func wrappedHeight(_ settingsController: SettingsController) -> CGFloat {
+        func wrappedHeight(_ settingsController: SettingsController, width: CGFloat) -> CGFloat {
             let hosting = NSHostingView(rootView: SettingsView(
                 settingsController: settingsController, sessionController: sessionController, storedRhythmAtLaunch: stored
-            ).frame(width: 240))
+            ).frame(width: width))
             hosting.layout()
             return hosting.fittingSize.height
         }
-        let deepWorkHeight = wrappedHeight(deepWorkSettingsController)
-        let customHeight = wrappedHeight(customSettingsController)
+        let discriminatingWidths = stride(from: CGFloat(180), through: 320, by: 5).filter { width in
+            wrappedHeight(deepWorkSettingsController, width: width) != wrappedHeight(customSettingsController, width: width)
+        }
 
         #expect(
-            deepWorkHeight != customHeight,
-            "\"Deep Work\" and \"Custom\" are different lengths — body rendering a placeholder for activeRhythmLabel at its render site (rather than genuinely binding to the property) would collapse these to the same wrapped height"
+            discriminatingWidths.count >= 3,
+            "\"Deep Work\" and \"Custom\" are different lengths — body rendering a placeholder for activeRhythmLabel at its render site (rather than genuinely binding to the property) would collapse these to the same wrapped height at every scanned width, not just most of them; found \(discriminatingWidths.count) discriminating widths out of 29 sampled"
         )
     }
 
@@ -610,17 +620,24 @@ struct SettingsViewRenderingTests {
         #expect(SettingsView.autoStartToggleLabel.localizedCaseInsensitiveContains("auto-start"))
     }
 
-    /// Closes stage-1 traceability's render-site gap for AC-01/AC-05 (review round 14, R14-4):
+    /// Closes stage-1 traceability's render-site gap for AC-01/AC-05 (review round 14, R14-4;
+    /// parameterized round 15 over all three buttons — stage-1, stage-2, AND test-adequacy each
+    /// independently found round 14's version proved only the FIRST button):
     /// `presetActionSelectsThePreset` above drives `sut.presetAction(.sprint)()` directly — proving
     /// the closure works, never that `body`'s `Button(preset.displayName, action:
-    /// presetAction(preset))` still hands it to the RENDERED button (`action: {}` there left the
-    /// whole gate green). The three preset buttons switched from `.bordered` to `.borderless` this
-    /// round (matching `PopoverView`'s already-shipped "Settings…" button) specifically so this
-    /// could drive a REAL `performClick(nil)`, the same technique
+    /// presetAction(preset))` still hands it to the RENDERED button at THAT position. Round 14's
+    /// version clicked only `buttons.first` (Deep Work) — mutation-proven, `presetAction(.deepWork)`
+    /// hardcoded for EVERY button (Classic/Sprint silently apply Deep Work) left the whole gate
+    /// green, since the clicked (first) button still correctly yielded `.deepWork`. The three preset
+    /// buttons switched from `.bordered` to `.borderless` (round 14) specifically so this could
+    /// drive a REAL `performClick(nil)`, the same technique
     /// `popoverRenderedSettingsButtonOpensTheRealWindow` already uses — `.bordered` was confirmed
     /// NOT to materialize as an `NSButton` in this headless host.
-    @Test("the FIRST preset button's real, hosted NSButton click genuinely adopts that preset — not merely that presetAction's closure works when called directly (AC-01/AC-05, review round 14, R14-4)")
-    func presetActionRealHostedButtonClickAdoptsThePreset() throws {
+    @Test(
+        "each preset button's real, hosted NSButton click genuinely adopts THAT preset — not merely that presetAction's closure works when called directly, or that the FIRST button alone is wired (AC-01/AC-05, review round 14 R14-4; round 15)",
+        arguments: RhythmPreset.allCases
+    )
+    func presetActionRealHostedButtonClickAdoptsThePreset(_ target: RhythmPreset) throws {
         let stored = makeStoredRhythm() // matches .classic
         let sessionController = SessionController(clock: TestClock())
         let settingsController = makeSettingsController(loaded: stored)
@@ -636,21 +653,20 @@ struct SettingsViewRenderingTests {
 
         let buttons = findAllButtons(in: contentView)
         // 5, not 3: `.borderless` bridges the three preset buttons to real `NSButton`s (the point
-        // of this round's style change), and `findAllButtons` walks the WHOLE tree depth-first, so
+        // of round 14's style change), and `findAllButtons` walks the WHOLE tree depth-first, so
         // it also picks up the two `Toggle` checkboxes rendered later in `body` — all five come
         // back together, in render order.
         #expect(buttons.count == 5, "sanity: the three preset buttons AND the two toggle checkboxes must all be found")
-        #expect(settingsController.activeRhythm == .preset(.classic), "sanity: must start on a DIFFERENT preset than the one clicked below")
 
         // `RhythmPreset.allCases` order (deepWork, classic, sprint) matches `body`'s literal
         // `ForEach`, rendered before the toggles — `findAllButtons` walks depth-first in that same
-        // render order, so the first found button is Deep Work's.
-        let deepWorkButton = try #require(buttons.first)
-        deepWorkButton.performClick(nil)
+        // render order, so `buttons[i]` is `RhythmPreset.allCases[i]`'s own button.
+        let index = try #require(RhythmPreset.allCases.firstIndex(of: target))
+        buttons[index].performClick(nil)
 
         #expect(
-            settingsController.activeRhythm == .preset(.deepWork),
-            "the real, hosted button's own click must reach production's presetAction — a dropped or swapped action at the render site would leave this on .classic"
+            settingsController.activeRhythm == .preset(target),
+            "the real, hosted button AT THIS POSITION's own click must apply THIS preset — a swap (e.g. every button hardcoded to apply Deep Work, round 15's own undetected mutation) would leave Classic/Sprint's own clicks silently applying the wrong preset"
         )
     }
 
@@ -701,17 +717,77 @@ struct SettingsViewRenderingTests {
         // introspectable through this window's real, hosted AppKit tree.
     }
 
+    /// Selects one of `SettingsFormModel`'s four fields, so the render-site test below can be
+    /// parameterized over all four instead of the focus field alone (review round 15, stage-1 +
+    /// test-adequacy, independently confirmed by both): round 14's R14-1 fix, and its own doc
+    /// comment's generalization ("every typed duration would silently stop validating"), covered
+    /// ONLY `fields.first` — mutation-proven, both `onCommit: {}` and `text: $model.focusText` on
+    /// the OTHER three lines (`SettingsView.swift`'s `durationField` calls for short break, long
+    /// break, threshold) left the whole app bundle green. `index` matches `body`'s declared
+    /// render order (focus, short break, long break, threshold), the same order
+    /// `findAllTextFields` walks depth-first.
+    @MainActor
+    enum RhythmField: CaseIterable {
+        case focus, shortBreak, longBreak, threshold
+
+        var index: Int {
+            switch self {
+            case .focus: return 0
+            case .shortBreak: return 1
+            case .longBreak: return 2
+            case .threshold: return 3
+            }
+        }
+
+        /// A value distinct from every field's default in `makeStoredRhythm()`, so a `text:`
+        /// binding swapped to a NEIGHBOR's property is visible in `stringValue` before any commit.
+        var testText: String {
+            switch self {
+            case .focus: return "7"
+            case .shortBreak: return "3"
+            case .longBreak: return "11"
+            case .threshold: return "6"
+            }
+        }
+
+        func apply(_ text: String, to model: SettingsFormModel) {
+            switch self {
+            case .focus: model.focusText = text
+            case .shortBreak: model.shortBreakText = text
+            case .longBreak: model.longBreakText = text
+            case .threshold: model.thresholdText = text
+            }
+        }
+
+        func isCommitted(in controller: SettingsController) -> Bool {
+            switch self {
+            case .focus: return controller.focusDuration == .seconds(420)
+            case .shortBreak: return controller.shortBreakDuration == .seconds(180)
+            case .longBreak: return controller.longBreakDuration == .seconds(660)
+            case .threshold: return controller.focusesBeforeLongBreak == 6
+            }
+        }
+    }
+
     /// `commitFocusTextRefusesAnInvalidValue`/similar tests below all drive `model.commitFocusText()`
     /// or `sut.presetAction(_:)` DIRECTLY — proving the underlying model/closure works, never that
-    /// `body`'s own `TextField(..., onCommit:)` argument is still wired to it (review round 14,
-    /// R14-1, stage-1 traceability): `onCommit: {}` at the render site (`durationField`'s call in
+    /// `body`'s own `TextField(text:onCommit:)` arguments are still wired to it (review round 14,
+    /// R14-1, stage-1 traceability; parameterized round 15 over all four fields and BOTH bindings,
+    /// stage-1 + test-adequacy): `onCommit: {}` at the render site (`durationField`'s calls in
     /// `SettingsView.body`) left the whole gate green — every typed duration would silently stop
     /// validating and stop staging, making AC-03/AC-04 and US-03 entirely unreachable through the
-    /// real window, with no test noticing. This drives the SAME technique R11-4 established above:
-    /// a real `NSWindow`, `findAllTextFields`, and now `field.sendAction` — the exact call AppKit
-    /// itself makes when the Engineer presses Return in the shipped field.
-    @Test("the focus field's real, hosted NSTextField genuinely commits through body's OWN onCommit — not merely that commitFocusText works when called directly (AC-03/US-03, review round 14, R14-1)")
-    func focusFieldRealHostedTextFieldCommitsOnCommit() throws {
+    /// real window. A SEPARATE mutation class — `text: $model.focusText` on every field, routing
+    /// every keystroke to the SAME property — also left the gate green, since committing through
+    /// the model directly (bypassing the visual binding) still succeeds regardless of what's
+    /// actually displayed; this test now also checks the real field's OWN `stringValue` before
+    /// committing, which that mutation collapses to a value shared with the focus field. Uses the
+    /// SAME technique R11-4 established: a real `NSWindow`, `findAllTextFields`, and
+    /// `field.sendAction` — the exact call AppKit itself makes when the Engineer presses Return.
+    @Test(
+        "each rhythm field's real, hosted NSTextField genuinely displays and commits through body's OWN bindings — not merely that committing through the model works directly (AC-02/AC-03/AC-04/US-03, review round 14 R14-1; round 15)",
+        arguments: RhythmField.allCases
+    )
+    func rhythmFieldRealHostedTextFieldDisplaysAndCommits(_ field: RhythmField) throws {
         let stored = makeStoredRhythm()
         let sessionController = SessionController(clock: TestClock())
         let settingsController = makeSettingsController(loaded: stored)
@@ -726,35 +802,52 @@ struct SettingsViewRenderingTests {
 
         let fields = findAllTextFields(in: contentView)
         #expect(fields.count == 4, "sanity: exactly the four rhythm fields must be found")
-        let focusField = try #require(fields.first)
+        let target = fields[field.index]
 
         // Set through the SAME model `body`'s TextField binds `text` to, then trigger the REAL,
-        // hosted field's own action — not `model.commitFocusText()` directly, which would prove
-        // nothing about whether `body` still hands it to the rendered `TextField`.
-        model.focusText = "7"
+        // hosted field's own action — not `model.commitFocusText()` (etc.) directly, which would
+        // prove nothing about whether `body` still hands either binding to the rendered TextField
+        // at THIS position.
+        field.apply(field.testText, to: model)
         contentView.layoutSubtreeIfNeeded()
-        focusField.sendAction(focusField.action, to: focusField.target)
 
         #expect(
-            settingsController.focusDuration == .seconds(420),
+            target.stringValue == field.testText,
+            "the field at this position must display THIS field's own bound text — a text: binding swapped to a neighbor's property (round 15's own undetected mutation) would show a different value here"
+        )
+
+        target.sendAction(target.action, to: target.target)
+
+        #expect(
+            field.isCommitted(in: settingsController),
             "the real, hosted field's own commit action must reach production's onCommit — a swapped or dropped onCommit at the render site would leave this untouched"
         )
     }
 
-    /// The sibling gap to the one above, for AC-07/US-08 (review round 14, R14-3, stage-1
-    /// traceability): `autoStartBindingReadsAndWrites` below drives `sut.autoStartBinding` directly
-    /// — a mutation swapping `body`'s `Toggle(..., isOn: autoStartBinding)` for
-    /// `Toggle(..., isOn: .constant(false))` left the whole gate green, since nothing observed the
-    /// RENDERED control. Unlike the preset `Button`s (`.bordered`, confirmed not to materialize as
-    /// an `NSButton` in this headless host), both `Toggle`s bridge to real `NSButton` checkboxes —
-    /// this reuses R11-4's real-`NSWindow` + `findAllButtons` technique, positionally: `body`
-    /// declares the overtime toggle before auto-start, so the SECOND found checkbox is auto-start's.
-    @Test("the auto-start toggle's real, hosted NSButton checkbox reflects the controller's OWN value at its position — not a placeholder shared with overtime (AC-07/US-08, review round 14, R14-3)")
-    func autoStartToggleRealHostedCheckboxReflectsItsOwnValue() throws {
+    /// The sibling gap to the one above, for AC-01/AC-07/US-08 (review round 14, R14-3, stage-1
+    /// traceability; round 15 stage-1 + test-adequacy, independently confirmed): the round-14 test
+    /// fixed ONLY auto-start's render site, and its own "sanity" assertion on overtime
+    /// (`overtimeEnabled: false` → `.off`) was VACUOUS — `.constant(false)` on the OVERTIME toggle
+    /// satisfies that fixture exactly, so it left the whole app bundle green. Two scenarios, each
+    /// putting a DIFFERENT toggle at its non-default value, close both: scenario A proves overtime
+    /// (`.on`, non-default) while auto-start's `.off` there is genuinely a sanity check only;
+    /// scenario B (round 14's original) proves auto-start while overtime's `.off` there is the
+    /// sanity check. `buttons.suffix(2)` (round 15, not a hardcoded `[3]`/`[4]`) survives an
+    /// unrelated reorder of other content — `body` renders nothing button-shaped after the two
+    /// `Toggle`s, so they are always the last two found, in declared order (overtime then
+    /// auto-start).
+    @Test(
+        "each toggle's real, hosted NSButton checkbox reflects the controller's OWN value at its position — not a placeholder shared with its sibling (AC-01/AC-07/US-08, review round 14 R14-3; round 15)",
+        arguments: [
+            (overtimeEnabled: true, autoStartEnabled: false),
+            (overtimeEnabled: false, autoStartEnabled: true),
+        ]
+    )
+    func toggleRealHostedCheckboxesReflectTheirOwnValues(_ scenario: (overtimeEnabled: Bool, autoStartEnabled: Bool)) throws {
         let stored = AppSettings(
             focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
             longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4,
-            overtimeEnabled: false, autoStartEnabled: true
+            overtimeEnabled: scenario.overtimeEnabled, autoStartEnabled: scenario.autoStartEnabled
         )
         let sessionController = SessionController(clock: TestClock())
         let settingsController = makeSettingsController(loaded: stored)
@@ -772,21 +865,28 @@ struct SettingsViewRenderingTests {
         // 5, not 2: since round 14 (R14-4) switched the three preset buttons to `.borderless`,
         // they now ALSO bridge to real `NSButton`s, and `findAllButtons` walks the whole tree —
         // the two toggle checkboxes come back at the END, after the three preset buttons `body`
-        // renders first (`presetPicker` before the `Toggle`s).
+        // renders first (`presetPicker` before the `Toggle`s). `suffix(2)`, not a hardcoded
+        // `[3]`/`[4]` (review round 15, test-adequacy): survives a reorder of unrelated content
+        // elsewhere in the form, since nothing button-shaped renders after the two `Toggle`s.
         #expect(buttons.count == 5, "sanity: the three preset buttons AND the two toggle checkboxes must all be found")
-        let overtimeCheckbox = buttons[3]
-        let autoStartCheckbox = buttons[4]
+        let toggleCheckboxes = buttons.suffix(2)
+        let overtimeCheckbox = toggleCheckboxes.first!
+        let autoStartCheckbox = toggleCheckboxes.last!
 
-        #expect(overtimeCheckbox.state == .off, "sanity: overtimeEnabled: false must render as the FIRST checkbox, off")
         #expect(
-            autoStartCheckbox.state == .on,
-            "the SECOND checkbox must reflect autoStartEnabled: true specifically — a render site bound to .constant(false) (round 14's own undetected mutation) would show .off regardless of the controller's real value"
+            overtimeCheckbox.state == (scenario.overtimeEnabled ? .on : .off),
+            "the FIRST checkbox must reflect overtimeEnabled specifically — a render site bound to a placeholder (round 15's own undetected mutation) would show the same state regardless of the controller's real value"
+        )
+        #expect(
+            autoStartCheckbox.state == (scenario.autoStartEnabled ? .on : .off),
+            "the SECOND checkbox must reflect autoStartEnabled specifically — a render site bound to a placeholder (round 14's own undetected mutation, R14-3) would show the same state regardless of the controller's real value"
         )
 
         // Residual, honestly: a real `performClick(nil)` on either checkbox does not flip its
         // controller value in this headless host (probed) — only the GETTER half (the rendered
         // control reflects state) is provable this way; the SETTER half is proven separately by
-        // `autoStartBindingReadsAndWrites` driving the `Binding` property directly.
+        // `overtimeBindingReadsAndWrites`/`autoStartBindingReadsAndWrites` driving the `Binding`
+        // properties directly.
     }
 
     @Test("overtimeBinding — the EXACT Binding the rendered Toggle carries — both reads the controller's value and writes an edit through to it (AC-01/AC-02, review round 5, NEW-1a)")

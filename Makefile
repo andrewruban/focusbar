@@ -32,8 +32,8 @@ TESTING_FLAGS := -Xswiftc -F -Xswiftc $(FW) \
 # (`AppComposition.resolveLaunchStores`, which `applicationDidFinishLaunching` calls and
 # nothing else) and proves BEHAVIORALLY — by writing through both stores and reopening the
 # same URL from independent instances — that they share one physical file. See that function's
-# own doc comment and `sad.md` §11 for the full history and the residual this still doesn't
-# cover.
+# own doc comment and `sad.md` §11 for the full history and the three residuals this still
+# doesn't cover.
 test: test-packages test-app
 
 # `--no-parallel` is load-bearing, not caution. SwiftData/Core Data cannot load persistent

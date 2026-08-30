@@ -39,9 +39,19 @@ struct PopoverViewTests {
         controller.applyCommittedSettings(stored, isLaunchSeed: true)
         let popover = PopoverView(controller: controller)
 
-        // Re-drives the exact call `FocusPickerView`'s primary button issues, since a SwiftUI
-        // button tap cannot be simulated headlessly — proving the WIRING end to end: the value
-        // `focusPicker` carries is the one that actually reaches `controller.start`.
+        // Re-drives the exact call `FocusPickerView`'s primary button issues — proving the WIRING
+        // end to end: the value `focusPicker` carries is the one that actually reaches
+        // `controller.start`. NOT a real, hosted `performClick(nil)` on the render site itself
+        // (corrected, review round 15, stage-1: the prior claim here — "a SwiftUI button tap
+        // cannot be simulated headlessly" — is false as a general statement; round 14's own work
+        // proved `.borderless` buttons DO bridge to a clickable `NSButton` in this exact host,
+        // e.g. `SettingsViewTests.presetActionRealHostedButtonClickAdoptsThePreset`). The real
+        // residual is narrower and style-specific: this button uses `.borderedProminent` — macOS's
+        // convention for a form's primary/default action — which, like `.bordered`, has not been
+        // confirmed to materialize as an introspectable `NSButton` here. Closing that render-site
+        // gap the way the preset buttons were closed would mean restyling a primary CTA purely for
+        // testability, a UX tradeoff not made for this button; tracked honestly as an open residual
+        // rather than silently assumed closed.
         popover.focusPicker.onStart(popover.focusPicker.storedFocusDuration!, nil)
 
         #expect(controller.state == .focus(remaining: .seconds(3000)))
