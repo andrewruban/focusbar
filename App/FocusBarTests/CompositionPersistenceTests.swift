@@ -1056,8 +1056,8 @@ struct CompositionSettingsWiringTests {
     /// The sibling gap the test above leaves open (review round 15, stage-1 + stage-2, independently
     /// found): it discards `resolveLaunchStores`' third return value (the coordinator) entirely, so
     /// nothing exercises whether `storeIsDurable: resolved.isDurable` and `settingsStore:
-    /// stores.settings` at `resolveLaunchStores`' own `makePersistence` call
-    /// (`FocusBarApp.swift:414-417`) are threaded through correctly, rather than a hardcoded `true`
+    /// stores.settings` at `resolveLaunchStores`' own `makePersistence(controller:store:settingsStore:
+    /// storeIsDurable:)` call are threaded through correctly, rather than a hardcoded `true`
     /// or a dropped/`nil` settings store — both mutation-proven this round to leave `make test`
     /// green through the OTHER test alone. Both are exactly the F02 class of defect (AC-10/AC-11):
     /// a hardcoded `storeIsDurable: true` means a genuinely degraded launch never warns the

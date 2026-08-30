@@ -579,6 +579,13 @@ struct SettingsViewRenderingTests {
     /// scan a range and count how many sampled widths discriminate, rather than asserting ONE
     /// specific width does — survives the band shifting by a few points, and doesn't care about
     /// the sign flip since it only checks inequality.
+    ///
+    /// Step tightened `5` → `1` (round 16, test-adequacy): at `by: 5`, the ~20pt band only ever
+    /// yields ~5 discriminating samples against a `>= 3` threshold — robust to the band SHIFTING,
+    /// but not to it NARROWING by ~15pt, which would already drop below 3. At `by: 1` the same
+    /// band yields roughly 20 samples, giving the same `>= 3` threshold a genuine order-of-magnitude
+    /// margin, at negligible added cost (140 renders instead of 29; the whole test still runs in
+    /// well under a second).
     @Test("the preset picker's active-rhythm label renders at its OWN render site, not a placeholder — real hosted heights differ between \"Deep Work\" and \"Custom\" at MULTIPLE widths narrow enough to force a wrap (AC-01/AC-05, review round 13 R13-9; round 14 R14-5; round 15)")
     func activeRhythmLabelRendersAtItsOwnRenderSite() {
         let stored = makeStoredRhythm()
@@ -597,13 +604,13 @@ struct SettingsViewRenderingTests {
             hosting.layout()
             return hosting.fittingSize.height
         }
-        let discriminatingWidths = stride(from: CGFloat(180), through: 320, by: 5).filter { width in
+        let discriminatingWidths = stride(from: CGFloat(180), through: 320, by: 1).filter { width in
             wrappedHeight(deepWorkSettingsController, width: width) != wrappedHeight(customSettingsController, width: width)
         }
 
         #expect(
             discriminatingWidths.count >= 3,
-            "\"Deep Work\" and \"Custom\" are different lengths — body rendering a placeholder for activeRhythmLabel at its render site (rather than genuinely binding to the property) would collapse these to the same wrapped height at every scanned width, not just most of them; found \(discriminatingWidths.count) discriminating widths out of 29 sampled"
+            "\"Deep Work\" and \"Custom\" are different lengths — body rendering a placeholder for activeRhythmLabel at its render site (rather than genuinely binding to the property) would collapse these to the same wrapped height at every scanned width, not just most of them; found \(discriminatingWidths.count) discriminating widths out of 141 sampled"
         )
     }
 
@@ -633,12 +640,27 @@ struct SettingsViewRenderingTests {
     /// drive a REAL `performClick(nil)`, the same technique
     /// `popoverRenderedSettingsButtonOpensTheRealWindow` already uses — `.bordered` was confirmed
     /// NOT to materialize as an `NSButton` in this headless host.
+    ///
+    /// Round 15's parameterization over all three buttons still left the `.classic` CASE vacuous
+    /// (review round 16 — stage-1, stage-2, AND test-adequacy each independently found and
+    /// mutation-confirmed this): the starting fixture, `makeStoredRhythm()`, is EXACTLY Classic's
+    /// four numbers, so for `target == .classic` the assertion below already held BEFORE the click
+    /// ever ran — `Button(preset.displayName, action: preset == .classic ? {} : presetAction(preset))`
+    /// (Classic silently does nothing when clicked) left the whole app bundle green. The starting
+    /// rhythm now always differs from `target`, whichever preset that iteration is, with an
+    /// explicit pre-click sanity check so this specific vacuity cannot silently return.
     @Test(
-        "each preset button's real, hosted NSButton click genuinely adopts THAT preset — not merely that presetAction's closure works when called directly, or that the FIRST button alone is wired (AC-01/AC-05, review round 14 R14-4; round 15)",
+        "each preset button's real, hosted NSButton click genuinely adopts THAT preset — not merely that presetAction's closure works when called directly, that the FIRST button alone is wired, or that the fixture already started there (AC-01/AC-05, review round 14 R14-4; round 15; round 16)",
         arguments: RhythmPreset.allCases
     )
     func presetActionRealHostedButtonClickAdoptsThePreset(_ target: RhythmPreset) throws {
-        let stored = makeStoredRhythm() // matches .classic
+        // Never `target` itself, whatever `target` is this iteration.
+        let startingPreset: RhythmPreset = target == .deepWork ? .sprint : .deepWork
+        let stored = AppSettings(
+            focusDuration: startingPreset.focusDuration, shortBreakDuration: startingPreset.shortBreakDuration,
+            longBreakDuration: startingPreset.longBreakDuration, focusesBeforeLongBreak: startingPreset.focusesBeforeLongBreak,
+            overtimeEnabled: true, autoStartEnabled: false
+        )
         let sessionController = SessionController(clock: TestClock())
         let settingsController = makeSettingsController(loaded: stored)
         let windowController = SettingsWindowController(settingsController: settingsController) {
@@ -657,6 +679,10 @@ struct SettingsViewRenderingTests {
         // it also picks up the two `Toggle` checkboxes rendered later in `body` — all five come
         // back together, in render order.
         #expect(buttons.count == 5, "sanity: the three preset buttons AND the two toggle checkboxes must all be found")
+        #expect(
+            settingsController.activeRhythm != .preset(target),
+            "sanity: must not already be on the preset this iteration clicks, or the click below cannot prove anything (review round 16's own undetected .classic vacuity)"
+        )
 
         // `RhythmPreset.allCases` order (deepWork, classic, sprint) matches `body`'s literal
         // `ForEach`, rendered before the toggles — `findAllButtons` walks depth-first in that same
@@ -767,6 +793,55 @@ struct SettingsViewRenderingTests {
             case .threshold: return controller.focusesBeforeLongBreak == 6
             }
         }
+
+        /// A SECOND value, distinct from `testText`, for the WRITE-direction check (review round
+        /// 16): `testText`/`isCommitted` above only prove the READ direction (model → field) — set
+        /// the model, then commit, then check the controller. They say nothing about whether a
+        /// keystroke in the REAL field ever reaches the model at all, since committing always goes
+        /// through the model's own text regardless of what the AppKit control displays.
+        var writeText: String {
+            switch self {
+            case .focus: return "9"
+            case .shortBreak: return "4"
+            case .longBreak: return "13"
+            case .threshold: return "8"
+            }
+        }
+
+        func isWriteCommitted(in controller: SettingsController) -> Bool {
+            switch self {
+            case .focus: return controller.focusDuration == .seconds(540)
+            case .shortBreak: return controller.shortBreakDuration == .seconds(240)
+            case .longBreak: return controller.longBreakDuration == .seconds(780)
+            case .threshold: return controller.focusesBeforeLongBreak == 8
+            }
+        }
+
+        /// AC-03/AC-04's invalid-commit error accessor (review round 16): closes the gap stage-1 +
+        /// test-adequacy independently found and mutation-confirmed — `shortBreakError` and
+        /// `longBreakError` were asserted by ZERO tests anywhere in the repo, so
+        /// `case .invalid: shortBreakError = nil` (silently swallowing AC-03's own required
+        /// message) left the whole 345-test app bundle green. `-5` is invalid for all four fields
+        /// (negative fails both `RhythmDurationValidator`'s and `LongBreakThresholdValidator`'s
+        /// floor check); the three DURATION fields share `RhythmDurationValidator.errorMessage`,
+        /// threshold has its own.
+        var invalidText: String { "-5" }
+
+        var expectedInvalidMessage: String {
+            switch self {
+            case .focus, .shortBreak, .longBreak: return RhythmDurationValidator.errorMessage
+            case .threshold: return LongBreakThresholdValidator.errorMessage
+            }
+        }
+
+        func error(in model: SettingsFormModel) -> String? {
+            switch self {
+            case .focus: return model.focusError
+            case .shortBreak: return model.shortBreakError
+            case .longBreak: return model.longBreakError
+            case .threshold: return model.thresholdError
+            }
+        }
     }
 
     /// `commitFocusTextRefusesAnInvalidValue`/similar tests below all drive `model.commitFocusText()`
@@ -784,7 +859,7 @@ struct SettingsViewRenderingTests {
     /// SAME technique R11-4 established: a real `NSWindow`, `findAllTextFields`, and
     /// `field.sendAction` — the exact call AppKit itself makes when the Engineer presses Return.
     @Test(
-        "each rhythm field's real, hosted NSTextField genuinely displays and commits through body's OWN bindings — not merely that committing through the model works directly (AC-02/AC-03/AC-04/US-03, review round 14 R14-1; round 15)",
+        "each rhythm field's real, hosted NSTextField genuinely displays, WRITES, and commits through body's OWN bindings — not merely that committing through the model works directly (AC-02/AC-03/AC-04/US-03, review round 14 R14-1; round 15; round 16 adds the write direction)",
         arguments: RhythmField.allCases
     )
     func rhythmFieldRealHostedTextFieldDisplaysAndCommits(_ field: RhythmField) throws {
@@ -821,6 +896,21 @@ struct SettingsViewRenderingTests {
         #expect(
             field.isCommitted(in: settingsController),
             "the real, hosted field's own commit action must reach production's onCommit — a swapped or dropped onCommit at the render site would leave this untouched"
+        )
+
+        // The WRITE direction, separately (review round 16, stage-1 + test-adequacy — CONFIRMED by
+        // mutation: a read-only `Binding(get: { text.wrappedValue }, set: { _ in })` at the render
+        // site left the whole 345-test app bundle green, since every check above sets the MODEL
+        // directly and never moves text from the FIELD into it). `stringValue =` alone does NOT
+        // propagate into SwiftUI's binding — `controlTextDidChange` is the actual AppKit delegate
+        // callback that does, the same one a genuine keystroke triggers.
+        target.stringValue = field.writeText
+        target.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: target))
+        target.sendAction(target.action, to: target.target)
+
+        #expect(
+            field.isWriteCommitted(in: settingsController),
+            "typing into the real, hosted field must reach the model's own text property through body's text: binding — a read-only or dropped binding would leave the model (and so the controller) still holding the EARLIER value, with the field visually showing the new one"
         )
     }
 
@@ -1080,6 +1170,52 @@ struct SettingsViewRenderingTests {
         #expect(invalidHeight > validHeight, "the threshold's inline error text must actually render and add height versus the valid case")
     }
 
+    /// Closes the gap `inlineErrorRendersOnInvalidCommit`/`thresholdErrorRendersOnInvalidCommit`
+    /// above leave open (review round 16, stage-1 + test-adequacy, independently found and
+    /// mutation-confirmed): those two prove only the FOCUS and THRESHOLD fields' errors render —
+    /// `shortBreakError`/`longBreakError` (`SettingsFormModel.commitShortBreakText`/
+    /// `commitLongBreakText`'s `.invalid` branches) were asserted by ZERO tests, so silently
+    /// swallowing either (`case .invalid: break`) left the whole app bundle green: the Engineer's
+    /// invalid Short break/Long break entry would refuse silently, with no plain-language message,
+    /// which is exactly what AC-03 forbids. Parameterized over all four fields for the same reason
+    /// `rhythmFieldRealHostedTextFieldDisplaysAndCommits` above is — checks both the model's own
+    /// per-field error property AND that the render site actually grows (the render-site half
+    /// those two hand-written tests already established, now generalized).
+    @Test(
+        "each rhythm field's invalid commit surfaces its OWN error, with its OWN plain-language message, and renders it (AC-03/AC-04, review round 16)",
+        arguments: RhythmField.allCases
+    )
+    func rhythmFieldInvalidCommitSurfacesItsOwnError(_ field: RhythmField) {
+        let sessionController = SessionController(clock: TestClock())
+        let stored = makeStoredRhythm()
+
+        let validModel = SettingsFormModel(controller: makeSettingsController(loaded: stored))
+        let hostingValid = NSHostingView(rootView: SettingsView(
+            model: validModel, sessionController: sessionController, storedRhythmAtLaunch: stored
+        ))
+        hostingValid.layout()
+        let validHeight = hostingValid.fittingSize.height
+
+        let invalidModel = SettingsFormModel(controller: makeSettingsController(loaded: stored))
+        field.apply(field.invalidText, to: invalidModel)
+        switch field {
+        case .focus: invalidModel.commitFocusText()
+        case .shortBreak: invalidModel.commitShortBreakText()
+        case .longBreak: invalidModel.commitLongBreakText()
+        case .threshold: invalidModel.commitThresholdText()
+        }
+        #expect(
+            field.error(in: invalidModel) == field.expectedInvalidMessage,
+            "this field's OWN error property must carry its OWN plain-language message — silently swallowing it (round 16's own undetected mutation) would leave this nil"
+        )
+        let hostingInvalid = NSHostingView(rootView: SettingsView(
+            model: invalidModel, sessionController: sessionController, storedRhythmAtLaunch: stored
+        ))
+        hostingInvalid.layout()
+        let invalidHeight = hostingInvalid.fittingSize.height
+
+        #expect(invalidHeight > validHeight, "this field's inline error text must actually render and add height versus the valid case")
+    }
 
     @Test("a pending settings-write-failure notice renders inside the settings window itself (AC-10, review round 3, H15)")
     func settingsWriteFailureNoticeRendersInline() async throws {

@@ -39,14 +39,20 @@ struct PopoverViewTests {
         controller.applyCommittedSettings(stored, isLaunchSeed: true)
         let popover = PopoverView(controller: controller)
 
-        // Re-drives the exact call `FocusPickerView`'s primary button issues — proving the WIRING
-        // end to end: the value `focusPicker` carries is the one that actually reaches
-        // `controller.start`. NOT a real, hosted `performClick(nil)` on the render site itself
-        // (corrected, review round 15, stage-1: the prior claim here — "a SwiftUI button tap
-        // cannot be simulated headlessly" — is false as a general statement; round 14's own work
-        // proved `.borderless` buttons DO bridge to a clickable `NSButton` in this exact host,
-        // e.g. `SettingsViewTests.presetActionRealHostedButtonClickAdoptsThePreset`). The real
-        // residual is narrower and style-specific: this button uses `.borderedProminent` — macOS's
+        // Drives `onStart` DIRECTLY (corrected, review round 16, stage-2 — "re-drives the exact
+        // call" overclaimed this): the button's actual action is
+        // `model.startQuickPick(storedFocusDuration) { onStart($0, model.titleOrNil) }`
+        // (`FocusPickerView.swift`), not a bare `onStart` call — `startQuickPick` also clears any
+        // stale AC-03 error left from a prior invalid custom-minutes entry, and the real closure
+        // supplies `model.titleOrNil`, not a hardcoded `nil`. Neither is exercised here: dropping
+        // `startQuickPick` from the button (so a stale "a positive focus length is required"
+        // message keeps showing over a newly-started focus) leaves this test green. NOT a real,
+        // hosted `performClick(nil)` on the render site itself either (round 15, stage-1: the
+        // prior claim here — "a SwiftUI button tap cannot be simulated headlessly" — is false as a
+        // general statement; round 14's own work proved `.borderless` buttons DO bridge to a
+        // clickable `NSButton` in this exact host, e.g.
+        // `SettingsViewTests.presetActionRealHostedButtonClickAdoptsThePreset`). The real residual
+        // is narrower and style-specific: this button uses `.borderedProminent` — macOS's
         // convention for a form's primary/default action — which, like `.bordered`, has not been
         // confirmed to materialize as an introspectable `NSButton` here. Closing that render-site
         // gap the way the preset buttons were closed would mean restyling a primary CTA purely for

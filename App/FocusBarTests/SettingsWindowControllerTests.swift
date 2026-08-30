@@ -131,10 +131,15 @@ struct SettingsWindowControllerTests {
         // Hosts the REAL `SettingsView`, bound to the SAME model the test drives below — the
         // round-2 version of this test built a `SettingsFormModel` that `AnyView(EmptyView())`
         // never rendered, so it proved nothing about the view's own `$model.focusText` binding
-        // (review round 3, H13). A genuine keystroke/Return commit still can't be simulated
-        // headlessly (no AppKit event loop here), so this closes the "never rendered" gap
-        // specifically, not the full manual-only focus-loss check `SettingsViewTests` already
-        // documents as such.
+        // (review round 3, H13). This test drives `model.focusText` directly rather than a real
+        // field's own `stringValue`/`sendAction` (corrected, review round 16, stage-2: the prior
+        // claim here — "a genuine keystroke/Return commit still can't be simulated headlessly" —
+        // is false as a general statement and contradicted the sibling claim
+        // `SettingsViewTests.rhythmFieldRealHostedTextFieldDisplaysAndCommits`'s own doc comment
+        // already made; that test drives a real, hosted `NSTextField`'s `stringValue` AND
+        // `sendAction` for exactly this commit). This test's own narrower point stands unchanged:
+        // it closes the "never rendered" gap specifically, not the full manual-only focus-loss
+        // check `SettingsViewTests` already documents as such.
         let sut = SettingsWindowController(settingsController: settingsController) {
             AnyView(SettingsView(
                 model: model, sessionController: SessionController(clock: TestClock()),

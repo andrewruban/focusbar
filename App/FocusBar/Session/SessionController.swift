@@ -583,9 +583,16 @@ enum RestoredRhythmField: Hashable, CaseIterable {
 }
 
 extension AppSettings {
-    /// The five non-focus settings are fixed in the MVP (spec §1¶3 / sad §4): overtime **on**,
-    /// auto-start **off**, 5-min short / 15-min long break, long break every **4** focuses. Only the
-    /// focus duration is user-chosen (the picker, T7). Settings editing/persistence is a later feature.
+    /// Historically the MVP's ONLY rhythm (spec §1¶3 / sad §4: overtime **on**, auto-start **off**,
+    /// 5-min short / 15-min long break, long break every **4** focuses) — corrected (review round
+    /// 16, stage-2): the settings-presets feature made all five of these Engineer-editable and
+    /// persisted (`SettingsController`/`SettingsStore`), so this is no longer what most launches
+    /// actually use. Read today only as `SessionController.start`'s FALLBACK (`base = ... ??
+    /// .mvpDefaults(...)`), reached when `lastAppliedSettings` is still `nil` — a state production
+    /// never has by the time `start` can be called (T14's `wirePersistence` guarantee seeds it
+    /// first) — and by tests that construct a `SessionController` directly, without going through
+    /// that seeding. The real values, whenever a rhythm has ever been committed, come from
+    /// `SettingsStore` via `SessionPersistenceCoordinator.loadSettingsAtLaunch()`.
     static func mvpDefaults(focusDuration: Duration) -> AppSettings {
         AppSettings(
             focusDuration: focusDuration,

@@ -101,15 +101,85 @@ import FocusCore
         #expect(!sut.hasPendingAutoStartChange)
     }
 
-    @Test("committing the long-break threshold or overtime toggle also flags the next-segment note (AC-06)")
-    func committingThresholdOrOvertimeFlagsNextSegment() {
+    /// Selects one of `hasPendingSegmentRhythmChange`'s five OR'd disjuncts, so the test below can
+    /// isolate each one against a baseline matching EVERYTHING ELSE the started segment actually
+    /// latched (review round 16, stage-1 traceability): the test this replaces,
+    /// `committingThresholdOrOvertimeFlagsNextSegment`, committed `makeCommitted(focusesBeforeLongBreak:
+    /// 4, overtimeEnabled: false)` — but `makeCommitted`'s OWN defaults for focusDuration (3000),
+    /// shortBreakDuration (600), and longBreakDuration (1800) ALL differ from what `sut.start(...)`
+    /// actually latched via `mvpDefaults` (1500/300/900), and `focusesBeforeLongBreak: 4` is
+    /// IDENTICAL to `mvpDefaults`' own 4 — so that test's pass was fully explained by the
+    /// focus/short-break/long-break disjuncts alone; threshold never genuinely changed, and
+    /// deleting BOTH the threshold and overtime disjuncts from the OR expression would still leave
+    /// it green. `SettingsViewTests.RhythmField` established this exact isolation technique for the
+    /// UI-side render tests; this mirrors it for the engine-side flag itself.
+    enum SessionRhythmField: CaseIterable {
+        case focusDuration, shortBreakDuration, longBreakDuration, focusesBeforeLongBreak, overtimeEnabled
+
+        /// Matches exactly what `sut.start(focusDuration: .seconds(1500), title: nil)` latches —
+        /// `SessionController.start`'s un-seeded fallback (`base = ... ?? .mvpDefaults(...)`) keeps
+        /// every field but the passed-in focus duration at `AppSettings.mvpDefaults`' own values.
+        static let baseline = AppSettings(
+            focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
+            longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4,
+            overtimeEnabled: true, autoStartEnabled: false
+        )
+
+        /// The baseline with ONLY this one field changed — a pass can only be explained by THIS
+        /// field's own disjunct, never a neighbor's.
+        var changed: AppSettings {
+            let b = Self.baseline
+            switch self {
+            case .focusDuration:
+                return AppSettings(
+                    focusDuration: .seconds(3000), shortBreakDuration: b.shortBreakDuration,
+                    longBreakDuration: b.longBreakDuration, focusesBeforeLongBreak: b.focusesBeforeLongBreak,
+                    overtimeEnabled: b.overtimeEnabled, autoStartEnabled: b.autoStartEnabled
+                )
+            case .shortBreakDuration:
+                return AppSettings(
+                    focusDuration: b.focusDuration, shortBreakDuration: .seconds(600),
+                    longBreakDuration: b.longBreakDuration, focusesBeforeLongBreak: b.focusesBeforeLongBreak,
+                    overtimeEnabled: b.overtimeEnabled, autoStartEnabled: b.autoStartEnabled
+                )
+            case .longBreakDuration:
+                return AppSettings(
+                    focusDuration: b.focusDuration, shortBreakDuration: b.shortBreakDuration,
+                    longBreakDuration: .seconds(1800), focusesBeforeLongBreak: b.focusesBeforeLongBreak,
+                    overtimeEnabled: b.overtimeEnabled, autoStartEnabled: b.autoStartEnabled
+                )
+            case .focusesBeforeLongBreak:
+                return AppSettings(
+                    focusDuration: b.focusDuration, shortBreakDuration: b.shortBreakDuration,
+                    longBreakDuration: b.longBreakDuration, focusesBeforeLongBreak: 6,
+                    overtimeEnabled: b.overtimeEnabled, autoStartEnabled: b.autoStartEnabled
+                )
+            case .overtimeEnabled:
+                return AppSettings(
+                    focusDuration: b.focusDuration, shortBreakDuration: b.shortBreakDuration,
+                    longBreakDuration: b.longBreakDuration, focusesBeforeLongBreak: b.focusesBeforeLongBreak,
+                    overtimeEnabled: false, autoStartEnabled: b.autoStartEnabled
+                )
+            }
+        }
+    }
+
+    @Test(
+        "committing a change to ANY ONE of the five rhythm fields flags the next-segment note — not just focus/short-break, which happened to be the only two a shared fixture ever isolated (AC-06, review round 16)",
+        arguments: SessionRhythmField.allCases
+    )
+    func committingAnySingleFieldFlagsNextSegment(_ field: SessionRhythmField) {
         let clock = TestClock()
         let sut = SessionController(clock: clock)
         sut.start(focusDuration: .seconds(1500), title: nil)
+        #expect(!sut.hasPendingSegmentRhythmChange, "sanity: nothing has changed yet")
 
-        sut.applyCommittedSettings(makeCommitted(focusesBeforeLongBreak: 4, overtimeEnabled: false))
+        sut.applyCommittedSettings(field.changed)
 
-        #expect(sut.hasPendingSegmentRhythmChange)
+        #expect(
+            sut.hasPendingSegmentRhythmChange,
+            "committing a change to ONLY \(field) — every other field left matching what the segment actually latched — must still flag the next-segment note; a mutation deleting this field's own disjunct would leave this false"
+        )
     }
 
     @Test("committing settings identical to what the running segment already latched raises no note")

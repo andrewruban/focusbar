@@ -880,20 +880,31 @@ final class SessionPersistenceCoordinator {
         // stop it — and the wake observer is still installed, which is precisely the premise of this
         // function's own regression tests. The real bound is two-part:
         //  1. The supply of chain-moving events is finite — CONDITIONAL on `autoStartEnabled: false`
-        //     (`AppSettings.mvpDefaults`, `SessionController.swift`): a same-case tick owes no write
-        //     and moves neither chain (see `attach`'s closure), so only CASE-CROSSING ticks re-arm
-        //     the loop, and a segment sequence can cross a finite number of boundaries without a new
-        //     command (`.focus`→`.overtime` once, a focus expiring once, a break ending once) — ONLY
+        //     currently being in effect for THIS Engineer: a same-case tick owes no write and moves
+        //     neither chain (see `attach`'s closure), so only CASE-CROSSING ticks re-arm the loop,
+        //     and a segment sequence can cross a finite number of boundaries without a new command
+        //     (`.focus`→`.overtime` once, a focus expiring once, a break ending once) — ONLY
         //     because nothing auto-chains into the next segment (round 11, F131: an earlier version
         //     of this point omitted that condition; with auto-start on, `settleFocusBoundary` and
         //     `completeBreak`, `Packages/FocusCore/Sources/FocusCore/Engine/Transitions.swift`, chain
         //     focus↔break indefinitely, and point 1 alone would not bound the loop). Wakes are
         //     external OS events, not something this loop generates.
+        //
+        //     Corrected (review round 16, stage-2): this point previously cited `autoStartEnabled:
+        //     false` as `AppSettings.mvpDefaults`' fixed value, as though every launch had it off.
+        //     The settings-presets feature made auto-start Engineer-settable and persisted
+        //     (`SettingsController.setAutoStartEnabled`, restored at launch via
+        //     `loadSettingsAtLaunch`) — `mvpDefaults` is now only the never-normally-reached
+        //     fallback (`SessionController.mvpDefaults`'s own doc). For any Engineer who currently
+        //     has auto-start ON, point 1 does NOT bound the loop at all, same as F131 already
+        //     described for that setting; point 2 below is the sole bound in that case, not merely
+        //     a backstop "not normally needed".
         //  2. `AppComposition.terminate` races this entire call against `terminateFlushTimeout`
         //     using `awaitWithTimeout`, which ABANDONS the loser rather than joining it — so even a
         //     pathologically re-armed loop cannot delay `reply(true)` past that bound, and the app
-        //     stays quittable. That is the guarantee the app actually rests on; point 1 is why it is
-        //     not normally needed.
+        //     stays quittable. That is the guarantee the app actually rests on; point 1 is a bound
+        //     only while auto-start is off — no longer the safe assumption it once was, now that
+        //     it's an Engineer setting rather than a fixed default.
         await drainPendingOperations()
 
         // Guard 2 of F45's fix (the composition root supplies guard 1: awaiting the launch restore's
