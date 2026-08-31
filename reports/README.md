@@ -4,6 +4,9 @@ Tracks whether each part's report has been sent (to whoever the reports go to) �
 table here**, not in folder names, so marking a part sent never touches a path any other file
 links to. Update this file when you send a part; nothing else needs to change.
 
+The **Content** column below is the short version; each part also has its own `SUMMARY.txt` (1–3
+plain-text sentences) for a scan without opening the full report.
+
 | Part | Feature | Version | Content | Status | Sent |
 |---|---|---|---|---|---|
 | [part1](part1/) | Menu-bar MVP | `v0.1.0` | Full report | ✅ Sent | — |

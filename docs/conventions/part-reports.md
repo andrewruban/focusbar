@@ -26,17 +26,23 @@ happened — see the "Note on history" below.
 
 ## Where it goes
 
-### The canonical artifact set — three files
+### The canonical artifact set — four files
 
-Every part produces **the same three files, no more**. `part2`/`part3` are the reference
+Every part produces **the same four files, no more**. `part2`/`part3` are the reference
 implementation.
 
 ```
 reports/part<N>/
 ├── exports/full-report.md     the report — what we did, 11 sections
 ├── 15-patch.md               the patch info — per-area stats + notable hunks
-└── diffs/code.diff           the code changes — raw git diff of this part's range
+├── diffs/code.diff           the code changes — raw git diff of this part's range
+└── SUMMARY.txt                1-3 plain-text sentences — what this part's code is about
 ```
+
+`SUMMARY.txt` exists for a fast scan across `reports/` without opening any part's full report —
+plain text, no markdown, 1–3 sentences, written for someone deciding whether to open the part at
+all. For a code-only chunk of a larger feature (see the split-diff pattern below), say so and point
+at the part carrying the narrative, matching that part's own header.
 
 Anything else in the folder is a **standalone evidence file**, added only when a specific claim
 needs backing (e.g. `ac-08-sandbox-container-evidence.md` in `reports/part2/`, which records a

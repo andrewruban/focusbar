@@ -1,0 +1,1 @@
+Settings presets (v0.3.0) -- code chunk 4 of 5 (no separate narrative; see part3). The two Part-2 test files that grew the most for this feature: SessionControllerTests (proving the running-segment freeze) and CompositionPersistenceTests (containing the behavioral test that replaced the AC-12 shell-script guard).
