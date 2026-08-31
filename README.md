@@ -141,7 +141,7 @@ codesign -d --entitlements - --xml "$(make -s app-path)" | tr '<' '\n' | grep -A
 # → key>com.apple.security.app-sandbox
 ```
 
-Full evidence and method: [`reports/2026-08/ac-08-sandbox-container-evidence.md`](reports/2026-08/ac-08-sandbox-container-evidence.md).
+Full evidence and method: [`reports/part2/ac-08-sandbox-container-evidence.md`](reports/part2/ac-08-sandbox-container-evidence.md).
 
 ---
 
@@ -154,7 +154,7 @@ Packages/FocusCore/    headless engine — state machine, reconcile, ports. No A
 Packages/FocusData/    SwiftData adapter — SchemaV1, SessionStore
 docs/features/<slug>/  per-feature SDD artifacts: spec, sad, ADRs, data-model, tasks, reviews
 docs/architecture-map.md
-reports/<YYYY-MM>/     monthly technical reports (see below)
+reports/part<N>/       release-part technical reports (see below) — one per shipped feature
 project.yml            XcodeGen source of truth — edit this, never the .xcodeproj
 ```
 
@@ -168,13 +168,13 @@ lives outside it in `FocusData`. Adding a dependency on SwiftData to `FocusCore`
 This repo uses [SDD](.claude/sdd.local.md) — spec → design → tasks → implement → review → ship, with
 artifacts under `docs/features/<slug>/`. Settings live in [`.claude/sdd.local.md`](.claude/sdd.local.md).
 
-**After every feature ships, write that month's report:**
+**After every feature ships, write its part report:**
 
 ```bash
-make report      # scaffolds reports/<YYYY-MM>/ — the report, the patch map, the code diff
+make report      # scaffolds reports/part<N>/ — the report, the patch map, the code diff
 ```
 
-See [`docs/conventions/monthly-reports.md`](docs/conventions/monthly-reports.md). Reports are the
+See [`docs/conventions/part-reports.md`](docs/conventions/part-reports.md). Reports are the
 project's durable record of what shipped and why; they are not optional. Safe to re-run — the prose
 files are never overwritten, only the diff is refreshed.
 
@@ -184,6 +184,7 @@ See [CHANGELOG.md](CHANGELOG.md).
 
 | Version | Milestone |
 |---|---|
-| `v0.2.0` | Session persistence — the trust gate (durable sessions, restore, exactly-once history) |
-| `v0.1.0` | Menu-bar MVP — the first clickable build |
+| `v0.3.0` | Settings presets — three named rhythm presets, durable tunable settings (`reports/part3/`) |
+| `v0.2.0` | Session persistence — the trust gate (durable sessions, restore, exactly-once history) (`reports/part2/`) |
+| `v0.1.0` | Menu-bar MVP — the first clickable build (`reports/part1/`) |
 | `v0.0.1` | Timer core & project foundation |

@@ -39,12 +39,12 @@ Two suites:
 - [ ] Every restore-matrix cell passes (spec §7: 100%).
 - [ ] Every crash-injection scenario shows exactly 0 duplicated and 0 lost completed sessions.
 - [ ] The suite runs in CI (`xcodebuild test`) — not manual-only.
-- [ ] Test count and pass rate recorded for the monthly report evidence (`reports/2026-08/`).
+- [ ] Test count and pass rate recorded for the monthly report evidence (`reports/part2/`).
 - [ ] lint + vet clean.
 
 ## Notes
 
 This is the natural place to also run a **manual** ≥7-day dogfood window before the `v0.2.0` tag
-(spec §7's KPI-3) — logged in `reports/2026-08/work-log.md`, not part of this task's automated DoD,
+(spec §7's KPI-3) — logged in `reports/part2/work-log.md`, not part of this task's automated DoD,
 but the automated suite here is what gives the dogfood window something to fall back on if a rare bug
 slips past it.

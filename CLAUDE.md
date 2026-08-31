@@ -41,13 +41,18 @@ with artifacts under `docs/features/<slug>/`. Settings: [`.claude/sdd.local.md`]
 Commits carry `SDD-Task:` / `SDD-Review:` / `SDD-AC:` trailers. Work happens on a feature branch;
 merging to `main` is always a human decision.
 
-## Monthly reports — required
+## Release part reports — required
 
-**Every month that ships a feature gets a technical report, written as part of shipping — in the
-same pass as the changelog and the PR, before or alongside opening the MR to `main`.**
+**Every shipped feature/release gets a technical report, written as part of shipping — in the same
+pass as the changelog and the PR, before or alongside opening the MR to `main`.**
 
-**When the user says "create a report" (or similar), invoke the `monthly-report` skill** —
-`.claude/skills/monthly-report/SKILL.md`. It scaffolds the artifacts *and* fills them with measured
+Reports are numbered **parts** (`part1`, `part2`, `part3`, …) in shipping order — **not keyed to
+calendar time**. Two features can ship in the same week; each still gets its own part, never a
+shared folder (this replaced an earlier calendar-month-keyed scheme that forced exactly that
+collision once — see `docs/conventions/part-reports.md`'s "Note on history").
+
+**When the user says "create a report" (or similar), invoke the `part-report` skill** —
+`.claude/skills/part-report/SKILL.md`. It scaffolds the artifacts *and* fills them with measured
 evidence. Do not just run the scaffold and call it done: it produces two empty skeletons, and a
 report is not created until §5 embeds real code, §6 carries measured numbers, and §8 separates what
 was run against the real app from what was deferred.
@@ -55,31 +60,31 @@ was run against the real app from what was deferred.
 The scaffold alone, if you need it directly:
 
 ```bash
-make report                              # current month, since the last release tag
-make report MONTH=2026-09 FROM=v0.2.0    # explicit month / range
+make report                       # next unused part number, since the last release tag
+make report PART=4 FROM=v0.3.0    # explicit part / range
 ```
 
-That produces **exactly three files** — nothing else belongs in the month's folder unless it is a
+That produces **exactly three files** — nothing else belongs in the part's folder unless it is a
 standalone evidence file backing a specific claim:
 
 | File | What it is |
 |---|---|
-| `reports/<M>/exports/full-report.md` | the report — what we did, 11 sections |
-| `reports/<M>/15-patch.md` | the patch info — per-area stats (auto-filled) + notable hunks |
-| `reports/<M>/diffs/code.diff` | the code changes — raw git diff, regenerated every run |
+| `reports/part<N>/exports/full-report.md` | the report — what we did, 11 sections |
+| `reports/part<N>/15-patch.md` | the patch info — per-area stats (auto-filled) + notable hunks |
+| `reports/part<N>/diffs/code.diff` | the code changes — raw git diff, regenerated every run |
 
 The two prose files are seeded once and never overwritten; the diff always is, so re-run at ship
 time to match what actually shipped.
 
 - Convention, required sections, honesty rules:
-  [`docs/conventions/monthly-reports.md`](docs/conventions/monthly-reports.md)
-- Reference example: [`reports/2026-08/`](reports/2026-08/)
+  [`docs/conventions/part-reports.md`](docs/conventions/part-reports.md)
+- Reference examples: [`reports/part2/`](reports/part2/), [`reports/part3/`](reports/part3/)
 
 Do not defer the report until after the merge — the review findings and measured numbers that make
 it worth having are freshest at ship time. Non-negotiables: §5 embeds **real source code** with its
 comments and **states its own coverage** (what fraction of the diff it shows); §6's NFR table
 carries **measured** values or says "unmeasured"; §8 separates what was run against the **real app**
-from what was deferred, with the reason; §11 restates debts carried from earlier months until they
+from what was deferred, with the reason; §11 restates debts carried from earlier parts until they
 are actually cleared.
 
 ## Writing rules

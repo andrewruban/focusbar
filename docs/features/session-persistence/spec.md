@@ -286,7 +286,7 @@ presents an unsaved session as a protected one.
   write), by the `v0.2.0` tag.
 - **Dogfood data-loss incidents** — baseline: n/a, target: 0 self-reported lost or duplicated
   sessions across **≥ 7 consecutive days of daily use** immediately before the `v0.2.0` tag, logged
-  as they happen in `reports/2026-08/work-log.md` (a full dogfood month does not fit inside the month
+  as they happen in `reports/part2/work-log.md` (a full dogfood month does not fit inside the month
   the feature is built in — the honest window is the last week).
 
 ## 8. Open questions

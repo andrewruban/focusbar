@@ -45,11 +45,11 @@ focusbar/
     user-guide/
     troubleshooting/
   reports/
-    YYYY-MM/                  # 00–14 + work-log.md + diffs/ test-results/ deployment-logs/ diagrams/ exports/
+    partN/                    # exports/full-report.md + 15-patch.md + diffs/code.diff — EXISTS (part1-3), shape superseded, see below
   scripts/
     dev/                      # run / build / format helpers (wraps Makefile)
     release/                  # build-sign-notarize-dmg, appcast
-    reports/                  # create-monthly-report.sh, collect-evidence.sh
+    reports/                  # create-part-report.sh, collect-evidence.sh
   CHANGELOG.md   ROADMAP.md   README.md   Makefile(EXISTS)   .gitignore(EXISTS)
 ```
 
@@ -108,7 +108,7 @@ Legend for per-month blocks: **Core** = `FocusCore` engine; **App** = SwiftUI/Ap
 
 ### Month 1 — `v0.1.0` — Menu-bar MVP
 
-- **Status:** ✅ shipped — PR #1 merged, `v0.1.0` tagged & pushed, report consolidated at `reports/2026-07/exports/full-report.md`. `App/FocusBar` target, 45 app tests, full loop drivable. See `docs/features/menu-bar-mvp/` + `CHANGELOG.md`.
+- **Status:** ✅ shipped — PR #1 merged, `v0.1.0` tagged & pushed, report consolidated at `reports/part1/exports/full-report.md`. `App/FocusBar` target, 45 app tests, full loop drivable. See `docs/features/menu-bar-mvp/` + `CHANGELOG.md`.
 - **Goal:** turn the finished engine into a clickable menu-bar app that runs a full focus→overtime session by hand.
 - **Product scope:** menu-bar timer + popover controls. No persistence, presets, or notifications yet.
 - **Features:** (1) XcodeGen `project.yml` + `App/FocusBar` target; (2) `MenuBarExtra` status item; (3) host loop (`DispatchSourceTimer` → `engine.tick(now)` @ 1 s); (4) popover Start/Pause/Resume/Reset; (5) menu-bar title formatting per state; (6) distinct overtime indicator `+mm:ss`; (7) invalid-duration guard surfaced in UI (AC-07).
@@ -133,7 +133,7 @@ Legend for per-month blocks: **Core** = `FocusCore` engine; **App** = SwiftUI/Ap
 - **DevOps:** CI job runs restore-scenario suite.
 - **Tests:** restore matrix (idle/focus/overtime/paused/break/awaitingNext × expired/not), clock-backward, long-sleep; relaunch integration test.
 - **Docs:** `docs/features/session-persistence/` (SDD), ERD in `diagrams/`.
-- **Required report files:** full `reports/2026-08/`, emphasis on `05-persistence-changes.md`, `08-security-reliability.md`.
+- **Required report files:** full `reports/part2/` (§4/§8 carry the persistence-change and security/sandbox material this line originally split into separate numbered files — see `docs/conventions/part-reports.md`'s "Note on history" for why those never shipped as separate files).
 - **Evidence:** migration files, restore-matrix test report, `diffs/persistence.diff`, relaunch demo log, `v0.2.0` tag.
 - **Expected report volume:** ✅ ≥15pp.
 
@@ -270,6 +270,15 @@ chore(ci): add build+test workflow
 ```
 
 ## Monthly Report Workflow
+
+> **Superseded.** This section and the two below it (`Monthly Report Template`, `Shell Script:
+> create-monthly-report.sh`) describe the original v1 plan's 15-numbered-file report shape, keyed
+> to calendar month. Neither shipped that way: both the numbered-file split and the calendar-month
+> keying were dropped before Part 1's report was written, and the script this section names was
+> renamed and rewritten as part-numbered. The live convention is
+> [`docs/conventions/part-reports.md`](docs/conventions/part-reports.md); the live script is
+> `scripts/reports/create-part-report.sh`. Left here for the historical record of the original plan,
+> not as current instructions — follow the convention doc, not this section.
 
 1. `git log <last-tag>..HEAD --oneline` → commit list → `14-evidence-index.md`.
 2. `gh pr list --state merged --search "merged:YYYY-MM"` → PR list.

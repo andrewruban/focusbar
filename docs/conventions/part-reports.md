@@ -1,7 +1,7 @@
-# Convention — the monthly technical report
+# Convention — the release part report
 
-**Rule: every month that ships a feature gets a report. Writing it is part of shipping, not
-something that happens afterwards if there's time.**
+**Rule: every shipped feature/release gets a report. Writing it is part of shipping, not something
+that happens afterwards if there's time.**
 
 The report is the project's durable record of *what shipped and why*. Commits say what changed;
 the spec says what was intended; the report is the only artifact that says **what actually
@@ -17,85 +17,98 @@ Do not defer it to "after the merge." A report written after the fact loses exac
 that makes it worth having: the review findings are stale, the measured numbers have to be
 re-derived, and the honest account of what was hard has already faded.
 
-If a month ships more than one feature, they share one report — the report is keyed to the month
-and the release, not to the feature.
+**Every feature/release gets its own part — never shared, however close together they ship.**
+Parts are numbered sequentially (part1, part2, part3, …) by the order features ship, **not keyed
+to calendar time**: two features can merge in the same week (as parts 2 and 3 both did, in August
+2026) and each still gets its own folder. This replaced an earlier calendar-month-keyed convention
+(`reports/<YYYY-MM>/`) that forced two unrelated features to share one report the one time it
+happened — see the "Note on history" below.
 
 ## Where it goes
 
 ### The canonical artifact set — three files
 
-Every month produces **the same three files, no more**. `2026-08` is the reference implementation.
+Every part produces **the same three files, no more**. `part2`/`part3` are the reference
+implementation.
 
 ```
-reports/<YYYY-MM>/
+reports/part<N>/
 ├── exports/full-report.md     the report — what we did, 11 sections
 ├── 15-patch.md               the patch info — per-area stats + notable hunks
-└── diffs/code.diff           the code changes — raw git diff of the month
+└── diffs/code.diff           the code changes — raw git diff of this part's range
 ```
 
 Anything else in the folder is a **standalone evidence file**, added only when a specific claim
-needs backing (e.g. `ac-08-sandbox-container-evidence.md`, which records a verification run that
-would not otherwise be reproducible). Do not scaffold empty `test-results/`, `diagrams/`, or
-per-area diff folders — an empty directory is not evidence, it is noise.
+needs backing (e.g. `ac-08-sandbox-container-evidence.md` in `reports/part2/`, which records a
+verification run that would not otherwise be reproducible). Do not scaffold empty `test-results/`,
+`diagrams/`, or per-area diff folders — an empty directory is not evidence, it is noise.
 
 ### Generating it
 
-**With Claude Code**, say *"create a report"* — the `monthly-report` skill
-(`.claude/skills/monthly-report/SKILL.md`) scaffolds the artifacts, gathers the evidence itself
+**With Claude Code**, say *"create a report"* — the `part-report` skill
+(`.claude/skills/part-report/SKILL.md`) scaffolds the artifacts, gathers the evidence itself
 (re-runs the gate, extracts the measured NFR figures, reads the review records, computes diff
 coverage), drafts all eleven sections, and closes by stating what is still owed.
 
 **By hand**, one command produces all three:
 
 ```bash
-make report                              # current month, since the last release tag
-make report MONTH=2026-09 FROM=v0.2.0    # explicit month / range
+make report                     # next unused part number, since the last release tag
+make report PART=4 FROM=v0.3.0  # explicit part / range
 ```
 
-(`make report` wraps `./scripts/reports/create-monthly-report.sh <YYYY-MM> [FROM] [TO]`, which you
-can also call directly.) `MONTH` defaults to the current month, `FROM` to the previous release tag,
-`TO` to `HEAD`.
+(`make report` wraps `./scripts/reports/create-part-report.sh <PART> [FROM] [TO]`, which you can
+also call directly — `PART` accepts a bare number or a `partN` spelling.) `PART` defaults to the
+next number not already used under `reports/`, `FROM` to the previous release tag, `TO` to `HEAD`.
 
 - `full-report.md` and `15-patch.md` are **seeded once and never overwritten** — safe to re-run.
 - `diffs/code.diff` is **always regenerated**, because a stale archived diff is worse than none.
 - `15-patch.md`'s per-area stat table is **auto-filled** from `git diff --shortstat` at scaffold
   time, so the numbers start correct.
 
-Re-run it freely as the month progresses, and once more at ship time so the archived diff matches
+Re-run it freely as the part progresses, and once more at ship time so the archived diff matches
 what actually shipped. The report skeleton carries the section-by-section bar as inline comments,
 so filling it in is transcription plus judgement, not archaeology.
 
 The diff is scoped to `App/`, `Packages/`, `project.yml`, `Makefile` — the project's own source.
-It deliberately excludes `reports/`, since an unscoped diff would archive the previous run's own
+It deliberately excludes `reports/`, since an unscoped diff would archive a previous run's own
 output and compound on every regeneration (measured: 31 k → 69 k lines in one re-run).
 
 ### Why the archived diff is required
 
 The report's §5 embeds *curated* code — the hunks that carry a decision — which is typically
-10–20 % of what changed (2026-08: 637 of 6 306 lines). That is the right ratio for reading and the
-wrong one for the record. A year later the question is often *"what exactly changed that month"*,
-and `git diff <prev-tag>..<tag>` stops being convenient once the tags are buried under a rewritten
-history, a squashed merge, or a repo move. The diff is cheap to store and impossible to reconstruct
-faithfully later — so it is committed, not left to git archaeology.
+5–20 % of what changed (part2: 637 of 6 306 lines, ~10 %; part3: 368 of ~8 300 lines, ~4.4 %, being
+even more test-weighted). That is the right ratio for reading and the wrong one for the record. A
+year later the question is often *"what exactly changed in that part"*, and `git diff
+<prev-tag>..<tag>` stops being convenient once the tags are buried under a rewritten history, a
+squashed merge, or a repo move. The diff is cheap to store and impossible to reconstruct faithfully
+later — so it is committed, not left to git archaeology.
 
 Do **not** paste thousands of diff lines into `full-report.md`; it destroys the document's
 readability. `15-patch.md` is the bridge: the per-area stat table plus a "notable hunks" list
 pointing into the `.diff` files.
 
-> **Note on history.** Before 2026-08 the scaffold emitted 15 numbered section files that were
-> meant to be consolidated by hand. Neither month kept them — both consolidated to a single
-> `exports/full-report.md` — so the script now generates that shape directly. If you find a
-> `NN-*.md` file in an old month, it is a relic, not the convention.
+> **Note on history.** Before August 2026 the scaffold emitted 15 numbered section files that were
+> meant to be consolidated by hand; neither of the first two reports kept them — both consolidated
+> to a single `exports/full-report.md` — so the script generates that shape directly. Separately,
+> reports were briefly keyed to calendar month (`reports/<YYYY-MM>/`) rather than to the release —
+> that shape forced `v0.2.0` (session-persistence) and `v0.3.0` (settings-presets) to share one
+> `reports/2026-08/` folder purely because both merged in the same August. That folder was split
+> back into `reports/part2/` and `reports/part3/` and the convention changed to the part-numbering
+> scheme described here, specifically so two features landing close together never have to share a
+> report again. If you find a `NN-*.md` file, or a `reports/<YYYY-MM>/` folder, it is a relic of one
+> of those two earlier shapes, not the current convention.
 
 ## What it must contain
 
-Follow the shape of [`reports/2026-08/exports/full-report.md`](../../reports/2026-08/exports/full-report.md)
-— currently the most complete example. The header block, then:
+Follow the shape of [`reports/part2/exports/full-report.md`](../../reports/part2/exports/full-report.md)
+or [`reports/part3/exports/full-report.md`](../../reports/part3/exports/full-report.md) — the two
+most complete examples. The header block, then:
 
 | § | Section | The bar it has to clear |
 |---|---|---|
-| 1 | Executive summary | Someone who missed the month understands what shipped and how it's proven, in under a minute |
-| 2 | Product goal & the problem | Why *this* month, and what breaks downstream if it doesn't land |
+| 1 | Executive summary | Someone who missed this part understands what shipped and how it's proven, in under a minute |
+| 2 | Product goal & the problem | Why *this* part, and what breaks downstream if it doesn't land |
 | 3 | AC delivered | A table: every acceptance criterion → the outcome → where it lives in code |
 | 4 | Architecture & key decisions | Each ADR in one line of *consequence*, not restated title. Include the module-boundary statement |
 | 5 | **Code — curated key sources** | The heart of the report. Real source, inline, with its comments |
@@ -104,14 +117,14 @@ Follow the shape of [`reports/2026-08/exports/full-report.md`](../../reports/202
 | 8 | Verification — it actually runs | What was exercised against the real app, and **what was deferred, with the reason** |
 | 9 | Release status | Merged + tagged, or explicitly not — plus anything blocking whoever opens the PR |
 | 10 | Evidence index | The table that lets someone re-derive every claim above |
-| 11 | Known issues & next month | Everything still owed, including debts carried from earlier months |
+| 11 | Known issues & what's next | Everything still owed, including debts carried from earlier parts |
 
 ### §5 is the point
 
 The report embeds **actual source code**, not a file list and not a summary of the code. Pick the
-sources that carry the month's real decisions — the atomic write, the race fix, the guard that took
-four rounds to get right — and paste them with their doc comments intact. The comments are usually
-the most valuable part: they record *why* the shape is what it is.
+sources that carry this part's real decisions — the atomic write, the race fix, the guard that took
+several rounds to get right — and paste them with their doc comments intact. The comments are
+usually the most valuable part: they record *why* the shape is what it is.
 
 This is what distinguishes the report from the changelog. The changelog tells a user what they can
 now do. The report tells a future engineer why the code looks like that.
@@ -123,13 +136,12 @@ Before calling it done, check that each of these appears somewhere:
 - any change to a **frozen or shared component** — these get shown in full, however small, precisely
   because they cross a boundary the project promised not to cross casually;
 - the **user-facing surface** — the view, the copy, the thing the user actually meets;
-- at least one **real test**, with its comments (Month 1 and Month 2 both make this the closing
-  subsection);
+- at least one **real test**, with its comments (parts 1–3 all make this a closing subsection);
 - the **build/config** change that turned the feature on.
 
-State the coverage honestly at the top of §5 — "embeds ~900 of 6 306 changed lines" — and link the
-archived diff for the rest. A reader who cannot tell whether they are seeing everything will assume
-they are, and be wrong.
+State the coverage honestly at the top of §5 — "embeds ~370 of 8 300 changed lines (~4.4 %), counted
+by lines inside fenced code blocks, not estimated" — and link the archived diff for the rest. A
+reader who cannot tell whether they are seeing everything will assume they are, and be wrong.
 
 ## Rules that keep it honest
 
@@ -137,18 +149,18 @@ they are, and be wrong.
    it and quote it. If a budget was not measured, say it is unmeasured; do not imply it passed.
 2. **Deferred work is named as deferred.** §8 must distinguish *verified against the running app*
    from *covered by tests only* from *not checked*. "Tests pass" is never written as "it works."
-3. **Debts carry forward until cleared.** An owed item from an earlier month gets restated in §11
-   every month until it is actually done, with the fact that it is overdue visible.
+3. **Debts carry forward until cleared.** An owed item from an earlier part gets restated in §11
+   every part until it is actually done, with the fact that it is overdue visible.
 4. **Status is the truth at write time.** If the PR is not open and the tag does not exist, §9 says
    so. A report that reads as shipped when it is not is worse than no report.
 5. **Cite by symbol, not by line number.** Line-number citations in prose go stale on the next edit.
    Name the function, the type, or the assertion message. (This rule was learned the expensive way —
-   see `2026-08` §7.)
+   see `reports/part2/` §7.)
 
 ## Why this rule exists
 
 FocusBar is built through an SDD pipeline that already produces a lot of per-feature paper — spec,
-SAD, ADRs, review records. None of it is written from the vantage point of *the month is over, what
+SAD, ADRs, review records. None of it is written from the vantage point of *this part is over, what
 do we actually have?* The report is the only place the project answers that, and the only place the
-uncomfortable answers (22 review rounds; the dogfood window never ran; the click-through smoke test
-owed since July) are collected where they cannot be quietly dropped.
+uncomfortable answers (22 and 17 review rounds; the dogfood window never ran; the click-through
+smoke test owed since Part 1) are collected where they cannot be quietly dropped.

@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
 #
-# collect-evidence.sh — gather a month's verifiable evidence for the FocusBar report.
+# collect-evidence.sh — gather a release part's verifiable evidence for the FocusBar report.
 #
-# Usage:  ./scripts/reports/collect-evidence.sh YYYY-MM [FROM] [TO]
-# Example:./scripts/reports/collect-evidence.sh 2026-08 v0.1.0 HEAD
+# NOTE: legacy/unused by the current single-file report convention (docs/conventions/
+# part-reports.md) — kept for the day workflow automation is picked back up (ROADMAP.md
+# §"Automate evidence collection"), updated here only so the PART rename doesn't leave it
+# calling a script that no longer exists. Not wired into `make report` or the `part-report`
+# skill; run by hand only.
 #
-# Automates Monthly Report Workflow steps 1–6 (ROADMAP.md):
+# Usage:  ./scripts/reports/collect-evidence.sh PART [FROM] [TO]
+# Example:./scripts/reports/collect-evidence.sh 3 v0.2.0 HEAD
+#
+# Automates the evidence-collection steps ROADMAP.md describes:
 #   1. commit list (FROM..TO)                → commit-list.txt
-#   2. merged PRs in the month (needs `gh`)  → merged-prs.txt
+#   2. merged PRs in range (needs `gh`)      → merged-prs.txt
 #   3. CHANGELOG.md                          → manual — reminder printed at the end
 #   4. per-area diffs + full patch           → diffs/{core,app,docs,devops,full}.diff
 #   5. FocusCore tests (+coverage) and, when → test-results/
@@ -17,26 +23,27 @@
 # FROM defaults to the nearest tag before TO (the previous release); TO defaults
 # to HEAD. FROM is exclusive, per git range semantics.
 #
-# Unlike create-monthly-report.sh, generated evidence files ARE overwritten on
-# re-run — collection is meant to be repeated until the month is tagged. The
+# Unlike create-part-report.sh, generated evidence files ARE overwritten on
+# re-run — collection is meant to be repeated until the part is tagged. The
 # seeded report .md files are never touched. Test failures are recorded, not
 # hidden, and do not abort the remaining steps.
 #
 set -euo pipefail
 
-MONTH="${1:-}"
-if [[ -z "$MONTH" ]]; then
-  echo "usage: $0 YYYY-MM [FROM] [TO]" >&2
+PART="${1:-}"
+if [[ -z "$PART" ]]; then
+  echo "usage: $0 PART [FROM] [TO]" >&2
   exit 2
 fi
-if [[ ! "$MONTH" =~ ^[0-9]{4}-[0-9]{2}$ ]]; then
-  echo "error: month must be YYYY-MM (got '$MONTH')" >&2
+PART="${PART#part}"
+if [[ ! "$PART" =~ ^[0-9]+$ ]]; then
+  echo "error: PART must be a positive integer, optionally prefixed 'part' (got '$1')" >&2
   exit 2
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-DIR="$ROOT/reports/$MONTH"
+DIR="$ROOT/reports/part$PART"
 cd "$ROOT"
 
 TO="${3:-HEAD}"
@@ -52,10 +59,10 @@ else
   FROM="$(git describe --tags --abbrev=0 "$TO" 2>/dev/null || git rev-list --max-parents=0 "$TO" | tail -1)"
 fi
 
-echo "== collect-evidence: $MONTH  range: $FROM..$TO"
+echo "== collect-evidence: part$PART  range: $FROM..$TO"
 
-# Scaffold the month dir if needed (idempotent, never overwrites).
-"$SCRIPT_DIR/create-monthly-report.sh" "$MONTH" >/dev/null
+# Scaffold the part dir if needed (idempotent, never overwrites).
+"$SCRIPT_DIR/create-part-report.sh" "$PART" >/dev/null
 FAILURES=0
 
 # -- 1. commit list ------------------------------------------------------------
@@ -66,8 +73,12 @@ FAILURES=0
 echo "write $DIR/commit-list.txt ($(git rev-list --count "$FROM..$TO") commits)"
 
 # -- 2. merged PRs -------------------------------------------------------------
+# Parts aren't calendar-keyed, so the search filters by FROM's commit date onward rather
+# than a YYYY-MM string — an approximation (PRs merged before FROM but after some earlier
+# date could slip in on a fast-moving repo); good enough for a manual sanity check.
 if command -v gh >/dev/null 2>&1; then
-  if gh pr list --state merged --search "merged:$MONTH" \
+  FROM_DATE="$(git log -1 --format=%cd --date=short "$FROM" 2>/dev/null || echo "1970-01-01")"
+  if gh pr list --state merged --search "merged:>=$FROM_DATE" \
        --json number,title,mergedAt,url \
        --template '{{range .}}#{{.number}}  {{.mergedAt}}  {{.title}}  {{.url}}{{"\n"}}{{end}}' \
        > "$DIR/merged-prs.txt" 2>/dev/null; then
@@ -86,7 +97,7 @@ diff_area() {
   echo "write $DIR/diffs/$name.diff ($(grep -c '^diff --git' "$DIR/diffs/$name.diff" || true) files)"
 }
 # Per-area breakdowns only. `code.diff` and `full.diff` — the two ARCHIVED artifacts the report's
-# §5/§10 link — are owned by create-monthly-report.sh (already run above), so they are not
+# §5/§10 link — are owned by create-part-report.sh (already run above), so they are not
 # regenerated here with a different scope under the same names.
 diff_area core   Packages/FocusCore
 diff_area app    App project.yml
@@ -143,10 +154,10 @@ else
 fi
 
 echo
-echo "== done. Manual steps remaining (docs/conventions/monthly-reports.md):"
+echo "== done. Manual steps remaining (docs/conventions/part-reports.md):"
 echo "   - update CHANGELOG.md (Added / Changed / Fixed / Removed)"
-echo "   - fill reports/$MONTH/exports/full-report.md — §5 coverage numbers from diffs/stat.txt"
-echo "   - fill reports/$MONTH/15-patch.md — stat table + notable hunks"
+echo "   - fill reports/part$PART/exports/full-report.md — §5 coverage numbers from diffs/stat.txt"
+echo "   - fill reports/part$PART/15-patch.md — stat table + notable hunks"
 echo "   - §8 must state what was run against the REAL app vs what was deferred, with the reason"
 if [[ "$FAILURES" -ne 0 ]]; then
   echo "   ⚠ some test runs FAILED — logs in $DIR/test-results/ record the real state"

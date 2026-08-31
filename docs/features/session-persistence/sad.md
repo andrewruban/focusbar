@@ -418,7 +418,7 @@ out of scope). "Deployment" for this feature means two things only: the app now 
 **Monitoring.** Deliberately none at runtime. Spec N4 forbids network, so there is no telemetry, no
 crash reporting and no remote metric — and inventing one here would contradict the constraint. The
 substitutes are honest and stated in the spec: the automated suites (restore matrix, crash injection,
-write-count assertions) and the ≥7-day dogfood log in `reports/2026-08/work-log.md` (spec §7).
+write-count assertions) and the ≥7-day dogfood log in `reports/part2/work-log.md` (spec §7).
 The only runtime signal that reaches a human is the AC-10 notice after two consecutive failed writes —
 which is a *user-facing* signal, not an operational one.
 

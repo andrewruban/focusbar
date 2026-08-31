@@ -13,7 +13,7 @@ feature_size: "M"
 > `docs/features/session-persistence/CONTEXT.md`.
 > **Reference module / docs / channels used:** `focusbar_v1_plan.md` §5 (F3, F4, F5, F12, R10, R17–R19)
 > · `ROADMAP.md` Month 3 · `docs/architecture-map.md` · `docs/features/timer-core/contracts/public-api.md`
-> (the frozen engine contract) · `docs/features/session-persistence/spec.md` · `reports/2026-08/exports/full-report.md` §11
+> (the frozen engine contract) · `docs/features/session-persistence/spec.md` · `reports/part2/exports/full-report.md` §11
 > · the shipped seam `AppSettings.mvpDefaults(focusDuration:)` in the app's `SessionController`.
 
 ## 1. Context

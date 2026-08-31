@@ -1,9 +1,11 @@
-# FocusBar — Monthly Technical Report — 2026-07
+# FocusBar — Technical Report — Part 1
 
 > **Milestone:** `v0.1.0` — **"Menu-bar MVP"** · **Status:** SHIPPED (merged to `main`, tag `v0.1.0`)
 > **Feature:** `menu-bar-mvp` · **Size:** S · **Surface:** `desktop-app`
 > **Head:** `02b34f8` (Merge PR #1) · **Feature range:** `1c67ad9..0d7cd50` (15 commits)
-> This single file **is** the month's report — narrative + the curated key source code inline.
+> This single file **is** this part's report — narrative + the curated key source code inline. Parts
+> are numbered per shipped feature/release, not keyed to calendar time — see
+> `docs/conventions/part-reports.md`.
 
 ---
 
@@ -855,8 +857,8 @@ Beyond green tests, the real app was built and launched:
 
 ---
 
-## 11. Known issues & next month
+## 11. Known issues & what's next
 
 - **Owed before a public `v0.1.0` build:** the on-screen e2e-through-UI smoke test (§8).
 - **In-memory only:** quitting mid-session loses it (documented non-goal N1).
-- **Next — Month 2 `v0.2.0` — Persistence & restore (trust gate):** wire the engine's existing `reconcile(snapshot, now)` to real persisted snapshots (SwiftData) so kill/relaunch and sleep/wake restore the correct state. The tick-loop + observation seam shipped this month is the foundation it builds on.
+- **Next — Part 2, `v0.2.0` — Persistence & restore (trust gate):** wire the engine's existing `reconcile(snapshot, now)` to real persisted snapshots (SwiftData) so kill/relaunch and sleep/wake restore the correct state. The tick-loop + observation seam shipped this part is the foundation it builds on.

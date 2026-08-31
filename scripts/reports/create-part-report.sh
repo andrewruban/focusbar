@@ -1,22 +1,21 @@
 #!/usr/bin/env bash
 #
-# create-monthly-report.sh — scaffold a month's report artifacts for FocusBar.
+# create-part-report.sh — scaffold a release part's report artifacts for FocusBar.
 #
-# Usage:  ./scripts/reports/create-monthly-report.sh YYYY-MM [FROM] [TO]
-# Example:./scripts/reports/create-monthly-report.sh 2026-09 v0.2.0 HEAD
+# Usage:  ./scripts/reports/create-part-report.sh PART [FROM] [TO]
+# Example:./scripts/reports/create-part-report.sh 4 v0.3.0 HEAD
 #
-# Produces the canonical artifact set defined in docs/conventions/monthly-reports.md —
-# the shape 2026-08 established:
+# Produces the canonical artifact set defined in docs/conventions/part-reports.md.
+# One part per shipped feature/release, numbered sequentially — NOT keyed to calendar
+# time. More than one feature can ship in the same calendar month (parts 2 and 3 both
+# shipped in August 2026); each still gets its own part, never a shared folder.
 #
-#   reports/<M>/exports/full-report.md   the narrative record (11 sections)   [seeded once]
-#   reports/<M>/15-patch.md              the patch map: stats + notable hunks [seeded once]
-#   reports/<M>/work-log.md              weekly log + the dogfood window      [seeded once]
-#   reports/<M>/diffs/code.diff          archived source diff                 [REGENERATED]
-#   reports/<M>/diffs/full.diff          archived diff incl. docs             [REGENERATED]
-#   reports/<M>/diffs/stat.txt           per-area stat table                  [REGENERATED]
+#   reports/partN/exports/full-report.md   the narrative record (11 sections)   [seeded once]
+#   reports/partN/15-patch.md              the patch map: stats + notable hunks [seeded once]
+#   reports/partN/diffs/code.diff          archived source diff                 [REGENERATED]
 #
 # Prose files are seeded once and NEVER overwritten — re-running is safe and is the
-# intended way to refresh the diffs as the month progresses. The diffs are always
+# intended way to refresh the diff as the part progresses. The diff is always
 # regenerated, because a stale archived diff is worse than none.
 #
 # FROM defaults to the previous release tag; TO defaults to HEAD. FROM is exclusive,
@@ -24,19 +23,21 @@
 #
 set -euo pipefail
 
-MONTH="${1:-}"
-if [[ -z "$MONTH" ]]; then
-  echo "usage: $0 YYYY-MM [FROM] [TO]" >&2
+PART="${1:-}"
+if [[ -z "$PART" ]]; then
+  echo "usage: $0 PART [FROM] [TO]" >&2
   exit 2
 fi
-if [[ ! "$MONTH" =~ ^[0-9]{4}-[0-9]{2}$ ]]; then
-  echo "error: month must be YYYY-MM (got '$MONTH')" >&2
+# Accept a bare number ("4") or a "partN" spelling ("part4") — normalize to the number.
+PART="${PART#part}"
+if [[ ! "$PART" =~ ^[0-9]+$ ]]; then
+  echo "error: PART must be a positive integer, optionally prefixed 'part' (got '$1')" >&2
   exit 2
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-DIR="$ROOT/reports/$MONTH"
+DIR="$ROOT/reports/part$PART"
 cd "$ROOT"
 
 TO="${3:-HEAD}"
@@ -50,7 +51,7 @@ fi
 
 mkdir -p "$DIR"/{exports,diffs}
 
-echo "== monthly report scaffold: $MONTH   range: $FROM..$TO"
+echo "== part report scaffold: part$PART   range: $FROM..$TO"
 
 # --- seed <path> — write only if absent; body arrives on stdin -----------------
 seed() {
@@ -66,25 +67,27 @@ seed() {
 
 # --- the report ---------------------------------------------------------------
 seed "$DIR/exports/full-report.md" <<EOF
-# FocusBar — Monthly Technical Report — $MONTH
+# FocusBar — Technical Report — Part $PART
 
 > **Milestone:** \`vX.Y.Z\` — **"<name>"** · **Status:** <SHIPPED (merged + tagged) | REVIEWED, READY TO SHIP — not yet merged>
 > **Feature:** \`<slug>\` · **Size:** <XS-XL> · **Surface:** \`<surface>\`
 > **Head:** \`<sha>\` · **Feature range:** \`$FROM..<sha>\`
-> This single file **is** the month's report — narrative + the curated key source code inline.
+> This single file **is** this part's report — narrative + the curated key source code inline. Parts
+> are numbered per shipped feature/release, not keyed to calendar time — see
+> \`docs/conventions/part-reports.md\`.
 
 ---
 
 ## 1. Executive summary
 
-<!-- Someone who missed the month understands what shipped and how it's proven, in under a minute.
+<!-- Someone who missed this part understands what shipped and how it's proven, in under a minute.
      Lead with what changed for the user, then: how it's proven, the review verdict, the NFR headline. -->
 
 ---
 
 ## 2. Product goal & the problem
 
-<!-- Why THIS month, and what breaks downstream if it doesn't land. State the committed approach
+<!-- Why THIS part, and what breaks downstream if it doesn't land. State the committed approach
      and the constraint that shaped it. -->
 
 ---
@@ -110,19 +113,20 @@ seed "$DIR/exports/full-report.md" <<EOF
 ## 5. Code — curated key sources
 
 > **Coverage — read this before assuming you're seeing everything.** This section embeds
-> **<N> of the month's <M> changed source lines (~<P> %)** — the hunks that carry a decision.
-> **The complete diff is archived**: [\`../diffs/code.diff\`](../diffs/code.diff) and
-> [\`../diffs/full.diff\`](../diffs/full.diff), mapped in [\`../15-patch.md\`](../15-patch.md).
+> **<N> of this part's <M> changed source lines (~<P> %)** — the hunks that carry a decision.
+> **The complete diff is archived**: [\`../diffs/code.diff\`](../diffs/code.diff), mapped in
+> [\`../15-patch.md\`](../15-patch.md).
 
 <!-- The heart of the report: REAL source with its doc comments intact, not summaries.
      Curation is fine; unrepresented CATEGORIES are not. Before calling §5 done, confirm each of
-     these appears somewhere (see docs/conventions/monthly-reports.md):
+     these appears somewhere (see docs/conventions/part-reports.md):
        - every new module/package
        - any change to a frozen or shared component (show in full, however small)
        - the user-facing surface — the view, the copy
        - at least one real test, with its comments
        - the build/config change that turned the feature on
-     Get the coverage numbers from: reports/$MONTH/diffs/stat.txt -->
+     Get the coverage numbers from the per-area table this script prints, or by counting lines
+     inside fenced code blocks in this section once it's drafted. -->
 
 ### 5.1 <title>
 
@@ -144,7 +148,7 @@ seed "$DIR/exports/full-report.md" <<EOF
 ## 7. Independent review
 
 <!-- Rounds and verdicts, the substantive defects (a table), and WHY it took the rounds it did.
-     This section is where the month is honest about what went wrong. -->
+     This section is where the part is honest about what went wrong. -->
 
 ---
 
@@ -177,28 +181,28 @@ seed "$DIR/exports/full-report.md" <<EOF
 
 | Item | Value |
 |------|-------|
-| Archived patch | [\`../diffs/code.diff\`](../diffs/code.diff) · [\`../diffs/full.diff\`](../diffs/full.diff) · [\`../15-patch.md\`](../15-patch.md) |
+| Archived patch | [\`../diffs/code.diff\`](../diffs/code.diff) · [\`../15-patch.md\`](../15-patch.md) |
 | Gate | |
 
 ---
 
-## 11. Known issues & next month
+## 11. Known issues & what's next
 
-<!-- Everything still owed, INCLUDING debts carried from earlier months — restated every month
+<!-- Everything still owed, INCLUDING debts carried from earlier parts — restated every part
      until actually cleared, with the fact that they are overdue visible. -->
 
 **Owed / open — carried forward:**
 
-**Next month:**
+**Next — Part $((PART + 1)):**
 EOF
 
 # --- the code diff: always regenerated ----------------------------------------
-# Only the project's own source. The archived diff itself lives under reports/<M>/diffs/, so it is
-# never in scope — an unfiltered diff would embed the previous run's output and compound on every
-# regeneration (observed: 31k -> 69k lines in a single re-run before this was scoped down).
+# Only the project's own source. The archived diff itself lives under reports/partN/diffs/, so it
+# is never in scope — an unfiltered diff would embed a previous run's own output and compound on
+# every regeneration (observed: 31k -> 69k lines in a single re-run before this was scoped down).
 git diff "$FROM..$TO" -- App Packages project.yml Makefile > "$DIR/diffs/code.diff"
 CODE_LINES=$(wc -l < "$DIR/diffs/code.diff" | tr -d ' ')
-echo "write reports/$MONTH/diffs/code.diff ($CODE_LINES lines)"
+echo "write reports/part$PART/diffs/code.diff ($CODE_LINES lines)"
 
 # --- per-area stat, for the patch map's table ---------------------------------
 # `git diff --shortstat` -> "N files changed, I insertions(+), D deletions(-)"; pull out the numbers.
@@ -223,10 +227,10 @@ SOURCE_TOTAL=$(git diff "$FROM..$TO" --shortstat -- App Packages project.yml Mak
 
 # --- the patch map ------------------------------------------------------------
 seed "$DIR/15-patch.md" <<EOF
-# Code Patch — $MONTH
+# Code Patch — Part $PART
 
 > **Version:** \`vX.Y.Z\` · **Range:** \`$FROM..<sha>\`
-> The month's code changes, archived as a raw diff alongside this file.
+> This part's code changes, archived as a raw diff alongside this file.
 
 The patch is **not inlined here** — at $CODE_LINES lines it would drown the document. It lives at
 [\`diffs/code.diff\`](diffs/code.diff); this file is the map to it.
@@ -234,7 +238,7 @@ The patch is **not inlined here** — at $CODE_LINES lines it would drown the do
 ## How to (re)generate
 
 \`\`\`bash
-./scripts/reports/create-monthly-report.sh $MONTH $FROM <tag-or-HEAD>
+./scripts/reports/create-part-report.sh $PART $FROM <tag-or-HEAD>
 \`\`\`
 
 Re-running never touches this file or the report — only the diff is refreshed.
@@ -261,7 +265,7 @@ EOF
 
 echo
 echo "== done. Three artifacts:"
-echo "   reports/$MONTH/exports/full-report.md   the report — fill it"
-echo "   reports/$MONTH/15-patch.md              patch info — stat table pre-filled, annotate hunks"
-echo "   reports/$MONTH/diffs/code.diff          the code changes — generated"
-echo "   convention: docs/conventions/monthly-reports.md"
+echo "   reports/part$PART/exports/full-report.md   the report — fill it"
+echo "   reports/part$PART/15-patch.md              patch info — stat table pre-filled, annotate hunks"
+echo "   reports/part$PART/diffs/code.diff           the code changes — generated"
+echo "   convention: docs/conventions/part-reports.md"

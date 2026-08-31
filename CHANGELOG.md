@@ -95,7 +95,7 @@ failing writes surface as plain, dismissable notices rather than silent loss.
 
 ### Deployment Notes
 - Runnable app, unchanged entrypoint. Verify: `make vet && make test`; a signed, sandboxed build
-  confirms AC-08 (`reports/2026-08/ac-08-sandbox-container-evidence.md`).
+  confirms AC-08 (`reports/part2/ac-08-sandbox-container-evidence.md`).
 
 ### Rollback Plan
 - Revert the branch. The store is additive and lives only in the per-device App Sandbox container —
@@ -135,7 +135,7 @@ The first runnable, clickable FocusBar: a menu-bar surface over the frozen `time
 
 ## [v0.0.1] — 2026-07-05 — "Timer Core & Project Foundation"
 
-Foundation milestone: a tested headless engine + project substrate, not yet an installable app (see `reports/2026-07/`).
+Foundation milestone: a tested headless engine + project substrate, not yet an installable app (see `reports/part1/`).
 
 ### Added
 - `timer-core` headless engine (`FocusCore`): state machine (`idle`/`focus`/`overtime`/`breakRunning`/`paused`/`awaitingNext`), overtime-as-state, pause/resume, cycle sequencing, early-end/finish/convert, deterministic `reconcile(snapshot, now)`, snapshot emit.

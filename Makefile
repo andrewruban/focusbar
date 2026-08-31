@@ -91,19 +91,22 @@ PRODUCTS_DIR    = $(shell $(BUILD_SETTINGS) 2>/dev/null | grep -m1 " BUILT_PRODU
 app-path:
 	@echo "$(PRODUCTS_DIR)/FocusBar.app"
 
-# --- Monthly report ----------------------------------------------------------
+# --- Release part report ------------------------------------------------------
 #
-# Scaffolds this month's three artifacts (report, patch map, code diff) — see
-# docs/conventions/monthly-reports.md. Defaults to the current month; override with
-# MONTH=YYYY-MM, and FROM/TO to pin the range (FROM defaults to the previous release tag).
+# Scaffolds this release part's three artifacts (report, patch map, code diff) — see
+# docs/conventions/part-reports.md. One part per shipped feature/release, numbered
+# sequentially — NOT keyed to calendar time, since more than one feature can ship in the
+# same month (parts 2 and 3 both shipped in August 2026). Defaults to the next unused part
+# number; override with PART=N, and FROM/TO to pin the range (FROM defaults to the
+# previous release tag).
 #
-#   make report                          # current month, since the last tag
-#   make report MONTH=2026-09 FROM=v0.2.0
+#   make report                     # next part number, since the last tag
+#   make report PART=4 FROM=v0.3.0
 #
 # Safe to re-run: the report and patch map are never overwritten, only the diff is refreshed.
-MONTH ?= $(shell date +%Y-%m)
+PART ?= $(shell n=1; while [ -d reports/part$$n ]; do n=$$((n+1)); done; echo $$n)
 report:
-	./scripts/reports/create-monthly-report.sh $(MONTH) $(FROM) $(TO)
+	./scripts/reports/create-part-report.sh $(PART) $(FROM) $(TO)
 
 # `run` builds AD-HOC SIGNED, deliberately — do not "simplify" this to a plain build.
 #
@@ -127,5 +130,5 @@ run:
 	@echo "store: ~/Library/Containers/com.focusbar.app/Data/Library/Application Support/"
 
 # Kept as the explicit name the AC-08 evidence doc refers to
-# (reports/2026-08/ac-08-sandbox-container-evidence.md). Same thing as `run`.
+# (reports/part2/ac-08-sandbox-container-evidence.md). Same thing as `run`.
 run-signed: run
