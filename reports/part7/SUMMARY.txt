@@ -1,1 +1,1 @@
-Settings presets (v0.3.0) -- code chunk 5 of 5 (no separate narrative; see part3). The remaining twelve smaller test files: validators, presets, the restore-matrix, the two new NFR benchmarks, and small touch-ups to five more Part-2 suites.
+Napisanie AUTORSKIE; Focused coverage for preset values, rhythm validation, settings restoration and persistence, degraded storage, UI support, and launch and migration latency.

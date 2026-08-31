@@ -1,1 +1,1 @@
-Menu-bar MVP (v0.1.0). The first runnable, clickable FocusBar: a macOS menu-bar surface (no Dock icon) over the frozen timer-core engine, with a popover that drives a full focus -> overtime -> break -> next cycle by hand. No persistence yet -- all state is in memory only.
+Napisanie AUTORSKIE; The first runnable, clickable FocusBar: a macOS menu-bar surface without a Dock icon, with a popover that drives a complete focus, overtime, break, and next-cycle flow.
