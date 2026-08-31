@@ -43,6 +43,44 @@ needs backing (e.g. `ac-08-sandbox-container-evidence.md` in `reports/part2/`, w
 verification run that would not otherwise be reproducible). Do not scaffold empty `test-results/`,
 `diagrams/`, or per-area diff folders — an empty directory is not evidence, it is noise.
 
+### When one feature's diff is too large for one part — split the CODE, not the narrative
+
+A feature whose diff is large enough that `diffs/code.diff` stops being a readable single sitting
+(target: **each chunk ≈15–20 A4 pages, roughly 1,300–2,000 diff lines at ~100 lines/page**) spans
+**multiple consecutive parts** — `settings-presets` (`v0.3.0`) is the reference example, spanning
+parts 3–7 (its 8,314-line diff split into five chunks by architecture layer: new modules, extensions
+to existing files, and three test groupings).
+
+**The narrative does not split.** One feature still gets exactly one 11-section report — write it
+in the *first* part number the feature occupies (`settings-presets`' narrative lives in `part3`,
+not duplicated across parts 4–7). Splitting the narrative into partial copies was considered and
+rejected: it would either duplicate the AC table/architecture/review-round account across every
+chunk (drift risk — the same finding restated five times, five chances for the copies to disagree)
+or truncate them arbitrarily (the AC table doesn't have a natural byte-1500 cut point). The whole
+point of §5's curation is *code read alongside its narrative* — detaching a diff chunk from the
+narrative that explains it defeats that.
+
+**Each subsequent part in the span gets only the code artifacts** — `15-patch.md` (a real patch
+map: per-file breakdown, notable hunks, regeneration command scoped to exactly that chunk's file
+list) and `diffs/code.diff` (that chunk's exact diff — the five chunks together reconstruct the
+whole feature's diff with **zero overlap and zero gaps**; verify this with `grep -c '^diff --git'`
+across the chunks vs. the unsplit range before calling the split done). `exports/full-report.md` in
+these parts is a short stub pointing back to the narrative part — not empty, not a duplicate, just
+enough to orient a reader who opened this folder directly.
+
+**Chunk boundaries follow architecture, not a blind line-count cut.** Never split a single file's
+diff across two parts. Group by logical cohesion first (new modules together, extensions to
+existing files together, tests grouped by what they exercise) and let the resulting sizes fall
+where they do — close to the 15–20pp target is the goal, not a hard requirement each chunk must hit
+exactly. The **first part's header** (`part3`'s, in the reference example) carries the index: a
+table of every chunk, its file count, its line count, and links to its diff — that table is the
+map a reader needs before diving into any individual chunk.
+
+This is the one exception to "every feature/release gets its own part" above: it does not mean the
+*feature* spans multiple parts conceptually (there is still exactly one `v0.3.0`, one PR, one
+narrative) — only that its *code archive* does, for the same reason `15-patch.md` exists at all:
+a reader should never have to choose between "read everything" and "read nothing."
+
 ### Generating it
 
 **With Claude Code**, say *"create a report"* — the `part-report` skill
