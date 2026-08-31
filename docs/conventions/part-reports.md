@@ -43,6 +43,15 @@ needs backing (e.g. `ac-08-sandbox-container-evidence.md` in `reports/part2/`, w
 verification run that would not otherwise be reproducible). Do not scaffold empty `test-results/`,
 `diagrams/`, or per-area diff folders — an empty directory is not evidence, it is noise.
 
+### `reports/README.md` — the send-status index
+
+Whether a part has actually been sent (to whoever reports go to) is tracked in **one file**,
+[`reports/README.md`](../../reports/README.md), not in the part's own folder name or content.
+Update that one table when a part goes out. This is deliberate: a part's folder name is linked from
+several places (other parts' headers, this doc, `CLAUDE.md`, `README.md`) — encoding status in the
+name (`part1-done`) would mean re-fixing every link each time status changes. Status is metadata
+about the part, not identity of the part, so it lives separately.
+
 ### When one feature's diff is too large for one part — split the CODE, not the narrative
 
 A feature whose diff is large enough that `diffs/code.diff` stops being a readable single sitting
