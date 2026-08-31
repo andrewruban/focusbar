@@ -1,1 +1,1 @@
-Settings presets (v0.3.0) -- code chunk 3 of 5 (no separate narrative; see part3). The three new UI/render-site test suites that walk the settings window's real view tree: SettingsViewTests (the largest single test file this feature added), SettingsWindowControllerTests, and PopoverViewTests.
+Napisanie AUTORSKIE; Render-site coverage that walks the real settings-window and popover view trees, validating fields, controls, window behavior, and the settings entry point.

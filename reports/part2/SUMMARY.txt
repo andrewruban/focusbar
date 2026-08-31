@@ -1,1 +1,1 @@
-Session persistence (v0.2.0), the trust gate. Makes a running or paused session durable across quit, crash, and sleep/wake, restored through the engine's own reconcile(); every completed focus is appended exactly once to a durable history. Adds the new FocusData package (SwiftData store) and SessionPersistenceCoordinator, the single gateway to every write.
+Napisanie AUTORSKIE; Durable recovery of running and paused sessions across quit, crash, and sleep/wake, with exactly-once focus history and a single coordinated write path through the SwiftData store.

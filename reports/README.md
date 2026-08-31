@@ -11,7 +11,7 @@ plain-text sentences) for a scan without opening the full report.
 |---|---|---|---|---|---|
 | [part1](part1/) | Menu-bar MVP | `v0.1.0` | Full report | ✅ Sent | — |
 | [part2](part2/) | Session persistence | `v0.2.0` | Full report | ✅ Sent | — |
-| [part3](part3/) | Settings presets | `v0.3.0` | Full report (narrative) + code chunk 1/5 | ⬜ Not sent | — |
+| [part3](part3/) | Settings presets | `v0.3.0` | Full report (narrative) + code chunk 1/5 | ✅ Sent | 2026-08-31 |
 | [part4](part4/) | Settings presets | `v0.3.0` | Code chunk 2/5 (no separate narrative — see part3) | ⬜ Not sent | — |
 | [part5](part5/) | Settings presets | `v0.3.0` | Code chunk 3/5 (no separate narrative — see part3) | ⬜ Not sent | — |
 | [part6](part6/) | Settings presets | `v0.3.0` | Code chunk 4/5 (no separate narrative — see part3) | ⬜ Not sent | — |
