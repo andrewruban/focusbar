@@ -1,0 +1,11 @@
+App/FocusBarTests/SessionPersistenceCoordinatorTests.swift
+App/FocusBarTests/RhythmValidationTests.swift
+App/FocusBarTests/SessionPersistenceNoticeTests.swift
+App/FocusBarTests/RestoreLatencyTests.swift
+App/FocusBarTests/SettingsRestoreMatrixTests.swift
+App/FocusBarTests/SettingsControllerTests.swift
+App/FocusBarTests/PresetsTests.swift
+App/FocusBarTests/CompositionDegradedStoreTests.swift
+App/FocusBarTests/FocusPickerTests.swift
+App/FocusBarTests/Support/StoreContainers.swift
+App/FocusBarTests/SessionPersistenceHistoryRoundTripTests.swift

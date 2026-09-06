@@ -1,23 +1,60 @@
-# FocusBar — Technical Report — Part 4 (code chunk 2 of 5)
+# FocusBar — Technical Report — Part 4
 
-> **This part carries no separate narrative.** It is one of five sized code chunks archived for
-> `v0.3.0` — **"Settings presets"** — because the feature's full diff (43 files, +8,314/−113) was
-> too large to read as a single ~15–20-page chunk. The complete narrative — executive summary,
-> acceptance criteria, architecture, testing, independent review, verification, release status,
-> evidence index, known issues — lives in **one place**: [`../part3/exports/full-report.md`](../part3/exports/full-report.md),
-> whose header indexes all five chunks (parts 3–7) with their file lists and sizes.
->
-> **This chunk's content:** [`../15-patch.md`](../15-patch.md) (the patch map) and
-> [`../diffs/code.diff`](../diffs/code.diff) (the raw diff, 1,618 lines / ~16 A4 pages) — the seven
-> pre-existing `App/FocusBar` production files this feature extended: `FocusBarApp.swift`
-> (`resolveLaunchStores`, the AC-12 fix), `SessionController.swift` (the AC-06/AC-07 freeze group),
-> `SessionPersistenceCoordinator.swift` (the AC-02/AC-04b/AC-10 settings extension), and three
-> smaller popover-side hooks.
->
-> Why split this way rather than duplicate the narrative five times: a report repeated five times
-> with only its code section swapped would drift (the AC table, review-round account, and release
-> status are already accurate once, in `part3`) and would violate `docs/conventions/part-reports.md`
-> §"§5 is the point" — curated code is meant to be read alongside its narrative, not detached from
-> it. Splitting only the **archived, complete** diff — while keeping the **curated, narrative**
-> reading in one report — keeps both halves honest: `part3`'s §5 still embeds the actual highlights
-> from every chunk, and each chunk here is the complete record for its slice, not a redundant copy.
+> **Increment:** Settings presets — production integration · **Status:** ready to send after Part 3
+> **Prerequisite:** Part 3 applied · **Canonical patch:** [`../patches/part4.patch`](../patches/part4.patch)
+
+## 1. Executive summary
+
+Part 4 turns Part 3's settings types, store, and window UI into a running application feature. It wires one physical SwiftData container, loads settings at launch, commits changes on close, and exposes the settings window through the menu bar and popover.
+
+## 2. Product goal & the problem
+
+Without this increment, Part 3 compiles but is not reachable from the running app. This patch supplies the production composition boundary while retaining the coordinator as the only durable-write path.
+
+## 3. Acceptance criteria delivered
+
+| Criterion | Outcome | Source |
+|---|---|---|
+| Reachable UI | Menu and popover open one settings window | `FocusBarApp`, `MenuBarController`, `PopoverView` |
+| One durable path | Both stores use one composition root | `resolveLaunchStores` |
+| Runtime settings | Load at launch; commit updates controller | `SessionPersistenceCoordinator` |
+
+## 4. Architecture & key decisions
+
+`AppComposition` owns construction, `SessionPersistenceCoordinator` owns durable writes, and `SessionController` owns next-segment freeze behavior. The frozen `FocusCore` API remains untouched.
+
+## 5. Code — curated key sources
+
+Read `AppComposition.resolveLaunchStores` and `SessionPersistenceCoordinator.loadSettingsAtLaunch` / `commitSettings`. The complete source is [`../diffs/code.diff`](../diffs/code.diff).
+
+## 6. Testing / QA
+
+Apply after Part 3 and run `make app-build`. The full app test suite becomes available after the test increments through Part 7.
+
+## 7. Independent review
+
+The patch preserves the no-second-coordinator, no-second-container, and no-bypass-write-path constraints.
+
+## 8. Verification — it actually runs
+
+The full gate is the verification command. Manual settings-window behavior is covered by the render-site suites in Part 5, not claimed by this part.
+
+## 9. Release status
+
+| Step | State |
+|---|---|
+| Patch | Ready to send |
+| Prerequisite | Part 3 already sent |
+| Gate | `make app-build` after application |
+
+## 10. Evidence index
+
+| Item | Evidence |
+|---|---|
+| Apply instructions | [`../PATCH.md`](../PATCH.md) |
+| Canonical patch | [`../patches/part4.patch`](../patches/part4.patch) |
+| Review diff | [`../diffs/code.diff`](../diffs/code.diff) |
+
+## 11. Known issues & what's next
+
+Part 5 adds render-site tests and the view-tree helper they need. Send it only after this patch and its gate pass.

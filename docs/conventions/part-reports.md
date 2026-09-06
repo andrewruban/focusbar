@@ -26,18 +26,32 @@ happened — see the "Note on history" below.
 
 ## Where it goes
 
-### The canonical artifact set — four files
+### The canonical artifact set — five files
 
-Every part produces **the same four files, no more**. `part2`/`part3` are the reference
-implementation.
+Every part produces the following artifacts. The canonical delivery artifact is the mail-format
+patch, not an archive-only raw diff.
 
 ```
 reports/part<N>/
 ├── exports/full-report.md     the report — what we did, 11 sections
-├── 15-patch.md               the patch info — per-area stats + notable hunks
-├── diffs/code.diff           the code changes — raw git diff of this part's range
+├── PATCH.md                  exact prerequisite, apply, verify, and rollback instructions
+├── patches/part<N>.patch     canonical patch, applied with git am --3way
+├── diffs/code.diff           review-friendly raw diff of the canonical patch
+├── patch-paths.txt           source paths owned by this increment
+├── 15-patch.md               optional historical hunk map
 └── SUMMARY.txt                1-3 plain-text sentences — what this part's code is about
 ```
+
+Every report must state the predecessor (or historical base), a narrow incremental goal, and the
+gate command. A recipient must not need a later part to compile the applied increment.
+
+For an implementation increment the gate must build the production app. A test-only increment may
+use the production build until the final test bundle is complete; the final part in a test series
+must run the full `make test` gate and state that earlier test increments are not independently
+test-executable.
+
+`part3` is a documented historical exception: it was sent before this contract and is preserved
+unchanged. Its app source becomes buildable at the first subsequent delivery boundary, `part4`.
 
 `SUMMARY.txt` exists for a fast scan across `reports/` without opening any part's full report —
 plain text, no markdown, 1–3 sentences, written for someone deciding whether to open the part at
@@ -58,15 +72,17 @@ several places (other parts' headers, this doc, `CLAUDE.md`, `README.md`) — en
 name (`part1-done`) would mean re-fixing every link each time status changes. Status is metadata
 about the part, not identity of the part, so it lives separately.
 
-### When one feature's diff is too large for one part — split the CODE, not the narrative
+### Legacy archive pattern — split code chunks (do not use for new reports)
 
-A feature whose diff is large enough that `diffs/code.diff` stops being a readable single sitting
+A feature whose diff is large enough that `diffs/code.diff` stopped being a readable single sitting
 (target: **each chunk ≈15–20 A4 pages, roughly 1,300–2,000 diff lines at ~100 lines/page**) spans
 **multiple consecutive parts** — `settings-presets` (`v0.3.0`) is the reference example, spanning
 parts 3–7 (its 8,314-line diff split into five chunks by architecture layer: new modules, extensions
 to existing files, and three test groupings).
 
-**The narrative does not split.** One feature still gets exactly one 11-section report — write it
+This historical shape is retained only to explain the already-sent `settings-presets` report.
+**Do not use it for a new feature.** New parts must have their own report and canonical patch.
+The legacy narrative did not split: one feature got exactly one 11-section report — written
 in the *first* part number the feature occupies (`settings-presets`' narrative lives in `part3`,
 not duplicated across parts 4–7). Splitting the narrative into partial copies was considered and
 rejected: it would either duplicate the AC table/architecture/review-round account across every
@@ -75,7 +91,7 @@ or truncate them arbitrarily (the AC table doesn't have a natural byte-1500 cut 
 point of §5's curation is *code read alongside its narrative* — detaching a diff chunk from the
 narrative that explains it defeats that.
 
-**Each subsequent part in the span gets only the code artifacts** — `15-patch.md` (a real patch
+**Each subsequent legacy part got only the code artifacts** — `15-patch.md` (a real patch
 map: per-file breakdown, notable hunks, regeneration command scoped to exactly that chunk's file
 list) and `diffs/code.diff` (that chunk's exact diff — the five chunks together reconstruct the
 whole feature's diff with **zero overlap and zero gaps**; verify this with `grep -c '^diff --git'`

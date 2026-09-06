@@ -1,0 +1,1686 @@
+From f84b405782c2dff8828670fd574bbd070b7a2f1c Mon Sep 17 00:00:00 2001
+From: FocusBar Reports <reports@focusbar.local>
+Date: Sun, 6 Sep 2026 22:01:07 +0200
+Subject: [PATCH] release(part7): autonomous patch increment
+
+---
+ .../CompositionDegradedStoreTests.swift       |  43 +-
+ App/FocusBarTests/FocusPickerTests.swift      |  33 +
+ App/FocusBarTests/PresetsTests.swift          |  66 ++
+ App/FocusBarTests/RestoreLatencyTests.swift   | 149 ++++-
+ App/FocusBarTests/RhythmValidationTests.swift | 205 +++++++
+ .../SessionPersistenceCoordinatorTests.swift  | 580 ++++++++++++++++++
+ ...sionPersistenceHistoryRoundTripTests.swift |   2 +
+ .../SessionPersistenceNoticeTests.swift       | 161 ++++-
+ .../SettingsControllerTests.swift             | 101 +++
+ .../SettingsRestoreMatrixTests.swift          | 109 ++++
+ .../Support/StoreContainers.swift             |   6 +-
+ 11 files changed, 1440 insertions(+), 15 deletions(-)
+ create mode 100644 App/FocusBarTests/PresetsTests.swift
+ create mode 100644 App/FocusBarTests/RhythmValidationTests.swift
+ create mode 100644 App/FocusBarTests/SettingsControllerTests.swift
+ create mode 100644 App/FocusBarTests/SettingsRestoreMatrixTests.swift
+
+diff --git a/App/FocusBarTests/CompositionDegradedStoreTests.swift b/App/FocusBarTests/CompositionDegradedStoreTests.swift
+index 24a7a69..d3d2e3e 100644
+--- a/App/FocusBarTests/CompositionDegradedStoreTests.swift
++++ b/App/FocusBarTests/CompositionDegradedStoreTests.swift
+@@ -27,6 +27,7 @@ struct CompositionDegradedStoreTests {
+         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+             .appendingPathComponent("focusbar-composition-\(UUID().uuidString)", isDirectory: true)
+         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
++        defer { try? FileManager.default.removeItem(at: dir) } // review round 11, R11-9
+         let url = dir.appendingPathComponent("store.sqlite")
+ 
+         let resolved = try AppComposition.makeStoreContainer(url: url)
+@@ -62,9 +63,13 @@ struct CompositionDegradedStoreTests {
+             // quirk), that must not redden this gate — it isn't evidence of a leak, just of a file
+             // this guard cannot inspect (review 2026-08-05 round 4, F49).
+             guard let bytes = try? Data(contentsOf: stray, options: .mappedIfSafe) else { continue }
+-            // A store file is a SQLite db; the entity tables are named Z<ENTITY>.
++            // A store file is a SQLite db; the entity tables are named Z<ENTITY>. `ZSTOREDSETTINGS`
++            // added (review round 4, F18): a settings-only container leak — possible since T14
++            // (`AppComposition.makeStores(from:)`) — would otherwise carry no session entity at all
++            // and slip past this guard undetected.
+             let holdsOurEntities = bytes.range(of: Data("ZSTOREDFOCUSSESSION".utf8)) != nil
+                 || bytes.range(of: Data("ZSTOREDLIVESNAPSHOT".utf8)) != nil
++                || bytes.range(of: Data("ZSTOREDSETTINGS".utf8)) != nil
+             #expect(holdsOurEntities == false, """
+                 \(stray.path) holds FocusBar's entities, so something resolved SwiftData's default \
+                 location instead of the sandbox container (AC-08). Delete the file and find the caller.
+@@ -72,13 +77,14 @@ struct CompositionDegradedStoreTests {
+         }
+     }
+ 
+-    @Test("a coordinator told its store is not durable warns at the next popover open")
+-    func degradedStoreQueuesWriteFailureNotice() async throws {
++    @Test("a coordinator told its store is not durable warns at the next popover open, correctly attributed (AC-11)")
++    func degradedStoreQueuesHistoryUnavailableNotice() async throws {
+         let container = try makeTestContainer()
+         let controller = SessionController(clock: TestClock())
+         let coordinator = AppComposition.makePersistence(
+             controller: controller,
+             store: SessionStore(container: container),
++            settingsStore: SettingsStore(container: container),
+             storeIsDurable: false
+         )
+ 
+@@ -87,10 +93,37 @@ struct CompositionDegradedStoreTests {
+         controller.start(focusDuration: .seconds(1500), title: nil)
+         try await Task.sleep(for: .milliseconds(30))
+         #expect(coordinator.consecutiveFailures == 0, "the in-memory store does not fail writes")
++        // AC-11's "does not block" clause (review 2026-08-22, F9): a degraded store must not
++        // prevent the Engineer from actually using the app. Asserted explicitly here, not just
++        // implied by `start` not crashing.
++        #expect(controller.state == .focus(remaining: .seconds(1500)), "focus must still start against a degraded store")
+ 
+         await coordinator.refreshPendingNotice()
+-        #expect(coordinator.pendingNotice == .writeFailure,
+-                "a session that will not survive quit must not be presented as protected")
++        // T8 misattribution fix: the truth is that the history could not be opened and has not
++        // been discarded — not that the current session may not be saved (spec AC-11).
++        #expect(coordinator.pendingNotice == .historyUnavailable,
++                "history that could not be opened must be reported as such, not as a session-write failure")
++        #expect(NoticeBannerView.text(for: .historyUnavailable) != NoticeBannerView.text(for: .writeFailure))
++
++        // The rhythm can still be edited in-memory, too — a `SettingsController` commit against
++        // the same degraded coordinator must not block or throw (F9).
++        let settingsController = SettingsController(loaded: AppSettings(
++            focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
++            longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4,
++            overtimeEnabled: true, autoStartEnabled: false
++        ))
++        settingsController.onCommit = { [weak coordinator] settings in await coordinator?.commitSettings(settings) ?? true }
++        settingsController.selectPreset(.sprint)
++        // `selectPreset` above already mutated `focusDuration` synchronously, before this commit
++        // ever ran — the OLD assertion here (checking only `focusDuration`) could not fail from
++        // anything on the commit path. AC-11's actual promise is that the edit is BOTH accepted in
++        // memory AND its failure to persist durably is reported — assert the commit's own outcome
++        // too (review round 7, R7-14).
++        let committed = await settingsController.commitOnClose()
++        #expect(committed == false, "AC-11: a commit against a degraded store must report it was not made durable")
++        #expect(settingsController.focusDuration == RhythmPreset.sprint.focusDuration, "editing the rhythm in-memory must not be blocked by a degraded store")
++        #expect(coordinator.pendingSettingsNotice == .settingsWriteFailure, "the settings-scoped seam must surface the write failure")
++
+         withExtendedLifetime(controller) {}
+     }
+ 
+diff --git a/App/FocusBarTests/FocusPickerTests.swift b/App/FocusBarTests/FocusPickerTests.swift
+index 980c29e..36a79e1 100644
+--- a/App/FocusBarTests/FocusPickerTests.swift
++++ b/App/FocusBarTests/FocusPickerTests.swift
+@@ -1,6 +1,7 @@
+ import Testing
+ import Foundation
+ import FocusCore
++import FocusData
+ @testable import FocusBar
+ 
+ /// T7 — the ephemeral focus-duration picker's input guard (AC-03 / US-04): accept positive
+@@ -15,6 +16,38 @@ import FocusCore
+         #expect(FocusDurationValidator.validate("0.1") == .valid(.seconds(6)))
+     }
+ 
++    @Test("an input past Duration's Int64-seconds overflow ceiling is rejected with a DISTINCT message, not accepted-then-crashing (review round 17, stage-2 — this validator had NO overflow ceiling at all, unlike its own doc's claimed mirror, RhythmDurationValidator, which F11/F22 already added one to)")
++    func overflowingMinutesRejectedNotCrashed() {
++        // "1e20" reproduced a real trap in `Duration.seconds(_:)` before this guard existed — typed
++        // into the popover's "Custom minutes" field and committed, it crashed the app outright. The
++        // message must NOT be `errorMessage` — that claim ("a positive focus length is required")
++        // is untrue of this input, which IS positive; it is rejected only for the crash-safety
++        // ceiling, the same distinction `RhythmDurationValidator`'s own G9 fix already established.
++        #expect(FocusDurationValidator.validate("1e20") == .invalid(RhythmDurationValidator.overflowErrorMessage))
++        #expect(RhythmDurationValidator.overflowErrorMessage != FocusDurationValidator.errorMessage)
++    }
++
++    @Test("minutes converting to seconds AT OR PAST the shared ceiling are rejected; minutes clearly below it are accepted (review round 17)")
++    func atOrPastTheCeilingIsRejectedJustBelowIsAccepted() {
++        // Mirrors `RhythmValidationTests.atOrPastTheCeilingIsRejectedJustBelowIsAccepted` — the
++        // exact ceiling's floating-point value is not meaningful to assert through a minutes-typed
++        // string (`minutes * 60` round-trips through `Double`), so this pins the strict-less-than
++        // semantics instead: a value at or past the ceiling must never be `.valid`.
++        let maxSeconds = SettingsStore.maxFiniteSeconds
++        let pastMinutes = String((maxSeconds + 1) / 60)
++        guard case .invalid(let message) = FocusDurationValidator.validate(pastMinutes) else {
++            Issue.record("a value at or past the ceiling must be rejected")
++            return
++        }
++        #expect(message == RhythmDurationValidator.overflowErrorMessage)
++
++        let belowMinutes = String((maxSeconds - 1000) / 60)
++        guard case .valid = FocusDurationValidator.validate(belowMinutes) else {
++            Issue.record("a value clearly below the ceiling must still be accepted")
++            return
++        }
++    }
++
+     @Test("empty / zero / negative / non-numeric are blocked with the AC-03 message")
+     func rejectsInvalid() {
+         for bad in ["", "0", "-5", "abc", "   "] {
+diff --git a/App/FocusBarTests/PresetsTests.swift b/App/FocusBarTests/PresetsTests.swift
+new file mode 100644
+index 0000000..04cf978
+--- /dev/null
++++ b/App/FocusBarTests/PresetsTests.swift
+@@ -0,0 +1,66 @@
++import Testing
++import FocusCore
++@testable import FocusBar
++
++/// T4: pins the three presets' exact numbers (CONTEXT.md "Preset" table) and proves Custom /
++/// active-preset derivation compares only the four numbers, never a stored marker (AC-05).
++@Suite("RhythmPreset + ActiveRhythm")
++struct PresetsTests {
++
++    @Test("Deep Work has its exact four numbers")
++    func deepWorkNumbers() {
++        #expect(RhythmPreset.deepWork.focusDuration == .seconds(50 * 60))
++        #expect(RhythmPreset.deepWork.shortBreakDuration == .seconds(10 * 60))
++        #expect(RhythmPreset.deepWork.longBreakDuration == .seconds(30 * 60))
++        #expect(RhythmPreset.deepWork.focusesBeforeLongBreak == 3)
++    }
++
++    @Test("Classic has its exact four numbers")
++    func classicNumbers() {
++        #expect(RhythmPreset.classic.focusDuration == .seconds(25 * 60))
++        #expect(RhythmPreset.classic.shortBreakDuration == .seconds(5 * 60))
++        #expect(RhythmPreset.classic.longBreakDuration == .seconds(15 * 60))
++        #expect(RhythmPreset.classic.focusesBeforeLongBreak == 4)
++    }
++
++    @Test("Sprint has its exact four numbers")
++    func sprintNumbers() {
++        #expect(RhythmPreset.sprint.focusDuration == .seconds(15 * 60))
++        #expect(RhythmPreset.sprint.shortBreakDuration == .seconds(3 * 60))
++        #expect(RhythmPreset.sprint.longBreakDuration == .seconds(15 * 60))
++        #expect(RhythmPreset.sprint.focusesBeforeLongBreak == 4)
++    }
++
++    @Test("four numbers matching a preset derive that preset as active")
++    func derivesMatchingPreset() {
++        let active = ActiveRhythm(
++            focusDuration: .seconds(25 * 60),
++            shortBreakDuration: .seconds(5 * 60),
++            longBreakDuration: .seconds(15 * 60),
++            focusesBeforeLongBreak: 4
++        )
++        #expect(active == .preset(.classic))
++    }
++
++    @Test("four numbers matching no preset derive Custom, with no stored marker involved")
++    func derivesCustomWhenNoPresetMatches() {
++        let active = ActiveRhythm(
++            focusDuration: .seconds(37 * 60),
++            shortBreakDuration: .seconds(10 * 60),
++            longBreakDuration: .seconds(30 * 60),
++            focusesBeforeLongBreak: 3
++        )
++        #expect(active == .custom)
++    }
++
++    @Test("a single differing number is enough to become Custom, not the nearest preset")
++    func oneFieldOffIsCustom() {
++        let active = ActiveRhythm(
++            focusDuration: .seconds(50 * 60),
++            shortBreakDuration: .seconds(10 * 60),
++            longBreakDuration: .seconds(30 * 60),
++            focusesBeforeLongBreak: 4 // Deep Work's threshold is 3
++        )
++        #expect(active == .custom)
++    }
++}
+diff --git a/App/FocusBarTests/RestoreLatencyTests.swift b/App/FocusBarTests/RestoreLatencyTests.swift
+index e673613..aa7ef76 100644
+--- a/App/FocusBarTests/RestoreLatencyTests.swift
++++ b/App/FocusBarTests/RestoreLatencyTests.swift
+@@ -1,5 +1,6 @@
+ import Testing
+ import Foundation
++import SwiftData
+ import FocusCore
+ import FocusData
+ @testable import FocusBar
+@@ -8,12 +9,13 @@ import FocusData
+ /// sessions stored". test-plan.md's "## NFR validation (load)" section assigned this to T11 and it
+ /// was never written (review 2026-08-05, F14).
+ ///
+-/// Measured scope: `restore()` against an already-open, pre-seeded 1000-record store — not
+-/// launch-to-first-render through the real composition root. `ModelContainer` construction and
+-/// migration-plan resolution (paid on the real launch path, `AppComposition.makeStoreContainer`)
+-/// are outside this budget and are **currently unmeasured and untracked**: a schema change that
+-/// makes opening a 1000-record store expensive would blow the §6 budget in production without
+-/// failing this test (review round 18, F161).
++/// `restoreLatencyAtOneThousandRecords` below measures `restore()` against an already-open,
++/// pre-seeded 1000-record store — not launch-to-first-render through the real composition root.
++/// `ModelContainer` construction and migration-plan resolution were once outside any budget in
++/// this suite (review round 18, F161) — that gap is now closed by this suite's own
++/// `launchToCorrectStateIncludingStoreOpen`, which drives the real launch path including store
++/// open (T15; corrected here, review round 8, R8-15, after this header was found still claiming
++/// the gap as open a sibling test in the same file had already closed).
+ ///
+ /// That is a *different* cost from `spec.md` §8's F18 item, which tracks the whole-history
+ /// `loadHistory` decode — that one runs inside `restore()` via `checkHistoryForDamage`, so it is
+@@ -28,6 +30,7 @@ struct RestoreLatencyTests {
+         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+             .appendingPathComponent("focusbar-latency-\(UUID().uuidString)", isDirectory: true)
+         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
++        defer { try? FileManager.default.removeItem(at: dir) } // review round 10, R10 minors — E1
+         let container = try makeTestContainer(at: dir.appendingPathComponent("store.sqlite"))
+         let store = SessionStore(container: container)
+ 
+@@ -54,4 +57,138 @@ struct RestoreLatencyTests {
+                 "spec §6 budgets ≤500 ms to restore with ≥1000 records; measured \(Int(elapsedMs)) ms")
+         withExtendedLifetime(controller) {}
+     }
++
++    /// T15 closes the F161/F163 gap this suite's own header documents: this measures
++    /// launch-to-correct-state through the REAL production path —
++    /// `AppComposition.makeStoreContainer` (container open + migration-plan resolution) followed
++    /// by the full `wirePersistence` restore — not `restore()` alone against an already-open
++    /// container.
++    @Test("launch-to-correct-state, including store open, stays within 500 ms with 1000 stored records")
++    func launchToCorrectStateIncludingStoreOpen() async throws {
++        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
++            .appendingPathComponent("focusbar-launch-latency-\(UUID().uuidString)", isDirectory: true)
++        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
++        defer { try? FileManager.default.removeItem(at: dir) } // review round 10, R10 minors — E1
++        let url = dir.appendingPathComponent("store.sqlite")
++
++        // Seed 1000 completed sessions plus a live snapshot, as `restoreLatencyAtOneThousandRecords`
++        // does, but through the exact container shape `makeStoreContainer` itself resolves.
++        do {
++            let seedResolved = try AppComposition.makeStoreContainer(url: url)
++            let seedStore = SessionStore(container: seedResolved.container)
++            let title = String(repeating: "s", count: 200)
++            for _ in 0..<1000 {
++                try await seedStore.recordCompletedFocus(
++                    makeFocusSession(id: UUID(), title: title),
++                    advancingTo: makeSnapshot(state: .focus(remaining: .seconds(1500)))
++                )
++            }
++        }
++
++        let start = Date()
++        let resolved = try AppComposition.makeStoreContainer(url: url)
++        #expect(resolved.isDurable, "the seeded on-disk container must open durably, not fall back to in-memory")
++        let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
++        let wiring = await AppComposition.wirePersistence(
++            controller: controller, menuBar: menuBar,
++            store: SessionStore(container: resolved.container),
++            settingsStore: SettingsStore(container: resolved.container),
++            storeIsDurable: resolved.isDurable
++        )
++        await wiring.restored.value
++        let elapsedMs = Date().timeIntervalSince(start) * 1000
++
++        print("launch-to-correct-state (store open + restore) with 1000 stored records: \(Int(elapsedMs)) ms (budget: ≤500 ms)")
++        #expect(elapsedMs <= 500,
++                "spec §6 budgets ≤500 ms launch-to-correct-state including store open; measured \(Int(elapsedMs)) ms")
++        if case .focus = controller.state {} else {
++            Issue.record("expected the seeded live snapshot to have restored .focus, got \(controller.state)")
++        }
++        // spec §6 and test-plan.md both word this row as "launch to correct MENU-BAR state" —
++        // asserted positively against the real TitleFormatter output (review round 11, R11-7: the
++        // round-10 fix's `!contains("Ready")` passes for ANY non-idle string, including a blank
++        // title or the wrong non-idle state — it checks "not idle", not "correct").
++        #expect(
++            menuBar.statusItem.button?.attributedTitle.string == TitleFormatter.attributedTitle(for: controller.state).string,
++            "the menu-bar title itself must match what the restored state actually formats to, not merely avoid the idle string"
++        )
++        withExtendedLifetime(controller) {}
++    }
++
++    /// T15 (spec §6, AC-11): a store seeded under `SchemaV1` only (as a pre-settings-presets
++    /// install would be) must upgrade to `SchemaV2` within 2000 ms when reopened under the real
++    /// migration plan — or, if it doesn't, the failure must be reported through AC-11's
++    /// `.historyUnavailable` path (T8) rather than hanging silently.
++    @Test("SchemaV1 -> SchemaV2 upgrade completes within 2000 ms at 1000 existing records")
++    func schemaUpgradeLatency() async throws {
++        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
++            .appendingPathComponent("focusbar-upgrade-\(UUID().uuidString)", isDirectory: true)
++        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
++        defer { try? FileManager.default.removeItem(at: dir) } // review round 10, R10 minors — E1
++        let url = dir.appendingPathComponent("store.sqlite")
++
++        // Seed under SchemaV1 alone — no StoredSettings table exists yet, matching a real
++        // pre-settings-presets install.
++        do {
++            let v1Schema = Schema(versionedSchema: SchemaV1.self)
++            let container = try ModelContainer(
++                for: v1Schema,
++                migrationPlan: SessionSchemaMigrationPlan.self,
++                configurations: ModelConfiguration(schema: v1Schema, url: url)
++            )
++            let store = SessionStore(container: container)
++            for _ in 0..<1000 {
++                try await store.recordCompletedFocus(
++                    makeFocusSession(id: UUID(), title: "deep-work block"),
++                    advancingTo: makeSnapshot(state: .idle)
++                )
++            }
++        }
++
++        let start = Date()
++        let resolved = try AppComposition.makeStoreContainer(url: url)
++        let elapsedMs = Date().timeIntervalSince(start) * 1000
++
++        print("SchemaV1 -> SchemaV2 upgrade at 1000 records: \(Int(elapsedMs)) ms (budget: ≤2000 ms)")
++        if resolved.isDurable {
++            #expect(elapsedMs <= 2000,
++                    "spec §6 budgets ≤2000 ms for the upgrade at ≥1000 records; measured \(Int(elapsedMs)) ms")
++            // The migration must be genuinely durable — a StoredSettings row now round-trips...
++            let settingsStore = SettingsStore(container: resolved.container)
++            try await settingsStore.saveSettings(AppSettings(
++                focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
++                longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4,
++                overtimeEnabled: true, autoStartEnabled: false
++            ))
++            #expect(try await settingsStore.loadSettings() != nil)
++            // ...and, separately, the 1000 PRE-EXISTING records the migration was supposed to
++            // carry forward must actually still be there — a new row round-tripping proves only
++            // that the fresh SchemaV2 tables work, not that the upgrade preserved history (review
++            // 2026-08-22, F13).
++            let migratedStore = SessionStore(container: resolved.container)
++            let history = try await migratedStore.loadHistory()
++            #expect(history.sessions.count == 1000,
++                    "the migration must preserve every pre-existing record, not just accept new writes")
++        } else {
++            // A `resolved.isDurable == false` here means the migration itself failed or overran
++            // its budget — a genuine defect, not an accepted contingency this test should pass
++            // through quietly (review 2026-08-22, F13: the previous shape treated this branch as
++            // a passing outcome). Flag it as a failure; the notice check below is a secondary
++            // assertion that the failure is at least reported honestly (AC-11), not what makes
++            // this branch acceptable.
++            Issue.record("""
++                SchemaV1 -> SchemaV2 migration did not produce a durable container at 1000 \
++                records (elapsed \(Int(elapsedMs)) ms) — this is a migration failure, not an \
++                accepted degraded mode.
++                """)
++            let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
++            let wiring = await AppComposition.wirePersistence(
++                controller: controller, menuBar: menuBar,
++                store: SessionStore(container: resolved.container), storeIsDurable: false
++            )
++            await wiring.coordinator.refreshPendingNotice()
++            #expect(wiring.coordinator.pendingNotice == .historyUnavailable)
++            withExtendedLifetime(controller) {}
++        }
++    }
+ }
+diff --git a/App/FocusBarTests/RhythmValidationTests.swift b/App/FocusBarTests/RhythmValidationTests.swift
+new file mode 100644
+index 0000000..d94372d
+--- /dev/null
++++ b/App/FocusBarTests/RhythmValidationTests.swift
+@@ -0,0 +1,205 @@
++import Testing
++import FocusCore
++import FocusData
++@testable import FocusBar
++
++/// T4: AC-03 (duration floor) and AC-04 (threshold floor) — the same floor-only rule applies
++/// whether the value is typed by the Engineer or read back from storage (AC-04b), per spec.
++@Suite("RhythmDurationValidator")
++struct RhythmDurationValidatorTests {
++
++    @Test("a valid fractional-minute duration is accepted, converted to seconds")
++    func validFractionalMinutes() {
++        #expect(RhythmDurationValidator.validate("0.1") == .valid(.seconds(6)))
++        #expect(RhythmDurationValidator.validate("25") == .valid(.seconds(1500)))
++    }
++
++    @Test(
++        "empty, zero, negative, non-numeric, and non-finite text are all rejected with the one message",
++        arguments: ["", "0", "-5", "abc", "nan", "inf"]
++    )
++    func invalidText(_ text: String) {
++        #expect(RhythmDurationValidator.validate(text) == .invalid(RhythmDurationValidator.errorMessage))
++    }
++
++    @Test(
++        "a subnormal minutes value that underflows to a ZERO Duration is rejected, not silently accepted as a zero-length rhythm (review round 12, R12-5): `minutes > 0` passing on the raw Double does not mean `Duration.seconds(minutes * 60)` is nonzero — Duration's own attosecond-granularity representation rounds a small-enough nonzero value down to `.zero`, and a value the WRITE path accepted would then be rejected as `.corruptedSettings` on the very next launch",
++        arguments: ["5e-324", "1e-300", "4.9e-324"]
++    )
++    func subnormalMinutesRejectedNotAcceptedAsZero(_ text: String) {
++        #expect(
++            RhythmDurationValidator.validate(text) == .invalid(RhythmDurationValidator.errorMessage),
++            "must never accept a value that converts to a ZERO Duration — AC-03 requires a positive length, and a `.zero` result is exactly what the floor-only rule forbids"
++        )
++    }
++
++    @Test("the floor-rule message states the actual rule in plain language, not just a placeholder string (AC-03, review round 7, R7-12)")
++    func errorMessageStatesTheRuleInPlainLanguage() {
++        // Comparing against the production constant alone (as `invalidText` above does) cannot
++        // catch the constant itself being emptied or genericized — AC-03 requires the copy to
++        // "explain in plain language that a positive length is required".
++        #expect(!RhythmDurationValidator.errorMessage.isEmpty)
++        #expect(
++            RhythmDurationValidator.errorMessage.localizedCaseInsensitiveContains("positive"),
++            "must name the actual rule (a positive length), matching AC-03's own wording"
++        )
++    }
++
++    @Test("the overflow-ceiling message states its own distinct reason in plain language, not just a placeholder string (AC-03, review round 7, R7-12)")
++    func overflowErrorMessageStatesItsOwnReason() {
++        #expect(!RhythmDurationValidator.overflowErrorMessage.isEmpty)
++        #expect(
++            RhythmDurationValidator.overflowErrorMessage.localizedCaseInsensitiveContains("large")
++                || RhythmDurationValidator.overflowErrorMessage.localizedCaseInsensitiveContains("too big"),
++            "must name the actual reason (too large to store), never reusing errorMessage's \"positive length\" wording (review round 2, G9)"
++        )
++    }
++
++    @Test("a duration is never rejected for being too large, short of the crash-safety overflow ceiling (AC-03; review round 2, G9 amends the exception)")
++    func noUpperBound() {
++        if case .valid = RhythmDurationValidator.validate("100000") {
++            // accepted
++        } else {
++            Issue.record("a large duration must not be rejected")
++        }
++    }
++
++    @Test("minutes converting to seconds AT OR PAST the shared ceiling are rejected; minutes clearly below it are accepted (review round 8, R8-9)")
++    func atOrPastTheCeilingIsRejectedJustBelowIsAccepted() {
++        // Hitting the ceiling's EXACT floating-point value through a minutes-typed string is not
++        // meaningful to assert — `minutes * 60` round-trips through Double, so the nearest
++        // representable value straddles the ceiling by a few ULPs either way depending on the
++        // input's own decimal representation. What matters, and what this pins, is the same
++        // strict-less-than semantics `SettingsStore.safeDuration`'s sibling test now covers
++        // directly in seconds: a value AT OR PAST the ceiling must never be `.valid`.
++        let maxSeconds = SettingsStore.maxFiniteSeconds
++        let pastMinutes = String((maxSeconds + 1) / 60)
++        guard case .invalid(let message) = RhythmDurationValidator.validate(pastMinutes) else {
++            Issue.record("a value at or past the ceiling must be rejected")
++            return
++        }
++        #expect(message == RhythmDurationValidator.overflowErrorMessage)
++
++        let belowMinutes = String((maxSeconds - 1000) / 60)
++        guard case .valid = RhythmDurationValidator.validate(belowMinutes) else {
++            Issue.record("a value clearly below the ceiling must still be accepted")
++            return
++        }
++    }
++
++    @Test("an input past Duration's Int64-seconds overflow ceiling is rejected with a DISTINCT message, not accepted-then-crashing (review 2026-08-22, F11; review round 2, G9)")
++    func overflowingMinutesRejectedNotCrashed() {
++        // 1e30 minutes reproduced a real trap in `Duration.seconds(_:)` before this guard existed.
++        // The message must NOT be `errorMessage` ("a positive length is required") — that claim is
++        // untrue of this input, and contradicts `noUpperBound`'s own AC-03 text above (review round
++        // 2, G9): a value this large IS positive, it is rejected only for the crash-safety ceiling.
++        #expect(RhythmDurationValidator.validate("1e30") == .invalid(RhythmDurationValidator.overflowErrorMessage))
++        #expect(RhythmDurationValidator.overflowErrorMessage != RhythmDurationValidator.errorMessage)
++    }
++
++    // The `validate(storedSeconds:)` overload these three tests once covered was dead production
++    // code — no caller anywhere in the app; the real launch path
++    // (`SessionPersistenceCoordinator.loadSettingsAtLaunch`) runs `validate(_ duration: Duration)`
++    // below instead, since `SettingsStore` already guards non-finite/out-of-range seconds down to
++    // `.zero` before this validator ever runs (T3). Deleted along with the overload (review round
++    // 6, RD6-9).
++}
++
++@Suite("LongBreakThresholdValidator")
++struct LongBreakThresholdValidatorTests {
++
++    @Test("a value of at least one is accepted, with no upper bound")
++    func validThreshold() {
++        #expect(LongBreakThresholdValidator.validate("1") == .valid(1))
++        #expect(LongBreakThresholdValidator.validate("999") == .valid(999))
++    }
++
++    @Test(
++        "a value below one is blocked naming the rule, not silently clamped",
++        arguments: ["0", "-1", "abc", ""]
++    )
++    func invalidThreshold(_ text: String) {
++        #expect(LongBreakThresholdValidator.validate(text) == .invalid(LongBreakThresholdValidator.errorMessage))
++    }
++
++    @Test("the threshold message names the actual rule in plain language, not just a placeholder string (AC-04, review round 7, R7-12)")
++    func errorMessageNamesTheRule() {
++        #expect(!LongBreakThresholdValidator.errorMessage.isEmpty)
++        #expect(
++            LongBreakThresholdValidator.errorMessage.localizedCaseInsensitiveContains("at least one focus"),
++            "AC-04: must name the rule rather than silently clamping — \"at least one focus must precede a long break\""
++        )
++    }
++
++    @Test("a stored threshold below one is rejected with the same rule (AC-04b)")
++    func invalidStoredThreshold() {
++        #expect(LongBreakThresholdValidator.validate(stored: 0) == .invalid(LongBreakThresholdValidator.errorMessage))
++        #expect(LongBreakThresholdValidator.validate(stored: -3) == .invalid(LongBreakThresholdValidator.errorMessage))
++    }
++
++    @Test("a valid stored threshold round-trips")
++    func validStoredThreshold() {
++        #expect(LongBreakThresholdValidator.validate(stored: 4) == .valid(4))
++    }
++
++    @Test("an integer-overflow input is rejected with a DISTINCT message, not the untrue 'at least one' wording — AC-04's own 'no upper bound' claim, mirroring AC-03/G9's overflowErrorMessage (review round 8, R8-6)")
++    func overflowingCountRejectedWithDistinctMessage() {
++        #expect(LongBreakThresholdValidator.validate("99999999999999999999") == .invalid(LongBreakThresholdValidator.overflowErrorMessage))
++        #expect(LongBreakThresholdValidator.overflowErrorMessage != LongBreakThresholdValidator.errorMessage)
++    }
++
++    @Test("the overflow message states its own distinct reason in plain language, not just a placeholder string (review round 9, R9-5 — R8-6 added the message but only asserted its distinctness, the same shortcoming R8-5 fixed for notices)")
++    func overflowErrorMessageStatesItsOwnReason() {
++        #expect(!LongBreakThresholdValidator.overflowErrorMessage.isEmpty)
++        #expect(
++            LongBreakThresholdValidator.overflowErrorMessage.localizedCaseInsensitiveContains("large"),
++            "must name the actual reason (too large to store), never reducible to a placeholder"
++        )
++    }
++
++    @Test(
++        "a finite, in-range NON-INTEGER count is rejected with its OWN message — not 'too large to store' (untrue of e.g. 3.5) and not 'at least one focus' (also untrue, since 3.5 >= 1) — review round 9, R9-3: R8-6's overflow branch mis-fired on exactly this input, the same untrue-message class R8-6 was raised to fix",
++        arguments: ["3.5", "1.5", "2.0000001"]
++    )
++    func nonIntegerCountRejectedWithItsOwnMessage(_ text: String) {
++        #expect(LongBreakThresholdValidator.validate(text) == .invalid(LongBreakThresholdValidator.notWholeNumberErrorMessage))
++        #expect(LongBreakThresholdValidator.notWholeNumberErrorMessage != LongBreakThresholdValidator.overflowErrorMessage)
++        #expect(LongBreakThresholdValidator.notWholeNumberErrorMessage != LongBreakThresholdValidator.errorMessage)
++    }
++
++    @Test(
++        "a whole number written in a non-Int-parseable spelling is still ACCEPTED, not rejected as 'not a whole number' — review round 10, R10-1: R9-3's own fix mis-fired on exactly this input, the same untrue-message class recurring a fourth time (G9 → R8-6 → R9-3 → R10-1)",
++        arguments: [("1e3", 1000), ("3.0", 3), ("4.00", 4), ("1E2", 100)]
++    )
++    func wholeNumberInScientificOrDecimalNotationIsAccepted(_ text: String, _ expected: Int) {
++        #expect(LongBreakThresholdValidator.validate(text) == .valid(expected))
++    }
++
++    @Test(
++        "a parse that overflows to a non-finite Double is rejected with the OVERFLOW message, not the untrue 'at least one focus' wording — review round 10, R10-1",
++        arguments: ["1e309", "1e400"]
++    )
++    func nonFiniteOverflowRejectedWithOverflowMessage(_ text: String) {
++        #expect(LongBreakThresholdValidator.validate(text) == .invalid(LongBreakThresholdValidator.overflowErrorMessage))
++    }
++
++    @Test(
++        "a NEGATIVE non-finite parse is rejected with the FLOOR message, not the untrue 'too large to store' wording — review round 11, R11-3: R10-1's fix reordered the finiteness check ahead of the sign check specifically to fix POSITIVE overflow (\"1e309\"), and this is the adjacent negative case its own new test didn't cover",
++        arguments: ["-1e309", "-1e400", "-inf", "-infinity"]
++    )
++    func negativeNonFiniteRejectedWithFloorMessage(_ text: String) {
++        #expect(
++            LongBreakThresholdValidator.validate(text) == .invalid(LongBreakThresholdValidator.errorMessage),
++            "a value below one, however it's spelled, is a floor violation — never 'too large', which is untrue of a negative value"
++        )
++    }
++
++    @Test("the not-a-whole-number message states its own distinct reason in plain language, not just a placeholder string (review round 10, R10 minors — A2: R9-3 added the message but only asserted its distinctness, the shortcoming R9-5 fixed for its sibling in the same commit)")
++    func notWholeNumberErrorMessageStatesItsOwnReason() {
++        #expect(!LongBreakThresholdValidator.notWholeNumberErrorMessage.isEmpty)
++        #expect(
++            LongBreakThresholdValidator.notWholeNumberErrorMessage.localizedCaseInsensitiveContains("whole"),
++            "must name the actual reason (a whole number is required), never reducible to a placeholder"
++        )
++    }
++}
+diff --git a/App/FocusBarTests/SessionPersistenceCoordinatorTests.swift b/App/FocusBarTests/SessionPersistenceCoordinatorTests.swift
+index 220d234..a33d877 100644
+--- a/App/FocusBarTests/SessionPersistenceCoordinatorTests.swift
++++ b/App/FocusBarTests/SessionPersistenceCoordinatorTests.swift
+@@ -1,7 +1,9 @@
+ import Testing
+ import Foundation
+ import AppKit
++import SwiftData
+ import FocusCore
++import FocusData
+ @testable import FocusBar
+ 
+ /// A call-recording double for SessionStoring — proves what the coordinator does, not what a
+@@ -78,6 +80,34 @@ actor SpySessionStoring: SessionStoring {
+     func setStubbedHistoryError(_ error: Error?) { stubbedHistoryError = error }
+ }
+ 
++/// T6's settings-write double — mirrors `SpySessionStoring`'s shape, scoped to the two
++/// `SettingsStoring` methods.
++actor SpySettingsStoring: SettingsStoring {
++    private(set) var savedSettings: [AppSettings] = []
++    var stubbedSettings: AppSettings?
++    var shouldThrowOnWrite = false
++    var shouldThrowOnRead = false
++    /// Artificial delay before `saveSettings` records the write — lets a test observe the write
++    /// still in flight (review 2026-08-22, F12's close-commit race).
++    var writeDelay: Duration = .zero
++
++    struct Failure: Error {}
++
++    func loadSettings() async throws -> AppSettings? {
++        if shouldThrowOnRead { throw Failure() }
++        return stubbedSettings
++    }
++    func saveSettings(_ settings: AppSettings) async throws {
++        if writeDelay > .zero { try? await Task.sleep(for: writeDelay) }
++        if shouldThrowOnWrite { throw Failure() }
++        savedSettings.append(settings)
++    }
++
++    func setShouldThrowOnWrite(_ value: Bool) { shouldThrowOnWrite = value }
++    func setShouldThrowOnRead(_ value: Bool) { shouldThrowOnRead = value }
++    func setWriteDelay(_ value: Duration) { writeDelay = value }
++}
++
+ @MainActor
+ @Suite("SessionPersistenceCoordinator — transition-write path")
+ struct SessionPersistenceCoordinatorTests {
+@@ -367,3 +397,553 @@ struct SessionPersistenceCoordinatorWakeTests {
+         withExtendedLifetime(observer) {}
+     }
+ }
++
++@MainActor
++@Suite("SessionPersistenceCoordinator — settings write path (T6, AC-10 settings variant)")
++struct SessionPersistenceCoordinatorSettingsWriteTests {
++
++    private func makeAppSettings() -> AppSettings {
++        AppSettings(
++            focusDuration: .seconds(3000), shortBreakDuration: .seconds(600),
++            longBreakDuration: .seconds(1800), focusesBeforeLongBreak: 3,
++            overtimeEnabled: true, autoStartEnabled: false
++        )
++    }
++
++    @Test("a settings write failure is counted on its own counter, independent of the session counter")
++    func settingsFailureCounterIsIndependent() async throws {
++        let store = SpySessionStoring()
++        let settingsStore = SpySettingsStoring()
++        await settingsStore.setShouldThrowOnWrite(true)
++        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
++
++        await coordinator.commitSettings(makeAppSettings())
++
++        #expect(coordinator.consecutiveSettingsWriteFailures == 1)
++        #expect(coordinator.consecutiveFailures == 0, "the session counter must not move")
++    }
++
++    @Test("a session write failure never moves the settings counter, and vice versa")
++    func countersNeverCrossPollinate() async throws {
++        let clock = TestClock()
++        let controller = SessionController(clock: clock)
++        let store = SpySessionStoring()
++        await store.setShouldThrowOnWrite(true)
++        let settingsStore = SpySettingsStoring()
++        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
++        coordinator.attach(to: controller)
++
++        controller.start(focusDuration: .seconds(1500), title: nil) // a failed session write
++        try await Task.sleep(for: .milliseconds(20))
++        #expect(coordinator.consecutiveFailures == 1)
++        #expect(coordinator.consecutiveSettingsWriteFailures == 0, "a session failure must not move the settings counter")
++
++        await settingsStore.setShouldThrowOnWrite(true)
++        await coordinator.commitSettings(makeAppSettings()) // a failed settings write
++        #expect(coordinator.consecutiveSettingsWriteFailures == 1)
++        #expect(coordinator.consecutiveFailures == 1, "a settings failure must not reset or move the session counter")
++    }
++
++    @Test("a settings write failure tells the Engineer, in text distinguishable from a session-unprotected warning")
++    func settingsFailureNoticeIsDistinct() async throws {
++        let store = SpySessionStoring()
++        let settingsStore = SpySettingsStoring()
++        await settingsStore.setShouldThrowOnWrite(true)
++        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
++
++        await coordinator.commitSettings(makeAppSettings())
++
++        await coordinator.refreshPendingNotice()
++        #expect(coordinator.pendingNotice == .settingsWriteFailure)
++        #expect(NoticeBannerView.text(for: .settingsWriteFailure) != NoticeBannerView.text(for: .writeFailure))
++    }
++
++    @Test("a successful settings write resets the settings counter AND clears the pending notice (review round 10, R10 minors — C2 strengthens the notice half, previously untested)")
++    func successResetsSettingsCounter() async throws {
++        let store = SpySessionStoring()
++        let settingsStore = SpySettingsStoring()
++        await settingsStore.setShouldThrowOnWrite(true)
++        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
++
++        await coordinator.commitSettings(makeAppSettings())
++        #expect(coordinator.consecutiveSettingsWriteFailures == 1)
++        await coordinator.refreshPendingNotice()
++        #expect(coordinator.pendingSettingsNotice == .settingsWriteFailure, "sanity: the failure notice is showing before recovery")
++
++        await settingsStore.setShouldThrowOnWrite(false)
++        await coordinator.commitSettings(makeAppSettings())
++        #expect(coordinator.consecutiveSettingsWriteFailures == 0)
++        #expect(
++            coordinator.pendingSettingsNotice == nil,
++            "a since-recovered write must clear the notice too, without an intervening manual refreshPendingNotice() call — commitSettings's own success branch is what's under test here, not the refresh mechanism"
++        )
++    }
++
++    @Test("a settings write that succeeds against a non-durable (in-memory-fallback) store still warns the Engineer, even after the launch notice was dismissed (review 2026-08-22, F14)")
++    func settingsWriteIntoNonDurableStoreReassertsWarningAfterDismissal() async throws {
++        let store = SpySessionStoring()
++        let settingsStore = SpySettingsStoring()
++        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
++        coordinator.markStoreNotDurable()
++        #expect(coordinator.pendingNotice == .historyUnavailable)
++
++        // The Engineer dismisses the launch-time warning — a plausible action, since it looks
++        // like a one-time notice about history rather than an ongoing rhythm-loss risk.
++        await coordinator.dismissNotice()
++        #expect(coordinator.pendingNotice == nil)
++
++        // A settings write against the same undurable store "succeeds" (the in-memory container
++        // accepts everything) — but the rhythm just saved is exactly as doomed as before dismissal.
++        await coordinator.commitSettings(makeAppSettings())
++
++        #expect(
++            coordinator.pendingNotice == .settingsWriteFailure,
++            "a write into a non-durable store must re-warn about the RHYTHM specifically, not reuse .historyUnavailable's copy — that message names the history store's own open failure, a different cause, and reusing it here re-commits the exact misattribution AC-10 exists to prevent (review round 2, G4)"
++        )
++        #expect(
++            NoticeBannerView.text(for: coordinator.pendingNotice!) == "Your rhythm couldn't be saved.",
++            "the surfaced copy itself must say the RHYTHM wasn't saved, not that history is unavailable"
++        )
++    }
++
++    @Test("a settings write failure surfaces even while the launch history notice is still undismissed (review round 3, H6)")
++    func settingsFailureSurfacesWithoutDismissingHistoryNoticeFirst() async throws {
++        let store = SpySessionStoring()
++        let settingsStore = SpySettingsStoring()
++        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
++        coordinator.markStoreNotDurable()
++        #expect(coordinator.pendingNotice == .historyUnavailable, "the launch-time history notice is pending, undismissed")
++
++        // The ordinary path: the Engineer never dismisses the history banner before editing
++        // settings. G4's own regression test only proved this by dismissing it first — the
++        // un-dismissed path, the common one, previously still showed `.historyUnavailable`.
++        await coordinator.commitSettings(makeAppSettings())
++
++        #expect(
++            coordinator.pendingNotice == .settingsWriteFailure,
++            "the settings failure must surface on its own — it must not be masked by an unrelated, already-pending history notice"
++        )
++        let fired = await coordinator.allPendingNotices
++        #expect(fired.contains(.historyUnavailable), "the history notice is still genuinely pending underneath, just not the one shown")
++    }
++
++    @Test("a settings write failure surfaces via pendingSettingsNotice even when a higher-ranked SESSION notice already occupies the global pendingNotice slot (review round 5, NEW-1b)")
++    func settingsFailureSurfacesViaSettingsScopedNoticeUnderAHigherRankedSessionNotice() async throws {
++        let store = SpySessionStoring()
++        await store.setShouldThrowOnWrite(true)
++        let settingsStore = SpySettingsStoring()
++        await settingsStore.setShouldThrowOnWrite(true)
++        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
++        let clock = TestClock()
++        let controller = SessionController(clock: clock)
++        coordinator.attach(to: controller)
++
++        // Two consecutive session-write failures queue `.writeFailure` — it outranks
++        // `.settingsWriteFailure` in the GLOBAL priority order.
++        controller.start(focusDuration: .seconds(1500), title: nil)
++        try await Task.sleep(for: .milliseconds(30))
++        controller.pause()
++        try await Task.sleep(for: .milliseconds(30))
++        await coordinator.refreshPendingNotice()
++        #expect(coordinator.pendingNotice == .writeFailure, "the session notice must already be the globally-ranked one")
++
++        // A settings write now fails too. The global `pendingNotice` correctly keeps showing the
++        // higher-ranked session notice (that ranking is correct for the popover) — but the settings
++        // window must still be told its own failure via the settings-scoped field, not silently
++        // show nothing.
++        let succeeded = await coordinator.commitSettings(makeAppSettings())
++        #expect(succeeded == false)
++
++        #expect(coordinator.pendingNotice == .writeFailure, "the global ranking is unaffected — a session notice still legitimately outranks a settings one for the popover")
++        #expect(
++            coordinator.pendingSettingsNotice == .settingsWriteFailure,
++            "the settings-scoped notice must surface the settings failure regardless of what outranks it globally"
++        )
++        withExtendedLifetime(controller) {}
++    }
++
++    @Test("dismissing the settings-scoped notice by value clears it even when it is not the globally-ranked pendingNotice (review round 5, NEW-1b)")
++    func dismissingSettingsScopedNoticeByValueClearsIt() async throws {
++        let store = SpySessionStoring()
++        await store.setShouldThrowOnWrite(true)
++        let settingsStore = SpySettingsStoring()
++        await settingsStore.setShouldThrowOnWrite(true)
++        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
++        let clock = TestClock()
++        let controller = SessionController(clock: clock)
++        coordinator.attach(to: controller)
++
++        controller.start(focusDuration: .seconds(1500), title: nil)
++        try await Task.sleep(for: .milliseconds(30))
++        controller.pause()
++        try await Task.sleep(for: .milliseconds(30))
++        await coordinator.commitSettings(makeAppSettings())
++        #expect(coordinator.pendingSettingsNotice == .settingsWriteFailure)
++
++        await coordinator.dismissNotice(.settingsWriteFailure)
++
++        #expect(coordinator.pendingSettingsNotice == nil, "dismissing the settings notice by value must clear it")
++        #expect(coordinator.pendingNotice == .writeFailure, "the unrelated, higher-ranked session notice must be untouched by dismissing the settings one")
++        withExtendedLifetime(controller) {}
++    }
++
++    @Test("a write into a non-durable store counts as a settings-write failure, not a silent zero (review round 3, H14)")
++    func nonDurableWriteCountsAsFailure() async throws {
++        let store = SpySessionStoring()
++        let settingsStore = SpySettingsStoring()
++        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
++        coordinator.markStoreNotDurable()
++
++        await coordinator.commitSettings(makeAppSettings())
++
++        #expect(
++            coordinator.consecutiveSettingsWriteFailures == 1,
++            "a write the Engineer is told failed must not simultaneously report zero consecutive failures"
++        )
++    }
++
++    @Test("a settings commit that times out counts as a failure and surfaces AC-10's notice, exactly as a fast rejection would (review round 8, R8-1)")
++    func timedOutCommitCountsAsFailureAndSurfacesNotice() async throws {
++        let store = SpySessionStoring()
++        let settingsStore = SpySettingsStoring()
++        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
++
++        // No store call is involved on the timeout path — the write itself is still racing in the
++        // background (`SettingsWindowController.commitOrTimeout`'s doc) — so this is called
++        // directly, the same way the timeout branch calls it.
++        coordinator.noteSettingsCommitTimedOut()
++
++        #expect(coordinator.consecutiveSettingsWriteFailures == 1)
++        await coordinator.refreshPendingNotice()
++        #expect(
++            coordinator.pendingSettingsNotice == .settingsWriteFailure,
++            "a timeout must surface the same AC-10 notice a fast rejection would — silence here is exactly what R8-1 found: the Engineer sees nothing at all"
++        )
++    }
++
++    @Test("a genuine write failure that ALSO raced past the timeout counts twice — a known, accepted double-count, not silently reconciled (review round 11, R11-2 reverts round 10's R10-3 attempt: the reconciliation flag had no attempt identity, so it also silently swallowed an UNRELATED later attempt's genuine failure whenever an earlier write timed out and never resolved — a worse defect than the double-count it fixed, on a counter with no production reader today — see noteSettingsCommitTimedOut's doc)")
++    func timedOutThenGenuinelyFailingWriteCountsTwiceByDesign() async throws {
++        let store = SpySessionStoring()
++        let settingsStore = SpySettingsStoring()
++        await settingsStore.setShouldThrowOnWrite(true)
++        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
++
++        // Models `commitOrTimeout`'s exact ordering when the write is slow enough that the timeout
++        // wins the race first, and the real (still-running-in-the-background) write is the one
++        // that ultimately fails: `noteSettingsCommitTimedOut()` fires first (the timeout side),
++        // then the real `commitSettings` call resolves afterward with the write's genuine outcome.
++        // The identical sequence also models the case R11-2 specifically found broken in round
++        // 10's reverted fix: a permanently-hung write (attempt A) followed by a wholly separate,
++        // later close attempt (attempt B) whose own write genuinely fails — with no attempt
++        // identity anywhere in this API, both scenarios are the same two calls, and BOTH failures
++        // must count.
++        coordinator.noteSettingsCommitTimedOut()
++        #expect(coordinator.consecutiveSettingsWriteFailures == 1, "sanity: the timeout itself counts once")
++
++        let succeeded = await coordinator.commitSettings(makeAppSettings())
++
++        #expect(!succeeded)
++        #expect(
++            coordinator.consecutiveSettingsWriteFailures == 2,
++            "the counter has no production reader today, so a rare double-count on one race is accepted rather than chased with more reconciliation state that risks silently swallowing a genuinely separate failure instead"
++        )
++    }
++
++    @Test("a write that times out and then genuinely SUCCEEDS still self-heals to zero (unaffected by R11-2's revert — the success branch's reset was never gated on the removed flag)")
++    func timedOutThenGenuinelySucceedingWriteSelfHeals() async throws {
++        let store = SpySessionStoring()
++        let settingsStore = SpySettingsStoring()
++        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
++
++        coordinator.noteSettingsCommitTimedOut()
++        #expect(coordinator.consecutiveSettingsWriteFailures == 1)
++
++        let succeeded = await coordinator.commitSettings(makeAppSettings())
++
++        #expect(succeeded)
++        #expect(coordinator.consecutiveSettingsWriteFailures == 0, "a write that eventually lands durably must clear the provisional timeout failure")
++    }
++}
++
++@MainActor
++@Suite("SessionPersistenceCoordinator — settings launch-restore (T7, AC-02/AC-04b)")
++struct SessionPersistenceCoordinatorSettingsRestoreTests {
++
++    private func makeAppSettings(
++        focusDuration: Duration = .seconds(1500),
++        shortBreakDuration: Duration = .seconds(300),
++        longBreakDuration: Duration = .seconds(900),
++        focusesBeforeLongBreak: Int = 4,
++        overtimeEnabled: Bool = false,
++        autoStartEnabled: Bool = true
++    ) -> AppSettings {
++        AppSettings(
++            focusDuration: focusDuration, shortBreakDuration: shortBreakDuration,
++            longBreakDuration: longBreakDuration, focusesBeforeLongBreak: focusesBeforeLongBreak,
++            overtimeEnabled: overtimeEnabled, autoStartEnabled: autoStartEnabled
++        )
++    }
++
++    @Test("a clean stored rhythm loads and is offered unchanged at launch (AC-02)")
++    func cleanRhythmLoadsUnchanged() async throws {
++        let settingsStore = SettingsStore(container: try makeTestContainer())
++        let clean = makeAppSettings()
++        try await settingsStore.saveSettings(clean)
++        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), settingsStore: settingsStore)
++
++        let loaded = await coordinator.loadSettingsAtLaunch()
++
++        #expect(loaded == clean)
++        #expect(coordinator.pendingNotice == nil)
++    }
++
++    @Test("no row present (fresh install) offers Deep Work with no notice")
++    func freshInstallOffersDeepWorkWithNoNotice() async throws {
++        let settingsStore = SettingsStore(container: try makeTestContainer())
++        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), settingsStore: settingsStore)
++
++        let loaded = await coordinator.loadSettingsAtLaunch()
++
++        #expect(loaded.focusDuration == RhythmPreset.deepWork.focusDuration)
++        #expect(loaded.shortBreakDuration == RhythmPreset.deepWork.shortBreakDuration)
++        #expect(loaded.longBreakDuration == RhythmPreset.deepWork.longBreakDuration)
++        #expect(loaded.focusesBeforeLongBreak == RhythmPreset.deepWork.focusesBeforeLongBreak)
++        // The two toggles aren't pinned via RhythmPreset (presets don't carry them) — asserted
++        // directly against the fallback's own documented values (review round 10, R10 minors —
++        // C3: previously unpinned, only the four numbers were).
++        #expect(loaded.overtimeEnabled == true)
++        #expect(loaded.autoStartEnabled == false)
++        #expect(coordinator.pendingNotice == nil)
++    }
++
++    @Test("a corrupted focus duration falls back to Deep Work's number for that field alone, with a distinct notice (AC-04b)")
++    func corruptedFieldFallsBackWithDistinctNotice() async throws {
++        let container = try makeTestContainer()
++        let context = ModelContext(container)
++        context.insert(StoredSettings(
++            focusSeconds: -1, // corrupted
++            shortBreakSeconds: 300, longBreakSeconds: 900,
++            focusesBeforeLongBreak: 4, overtimeEnabled: false, autoStartEnabled: true
++        ))
++        try context.save()
++        let settingsStore = SettingsStore(container: container)
++        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), settingsStore: settingsStore)
++
++        let loaded = await coordinator.loadSettingsAtLaunch()
++
++        #expect(loaded.focusDuration == RhythmPreset.deepWork.focusDuration, "the corrupted field falls back to Deep Work's number")
++        #expect(loaded.shortBreakDuration == .seconds(300), "an untouched valid field is never overwritten")
++        #expect(loaded.focusesBeforeLongBreak == 4)
++        #expect(loaded.overtimeEnabled == false)
++        #expect(loaded.autoStartEnabled == true)
++
++        await coordinator.refreshPendingNotice()
++        #expect(coordinator.pendingNotice == .corruptedSettings)
++        #expect(NoticeBannerView.text(for: .corruptedSettings) != NoticeBannerView.text(for: .unrestorableState))
++    }
++
++    @Test("a corrupted threshold below one falls back independently of the duration fields (AC-04b)")
++    func corruptedThresholdFallsBackIndependently() async throws {
++        let container = try makeTestContainer()
++        let context = ModelContext(container)
++        context.insert(StoredSettings(
++            focusSeconds: 1500, shortBreakSeconds: 300, longBreakSeconds: 900,
++            focusesBeforeLongBreak: 0, // corrupted
++            overtimeEnabled: false, autoStartEnabled: true
++        ))
++        try context.save()
++        let settingsStore = SettingsStore(container: container)
++        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), settingsStore: settingsStore)
++
++        let loaded = await coordinator.loadSettingsAtLaunch()
++
++        #expect(loaded.focusesBeforeLongBreak == RhythmPreset.deepWork.focusesBeforeLongBreak)
++        #expect(loaded.focusDuration == .seconds(1500), "the valid duration fields are untouched")
++    }
++
++    @Test("a settings read that THROWS against an open store falls back to Deep Work with a notice — distinct from the silent fresh-install path (review 2026-08-22, F4)")
++    func throwingReadFallsBackWithNotice() async throws {
++        let settingsStore = SpySettingsStoring()
++        await settingsStore.setShouldThrowOnRead(true)
++        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), settingsStore: settingsStore)
++
++        let loaded = await coordinator.loadSettingsAtLaunch()
++
++        #expect(loaded.focusDuration == RhythmPreset.deepWork.focusDuration)
++        #expect(
++            coordinator.pendingNotice == .settingsUnreadable,
++            "a throw against an open store is a real fault and must not be silently presented as a working, empty app — and, since NOTHING was read, must not reuse .corruptedSettings' \"part of\" wording (review round 3, H4)"
++        )
++    }
++
++    @Test("a nil read against a degraded (undurable) store is a real fault, not a fresh install, and must not be silently presented as one (review round 7, R7-2)")
++    func degradedStoreNilReadFallsBackWithNotice() async throws {
++        // No row was ever written and none ever could be — the store fell back to an in-memory
++        // container at composition time (`markStoreNotDurable()`), so `loadSettings()` returns
++        // `nil` with no throw, indistinguishable at the store level from a genuine fresh install.
++        let settingsStore = SettingsStore(container: try makeTestContainer())
++        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), settingsStore: settingsStore)
++        coordinator.markStoreNotDurable()
++
++        let loaded = await coordinator.loadSettingsAtLaunch()
++
++        #expect(loaded.focusDuration == RhythmPreset.deepWork.focusDuration, "still falls back to Deep Work's numbers")
++        #expect(loaded.overtimeEnabled == true, "the toggle defaults fall back too, not only the four numbers (review round 10, R10 minors — C3)")
++        #expect(loaded.autoStartEnabled == false)
++        #expect(
++            coordinator.pendingNotice == .historyUnavailable,
++            "sanity: the higher-ranked history notice `markStoreNotDurable()` already queued must still win the popover's single slot"
++        )
++        #expect(
++            coordinator.pendingSettingsNotice == .settingsUnreadable,
++            "the settings window's own seam must surface that the Engineer's rhythm was silently replaced with Deep Work's defaults — not conflated with the silent fresh-install path a healthy store takes, and not hidden behind the higher-ranked history notice"
++        )
++    }
++
++    @Test("the per-field fallback and the total-read-failure fallback fire genuinely distinct notices, with distinct copy (review round 3, H4)")
++    func perFieldAndTotalFailureNoticesAreDistinct() async throws {
++        let container = try makeTestContainer()
++        let context = ModelContext(container)
++        context.insert(StoredSettings(
++            focusSeconds: -1, // corrupted — the per-field branch
++            shortBreakSeconds: 300, longBreakSeconds: 900,
++            focusesBeforeLongBreak: 4, overtimeEnabled: false, autoStartEnabled: true
++        ))
++        try context.save()
++        let partialCoordinator = SessionPersistenceCoordinator(
++            store: SpySessionStoring(), settingsStore: SettingsStore(container: container)
++        )
++        _ = await partialCoordinator.loadSettingsAtLaunch()
++        await partialCoordinator.refreshPendingNotice()
++        #expect(partialCoordinator.pendingNotice == .corruptedSettings)
++
++        let unreadableSettingsStore = SpySettingsStoring()
++        await unreadableSettingsStore.setShouldThrowOnRead(true)
++        let totalFailureCoordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), settingsStore: unreadableSettingsStore)
++        _ = await totalFailureCoordinator.loadSettingsAtLaunch()
++        #expect(totalFailureCoordinator.pendingNotice == .settingsUnreadable)
++
++        #expect(
++            NoticeBannerView.text(for: .corruptedSettings) != NoticeBannerView.text(for: .settingsUnreadable),
++            "a partial fallback and a total read failure are different truths and must never share copy"
++        )
++        #expect(NoticeBannerView.text(for: .corruptedSettings).localizedCaseInsensitiveContains("part of"))
++    }
++}
++
++@MainActor
++@Suite("SessionPersistenceCoordinator — zero settings writes per tick (T15, spec §6)")
++struct SessionPersistenceCoordinatorZeroSettingsWritesTests {
++
++    @Test("a tick-driven countdown, with no settings commit, writes to the settings store zero times")
++    func tickDrivenCountdownWritesNoSettings() async throws {
++        let clock = TestClock()
++        let controller = SessionController(clock: clock)
++        let store = SpySessionStoring()
++        let settingsStore = SpySettingsStoring()
++        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
++        coordinator.attach(to: controller)
++
++        controller.start(focusDuration: .seconds(1500), title: nil)
++        try await Task.sleep(for: .milliseconds(20))
++
++        for _ in 0..<50 {
++            clock.advance(by: .seconds(1))
++            controller.tick()
++        }
++        try await Task.sleep(for: .milliseconds(20))
++
++        #expect(await settingsStore.savedSettings.isEmpty, "no settings commit happened — a tick must never write to the settings store")
++    }
++}
++
++/// T15 — fault-injection completeness: each of the four settings-presets failure modes fires
++/// exactly its own distinct notice, never another class's (spec AC-10/AC-11/AC-04b).
++@MainActor
++@Suite("Fault injection — one notice class per fault (T15)")
++struct SettingsPresetsFaultInjectionTests {
++
++    private func assertOnly(_ expected: PendingNotice, firesOn coordinator: SessionPersistenceCoordinator) async {
++        #expect(coordinator.pendingNotice == expected)
++        // The real underlying SET, not just the single value `pendingNotice` surfaces by priority
++        // (review 2026-08-22, F8) — checking `pendingNotice != other` for every other class is
++        // tautological once `pendingNotice == expected` already holds, since it is one nullable
++        // field; this instead proves no OTHER class quietly fired alongside the one that won.
++        let fired = await coordinator.allPendingNotices
++        #expect(fired == [expected], "exactly \(expected) must be pending — got \(fired)")
++    }
++
++    @Test("a forced settings-write failure fires .settingsWriteFailure alone")
++    func forcedSettingsWriteFailure() async throws {
++        let settingsStore = SpySettingsStoring()
++        await settingsStore.setShouldThrowOnWrite(true)
++        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), settingsStore: settingsStore)
++
++        await coordinator.commitSettings(AppSettings(
++            focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
++            longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4,
++            overtimeEnabled: true, autoStartEnabled: false
++        ))
++        await coordinator.refreshPendingNotice()
++
++        await assertOnly(.settingsWriteFailure, firesOn: coordinator)
++    }
++
++    @Test("a forced container-open failure fires .historyUnavailable alone")
++    func forcedContainerOpenFailure() async throws {
++        let container = try makeTestContainer()
++        let controller = SessionController(clock: TestClock())
++        let coordinator = AppComposition.makePersistence(
++            controller: controller, store: SessionStore(container: container), storeIsDurable: false
++        )
++        await coordinator.refreshPendingNotice()
++
++        await assertOnly(.historyUnavailable, firesOn: coordinator)
++        withExtendedLifetime(controller) {}
++    }
++
++    @Test("a forced upgrade-timeout (an on-disk store the real migration plan cannot open) fires .historyUnavailable alone")
++    func forcedUpgradeTimeout() async throws {
++        // No literal timeout primitive exists (T8's scope was the notice correction, not a new
++        // timeout mechanism) — a migration that "cannot complete" and a container that "cannot
++        // open" share the exact same fallback path in production (`makeStoreContainer`'s `try?`),
++        // so a garbage on-disk file exercises the identical failure this fault class describes.
++        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
++            .appendingPathComponent("focusbar-corrupt-\(UUID().uuidString)", isDirectory: true)
++        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
++        defer { try? FileManager.default.removeItem(at: dir) } // review round 11, R11-9
++        let url = dir.appendingPathComponent("store.sqlite")
++        try Data("not a valid sqlite file".utf8).write(to: url)
++
++        let resolved = try AppComposition.makeStoreContainer(url: url)
++        #expect(!resolved.isDurable, "a garbage file must fail to open and fall back to in-memory")
++
++        let controller = SessionController(clock: TestClock())
++        let coordinator = AppComposition.makePersistence(
++            controller: controller, store: SessionStore(container: resolved.container), storeIsDurable: resolved.isDurable
++        )
++        await coordinator.refreshPendingNotice()
++
++        await assertOnly(.historyUnavailable, firesOn: coordinator)
++        withExtendedLifetime(controller) {}
++    }
++
++    @Test("a seeded corrupt settings value fires .corruptedSettings alone (AC-04b)")
++    func seededCorruptValue() async throws {
++        let container = try makeTestContainer()
++        let context = ModelContext(container)
++        context.insert(StoredSettings(
++            focusSeconds: -1, shortBreakSeconds: 300, longBreakSeconds: 900,
++            focusesBeforeLongBreak: 4, overtimeEnabled: true, autoStartEnabled: false
++        ))
++        try context.save()
++        let coordinator = SessionPersistenceCoordinator(
++            store: SpySessionStoring(), settingsStore: SettingsStore(container: container)
++        )
++
++        _ = await coordinator.loadSettingsAtLaunch()
++        await coordinator.refreshPendingNotice()
++
++        await assertOnly(.corruptedSettings, firesOn: coordinator)
++    }
++}
+diff --git a/App/FocusBarTests/SessionPersistenceHistoryRoundTripTests.swift b/App/FocusBarTests/SessionPersistenceHistoryRoundTripTests.swift
+index 32dbf61..0cffae5 100644
+--- a/App/FocusBarTests/SessionPersistenceHistoryRoundTripTests.swift
++++ b/App/FocusBarTests/SessionPersistenceHistoryRoundTripTests.swift
+@@ -34,6 +34,7 @@ struct SessionPersistenceHistoryRoundTripTests {
+     @Test("a focus finished live is read back after relaunch with every field intact")
+     func completedFocusSurvivesRelaunchFieldForField() async throws {
+         let url = try makeStoreURL()
++        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) } // review round 11, R11-9
+         let clock = TestClock()
+ 
+         // --- session 1: run a focus to completion through the real store ---
+@@ -93,6 +94,7 @@ struct SessionPersistenceHistoryRoundTripTests {
+     @Test("the snapshot flushed at ⌘Q is the one a relaunch reads back (spec §6)")
+     func exitFlushPayloadSurvivesRelaunch() async throws {
+         let url = try makeStoreURL()
++        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) } // review round 11, R11-9
+         let clock = TestClock()
+ 
+         // --- session 1: a focus is running, then the Engineer quits ---
+diff --git a/App/FocusBarTests/SessionPersistenceNoticeTests.swift b/App/FocusBarTests/SessionPersistenceNoticeTests.swift
+index 60b4e68..70a28fd 100644
+--- a/App/FocusBarTests/SessionPersistenceNoticeTests.swift
++++ b/App/FocusBarTests/SessionPersistenceNoticeTests.swift
+@@ -1,5 +1,6 @@
+ import Testing
+ import Foundation
++import SwiftUI
+ import FocusCore
+ @testable import FocusBar
+ 
+@@ -81,10 +82,11 @@ struct SessionPersistenceNoticeTests {
+     }
+ }
+ 
++@MainActor
+ @Suite("NoticeBannerView — copy per notice kind")
+ struct NoticeBannerViewTests {
+ 
+-    @Test("each of the four notice kinds has distinct, non-empty copy")
++    @Test("every notice kind has distinct, non-empty copy (review round 2, G15: PendingNotice has grown past four cases)")
+     func distinctCopyPerKind() {
+         let texts = PendingNotice.allCases.map { NoticeBannerView.text(for: $0) }
+         #expect(Set(texts).count == PendingNotice.allCases.count, "every kind must have distinct copy")
+@@ -93,9 +95,166 @@ struct NoticeBannerViewTests {
+         }
+     }
+ 
++    /// Round 11 (R11-6) added a `displayText` property (`Self.text(for: notice)`) purely so a
++    /// test could assert `body` "binds" to it — but `displayText == text(for:)` is true BY
++    /// DEFINITION, so that test could never fail no matter what `body`'s `Text(...)` argument
++    /// actually was; round 11's own mutation-proof (swap `body`'s content to a placeholder, whole
++    /// gate stays green) survived that test entirely. Removed round 13 (R13-5's cleanup) along
++    /// with the property itself — this hosts the REAL view and measures what SwiftUI
++    /// actually lays out: each notice's copy is a different length, so `NSHostingView.fittingSize`
++    /// — computed AppKit layout, not a string comparison — differs per kind; collapsing every
++    /// kind's `Text` to one placeholder collapses every width to the same fixed value too.
++    /// Residual, honestly (review round 13, R13-11): `Set(widths).count == allCases.count` only
++    /// proves the 8 widths are PAIRWISE distinct — it cannot tell "every kind renders its own copy"
++    /// from "two kinds' copy got SWAPPED", since a swap between two cases still leaves all 8 values
++    /// distinct as a set, just reassigned. Mutation-confirmed: swapping `.restoreBanner` and
++    /// `.writeFailure`'s rendered text at `body`'s own render site left this test green. Test-
++    /// adequacy also flagged the 11pt minimum pairwise gap this measures as thin under font/display
++    /// scaling. Both gaps are already closed by `hostedWidthMatchesAnIndependentlyComposedReference`
++    /// below (added review round 13, R13-5), which compares each case's real width against a
++    /// reference built from THAT SAME case's own `text(for:)` — the exact swap mutation above fails
++    /// it for both `.restoreBanner` and `.writeFailure`, independent of pairwise distinctness. This
++    /// test is kept for what it still adds on its own: a cheap, non-parameterized "nothing
++    /// collapsed to empty/placeholder" smoke check across all 8 kinds at once.
++    @Test("each notice's real, hosted width reflects its own copy — not a shared placeholder's (review round 12, R12-3)")
++    func hostedWidthReflectsEachNoticesOwnCopy() {
++        let widths = PendingNotice.allCases.map { notice -> CGFloat in
++            let hosting = NSHostingView(rootView: NoticeBannerView(notice: notice, onDismiss: {}))
++            hosting.layout()
++            return hosting.fittingSize.width
++        }
++        #expect(
++            Set(widths).count == PendingNotice.allCases.count,
++            "every notice kind must lay out to its OWN width — a shared placeholder in body would collapse every width to the same value, which is exactly what round 11's mutation-proof and round 12 found undetected"
++        )
++        for width in widths {
++            #expect(width > 0)
++        }
++    }
++
++    @Test("the Dismiss button's title states what it does, not a placeholder (review round 11, R11-6)")
++    func dismissButtonTitleStatesItsAction() {
++        #expect(NoticeBannerView.dismissButtonTitle == "Dismiss")
++    }
++
++    /// Closes what `hostedWidthReflectsEachNoticesOwnCopy` above could not (review round 13,
++    /// R13-5): round 12's own resolution said "assert all three properties" but only fixed the
++    /// `Text` half — a `Button` title placeholder shifts every notice's width by the SAME fixed
++    /// amount, so `Set(widths).count == 8` still holds; mutation-proven three times independently
++    /// (`Button("x", …)` in `body` left the whole app bundle green). This builds an INDEPENDENT
++    /// reference view, out of the same two production constants `body` is supposed to bind to,
++    /// with the identical layout `body` uses — if `body`'s own `Button` ever diverges from
++    /// `Self.dismissButtonTitle` (or its `Text` from `Self.text(for:)`), the real hosted width no
++    /// longer matches a reference honestly built from those same two constants.
++    ///
++    /// Residual, honestly (review round 14, stage-2/test-adequacy): this reference RE-IMPLEMENTS
++    /// `body`'s layout modifiers (`.font`, `.fixedSize`, `.buttonStyle`, `.padding`, `.background`)
++    /// verbatim, so a pure restyle of `body` (e.g. `.padding(10)` → `.padding(12)`, no copy
++    /// touched) also fails this test — genuinely, not spuriously, since the reference and the real
++    /// view WOULD then differ, but the failure message below only names the copy-divergence half of
++    /// why. A restyle must update this reference alongside `body`.
++    @Test("the banner's total hosted width matches an independently-composed reference built from the SAME two production constants — not a placeholder for either (review round 13, R13-5)", arguments: PendingNotice.allCases)
++    func hostedWidthMatchesAnIndependentlyComposedReference(_ notice: PendingNotice) {
++        let real = NSHostingView(rootView: NoticeBannerView(notice: notice, onDismiss: {}))
++        real.layout()
++
++        let reference = NSHostingView(rootView:
++            HStack {
++                Text(NoticeBannerView.text(for: notice))
++                    .font(.callout)
++                    .fixedSize(horizontal: false, vertical: true)
++                Spacer()
++                Button(NoticeBannerView.dismissButtonTitle, action: {})
++                    .buttonStyle(.borderless)
++            }
++            .padding(10)
++            .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
++            .padding([.horizontal, .top], 12)
++        )
++        reference.layout()
++
++        #expect(
++            real.fittingSize.width == reference.fittingSize.width,
++            "body's rendered width must match a reference honestly composed from text(for:) AND dismissButtonTitle, laid out identically to body — a placeholder swap on EITHER production argument would diverge from this reference even though it might not diverge from another notice's own real width; so would a layout restyle of body that isn't mirrored here"
++        )
++    }
++
+     @Test("the restore banner copy confirms a resumed session, not an error")
+     func restoreBannerCopyIsPositive() {
+         let text = NoticeBannerView.text(for: .restoreBanner)
+         #expect(text.localizedCaseInsensitiveContains("resum"))
+     }
++
++    @Test("AC-10's session-write-failure copy names the session, and is content-distinct from the settings-write-failure copy it must never be mistaken for (review round 10, R10 minors — B1)")
++    func writeFailureCopyNamesSessionAndDiffersFromSettingsFailure() {
++        // `distinctCopyPerKind` only proves the two strings differ character-for-character — a
++        // mutation swapping which ROLE each string names (session vs settings) while keeping both
++        // non-empty and distinct would still pass it. AC-10 requires the two be tellable apart by
++        // what they actually SAY, not merely that they differ.
++        let sessionText = NoticeBannerView.text(for: .writeFailure)
++        let settingsText = NoticeBannerView.text(for: .settingsWriteFailure)
++        #expect(
++            sessionText.localizedCaseInsensitiveContains("session"),
++            "must name what's at risk — the current SESSION, not the rhythm"
++        )
++        #expect(
++            settingsText.localizedCaseInsensitiveContains("rhythm"),
++            "must name what's at risk — the RHYTHM, not the session"
++        )
++        #expect(!sessionText.localizedCaseInsensitiveContains("rhythm"), "a session-loss warning must never mention the rhythm — that's what would let it be misread as a settings failure")
++        #expect(!settingsText.localizedCaseInsensitiveContains("session"), "a settings-write failure must never mention the session — that's what would let it be misread as session loss")
++    }
++
++    @Test("AC-11's damaged-history copy names the actual fault — records unreadable, not the store closed or the app broken (review round 10, R10 minors — B1)")
++    func damagedHistoryCopyNamesRecords() {
++        let text = NoticeBannerView.text(for: .damagedHistory)
++        #expect(text.localizedCaseInsensitiveContains("record") || text.localizedCaseInsensitiveContains("history"))
++        #expect(
++            text.localizedCaseInsensitiveContains("read") || text.localizedCaseInsensitiveContains("couldn't"),
++            "must name the actual failure — records could not be read"
++        )
++    }
++
++    @Test("the unrestorable-state copy names the actual fault — a prior session reset, not a generic failure (review round 10, R10 minors — B1)")
++    func unrestorableStateCopyNamesTheReset() {
++        let text = NoticeBannerView.text(for: .unrestorableState)
++        #expect(text.localizedCaseInsensitiveContains("session"))
++        #expect(text.localizedCaseInsensitiveContains("reset") || text.localizedCaseInsensitiveContains("restor"))
++    }
++
++    @Test("AC-11's history-unreadable copy states BOTH halves of the required claim, not just distinctness (review round 8, R8-5)")
++    func historyUnavailableCopyStatesBothHalves() {
++        // `distinctCopyPerKind` above only proves this string differs from every other kind's — a
++        // mutation reducing it to any other non-empty placeholder ("x1") still passes that test.
++        // AC-11 requires the message to say the history "could not be opened and has not been
++        // discarded" — both halves, since the second is what tells the Engineer nothing was lost.
++        let text = NoticeBannerView.text(for: .historyUnavailable)
++        #expect(text.localizedCaseInsensitiveContains("history"))
++        #expect(
++            text.localizedCaseInsensitiveContains("open") || text.localizedCaseInsensitiveContains("read"),
++            "must name the actual failure — the history couldn't be opened"
++        )
++        #expect(
++            text.localizedCaseInsensitiveContains("discard") || text.localizedCaseInsensitiveContains("hasn't"),
++            "must state the history was NOT discarded, distinguishing this from a session-loss warning (AC-11 vs AC-10)"
++        )
++    }
++
++    @Test("AC-04b's total-read-failure copy names the rhythm and the fallback, not just distinctness (review round 8, R8-5)")
++    func settingsUnreadableCopyNamesRhythmAndFallback() {
++        let text = NoticeBannerView.text(for: .settingsUnreadable)
++        #expect(text.localizedCaseInsensitiveContains("rhythm"))
++        #expect(
++            text.localizedCaseInsensitiveContains("read") || text.localizedCaseInsensitiveContains("couldn't"),
++            "must name the actual failure — nothing could be read at all"
++        )
++        #expect(
++            text.localizedCaseInsensitiveContains("deep work") || text.localizedCaseInsensitiveContains("default"),
++            "must name the recovery value used, distinguishing a total read failure from .corruptedSettings' partial one"
++        )
++        #expect(
++            text != NoticeBannerView.text(for: .corruptedSettings),
++            "AC-04b: a total read failure ('nothing was read') is a distinct fault from a per-field fallback ('part of') and must not share copy (review round 3, H4)"
++        )
++    }
+ }
+diff --git a/App/FocusBarTests/SettingsControllerTests.swift b/App/FocusBarTests/SettingsControllerTests.swift
+new file mode 100644
+index 0000000..9274f61
+--- /dev/null
++++ b/App/FocusBarTests/SettingsControllerTests.swift
+@@ -0,0 +1,101 @@
++import Testing
++import Foundation
++import FocusCore
++@testable import FocusBar
++
++/// T5: SettingsController — staged edits, commit-on-close, preset selection.
++@Suite("SettingsController")
++struct SettingsControllerTests {
++
++    actor MockSettingsStoring: SettingsStoring {
++        private(set) var saveCallCount = 0
++        private(set) var lastSaved: AppSettings?
++        private var stored: AppSettings?
++
++        func loadSettings() throws -> AppSettings? { stored }
++        func saveSettings(_ settings: AppSettings) throws {
++            saveCallCount += 1
++            lastSaved = settings
++            stored = settings
++        }
++    }
++
++    private func makeLoaded(
++        focusDuration: Duration = .seconds(3000),
++        shortBreakDuration: Duration = .seconds(600),
++        longBreakDuration: Duration = .seconds(1800),
++        focusesBeforeLongBreak: Int = 3,
++        overtimeEnabled: Bool = true,
++        autoStartEnabled: Bool = false
++    ) -> AppSettings {
++        AppSettings(
++            focusDuration: focusDuration, shortBreakDuration: shortBreakDuration,
++            longBreakDuration: longBreakDuration, focusesBeforeLongBreak: focusesBeforeLongBreak,
++            overtimeEnabled: overtimeEnabled, autoStartEnabled: autoStartEnabled
++        )
++    }
++
++    @MainActor
++    @Test("a loaded rhythm at launch is exposed unchanged, with no re-entry required (AC-02)")
++    func loadedRhythmExposedUnchanged() {
++        let loaded = makeLoaded()
++        let controller = SettingsController(loaded: loaded)
++        #expect(controller.focusDuration == loaded.focusDuration)
++        #expect(controller.shortBreakDuration == loaded.shortBreakDuration)
++        #expect(controller.longBreakDuration == loaded.longBreakDuration)
++        #expect(controller.focusesBeforeLongBreak == loaded.focusesBeforeLongBreak)
++        #expect(controller.overtimeEnabled == loaded.overtimeEnabled)
++        #expect(controller.autoStartEnabled == loaded.autoStartEnabled)
++    }
++
++    @MainActor
++    @Test("selecting a preset adopts its four numbers immediately and leaves the two toggles untouched (AC-01)")
++    func selectingPresetAdoptsFourNumbers() {
++        let controller = SettingsController(loaded: makeLoaded(overtimeEnabled: false, autoStartEnabled: true))
++        controller.selectPreset(.classic)
++        #expect(controller.focusDuration == RhythmPreset.classic.focusDuration)
++        #expect(controller.shortBreakDuration == RhythmPreset.classic.shortBreakDuration)
++        #expect(controller.longBreakDuration == RhythmPreset.classic.longBreakDuration)
++        #expect(controller.focusesBeforeLongBreak == RhythmPreset.classic.focusesBeforeLongBreak)
++        // toggles exactly as they were
++        #expect(controller.overtimeEnabled == false)
++        #expect(controller.autoStartEnabled == true)
++    }
++
++    @MainActor
++    @Test("returning to a preset from Custom replaces all four numbers and shows that preset active again (AC-05)")
++    func returningToPresetFromCustom() {
++        let controller = SettingsController(loaded: makeLoaded())
++        controller.setFocusDuration(.seconds(37 * 60)) // now Custom
++        #expect(controller.activeRhythm == .custom)
++
++        controller.selectPreset(.sprint)
++        #expect(controller.activeRhythm == .preset(.sprint))
++        #expect(controller.focusDuration == RhythmPreset.sprint.focusDuration)
++        #expect(controller.shortBreakDuration == RhythmPreset.sprint.shortBreakDuration)
++        #expect(controller.longBreakDuration == RhythmPreset.sprint.longBreakDuration)
++        #expect(controller.focusesBeforeLongBreak == RhythmPreset.sprint.focusesBeforeLongBreak)
++    }
++
++    @MainActor
++    @Test("edits stay staged in memory until the window closes, at which point exactly one commit is made")
++    func editsStageUntilCommitOnClose() async {
++        let store = MockSettingsStoring()
++        let controller = SettingsController(loaded: makeLoaded())
++        controller.onCommit = { settings in
++            try? await store.saveSettings(settings)
++            return true
++        }
++
++        controller.setFocusDuration(.seconds(1800))
++        controller.setOvertimeEnabled(false)
++        // no commit yet — nothing staged has reached the store
++        #expect(await store.saveCallCount == 0)
++
++        await controller.commitOnClose()
++
++        #expect(await store.saveCallCount == 1)
++        #expect(await store.lastSaved?.focusDuration == .seconds(1800))
++        #expect(await store.lastSaved?.overtimeEnabled == false)
++    }
++}
+diff --git a/App/FocusBarTests/SettingsRestoreMatrixTests.swift b/App/FocusBarTests/SettingsRestoreMatrixTests.swift
+new file mode 100644
+index 0000000..4051931
+--- /dev/null
++++ b/App/FocusBarTests/SettingsRestoreMatrixTests.swift
+@@ -0,0 +1,109 @@
++import Testing
++import Foundation
++import SwiftData
++import FocusCore
++import FocusData
++@testable import FocusBar
++
++/// The state under restore, paired with a label for assertion messages. File-scope (not
++/// `@MainActor`) so `@Test(arguments:)` can evaluate `matrixCases` outside the actor.
++struct RestoreMatrixCase {
++    let label: String
++    let state: TimerState
++}
++
++/// `makeSnapshot`'s default `latched` (Builders.swift) is used for every case — it equals
++/// `matrixStoredRhythmUnchanged` below exactly, so the "unchanged" half of the matrix is a
++/// genuine no-op comparison, not a coincidence dodged by construction.
++let matrixCases: [RestoreMatrixCase] = [
++    RestoreMatrixCase(label: "idle", state: .idle),
++    RestoreMatrixCase(label: "focus", state: .focus(remaining: .seconds(900))),
++    RestoreMatrixCase(label: "overtime", state: .overtime(elapsed: .seconds(120))),
++    RestoreMatrixCase(label: "breakRunning", state: .breakRunning(.shortBreak, remaining: .seconds(200))),
++    RestoreMatrixCase(label: "paused", state: .paused(Paused(segment: .focus, remaining: .seconds(600)))),
++    RestoreMatrixCase(label: "awaitingNext", state: .awaitingNext(next: .shortBreak)),
++]
++
++let matrixStoredRhythmUnchanged = AppSettings(
++    focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
++    longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4,
++    overtimeEnabled: true, autoStartEnabled: false
++)
++
++let matrixStoredRhythmChanged = AppSettings(
++    focusDuration: .seconds(3000), shortBreakDuration: .seconds(600),
++    longBreakDuration: .seconds(1800), focusesBeforeLongBreak: 3,
++    overtimeEnabled: false, autoStartEnabled: true
++)
++
++/// T15: the restore-and-rhythm scenario matrix — every non-idle timer state, restored
++/// (interrupted: quit/crashed and reopened) through the real coordinator + a real `SettingsStore`,
++/// crossed with whether the stored rhythm changed while the session was interrupted. `.idle` is
++/// included once as the degenerate baseline (nothing latched, so no diff is ever possible).
++///
++/// **Scope note** (honesty per CLAUDE.md): the "not interrupted" half of the interrupted/not axis —
++/// a session continuing LIVE within the same launch, never restored — is exercised by
++/// `SessionControllerRestoredDifferencesTests` (T10) and `SessionControllerSettingsForwardingTests`
++/// (T9) directly against `SessionController`, not re-duplicated here; this file's matrix is the
++/// restored/interrupted half, driven through the real launch path (`restore()` + `SettingsStore`),
++/// which those two suites do not cover (they never call `restore()`).
++@MainActor
++@Suite("Restore-and-rhythm scenario matrix (AC-09)")
++struct SettingsRestoreMatrixTests {
++
++    @Test("restore, rhythm UNCHANGED while closed: every state reports no differing values", arguments: matrixCases)
++    func restoreWithUnchangedRhythm(_ testCase: RestoreMatrixCase) async throws {
++        let container = try makeTestContainer()
++        let sessionStore = SessionStore(container: container)
++        let settingsStore = SettingsStore(container: container)
++        try await settingsStore.saveSettings(matrixStoredRhythmUnchanged)
++        try await sessionStore.saveLiveSnapshot(makeSnapshot(state: testCase.state))
++
++        let controller = SessionController(clock: TestClock())
++        let coordinator = SessionPersistenceCoordinator(store: sessionStore, settingsStore: settingsStore)
++        coordinator.attach(to: controller)
++        await coordinator.restore()
++        let loadedRhythm = await coordinator.loadSettingsAtLaunch()
++        // Mirrors `AppComposition.wirePersistence`'s own launch-seed call (review round 3, H13):
++        // without this, `controller.lastAppliedSettings` stays `nil` throughout, and the
++        // comparison `SettingsView.restoredDifferencesText` ACTUALLY uses in production
++        // (`lastAppliedSettings ?? storedRhythmAtLaunch`) is never exercised — only the lower-level
++        // method with an argument passed explicitly, bypassing the seeding step T14 performs.
++        controller.applyCommittedSettings(loadedRhythm, isLaunchSeed: true)
++
++        let diffs = controller.restoredValuesDiffering(fromStoredRhythm: controller.lastAppliedSettings!)
++        #expect(diffs.isEmpty, "\(testCase.label): an unchanged rhythm must report no differences")
++        withExtendedLifetime(controller) {}
++    }
++
++    @Test("restore, rhythm CHANGED while closed: every non-idle state reports exactly its differing fields, auto-start never included", arguments: matrixCases)
++    func restoreWithChangedRhythm(_ testCase: RestoreMatrixCase) async throws {
++        let container = try makeTestContainer()
++        let sessionStore = SessionStore(container: container)
++        let settingsStore = SettingsStore(container: container)
++        try await settingsStore.saveSettings(matrixStoredRhythmChanged)
++        try await sessionStore.saveLiveSnapshot(makeSnapshot(state: testCase.state))
++
++        let controller = SessionController(clock: TestClock())
++        let coordinator = SessionPersistenceCoordinator(store: sessionStore, settingsStore: settingsStore)
++        coordinator.attach(to: controller)
++        await coordinator.restore()
++        let loadedRhythm = await coordinator.loadSettingsAtLaunch()
++        // Mirrors `AppComposition.wirePersistence`'s own launch-seed call (review round 3, H13) —
++        // see `restoreWithUnchangedRhythm` above for why this must not be skipped.
++        controller.applyCommittedSettings(loadedRhythm, isLaunchSeed: true)
++
++        let diffs = controller.restoredValuesDiffering(fromStoredRhythm: controller.lastAppliedSettings!)
++        switch testCase.state {
++        case .idle, .awaitingNext:
++            // Neither has a CURRENT segment to compare (idle: nothing ever latched;
++            // awaitingNext: the prior segment already completed) — SessionController.hasActiveSegment
++            // (T9/T10) excludes both by design.
++            #expect(diffs.isEmpty, "\(testCase.label): no active segment, so nothing can differ")
++        default:
++            #expect(diffs == [.focusDuration, .shortBreakDuration, .longBreakDuration, .focusesBeforeLongBreak, .overtimeEnabled],
++                    "\(testCase.label): all four rhythm numbers plus overtime differ")
++        }
++        withExtendedLifetime(controller) {}
++    }
++}
+diff --git a/App/FocusBarTests/Support/StoreContainers.swift b/App/FocusBarTests/Support/StoreContainers.swift
+index 9a253c1..17c513b 100644
+--- a/App/FocusBarTests/Support/StoreContainers.swift
++++ b/App/FocusBarTests/Support/StoreContainers.swift
+@@ -18,7 +18,7 @@ private let containerCreationLock = NSLock()
+ /// An in-memory container — the default for a test that only needs a real store's semantics.
+ func makeTestContainer() throws -> ModelContainer {
+     try makeTestContainer(configuration: ModelConfiguration(
+-        schema: Schema(versionedSchema: SchemaV1.self), isStoredInMemoryOnly: true
++        schema: Schema(versionedSchema: SchemaV2.self), isStoredInMemoryOnly: true
+     ))
+ }
+ 
+@@ -26,7 +26,7 @@ func makeTestContainer() throws -> ModelContainer {
+ /// thing (restore latency against a seeded history, durability across a reopen).
+ func makeTestContainer(at url: URL) throws -> ModelContainer {
+     try makeTestContainer(configuration: ModelConfiguration(
+-        schema: Schema(versionedSchema: SchemaV1.self), url: url
++        schema: Schema(versionedSchema: SchemaV2.self), url: url
+     ))
+ }
+ 
+@@ -34,7 +34,7 @@ private func makeTestContainer(configuration: ModelConfiguration) throws -> Mode
+     containerCreationLock.lock()
+     defer { containerCreationLock.unlock() }
+     return try ModelContainer(
+-        for: Schema(versionedSchema: SchemaV1.self),
++        for: Schema(versionedSchema: SchemaV2.self),
+         migrationPlan: SessionSchemaMigrationPlan.self,
+         configurations: configuration
+     )

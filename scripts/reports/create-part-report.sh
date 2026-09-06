@@ -11,8 +11,10 @@
 # shipped in August 2026); each still gets its own part, never a shared folder.
 #
 #   reports/partN/exports/full-report.md   the narrative record (11 sections)   [seeded once]
-#   reports/partN/15-patch.md              the patch map: stats + notable hunks [seeded once]
-#   reports/partN/diffs/code.diff          archived source diff                 [REGENERATED]
+#   reports/partN/PATCH.md                 prerequisite + apply/verify guide     [seeded once]
+#   reports/partN/patches/partN.patch      canonical mail-format Git patch       [REGENERATED]
+#   reports/partN/diffs/code.diff          review-friendly raw diff               [REGENERATED]
+#   reports/partN/15-patch.md              optional hunk map                     [seeded once]
 #
 # Prose files are seeded once and NEVER overwritten — re-running is safe and is the
 # intended way to refresh the diff as the part progresses. The diff is always
@@ -49,7 +51,7 @@ else
   FROM="$(git describe --tags --abbrev=0 "$TO" 2>/dev/null || git rev-list --max-parents=0 "$TO" | tail -1)"
 fi
 
-mkdir -p "$DIR"/{exports,diffs}
+mkdir -p "$DIR"/{exports,diffs,patches}
 
 echo "== part report scaffold: part$PART   range: $FROM..$TO"
 
@@ -203,6 +205,40 @@ EOF
 git diff "$FROM..$TO" -- App Packages project.yml Makefile > "$DIR/diffs/code.diff"
 CODE_LINES=$(wc -l < "$DIR/diffs/code.diff" | tr -d ' ')
 echo "write reports/part$PART/diffs/code.diff ($CODE_LINES lines)"
+git format-patch --stdout --no-signature "$FROM..$TO" > "$DIR/patches/part$PART.patch"
+echo "write reports/part$PART/patches/part$PART.patch"
+
+seed "$DIR/PATCH.md" <<EOF
+# Apply Part $PART
+
+## Prerequisite
+
+Start from the commit before this report's range: \`$FROM\`.
+
+## Apply
+
+\`\`\`bash
+git am --3way reports/part$PART/patches/part$PART.patch
+\`\`\`
+
+## Verify
+
+\`\`\`bash
+make test
+\`\`\`
+
+## Rollback
+
+Use \`git am --abort\` while resolving an application. To discard a completed local application,
+use \`git reset --hard HEAD^\` only when that rollback is intentional.
+EOF
+
+seed "$DIR/patch-paths.txt" <<EOF
+App
+Packages
+project.yml
+Makefile
+EOF
 
 # --- per-area stat, for the patch map's table ---------------------------------
 # `git diff --shortstat` -> "N files changed, I insertions(+), D deletions(-)"; pull out the numbers.
@@ -264,8 +300,10 @@ $STAT_TABLE
 EOF
 
 echo
-echo "== done. Three artifacts:"
+echo "== done. Canonical patch artifacts:"
 echo "   reports/part$PART/exports/full-report.md   the report — fill it"
+echo "   reports/part$PART/PATCH.md                 apply and verification guide"
+echo "   reports/part$PART/patches/part$PART.patch  canonical git-am patch"
 echo "   reports/part$PART/15-patch.md              patch info — stat table pre-filled, annotate hunks"
 echo "   reports/part$PART/diffs/code.diff           the code changes — generated"
 echo "   convention: docs/conventions/part-reports.md"

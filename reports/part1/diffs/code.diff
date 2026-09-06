@@ -1,0 +1,1241 @@
+diff --git a/App/FocusBar/FocusBarApp.swift b/App/FocusBar/FocusBarApp.swift
+index 3441d29..7c5fdd8 100644
+--- a/App/FocusBar/FocusBarApp.swift
++++ b/App/FocusBar/FocusBarApp.swift
+@@ -9,13 +9,27 @@ enum AppConfiguration {
+     static let activationPolicy: NSApplication.ActivationPolicy = .accessory
+ }
+ 
+-/// Composition root and app lifecycle owner. For the T1 scaffold it stands up a **bare** status
+-/// item so the agent is visibly running; T6/T9 replace this with the real `MenuBarController` +
+-/// `SessionController` wiring. Nothing here is business logic — it is pure app assembly.
++/// Pure app assembly (no business logic): builds ONE `SessionController` over the given clock and
++/// wires it into both the `MenuBarController` title and the popover's `PopoverView`, so the status
++/// item and the popover always reflect the same single state (spec §5 / §7 full-loop KPI).
++enum AppComposition {
++    @MainActor
++    static func makeMenuBar(clock: any Clock, statusBar: NSStatusBar = .system) -> (SessionController, MenuBarController) {
++        let controller = SessionController(clock: clock)
++        let menuBar = MenuBarController(controller: controller, statusBar: statusBar)
++        menuBar.setPopoverContent(PopoverView(controller: controller))
++        return (controller, menuBar)
++    }
++}
++
++/// Composition root and app lifecycle owner. Holds the single `SessionController` +
++/// `MenuBarController` for the app's lifetime; the popover hosts `PopoverView` bound to that same
++/// controller, closing the focus → overtime → break → next loop end-to-end.
+ @main
+ final class AppDelegate: NSObject, NSApplicationDelegate {
+ 
+-    private var statusItem: NSStatusItem?
++    private var controller: SessionController?
++    private var menuBar: MenuBarController?
+ 
+     static func main() {
+         let app = NSApplication.shared
+@@ -26,8 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
+     }
+ 
+     func applicationDidFinishLaunching(_ notification: Notification) {
+-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+-        item.button?.title = "FocusBar"
+-        statusItem = item
++        let (controller, menuBar) = AppComposition.makeMenuBar(clock: SystemClock())
++        self.controller = controller
++        self.menuBar = menuBar
+     }
+ }
+diff --git a/App/FocusBar/MenuBar/MenuBarController.swift b/App/FocusBar/MenuBar/MenuBarController.swift
+new file mode 100644
+index 0000000..f49eb56
+--- /dev/null
++++ b/App/FocusBar/MenuBar/MenuBarController.swift
+@@ -0,0 +1,73 @@
++import AppKit
++import SwiftUI
++import Observation
++import FocusCore
++
++/// The AppKit menu-bar plumbing (ADR-0003): owns an `NSStatusItem` whose button renders the
++/// `TitleFormatter` attributed title bound to the observed `SessionController` state (AC-05), and an
++/// `NSPopover` that hosts the SwiftUI popover via `NSHostingController`. The concrete popover content
++/// is injected in T9. Confined to `@MainActor` — all engine + UI access on one actor (contract §4).
++@MainActor
++final class MenuBarController {
++
++    let statusItem: NSStatusItem
++
++    private let controller: SessionController
++    private let popover: NSPopover
++
++    init(controller: SessionController, statusBar: NSStatusBar = .system) {
++        self.controller = controller
++        self.statusItem = statusBar.statusItem(withLength: NSStatusItem.variableLength)
++        self.popover = NSPopover()
++        popover.behavior = .transient
++
++        configureButton()
++        syncTitle()
++        observeState()
++    }
++
++    /// Host a SwiftUI view as the popover's content (type-erased so the popover isn't generic).
++    func setPopoverContent(_ view: some View) {
++        popover.contentViewController = NSHostingController(rootView: AnyView(view))
++    }
++
++    /// True once `setPopoverContent` has hosted a SwiftUI view via `NSHostingController`.
++    var isPopoverHosted: Bool { popover.contentViewController is NSHostingController<AnyView> }
++
++    /// Push the current state's monospaced attributed title (T5) onto the status-item button, plus a
++    /// basic VoiceOver label/value so the timer is accessible (sad §8).
++    func syncTitle() {
++        guard let button = statusItem.button else { return }
++        button.attributedTitle = TitleFormatter.attributedTitle(for: controller.state)
++        button.setAccessibilityLabel("FocusBar timer")
++        button.setAccessibilityValue(TitleFormatter.timeText(for: controller.state))
++    }
++
++    private func configureButton() {
++        guard let button = statusItem.button else { return }
++        button.target = self
++        button.action = #selector(togglePopover)
++    }
++
++    /// Re-arm an Observation tracking so the title refreshes imperatively whenever `state` changes
++    /// (ADR-0003 neutral consequence). Each fire re-registers, since tracking is single-shot.
++    private func observeState() {
++        withObservationTracking {
++            _ = controller.state
++        } onChange: { [weak self] in
++            Task { @MainActor in
++                self?.syncTitle()
++                self?.observeState()
++            }
++        }
++    }
++
++    @objc private func togglePopover() {
++        guard let button = statusItem.button else { return }
++        if popover.isShown {
++            popover.performClose(nil)
++        } else {
++            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
++        }
++    }
++}
+diff --git a/App/FocusBar/MenuBar/TitleFormatter.swift b/App/FocusBar/MenuBar/TitleFormatter.swift
+new file mode 100644
+index 0000000..a7668af
+--- /dev/null
++++ b/App/FocusBar/MenuBar/TitleFormatter.swift
+@@ -0,0 +1,62 @@
++import Foundation
++import AppKit
++import FocusCore
++
++/// Pure `TimerState → menu-bar title` formatter (AC-02 / AC-05). The time logic is AppKit-free and
++/// fully unit-testable via `timeText(for:)`; `attributedTitle(for:)` wraps it with monospaced digits
++/// (no width jitter, spec §6.1) and a per-state SF Symbol glyph. The imperative binding to the
++/// `NSStatusItem` title lives in T6.
++enum TitleFormatter {
++
++    /// The bare title text for a state: fixed `mm:ss` with **unbounded minutes** for a countdown,
++    /// a distinct **signed** `+mm:ss` counting up for overtime, and `"Ready"` for the time-less
++    /// states. Never rolls over to `h:mm:ss`.
++    static func timeText(for state: TimerState) -> String {
++        switch state {
++        case .idle, .awaitingNext:
++            return "Ready"
++        case .focus(let remaining), .breakRunning(_, let remaining):
++            return clock(remaining)
++        case .paused(let paused):
++            return clock(paused.remaining)
++        case .overtime(let elapsed):
++            return "+" + clock(elapsed)
++        }
++    }
++
++    /// The rendered status-item title: a per-state SF Symbol glyph, a space, then the time text,
++    /// all in a monospaced-digit system font so the width never jitters as digits change.
++    static func attributedTitle(for state: TimerState) -> NSAttributedString {
++        let font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
++        let result = NSMutableAttributedString()
++
++        if let glyph = NSImage(systemSymbolName: symbolName(for: state), accessibilityDescription: nil) {
++            let attachment = NSTextAttachment()
++            attachment.image = glyph
++            result.append(NSAttributedString(attachment: attachment))
++            result.append(NSAttributedString(string: " "))
++        }
++
++        result.append(NSAttributedString(string: timeText(for: state)))
++        result.addAttribute(.font, value: font, range: NSRange(location: 0, length: result.length))
++        return result
++    }
++
++    /// `mm:ss` from a non-negative duration, minutes unbounded (≥ 2 digits), seconds zero-padded.
++    private static func clock(_ duration: Duration) -> String {
++        let total = max(0, Int(duration.components.seconds))
++        return String(format: "%02d:%02d", total / 60, total % 60)
++    }
++
++    /// Per-state SF Symbol glyph (spec §1¶3 "per-state glyph"). Overtime's distinctness is carried
++    /// by the signed `+` text; the glyph reinforces the phase.
++    private static func symbolName(for state: TimerState) -> String {
++        switch state {
++        case .idle, .awaitingNext: return "hourglass"
++        case .focus:               return "timer"
++        case .overtime:            return "flame"
++        case .breakRunning:        return "cup.and.saucer"
++        case .paused:              return "pause.circle"
++        }
++    }
++}
+diff --git a/App/FocusBar/Popover/ControlsView.swift b/App/FocusBar/Popover/ControlsView.swift
+new file mode 100644
+index 0000000..97ac195
+--- /dev/null
++++ b/App/FocusBar/Popover/ControlsView.swift
+@@ -0,0 +1,44 @@
++import SwiftUI
++import FocusCore
++
++/// Renders exactly the state-valid controls (AC-04) and wires each button to its `SessionController`
++/// command. It never re-derives validity — the truth is `SessionAction.validActions` (T4); this view
++/// only turns that set into a stably-ordered list of buttons.
++struct ControlsView: View {
++
++    let controller: SessionController
++
++    var body: some View {
++        VStack(spacing: 8) {
++            ForEach(Self.orderedActions(for: controller.state), id: \.self) { action in
++                Button(Self.label(for: action)) { controller.perform(action) }
++                    .buttonStyle(.bordered)
++                    .frame(maxWidth: .infinity)
++            }
++        }
++        .padding(12)
++    }
++
++    /// The state's valid actions in a stable display order — the exact list the view renders, so an
++    /// invalid-for-state control can never appear (AC-04). Pure, hence unit-testable.
++    static func orderedActions(for state: TimerState) -> [SessionAction] {
++        let valid = SessionAction.validActions(for: state)
++        return displayOrder.filter(valid.contains)
++    }
++
++    private static let displayOrder: [SessionAction] =
++        [.start, .pause, .resume, .startNext, .finishOvertime, .convertToBreak, .endEarly, .stop]
++
++    private static func label(for action: SessionAction) -> String {
++        switch action {
++        case .start:          return "Start"
++        case .pause:          return "Pause"
++        case .resume:         return "Resume"
++        case .startNext:      return "Start Next"
++        case .finishOvertime: return "Finish"
++        case .convertToBreak: return "Convert to Break"
++        case .endEarly:       return "End Early"
++        case .stop:           return "Stop"
++        }
++    }
++}
+diff --git a/App/FocusBar/Popover/FocusPickerView.swift b/App/FocusBar/Popover/FocusPickerView.swift
+new file mode 100644
+index 0000000..90eae5f
+--- /dev/null
++++ b/App/FocusBar/Popover/FocusPickerView.swift
+@@ -0,0 +1,104 @@
++import SwiftUI
++import FocusCore
++
++/// The AC-03 input guard, isolated as a pure function so it is testable without any view. Accepts a
++/// positive number of minutes (fractional allowed, e.g. `0.1` = 6 s); blocks empty / zero / negative
++/// / non-numeric with the one plain-language message. Defence in depth: the engine also throws
++/// `nonPositiveFocusDuration` (contract §2.1) — this is the friendlier first gate (sad §6 flow 3).
++enum FocusDurationValidator {
++    static let errorMessage = "a positive focus length is required"
++
++    static func validate(_ text: String) -> ValidatedDuration {
++        let trimmed = text.trimmingCharacters(in: .whitespaces)
++        guard let minutes = Double(trimmed), minutes > 0, minutes.isFinite else {
++            return .invalid(errorMessage)
++        }
++        return .valid(.seconds(minutes * 60))
++    }
++}
++
++/// The result of validating a custom focus length: a start-eligible duration, or the AC-03 message.
++enum ValidatedDuration: Equatable {
++    case valid(Duration)
++    case invalid(String)
++}
++
++/// The testable seam behind the custom-minutes field: holds the field text + inline error and
++/// commits at most one start on a valid value (AC-03 "issues no start" on a reject).
++@MainActor
++@Observable
++final class FocusPickerModel {
++    var customMinutes: String = ""
++    var errorMessage: String?
++
++    func commit(onStart: (Duration) -> Void) {
++        switch FocusDurationValidator.validate(customMinutes) {
++        case .valid(let duration):
++            errorMessage = nil
++            onStart(duration)
++        case .invalid(let message):
++            errorMessage = message
++        }
++    }
++
++    /// A quick-pick starts a known-good preset immediately (no validation — a preset is always
++    /// positive), but must still clear any stale AC-03 message left by a prior invalid custom entry
++    /// so the running-focus popover never shows a lingering error.
++    func startQuickPick(_ duration: Duration, onStart: (Duration) -> Void) {
++        errorMessage = nil
++        onStart(duration)
++    }
++}
++
++/// The ephemeral focus-duration picker (spec §1¶3 / T7): quick-pick buttons + a custom-minutes
++/// field with the inline AC-03 guard, plus an optional task title. The chosen length is not
++/// persisted (Month 3). Reuses native SwiftUI primitives — no new design-system component.
++struct FocusPickerView: View {
++
++    /// Handed a validated positive duration + the optional title when the user commits a valid focus.
++    let onStart: (Duration, String?) -> Void
++
++    @State private var model = FocusPickerModel()
++    @State private var title: String = ""
++
++    private let quickPicks: [Int] = [15, 25, 45, 60]
++
++    var body: some View {
++        VStack(alignment: .leading, spacing: 8) {
++            Text("Start a focus")
++                .font(.headline)
++
++            HStack {
++                ForEach(quickPicks, id: \.self) { minutes in
++                    Button("\(minutes)m") {
++                        model.startQuickPick(.seconds(Double(minutes) * 60)) { onStart($0, titleOrNil) }
++                    }
++                    .buttonStyle(.bordered)
++                }
++            }
++
++            TextField("Task (optional)", text: $title)
++                .textFieldStyle(.roundedBorder)
++
++            HStack {
++                TextField("Custom minutes", text: $model.customMinutes)
++                    .textFieldStyle(.roundedBorder)
++                    .frame(width: 110)
++                Button("Start") { model.commit { onStart($0, titleOrNil) } }
++                    .buttonStyle(.borderedProminent)
++            }
++
++            if let error = model.errorMessage {
++                Text(error)
++                    .font(.caption)
++                    .foregroundStyle(.red)
++            }
++        }
++        .padding(12)
++    }
++
++    private var titleOrNil: String? {
++        let trimmed = title.trimmingCharacters(in: .whitespaces)
++        return trimmed.isEmpty ? nil : trimmed
++    }
++}
+diff --git a/App/FocusBar/Popover/PopoverView.swift b/App/FocusBar/Popover/PopoverView.swift
+new file mode 100644
+index 0000000..1e5aefa
+--- /dev/null
++++ b/App/FocusBar/Popover/PopoverView.swift
+@@ -0,0 +1,23 @@
++import SwiftUI
++import FocusCore
++
++/// The popover root (T8): observes the single `SessionController` and switches on its state —
++/// embedding the `FocusPickerView` when idle (to start a focus, AC-01) and the state-valid
++/// `ControlsView` otherwise (to drive the loop, AC-04/AC-07). Bound to the live controller in T9.
++struct PopoverView: View {
++
++    let controller: SessionController
++
++    var body: some View {
++        VStack(spacing: 0) {
++            if case .idle = controller.state {
++                FocusPickerView { duration, title in
++                    controller.start(focusDuration: duration, title: title)
++                }
++            } else {
++                ControlsView(controller: controller)
++            }
++        }
++        .frame(minWidth: 260)
++    }
++}
+diff --git a/App/FocusBar/Session/SessionController.swift b/App/FocusBar/Session/SessionController.swift
+new file mode 100644
+index 0000000..ada8181
+--- /dev/null
++++ b/App/FocusBar/Session/SessionController.swift
+@@ -0,0 +1,153 @@
++import Foundation
++import Observation
++import FocusCore
++
++/// The central observation seam (ADR-0001): a single `@Observable @MainActor` owner that mutates
++/// the value-type `TimerEngine` and re-publishes `state` after every command. Confining all engine
++/// access to the main actor satisfies the engine contract's one-actor rule (contract §4). The async
++/// tick loop (T3), the state-valid action set (T4), and the display title (T5) attach in later tasks.
++@Observable
++@MainActor
++final class SessionController {
++
++    /// The engine's current state, re-read after each command. SwiftUI + the status item observe this.
++    private(set) var state: TimerState
++
++    /// The owned value-type engine. Private — callers drive it only through the wrappers below.
++    private var engine: TimerEngine
++
++    /// The tick cadence while counting (spec §6 NFR ≤1s). Injectable so tests use a short interval.
++    private let tickInterval: Duration
++
++    /// The async tick loop (ADR-0002). Non-nil **only** while a segment is counting; cancelled and
++    /// released the instant the state stops counting, so no wakeup is retained (the 0-idle-cost NFR).
++    @ObservationIgnored private var tickTask: Task<Void, Never>?
++
++    init(clock: any Clock, tickInterval: Duration = .seconds(1)) {
++        let engine = TimerEngine(clock: clock)
++        self.engine = engine
++        self.state = engine.state
++        self.tickInterval = tickInterval
++    }
++
++    deinit { tickTask?.cancel() }
++
++    // MARK: Commands — wrap the engine surface (contract §2): mutate, then re-read `state`.
++
++    /// Start a focus of the picked duration, building `AppSettings` from the fixed MVP defaults
++    /// (spec §1¶3 / sad §4). A non-positive duration is guarded in the picker (T7); should one slip
++    /// through, the engine throws (AC-07) and the caught error leaves the state unchanged.
++    func start(focusDuration: Duration, title: String?) {
++        try? engine.start(settings: .mvpDefaults(focusDuration: focusDuration), title: title)
++        refresh()
++    }
++
++    func pause() { engine.pause(); refresh() }
++    func resume() { engine.resume(); refresh() }
++    func startNext() { try? engine.startNext(); refresh() }
++    func cancel() { engine.cancel(); refresh() }
++
++    /// End the current segment early (AC-04 reconciled edge, sad §11): a running **focus** records a
++    /// partial session (`endFocus`), a running **break** is discarded to idle (`cancel`, the engine
++    /// has no end-break-record command). A no-op in any other state.
++    func endEarly() {
++        switch state {
++        case .focus: endFocus()
++        case .breakRunning: cancel()
++        default: break
++        }
++    }
++
++    /// Dispatch a state-valid action to its engine command. `start` is excluded — it needs the
++    /// picked duration + title and is issued via `start(focusDuration:title:)` from the picker (T7).
++    func perform(_ action: SessionAction) {
++        switch action {
++        case .start: break
++        case .pause: pause()
++        case .resume: resume()
++        case .endEarly: endEarly()
++        case .stop: cancel()
++        case .finishOvertime: finishOvertime()
++        case .convertToBreak: convertToBreak()
++        case .startNext: startNext()
++        }
++    }
++
++    /// The commands valid in the current state — the popover (T8) renders only these (AC-04).
++    var validActions: Set<SessionAction> { SessionAction.validActions(for: state) }
++
++    @discardableResult func tick() -> FocusSession? { defer { refresh() }; return engine.tick() }
++    @discardableResult func endFocus() -> FocusSession? { defer { refresh() }; return engine.endFocus() }
++    @discardableResult func finishOvertime() -> FocusSession? { defer { refresh() }; return engine.finishOvertime() }
++    @discardableResult func convertToBreak() -> FocusSession? { defer { refresh() }; return engine.convertToBreak() }
++
++    // MARK: Tick-loop gating
++
++    /// Re-read the engine's state and re-gate the tick loop. Every command funnels through here, so
++    /// the loop is (re)started or cancelled exactly when the state crosses the counting boundary.
++    private func refresh() {
++        state = engine.state
++        syncTickLoop()
++    }
++
++    private var isCounting: Bool {
++        switch state {
++        case .focus, .overtime, .breakRunning: return true
++        case .idle, .paused, .awaitingNext: return false
++        }
++    }
++
++    /// Start the loop on entering a counting state; cancel and release it on leaving one. Idempotent:
++    /// staying within counting (e.g. focus→overtime) keeps the same task; leaving retains nothing.
++    private func syncTickLoop() {
++        if isCounting {
++            guard tickTask == nil else { return }
++            let interval = tickInterval
++            tickTask = Task { [weak self] in
++                while !Task.isCancelled {
++                    try? await Task.sleep(for: interval)
++                    if Task.isCancelled { break }
++                    self?.tick()
++                }
++            }
++        } else {
++            tickTask?.cancel()
++            tickTask = nil
++        }
++    }
++}
++
++/// The user-facing commands, decoupled from the engine's method names so the popover (T8) can
++/// derive its controls from a state and dispatch back through `SessionController.perform`. The
++/// valid set per state is the AC-04 table; the engine independently backstops any stray command as
++/// a silent no-op (contract §2.1) — this map removes the *offering*, not the safety net.
++enum SessionAction: Hashable, CaseIterable {
++    case start, pause, resume, endEarly, stop, finishOvertime, convertToBreak, startNext
++
++    static func validActions(for state: TimerState) -> Set<SessionAction> {
++        switch state {
++        case .idle:          return [.start]
++        case .focus:         return [.pause, .endEarly, .stop]
++        case .overtime:      return [.finishOvertime, .convertToBreak, .stop]
++        case .breakRunning:  return [.pause, .stop]
++        case .paused:        return [.resume, .stop]
++        case .awaitingNext:  return [.startNext, .stop]
++        }
++    }
++}
++
++extension AppSettings {
++    /// The five non-focus settings are fixed in the MVP (spec §1¶3 / sad §4): overtime **on**,
++    /// auto-start **off**, 5-min short / 15-min long break, long break every **4** focuses. Only the
++    /// focus duration is user-chosen (the picker, T7). Settings editing/persistence is a later feature.
++    static func mvpDefaults(focusDuration: Duration) -> AppSettings {
++        AppSettings(
++            focusDuration: focusDuration,
++            shortBreakDuration: .seconds(300),
++            longBreakDuration: .seconds(900),
++            focusesBeforeLongBreak: 4,
++            overtimeEnabled: true,
++            autoStartEnabled: false
++        )
++    }
++}
+diff --git a/App/FocusBarTests/ActionSetTests.swift b/App/FocusBarTests/ActionSetTests.swift
+new file mode 100644
+index 0000000..6a914ca
+--- /dev/null
++++ b/App/FocusBarTests/ActionSetTests.swift
+@@ -0,0 +1,47 @@
++import Testing
++import Foundation
++import FocusCore
++@testable import FocusBar
++
++/// T4 — the app-side state-validity guard (AC-04): each state offers exactly its valid actions,
++/// and "end early" maps to the reconciled engine edge (focus→endFocus, break→cancel).
++@MainActor
++@Suite struct ActionSetTests {
++
++    @Test("each engine state offers exactly its valid action set (AC-04)")
++    func actionSetPerState() {
++        #expect(SessionAction.validActions(for: .idle) == [.start])
++        #expect(SessionAction.validActions(for: .focus(remaining: .seconds(60))) == [.pause, .endEarly, .stop])
++        #expect(SessionAction.validActions(for: .overtime(elapsed: .seconds(5))) == [.finishOvertime, .convertToBreak, .stop])
++        #expect(SessionAction.validActions(for: .breakRunning(.shortBreak, remaining: .seconds(60))) == [.pause, .stop])
++        #expect(SessionAction.validActions(for: .paused(Paused(segment: .focus, remaining: .seconds(60)))) == [.resume, .stop])
++        #expect(SessionAction.validActions(for: .awaitingNext(next: .shortBreak)) == [.startNext, .stop])
++    }
++
++    @Test("end-early resolves to endFocus for a focus (records a partial, rests in awaitingNext)")
++    func endEarlyFromFocus() {
++        let sut = SessionController(clock: TestClock())
++        sut.start(focusDuration: .seconds(1500), title: nil)
++
++        sut.endEarly()
++
++        guard case .awaitingNext = sut.state else {
++            Issue.record("focus end-early should rest in awaitingNext, got \(sut.state)")
++            return
++        }
++    }
++
++    @Test("end-early resolves to cancel for a running break (discards to idle)")
++    func endEarlyFromBreak() {
++        let clock = TestClock()
++        let sut = SessionController(clock: clock)
++        sut.start(focusDuration: .seconds(1), title: nil)
++        clock.advance(by: .seconds(2))
++        _ = sut.tick()            // → overtime
++        _ = sut.convertToBreak()  // → breakRunning
++
++        sut.endEarly()
++
++        #expect(sut.state == .idle)
++    }
++}
+diff --git a/App/FocusBarTests/CompositionTests.swift b/App/FocusBarTests/CompositionTests.swift
+new file mode 100644
+index 0000000..9203a75
+--- /dev/null
++++ b/App/FocusBarTests/CompositionTests.swift
+@@ -0,0 +1,25 @@
++import Testing
++import Foundation
++import AppKit
++import FocusCore
++@testable import FocusBar
++
++/// T9 — the composition root wires ONE SessionController into both the menu-bar title and the
++/// popover, so a session driven from the popover is truthfully reflected in the title (AC-01/AC-07,
++/// §7 full-loop KPI). The end-to-end manual loop is the ship gate; here we assert the wiring.
++@MainActor
++@Suite struct CompositionTests {
++
++    @Test("composition hosts the popover and drives the title from the same single controller")
++    func wiresOneControllerIntoMenuAndPopover() {
++        let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
++
++        #expect(menuBar.isPopoverHosted)
++        #expect(menuBar.statusItem.button?.attributedTitle.string.contains("Ready") == true)
++
++        controller.start(focusDuration: .seconds(1500), title: nil)
++        menuBar.syncTitle()
++
++        #expect(menuBar.statusItem.button?.attributedTitle.string.contains("25:00") == true)
++    }
++}
+diff --git a/App/FocusBarTests/FocusPickerTests.swift b/App/FocusBarTests/FocusPickerTests.swift
+new file mode 100644
+index 0000000..980c29e
+--- /dev/null
++++ b/App/FocusBarTests/FocusPickerTests.swift
+@@ -0,0 +1,61 @@
++import Testing
++import Foundation
++import FocusCore
++@testable import FocusBar
++
++/// T7 — the ephemeral focus-duration picker's input guard (AC-03 / US-04): accept positive
++/// (incl. fractional) minutes; block empty / zero / negative / non-numeric with the plain-language
++/// message and issue no start.
++@MainActor
++@Suite struct FocusPickerTests {
++
++    @Test("valid positive minutes (incl. fractional 0.1) yield a start-eligible duration")
++    func acceptsPositive() {
++        #expect(FocusDurationValidator.validate("25") == .valid(.seconds(1500)))
++        #expect(FocusDurationValidator.validate("0.1") == .valid(.seconds(6)))
++    }
++
++    @Test("empty / zero / negative / non-numeric are blocked with the AC-03 message")
++    func rejectsInvalid() {
++        for bad in ["", "0", "-5", "abc", "   "] {
++            #expect(FocusDurationValidator.validate(bad) == .invalid(FocusDurationValidator.errorMessage))
++        }
++    }
++
++    @Test("committing invalid input shows the message and issues no start")
++    func invalidIssuesNoStart() {
++        let model = FocusPickerModel()
++        model.customMinutes = "0"
++        var started: Duration?
++        model.commit { started = $0 }
++        #expect(started == nil)
++        #expect(model.errorMessage == FocusDurationValidator.errorMessage)
++    }
++
++    @Test("committing valid input clears the error and issues exactly one start")
++    func validIssuesStart() {
++        let model = FocusPickerModel()
++        model.customMinutes = "0.1"
++        var started: [Duration] = []
++        model.commit { started.append($0) }
++        #expect(started == [.seconds(6)])
++        #expect(model.errorMessage == nil)
++    }
++
++    @Test("non-finite input (inf / 1e400) is rejected — no Duration trap (§6.1, F3)")
++    func rejectsNonFinite() {
++        for bad in ["inf", "-inf", "1e400", "Infinity"] {
++            #expect(FocusDurationValidator.validate(bad) == .invalid(FocusDurationValidator.errorMessage))
++        }
++    }
++
++    @Test("a quick-pick start clears any stale validation error (F5)")
++    func quickPickClearsStaleError() {
++        let model = FocusPickerModel()
++        model.errorMessage = FocusDurationValidator.errorMessage   // left over from a prior invalid custom entry
++        var started: [Duration] = []
++        model.startQuickPick(.seconds(1500)) { started.append($0) }
++        #expect(started == [.seconds(1500)])
++        #expect(model.errorMessage == nil)
++    }
++}
+diff --git a/App/FocusBarTests/MenuBarControllerTests.swift b/App/FocusBarTests/MenuBarControllerTests.swift
+new file mode 100644
+index 0000000..c6c4ccc
+--- /dev/null
++++ b/App/FocusBarTests/MenuBarControllerTests.swift
+@@ -0,0 +1,40 @@
++import Testing
++import Foundation
++import AppKit
++import SwiftUI
++import FocusCore
++@testable import FocusBar
++
++/// T6 — the AppKit plumbing (ADR-0003): an NSStatusItem showing the formatter's attributed title
++/// bound to the observed controller (AC-05), and an NSPopover hosting SwiftUI via NSHostingController.
++@MainActor
++@Suite struct MenuBarControllerTests {
++
++    @Test("status-item title shows the formatter's attributed string and tracks state changes (AC-05)")
++    func titleReflectsState() {
++        let controller = SessionController(clock: TestClock())
++        let menu = MenuBarController(controller: controller)
++
++        #expect(menu.statusItem.button?.attributedTitle.string.contains("Ready") == true)
++
++        controller.start(focusDuration: .seconds(1500), title: nil)
++        menu.syncTitle()
++
++        #expect(menu.statusItem.button?.attributedTitle.string.contains("25:00") == true)
++    }
++
++    @Test("the status-item button wires a toggle action")
++    func buttonWiresToggle() {
++        let controller = SessionController(clock: TestClock())
++        let menu = MenuBarController(controller: controller)
++        #expect(menu.statusItem.button?.action != nil)
++    }
++
++    @Test("popover content is a SwiftUI view hosted via NSHostingController")
++    func popoverHostsSwiftUI() {
++        let controller = SessionController(clock: TestClock())
++        let menu = MenuBarController(controller: controller)
++        menu.setPopoverContent(PopoverView(controller: controller))
++        #expect(menu.isPopoverHosted)
++    }
++}
+diff --git a/App/FocusBarTests/PopoverControlsTests.swift b/App/FocusBarTests/PopoverControlsTests.swift
+new file mode 100644
+index 0000000..e5025a0
+--- /dev/null
++++ b/App/FocusBarTests/PopoverControlsTests.swift
+@@ -0,0 +1,64 @@
++import Testing
++import Foundation
++import FocusCore
++@testable import FocusBar
++
++/// T8 — the popover controls render exactly the state-valid action set (AC-04), let a focus start
++/// (AC-01), and expose the overtime / awaitingNext actions so the loop is traversable (AC-07). The
++/// render model `orderedActions(for:)` is the testable seam — the view renders exactly this list.
++@MainActor
++@Suite struct PopoverControlsTests {
++
++    @Test("controls render exactly the AC-04 action set per state, in stable display order")
++    func controlsPerState() {
++        #expect(ControlsView.orderedActions(for: .idle) == [.start])
++        #expect(ControlsView.orderedActions(for: .focus(remaining: .seconds(60))) == [.pause, .endEarly, .stop])
++        #expect(ControlsView.orderedActions(for: .overtime(elapsed: .seconds(1))) == [.finishOvertime, .convertToBreak, .stop])
++        #expect(ControlsView.orderedActions(for: .breakRunning(.shortBreak, remaining: .seconds(60))) == [.pause, .stop])
++        #expect(ControlsView.orderedActions(for: .paused(Paused(segment: .focus, remaining: .seconds(60)))) == [.resume, .stop])
++        #expect(ControlsView.orderedActions(for: .awaitingNext(next: .focus)) == [.startNext, .stop])
++    }
++
++    @Test("no invalid-for-state action is ever included (a running break offers only pause + stop)")
++    func noInvalidAction() {
++        let actions = Set(ControlsView.orderedActions(for: .breakRunning(.longBreak, remaining: .seconds(10))))
++        #expect(actions.isDisjoint(with: [.start, .resume, .startNext, .endEarly, .finishOvertime, .convertToBreak]))
++    }
++
++    @Test("starting from idle with a valid duration transitions the controls to a running focus (AC-01)")
++    func startTransitions() {
++        let controller = SessionController(clock: TestClock())
++        #expect(ControlsView.orderedActions(for: controller.state) == [.start])
++
++        controller.start(focusDuration: .seconds(1500), title: nil)
++
++        #expect(ControlsView.orderedActions(for: controller.state) == [.pause, .endEarly, .stop])
++    }
++
++    @Test("overtime exposes finish + convert; awaitingNext exposes start-next — loop is traversable (AC-07)")
++    func loopActionsAvailable() {
++        #expect(ControlsView.orderedActions(for: .overtime(elapsed: .seconds(3))).contains(.finishOvertime))
++        #expect(ControlsView.orderedActions(for: .overtime(elapsed: .seconds(3))).contains(.convertToBreak))
++        #expect(ControlsView.orderedActions(for: .awaitingNext(next: .shortBreak)).contains(.startNext))
++    }
++
++    @Test("a control the popover renders is a live command — the rendered action drives the engine (F4)")
++    func renderedControlDispatchesToEngine() {
++        // Drive the real controller to overtime, where the richest control set is offered.
++        let clock = TestClock()
++        let controller = SessionController(clock: clock)
++        controller.start(focusDuration: .seconds(1), title: nil)
++        clock.advance(by: .seconds(2))
++        _ = controller.tick()
++        guard case .overtime = controller.state else { Issue.record("expected overtime, got \(controller.state)"); return }
++
++        // The exact list ControlsView.body renders and binds each Button to `controller.perform`.
++        let rendered = ControlsView.orderedActions(for: controller.state)
++        #expect(rendered == [.finishOvertime, .convertToBreak, .stop])
++
++        // Performing the first rendered control moves the engine off overtime — proving the
++        // rendered-list → perform wiring is live, not merely that the offered set is correct.
++        controller.perform(rendered[0])                      // .finishOvertime
++        #expect(controller.state == .awaitingNext(next: .shortBreak))
++    }
++}
+diff --git a/App/FocusBarTests/SessionControllerTests.swift b/App/FocusBarTests/SessionControllerTests.swift
+new file mode 100644
+index 0000000..e224427
+--- /dev/null
++++ b/App/FocusBarTests/SessionControllerTests.swift
+@@ -0,0 +1,259 @@
++import Testing
++import Foundation
++import FocusCore
++@testable import FocusBar
++
++/// T2 — the SessionController observation seam over the frozen engine (AC-01).
++/// All access is on `@MainActor` (ADR-0001), so the suite is `@MainActor`.
++@MainActor
++@Suite struct SessionControllerTests {
++
++    @Test("start with a positive duration enters .focus with the picked remaining (AC-01)")
++    func startEntersFocus() {
++        let clock = TestClock()
++        let sut = SessionController(clock: clock)
++
++        sut.start(focusDuration: .seconds(1500), title: "deep-work block")
++
++        #expect(sut.state == .focus(remaining: .seconds(1500)))
++    }
++
++    @Test("start latches the fixed MVP defaults — overtime is on")
++    func startUsesFixedDefaults() {
++        // overtime on (fixed default) ⇒ crossing zero carries into overtime, not completion.
++        let clock = TestClock()
++        let sut = SessionController(clock: clock)
++
++        sut.start(focusDuration: .seconds(1), title: nil)
++        clock.advance(by: .seconds(2))
++        _ = sut.tick()
++
++        #expect(sut.state == .overtime(elapsed: .seconds(1)))
++    }
++
++    @Test("start carries the optional title into the recorded session")
++    func startCarriesTitle() {
++        let clock = TestClock()
++        let sut = SessionController(clock: clock)
++
++        sut.start(focusDuration: .seconds(1500), title: "deep-work block")
++        let recorded = sut.endFocus()   // early end emits the partial FocusSession
++
++        #expect(recorded?.title == "deep-work block")
++    }
++}
++
++/// T10 — host-drive integration: drive the real `SessionController` (real engine + injected Clock)
++/// across a full session and assert the quality goals the per-task units can't cover alone —
++/// cadence (AC-05/06), the overtime indicator (AC-02), the 0-wakeup guarantee (AC-06 / ADR-0002),
++/// drive accuracy, and the state-valid action set (AC-04).
++@MainActor
++@Suite struct HostDriveIntegrationTests {
++
++    private func makeSUT(_ clock: TestClock) -> SessionController {
++        SessionController(clock: clock, tickInterval: .milliseconds(20))
++    }
++
++    @Test("the title reflects an engine state change within ≤1s of a tick (AC-05/AC-06)")
++    func titleTracksStateWithinOneSecond() async throws {
++        let clock = TestClock()
++        let sut = makeSUT(clock)
++        sut.start(focusDuration: .seconds(60), title: nil)
++        #expect(TitleFormatter.timeText(for: sut.state) == "01:00")
++
++        clock.advance(by: .seconds(1))
++        try await Task.sleep(for: .milliseconds(120))
++
++        #expect(TitleFormatter.timeText(for: sut.state) == "00:59")
++    }
++
++    @Test("crossing zero renders the distinct signed overtime indicator (AC-02)")
++    func drivenOvertimeShowsSignedIndicator() async throws {
++        let clock = TestClock()
++        let sut = makeSUT(clock)
++        sut.start(focusDuration: .seconds(1), title: nil)
++
++        clock.advance(by: .seconds(3))
++        try await Task.sleep(for: .milliseconds(120))
++
++        guard case .overtime = sut.state else { Issue.record("expected overtime, got \(sut.state)"); return }
++        #expect(TitleFormatter.timeText(for: sut.state).hasPrefix("+"))
++    }
++
++    @Test("no tick fires in any non-counting state — idle, awaitingNext, paused (AC-06, ADR-0002)")
++    func zeroWakeupsWhenNotCounting() async throws {
++        // idle — never started
++        let idleClock = TestClock()
++        let idle = makeSUT(idleClock)
++        idleClock.advance(by: .seconds(10))
++        try await Task.sleep(for: .milliseconds(80))
++        #expect(idle.state == .idle)
++
++        // awaitingNext — reached via early end
++        let awaitClock = TestClock()
++        let awaiting = makeSUT(awaitClock)
++        awaiting.start(focusDuration: .seconds(60), title: nil)
++        awaiting.endEarly()
++        guard case .awaitingNext = awaiting.state else { Issue.record("expected awaitingNext"); return }
++        awaitClock.advance(by: .seconds(30))
++        try await Task.sleep(for: .milliseconds(80))
++        guard case .awaitingNext = awaiting.state else { Issue.record("awaitingNext must not advance"); return }
++
++        // paused — frozen remaining
++        let pauseClock = TestClock()
++        let paused = makeSUT(pauseClock)
++        paused.start(focusDuration: .seconds(60), title: nil)
++        paused.pause()
++        guard case .paused(let before) = paused.state else { Issue.record("expected paused"); return }
++        pauseClock.advance(by: .seconds(30))
++        try await Task.sleep(for: .milliseconds(80))
++        guard case .paused(let after) = paused.state else { Issue.record("expected still paused"); return }
++        #expect(after.remaining == before.remaining)
++    }
++
++    @Test("reported time stays within ≤1s of true wall-clock over a driven session")
++    func driveAccuracyWithinOneSecond() async throws {
++        let clock = TestClock()
++        let sut = makeSUT(clock)
++        sut.start(focusDuration: .seconds(60), title: nil)
++
++        for _ in 0..<6 {
++            clock.advance(by: .seconds(5))          // 30s of wall-clock total
++            try await Task.sleep(for: .milliseconds(50))
++        }
++
++        guard case .focus(let remaining) = sut.state else { Issue.record("expected focus, got \(sut.state)"); return }
++        #expect(abs(Double(remaining.components.seconds) - 30) <= 1)
++    }
++
++    @Test("the state-valid action set matches per state across a driven loop (AC-04)")
++    func actionSetAcrossDrivenSession() {
++        let clock = TestClock()
++        let sut = SessionController(clock: clock)
++        #expect(sut.validActions == [.start])
++
++        sut.start(focusDuration: .seconds(1), title: nil)
++        #expect(sut.validActions == [.pause, .endEarly, .stop])
++
++        clock.advance(by: .seconds(2))
++        _ = sut.tick()
++        #expect(sut.validActions == [.finishOvertime, .convertToBreak, .stop])
++
++        _ = sut.convertToBreak()
++        #expect(sut.validActions == [.pause, .stop])
++    }
++
++    // MARK: Loop closure (AC-07) — the focus → overtime → break → next traversal, driven end-to-end.
++
++    @Test("finish overtime records the focus and rests in awaitingNext before the next break (AC-07)")
++    func finishOvertimeRestsBeforeNextBreak() {
++        let clock = TestClock()
++        let sut = SessionController(clock: clock)
++        sut.start(focusDuration: .seconds(1), title: "deep-work")
++        clock.advance(by: .seconds(2))
++        _ = sut.tick()                                       // → overtime
++        guard case .overtime = sut.state else { Issue.record("expected overtime, got \(sut.state)"); return }
++
++        let recorded = sut.finishOvertime()
++
++        #expect(sut.state == .awaitingNext(next: .shortBreak))   // rests before the break, auto-start off
++        #expect(recorded?.title == "deep-work")                  // the completed focus is emitted
++    }
++
++    @Test("start-next from awaitingNext opens the cycle's next segment — the short break (AC-07)")
++    func startNextOpensNextSegment() {
++        let clock = TestClock()
++        let sut = SessionController(clock: clock)
++        sut.start(focusDuration: .seconds(1), title: nil)
++        clock.advance(by: .seconds(2))
++        _ = sut.tick()
++        _ = sut.finishOvertime()                             // → awaitingNext(next: .shortBreak)
++        guard case .awaitingNext = sut.state else { Issue.record("expected awaitingNext, got \(sut.state)"); return }
++
++        sut.startNext()
++
++        #expect(sut.state == .breakRunning(.shortBreak, remaining: .seconds(300)))
++    }
++}
++
++/// F2 — the `perform(_:)` dispatch seam. Every popover control (except start) reaches an engine
++/// command through this single switch, so a mis-wired case (e.g. `.finishOvertime` → `convertToBreak`)
++/// would pass the action-*set* tests untouched. Assert each action's real transition, and that an
++/// action invalid for the current state has no effect (AC-04 / AC-07).
++@MainActor
++@Suite struct ActionDispatchTests {
++
++    private func runningFocus(_ clock: TestClock) -> SessionController {
++        let sut = SessionController(clock: clock)
++        sut.start(focusDuration: .seconds(60), title: nil)
++        return sut
++    }
++
++    private func overtime(_ clock: TestClock) -> SessionController {
++        let sut = SessionController(clock: clock)
++        sut.start(focusDuration: .seconds(1), title: nil)
++        clock.advance(by: .seconds(2))
++        _ = sut.tick()
++        return sut
++    }
++
++    @Test("perform(.pause) then perform(.resume) round-trips focus ↔ paused")
++    func pauseThenResume() {
++        let sut = runningFocus(TestClock())
++        sut.perform(.pause)
++        guard case .paused = sut.state else { Issue.record("expected paused, got \(sut.state)"); return }
++        sut.perform(.resume)
++        guard case .focus = sut.state else { Issue.record("expected focus, got \(sut.state)"); return }
++    }
++
++    @Test("perform(.endEarly) from a running focus rests in awaitingNext")
++    func endEarlyRests() {
++        let sut = runningFocus(TestClock())
++        sut.perform(.endEarly)
++        guard case .awaitingNext = sut.state else { Issue.record("expected awaitingNext, got \(sut.state)"); return }
++    }
++
++    @Test("perform(.stop) from a running focus discards to idle")
++    func stopDiscards() {
++        let sut = runningFocus(TestClock())
++        sut.perform(.stop)
++        #expect(sut.state == .idle)
++    }
++
++    @Test("perform(.finishOvertime) rests; perform(.convertToBreak) opens the break immediately")
++    func overtimeCommandsRouteCorrectly() {
++        let finish = overtime(TestClock())
++        finish.perform(.finishOvertime)
++        #expect(finish.state == .awaitingNext(next: .shortBreak))
++
++        let convert = overtime(TestClock())
++        convert.perform(.convertToBreak)
++        guard case .breakRunning = convert.state else { Issue.record("expected breakRunning, got \(convert.state)"); return }
++    }
++
++    @Test("perform(.startNext) from awaitingNext opens the next segment")
++    func startNextRoutes() {
++        let sut = overtime(TestClock())
++        sut.perform(.finishOvertime)                         // → awaitingNext(next: .shortBreak)
++        sut.perform(.startNext)
++        guard case .breakRunning = sut.state else { Issue.record("expected breakRunning, got \(sut.state)"); return }
++    }
++
++    @Test("an action invalid for the current state is a no-op (AC-04)")
++    func invalidActionIsNoOp() {
++        let sut = runningFocus(TestClock())                  // .focus — start/resume/startNext/finishOvertime all invalid
++        let before = sut.state
++        sut.perform(.resume)
++        sut.perform(.startNext)
++        sut.perform(.finishOvertime)
++        sut.perform(.convertToBreak)
++        #expect(sut.state == before)
++    }
++
++    @Test("perform(.start) is a no-op — a focus start needs the picked duration, issued via start(focusDuration:)")
++    func startActionIsNoOp() {
++        let sut = SessionController(clock: TestClock())      // idle
++        sut.perform(.start)
++        #expect(sut.state == .idle)
++    }
++}
+diff --git a/App/FocusBarTests/Support/TestClock.swift b/App/FocusBarTests/Support/TestClock.swift
+new file mode 100644
+index 0000000..a8293fa
+--- /dev/null
++++ b/App/FocusBarTests/Support/TestClock.swift
+@@ -0,0 +1,31 @@
++import Foundation
++import FocusCore
++
++/// A controllable wall-clock stub for the app-layer tests — mirrors `FocusCoreTests.TestClock`.
++/// Reference type so the engine (held by value inside `SessionController`, but reading `any Clock`)
++/// sees each time change. All engine access is confined to `@MainActor` (ADR-0001), so
++/// single-threaded mutation is safe — hence `@unchecked Sendable`.
++final class TestClock: Clock, @unchecked Sendable {
++    private var current: Instant
++
++    init(now: Instant = Date(timeIntervalSince1970: 1_700_000_000)) {
++        current = now
++    }
++
++    var now: Instant { current }
++
++    func advance(by duration: Duration) {
++        current = current.addingTimeInterval(duration.timeInterval)
++    }
++
++    func set(_ instant: Instant) {
++        current = instant
++    }
++}
++
++extension Duration {
++    /// Seconds as a `TimeInterval` (test-side clock arithmetic).
++    var timeInterval: TimeInterval {
++        TimeInterval(components.seconds) + TimeInterval(components.attoseconds) / 1e18
++    }
++}
+diff --git a/App/FocusBarTests/TickLoopTests.swift b/App/FocusBarTests/TickLoopTests.swift
+new file mode 100644
+index 0000000..5ec1e4a
+--- /dev/null
++++ b/App/FocusBarTests/TickLoopTests.swift
+@@ -0,0 +1,74 @@
++import Testing
++import Foundation
++import FocusCore
++@testable import FocusBar
++
++/// T3 — the async tick loop (ADR-0002): drives the ≤1s cadence while counting and retains **no**
++/// scheduled work when not (AC-06), and a paused session stays frozen (AC-05). A short injected
++/// tick interval keeps the timing assertions fast and deterministic-enough.
++@MainActor
++@Suite struct TickLoopTests {
++
++    private func makeSUT(_ clock: TestClock) -> SessionController {
++        SessionController(clock: clock, tickInterval: .milliseconds(20))
++    }
++
++    @Test("a counting focus advances state via the tick loop")
++    func countingAdvances() async throws {
++        let clock = TestClock()
++        let sut = makeSUT(clock)
++        sut.start(focusDuration: .seconds(1500), title: nil)
++
++        clock.advance(by: .seconds(1))
++        try await Task.sleep(for: .milliseconds(120))
++
++        guard case .focus(let remaining) = sut.state else {
++            Issue.record("expected focus, got \(sut.state)"); return
++        }
++        #expect(remaining < .seconds(1500))
++    }
++
++    @Test("idle schedules no tick — advancing the clock changes nothing (AC-06)")
++    func idleNoTick() async throws {
++        let clock = TestClock()
++        let sut = makeSUT(clock)
++
++        clock.advance(by: .seconds(5))
++        try await Task.sleep(for: .milliseconds(120))
++
++        #expect(sut.state == .idle)
++    }
++
++    @Test("paused stays frozen — no tick fires while paused (AC-05)")
++    func pausedFrozen() async throws {
++        let clock = TestClock()
++        let sut = makeSUT(clock)
++        sut.start(focusDuration: .seconds(1500), title: nil)
++        sut.pause()
++        guard case .paused(let p) = sut.state else { Issue.record("expected paused"); return }
++        let frozen = p.remaining
++
++        clock.advance(by: .seconds(30))
++        try await Task.sleep(for: .milliseconds(120))
++
++        guard case .paused(let p2) = sut.state else { Issue.record("expected still paused"); return }
++        #expect(p2.remaining == frozen)
++    }
++
++    @Test("resume restarts the loop after a pause")
++    func resumeRestarts() async throws {
++        let clock = TestClock()
++        let sut = makeSUT(clock)
++        sut.start(focusDuration: .seconds(1500), title: nil)
++        sut.pause()
++        sut.resume()
++
++        clock.advance(by: .seconds(2))
++        try await Task.sleep(for: .milliseconds(120))
++
++        guard case .focus(let remaining) = sut.state else {
++            Issue.record("expected focus, got \(sut.state)"); return
++        }
++        #expect(remaining < .seconds(1500))
++    }
++}
+diff --git a/App/FocusBarTests/TitleFormatterTests.swift b/App/FocusBarTests/TitleFormatterTests.swift
+new file mode 100644
+index 0000000..04a247b
+--- /dev/null
++++ b/App/FocusBarTests/TitleFormatterTests.swift
+@@ -0,0 +1,43 @@
++import Testing
++import Foundation
++import AppKit
++import FocusCore
++@testable import FocusBar
++
++/// T5 — the pure state→title formatter (AC-02 / AC-05): fixed `mm:ss` with unbounded minutes,
++/// overtime as a distinct signed `+mm:ss`, and the time-less states as "Ready".
++@Suite struct TitleFormatterTests {
++
++    @Test("each state renders its expected time text")
++    func timeTextPerState() {
++        #expect(TitleFormatter.timeText(for: .idle) == "Ready")
++        #expect(TitleFormatter.timeText(for: .awaitingNext(next: .shortBreak)) == "Ready")
++        #expect(TitleFormatter.timeText(for: .focus(remaining: .seconds(1500))) == "25:00")
++        #expect(TitleFormatter.timeText(for: .focus(remaining: .seconds(6))) == "00:06")
++        #expect(TitleFormatter.timeText(for: .breakRunning(.shortBreak, remaining: .seconds(300))) == "05:00")
++        #expect(TitleFormatter.timeText(for: .paused(Paused(segment: .focus, remaining: .seconds(90)))) == "01:30")
++        #expect(TitleFormatter.timeText(for: .overtime(elapsed: .seconds(5))) == "+00:05")
++    }
++
++    @Test("large values render with unbounded minutes and no h:mm:ss rollover")
++    func unboundedMinutesNoRollover() {
++        #expect(TitleFormatter.timeText(for: .focus(remaining: .seconds(200 * 60))) == "200:00")
++        #expect(TitleFormatter.timeText(for: .overtime(elapsed: .seconds(615 * 60 + 23))) == "+615:23")
++    }
++
++    @Test("overtime is the distinct signed indicator, never an ordinary countdown (AC-02)")
++    func overtimeIsDistinctSigned() {
++        let ot = TitleFormatter.timeText(for: .overtime(elapsed: .seconds(65)))
++        #expect(ot == "+01:05")
++        #expect(ot.hasPrefix("+"))
++        #expect(ot != TitleFormatter.timeText(for: .focus(remaining: .seconds(65))))
++    }
++
++    @Test("attributed title carries the time text with a monospaced-digit font")
++    func attributedTitleMonospaced() {
++        let attr = TitleFormatter.attributedTitle(for: .focus(remaining: .seconds(1500)))
++        #expect(attr.string.contains("25:00"))
++        let font = attr.attribute(.font, at: attr.length - 1, effectiveRange: nil) as? NSFont
++        #expect(font != nil)
++    }
++}

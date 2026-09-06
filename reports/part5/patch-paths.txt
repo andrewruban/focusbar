@@ -1,0 +1,4 @@
+App/FocusBarTests/SettingsViewTests.swift
+App/FocusBarTests/SettingsWindowControllerTests.swift
+App/FocusBarTests/PopoverViewTests.swift
+App/FocusBarTests/Support/ViewTreeSearch.swift

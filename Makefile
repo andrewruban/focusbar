@@ -16,7 +16,7 @@ TESTING_FLAGS := -Xswiftc -F -Xswiftc $(FW) \
                  -Xlinker -rpath -Xlinker $(FW) \
                  -Xlinker -rpath -Xlinker $(INTEROP)
 
-.PHONY: test test-packages test-app vet build run run-signed app-path report
+.PHONY: test test-packages test-app vet build app-build run run-signed app-path report verify-report-series
 
 # `test` is the gate. It must cover BOTH the SwiftPM packages and the app-level bundle
 # (App/FocusBarTests) — the app suite is where the persistence coordinator, the composition
@@ -78,6 +78,10 @@ vet:
 
 build: vet
 
+app-build:
+	xcodegen generate
+	xcodebuild build -project FocusBar.xcodeproj -scheme FocusBar -destination 'platform=macOS' -quiet
+
 # --- Running the app by hand -------------------------------------------------
 #
 # FocusBar is a menu-bar agent (LSUIElement): no Dock icon, no window. After `run`,
@@ -107,6 +111,9 @@ app-path:
 PART ?= $(shell n=1; while [ -d reports/part$$n ]; do n=$$((n+1)); done; echo $$n)
 report:
 	./scripts/reports/create-part-report.sh $(PART) $(FROM) $(TO)
+
+verify-report-series:
+	./scripts/reports/verify-patch-series.sh reports/series.tsv
 
 # `run` builds AD-HOC SIGNED, deliberately — do not "simplify" this to a plain build.
 #

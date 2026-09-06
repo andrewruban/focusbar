@@ -1,0 +1,1633 @@
+From 444d0e54045d5941f6e028fa68d9301ed5f9b234 Mon Sep 17 00:00:00 2001
+From: FocusBar Reports <reports@focusbar.local>
+Date: Sun, 6 Sep 2026 22:01:06 +0200
+Subject: [PATCH] release(part4): autonomous patch increment
+
+---
+ App/FocusBar/FocusBarApp.swift                | 412 ++++++++++++++++-
+ App/FocusBar/MenuBar/MenuBarController.swift  |  10 +
+ App/FocusBar/Popover/FocusPickerView.swift    |  35 +-
+ App/FocusBar/Popover/NoticeBannerView.swift   |  20 +-
+ App/FocusBar/Popover/PopoverView.swift        |  32 +-
+ App/FocusBar/Session/SessionController.swift  | 418 +++++++++++++++++-
+ .../SessionPersistenceCoordinator.swift       | 354 ++++++++++++++-
+ 7 files changed, 1221 insertions(+), 60 deletions(-)
+
+diff --git a/App/FocusBar/FocusBarApp.swift b/App/FocusBar/FocusBarApp.swift
+index f705d81..7d087fd 100644
+--- a/App/FocusBar/FocusBarApp.swift
++++ b/App/FocusBar/FocusBarApp.swift
+@@ -1,4 +1,5 @@
+ import AppKit
++import SwiftUI
+ import SwiftData
+ import FocusCore
+ import FocusData
+@@ -34,9 +35,10 @@ enum AppComposition {
+     static func makePersistence(
+         controller: SessionController,
+         store: any SessionStoring,
++        settingsStore: (any SettingsStoring)? = nil,
+         storeIsDurable: Bool = true
+     ) -> SessionPersistenceCoordinator {
+-        let coordinator = SessionPersistenceCoordinator(store: store)
++        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+         coordinator.attach(to: controller)
+         if !storeIsDurable { coordinator.markStoreNotDurable() }
+         return coordinator
+@@ -48,26 +50,62 @@ enum AppComposition {
+         let lifecycleObserver: AppLifecycleObserver
+         /// The launch restore, exposed so a test can await it instead of sleeping.
+         let restored: Task<Void, Never>
++        /// T14: the settings side of the launch wiring — constructed only once the stored rhythm
++        /// has loaded (see `wirePersistence` below), so it always starts from a real value, never
++        /// a placeholder later replaced.
++        let settingsController: SettingsController
++        let settingsWindowController: SettingsWindowController
++        /// The SAME `SettingsFormModel` instance `settingsWindowController`'s hosted content
++        /// renders — exposed (review round 7, R7-4) so a test can drive a staged field edit/error
++        /// through it and observe `resyncContent`'s effect across a close/reopen, the same way
++        /// `openSettingsAction` below is exposed to drive the popover's Settings affordance.
++        let settingsFormModel: SettingsFormModel
++        /// The SAME closure instance passed as `PopoverView.onOpenSettings` in the popover swap
++        /// below — exposed so a test can invoke exactly what the popover's "Settings…" button
++        /// would (review round 4, F6: the wiring that connects the popover's affordance to
++        /// `settingsWindowController.show()` was previously executed by no test at all).
++        let openSettingsAction: () -> Void
+     }
+ 
+     /// The whole launch wiring: coordinator, wake observer, the notice-aware popover swap, the
+-    /// pre-open refresh hook, and the launch restore.
++    /// pre-open refresh hook, the launch restore, and (T14) the settings side — loading the stored
++    /// rhythm, seeding `controller`'s one-shot-override baseline (T11), and building the settings
++    /// controller + window.
+     ///
+     /// Extracted from `AppDelegate.applicationDidFinishLaunching` because nothing could reach it
+     /// there. Once the delegate began skipping that block under the test harness, this wiring was
+     /// executed by no test at all — deleting the wake observer, the popover swap, the hook or the
+     /// restore left the entire gate green (review 2026-08-05 round 3, F34). The delegate now keeps
+     /// only its guard and one call to this.
++    ///
++    /// `async` (T14): the settings load must complete before `SettingsController` exists, so there
++    /// is no window where it could be opened showing a not-yet-loaded placeholder. This runs right
++    /// after `makeMenuBar` — before the Engineer can plausibly interact with either the popover or
++    /// the settings command — the same "loads before it can be acted on" guarantee the session
++    /// restore below already gives, not a claim that the status item's own creation blocks on it.
++    ///
++    /// `coordinator`, when supplied, is used as-is instead of building a new one from `store` /
++    /// `settingsStore` — the caller has already constructed it synchronously and published it
++    /// (F10 below); tests that have no such pre-built coordinator omit it and fall back to the
++    /// original build-it-here behaviour.
+     @MainActor
+     static func wirePersistence(
+         controller: SessionController,
+         menuBar: MenuBarController,
+         store: any SessionStoring,
++        settingsStore: (any SettingsStoring)? = nil,
+         storeIsDurable: Bool,
+-        notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter
+-    ) -> PersistenceWiring {
+-        let coordinator = makePersistence(
+-            controller: controller, store: store, storeIsDurable: storeIsDurable
++        notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
++        coordinator existingCoordinator: SessionPersistenceCoordinator? = nil,
++        restoreTask existingRestoreTask: Task<Void, Never>? = nil,
++        /// Threaded into `SettingsWindowController`'s own `commitTimeout` (review round 8, R8-1) —
++        /// a test can inject a short bound to exercise the timeout path without a real 5s wait,
++        /// mirroring `terminate`'s own injectable `restoreTimeout`/`flushTimeout`. Production keeps
++        /// the same default `SettingsWindowController` already used.
++        settingsCommitTimeout: Duration = AppComposition.terminateRestoreTimeout
++    ) async -> PersistenceWiring {
++        let coordinator = existingCoordinator ?? makePersistence(
++            controller: controller, store: store, settingsStore: settingsStore, storeIsDurable: storeIsDurable
+         )
+         let observer = AppLifecycleObserver(coordinator: coordinator, notificationCenter: notificationCenter)
+ 
+@@ -82,10 +120,122 @@ enum AppComposition {
+         // Restore before the Engineer can interact with the popover. MenuBarController's existing
+         // Observation hook (menu-bar-mvp ADR-0003) re-syncs the title automatically once
+         // `reconcile` changes `controller.state` inside `restore()` — no extra glue needed here.
+-        let restored = Task { @MainActor in await coordinator.restore() }
++        //
++        // `existingRestoreTask` (review round 2, G5): the caller builds and publishes this task
++        // synchronously, mirroring `existingCoordinator`'s own F10 fix — this function's remaining
++        // work (loading settings, building `SettingsController`) is `async`, so building the task
++        // HERE instead would leave `launchRestoreTask` unset in the caller for the whole of that
++        // work, the same "terminate sees nil" race F10 closed, just narrower.
++        let restored = existingRestoreTask ?? Task { @MainActor in await coordinator.restore() }
++
++        // T14: load the stored rhythm (AC-02) and seed `controller`'s one-shot-override baseline
++        // (T11) — a fresh install or a nil `settingsStore` both degrade to Deep Work, handled
++        // inside `loadSettingsAtLaunch` itself, so this call is always safe.
++        let loadedRhythm = await coordinator.loadSettingsAtLaunch()
++        // `isLaunchSeed: true` (review round 2, G2/G3): this restores the previously-saved rhythm,
++        // it is not an Engineer edit — without the flag, AC-06's "applies from next segment" note
++        // could falsely claim a live edit was queued the instant the app opened, whenever the
++        // stored rhythm had changed while it was closed (that IS AC-09's job to report, not AC-06's).
++        controller.applyCommittedSettings(loadedRhythm, isLaunchSeed: true)
++        let settingsController = SettingsController(loaded: loadedRhythm)
++        settingsController.onCommit = { [weak coordinator, weak controller] settings in
++            let succeeded = await coordinator?.commitSettings(settings) ?? true
++            controller?.applyCommittedSettings(settings)
++            return succeeded
++        }
++        // review round 8, R8-1: a hung write's timeout never reached `onCommit` above, so nothing
++        // told the coordinator the attempt failed — AC-10's notice stayed silent through the whole
++        // visit.
++        settingsController.onCommitTimeout = { [weak coordinator] in
++            coordinator?.noteSettingsCommitTimedOut()
++        }
++        // Built once, outside the content closure (round 6, RD6-11): `makeContent()` below runs
++        // only on the window's FIRST `show()` — reusing the SAME `SettingsFormModel` instance here
++        // is what lets `resyncContent` reach back into it on every LATER `show()`, rather than the
++        // model living only inside a closure the window controller can never revisit.
++        let settingsFormModel = SettingsFormModel(controller: settingsController)
++        let settingsWindowController = SettingsWindowController(
++            settingsController: settingsController, commitTimeout: settingsCommitTimeout
++        ) {
++            [weak controller, weak coordinator] in
++            guard let controller else { return AnyView(EmptyView()) }
++            return AnyView(SettingsView(
++                model: settingsFormModel,
++                sessionController: controller,
++                storedRhythmAtLaunch: loadedRhythm,
++                persistence: coordinator
++            ))
++        }
++        // review round 4, F15: without this, a notice that became pending while the window was
++        // closed (or was pending before construction) would not be picked up until some later
++        // popover open — mirrors `menuBar.onWillShowPopover` above.
++        settingsWindowController.onWillShow = { [weak coordinator] in
++            Task { @MainActor in await coordinator?.refreshPendingNotice() }
++        }
++        // round 6, RD6-11: a rejected value left in a field from a PRIOR visit (never validly
++        // committed, so the stored rhythm itself was untouched) must not still be showing, with its
++        // error, on the NEXT visit.
++        settingsWindowController.resyncContent = { [weak settingsFormModel] in
++            settingsFormModel?.resyncFromController()
++        }
++
++        // A second popover-content swap (review round 3, H16): `settingsWindowController` did not
++        // exist yet at the first swap above, so the popover's "Settings…" affordance could not be
++        // wired until now — AC-01b's Given is "no window currently visible", the exact state where
++        // a ⌘, key equivalent on `NSApp.mainMenu` is unreachable (FocusBar is not the active app).
++        let openSettingsAction: () -> Void = { [weak settingsWindowController] in settingsWindowController?.show() }
++        menuBar.setPopoverContent(PopoverView(
++            controller: controller, persistence: coordinator, onOpenSettings: openSettingsAction
++        ))
+ 
+         return PersistenceWiring(
+-            coordinator: coordinator, lifecycleObserver: observer, restored: restored
++            coordinator: coordinator, lifecycleObserver: observer, restored: restored,
++            settingsController: settingsController, settingsWindowController: settingsWindowController,
++            settingsFormModel: settingsFormModel, openSettingsAction: openSettingsAction
++        )
++    }
++
++    /// Everything `applicationDidFinishLaunching`'s Task tail retains, bundled as ONE value (review
++    /// round 17, test-adequacy): that Task previously assigned `lifecycleObserver`,
++    /// `settingsController`, `settingsWindowController`, and `settingsMenuTarget` as four SEPARATE
++    /// statements — mutation-proven, dropping the last two (keeping the first two) left the whole
++    /// gate green, since nothing exercises that closure at all (measured: 0% coverage). The
++    /// consequences are silent, not a crash: without a retained `settingsWindowController`,
++    /// `applicationShouldTerminate` → `handleShouldTerminate` derives `awaitingSettingsCommit` from
++    /// `nil` (`:308` below), reintroducing F12 — a ⌘Q during an in-flight settings commit no longer
++    /// waits for it; without a retained `settingsMenuTarget`, the ⌘, Settings command silently stops
++    /// working, since an `NSMenuItem`'s `target` is not itself a strong reference
++    /// (`installAppMenu`'s own doc). Bundling into one struct, assigned to ONE stored property,
++    /// closes the "assign three of four" bug class structurally: there is no longer a fourth
++    /// statement to forget.
++    struct LaunchTail {
++        let lifecycleObserver: AppLifecycleObserver
++        let settingsController: SettingsController
++        let settingsWindowController: SettingsWindowController
++        let settingsMenuTarget: SettingsMenuTarget
++    }
++
++    /// `wirePersistence` above, plus `installAppMenu`, as the ONE call
++    /// `applicationDidFinishLaunching`'s Task tail makes — see `LaunchTail`'s own doc for why.
++    /// Directly testable: a test can call this exact function (not a duplicate) and assert the
++    /// returned `settingsMenuTarget`'s ⌘, action shows the SAME `settingsWindowController` instance
++    /// the tail carries, closing the coverage gap `installAppMenu` alone (called and asserted only
++    /// with a hand-built `SettingsWindowController` in its own tests) could not: that it is THIS
++    /// launch's window controller, retained long enough to matter, not a detached one.
++    @MainActor
++    static func completeLaunchWiring(
++        controller: SessionController, menuBar: MenuBarController, store: any SessionStoring,
++        settingsStore: (any SettingsStoring)?, storeIsDurable: Bool,
++        coordinator: SessionPersistenceCoordinator, restoreTask: Task<Void, Never>
++    ) async -> LaunchTail {
++        let wiring = await wirePersistence(
++            controller: controller, menuBar: menuBar, store: store, settingsStore: settingsStore,
++            storeIsDurable: storeIsDurable, coordinator: coordinator, restoreTask: restoreTask
++        )
++        let target = installAppMenu(windowController: wiring.settingsWindowController)
++        return LaunchTail(
++            lifecycleObserver: wiring.lifecycleObserver, settingsController: wiring.settingsController,
++            settingsWindowController: wiring.settingsWindowController, settingsMenuTarget: target
+         )
+     }
+ 
+@@ -163,6 +313,7 @@ enum AppComposition {
+     static func terminate(
+         coordinator: SessionPersistenceCoordinator?,
+         awaiting restored: Task<Void, Never>?,
++        awaitingSettingsCommit settingsCommit: Task<Void, Never>? = nil,
+         restoreTimeout: Duration = terminateRestoreTimeout,
+         flushTimeout: Duration = terminateFlushTimeout,
+         reply: @escaping @MainActor (Bool) -> Void
+@@ -170,6 +321,10 @@ enum AppComposition {
+         guard let coordinator else { return .terminateNow }
+         Task { @MainActor in
+             await awaitWithTimeout(restored, timeout: restoreTimeout)
++            // The settings window's close-commit (F12) races the same way the launch restore does
++            // (F45/F56 above) — bounded by the same restore timeout rather than a third constant,
++            // since it is the same class of "a stuck volume must not hang quit forever" bound.
++            await awaitWithTimeout(settingsCommit, timeout: restoreTimeout)
+             let flush = Task { @MainActor in await coordinator.flushBeforeExit() }
+             await awaitWithTimeout(flush, timeout: flushTimeout)
+             reply(true)
+@@ -177,6 +332,28 @@ enum AppComposition {
+         return .terminateLater
+     }
+ 
++    /// `applicationShouldTerminate`'s full body (review round 8, R8-4b): extracted because nothing
++    /// could reach the delegate method directly — no test constructs `AppDelegate` (see its own
++    /// comment on `isRunningUnitTests`) — so a broken derivation of `awaitingSettingsCommit` (the
++    /// exact wiring F12 depends on: `settingsWindowController?.pendingCloseCommit`) was asserted by
++    /// no test; `terminateAwaitsSettingsCloseCommitBeforeReplying` passed the handle to `terminate`
++    /// by hand instead of letting production derive it from the window controller. Mirrors
++    /// `wirePersistence`'s own extraction (F34) for the same reason.
++    @MainActor
++    static func handleShouldTerminate(
++        coordinator: SessionPersistenceCoordinator?,
++        launchRestoreTask: Task<Void, Never>?,
++        settingsWindowController: SettingsWindowController?,
++        reply: @escaping @MainActor (Bool) -> Void
++    ) -> NSApplication.TerminateReply {
++        terminate(
++            coordinator: coordinator,
++            awaiting: launchRestoreTask,
++            awaitingSettingsCommit: settingsWindowController?.pendingCloseCommit,
++            reply: reply
++        )
++    }
++
+     /// A `ModelContainer` plus whether it is the real on-disk one.
+     struct ResolvedStore {
+         let container: ModelContainer
+@@ -203,7 +380,7 @@ enum AppComposition {
+     /// unsandboxed test host, i.e. outside any container and in a user-visible, shared-by-default
+     /// location — the exact thing AC-08 forbids (review 2026-08-05 round 2, F27).
+     static func makeStoreContainer(url: URL? = nil) throws -> ResolvedStore {
+-        let schema = Schema(versionedSchema: SchemaV1.self)
++        let schema = Schema(versionedSchema: SchemaV2.self)
+         let onDisk: ModelContainer? = if let url {
+             try? ModelContainer(
+                 for: schema,
+@@ -222,6 +399,143 @@ enum AppComposition {
+         )
+         return ResolvedStore(container: fallback, isDurable: false)
+     }
++
++    /// Builds both storage adapters from ONE resolved container — one physical STORE FILE, the
++    /// invariant AC-12 actually cares about (not literally "no second `ModelContainer`
++    /// construction anywhere" — round 15, test-adequacy found a genuinely second `ModelContainer`
++    /// pointed at the SAME url still round-trips correctly, since SwiftData tolerates more than
++    /// one container over one file; that mutant is arguably AC-12-compliant, so this is a
++    /// wording-precision note, not an open gap). `applicationDidFinishLaunching` calls this exact
++    /// function rather than constructing `SessionStore`/`SettingsStore` inline: the inline shape
++    /// was correct but untested — `applicationDidFinishLaunching` itself is guarded off under the
++    /// test harness (`isRunningUnitTests`) and every composition test builds its own stores and
++    /// calls `wirePersistence` directly, so a future edit introducing a second container there
++    /// could not have been caught by anything (review round 4, F7: mutation-verified, gate stayed
++    /// green). Pulling the two-line construction out to a named, directly-callable function makes
++    /// it reachable by
++    /// `CompositionSettingsWiringTests.launchProductionStoreWiringSharesOnePhysicalContainer`
++    /// (renamed round 14; this citation itself went stale for one round — R14's own comment still
++    /// named the pre-rename `makeStoresSharesOnePhysicalContainer`, review round 15, stage-2).
++    static func makeStores(from resolved: ResolvedStore) -> (session: SessionStore, settings: SettingsStore) {
++        (SessionStore(container: resolved.container), SettingsStore(container: resolved.container))
++    }
++
++    /// Resolves the physical store and builds both storage adapters + the coordinator from it —
++    /// the ONE place `applicationDidFinishLaunching` constructs anything store-related, so there is
++    /// exactly one call site left where a second container could be introduced (review round 14,
++    /// R14-AC12).
++    ///
++    /// **Replaces `check-single-settings-container.sh`'s build-time text scan** (rounds 5–13),
++    /// which existed only because THIS sequence — `makeStoreContainer` then `makeStores` then
++    /// `makePersistence`, previously inlined directly in the delegate — was unreachable by any
++    /// test: `isRunningUnitTests` skips the whole `applicationDidFinishLaunching` block, and
++    /// `makeStores` alone being proven single-container was not the same claim as the DELEGATE
++    /// actually calling it rather than constructing a second container alongside it (`sad.md`'s
++    /// own history on this, and F7). A source-text scan can only ever approximate that claim by
++    /// pattern-matching the literal token `ModelContainer` — round 14 alone found it defeated by
++    /// leading-dot type inference (`.init(...)` never writes the token), an in-zone `typealias`,
++    /// a scope gap (`Packages/FocusCore` unscanned), and a comment-stripper/string-literal
++    /// interaction, on top of the four bypasses the same round's script rewrite had just fixed.
++    /// Naming this sequence and making the delegate call ONLY this closes the reachability gap
++    /// directly instead: `launchProductionStoreWiringSharesOnePhysicalContainer` (in
++    /// `CompositionSettingsWiringTests`) calls this SAME function — not a duplicate — with a real
++    /// on-disk container at a scratch URL, then reopens that URL from wholly independent store
++    /// instances to prove the session and settings writes landed in the SAME physical file. That
++    /// is the actual invariant AC-12 requires, tested behaviorally: it cannot be defeated by any
++    /// source-text pattern, because it does not read source text at all.
++    /// `launchProductionStoreWiringThreadsDurabilityAndSettingsStoreIntoTheCoordinator` (round 15)
++    /// closes the sibling gap that same test's own OMISSION left open: it discards the coordinator
++    /// this function returns, so nothing had proven `storeIsDurable`/`settingsStore` are threaded
++    /// through correctly rather than hardcoded — mutation-proven both ways this round.
++    ///
++    /// Residual, honestly — THREE gaps the retired text scan does not have a like-for-like
++    /// replacement for, named explicitly rather than left implicit (review round 15, all three
++    /// reviewers found at least one of these independently):
++    /// 1. A future edit could still add a second, unrelated `ModelContainer` construction directly
++    ///    inside `applicationDidFinishLaunching`, alongside (not replacing) its call to this
++    ///    function — uncaught, the same residual every other extraction in this file already
++    ///    carries (`wirePersistence`, `installAppMenu`, `handleShouldTerminate`), none of which
++    ///    have ever had a dedicated guard beyond the delegate's own body staying small and
++    ///    single-purpose. After this refactor that body's store-related code is one `guard let`
++    ///    calling this function — there is no longer room for a second construction to slip in as
++    ///    a small, easy-to-miss change the way there was in the ~40-line inline block this
++    ///    replaces.
++    /// 2. The retired script scanned every `.swift` file under `App/FocusBar` AND
++    ///    `Packages/FocusData/Sources` — this behavioral test constrains only THIS function's own
++    ///    call graph, so a second container built somewhere else entirely (e.g. inside
++    ///    `SettingsWindowController.swift`, writing a copy to a shared path) is caught by nothing
++    ///    today. Narrower in scope than what was retired, not merely differently-shaped.
++    /// 3. Every test that calls this function passes an explicit `url:`; production always passes
++    ///    `nil` (`applicationDidFinishLaunching` below), taking `makeStoreContainer`'s OTHER
++    ///    branch — the one that resolves inside the App Sandbox container at SwiftData's default,
++    ///    sandbox-relative location, which is what AC-12's "never a shared or user-visible
++    ///    location" half is actually about. That branch is exercised by zero tests through this
++    ///    function; `CompositionDegradedStoreTests.testRunWritesNoStoreToTheDefaultLocation` only
++    ///    catches a LEAK to the unsandboxed test host's own default location, a related but
++    ///    different property.
++    @MainActor
++    static func resolveLaunchStores(
++        controller: SessionController, url: URL? = nil
++    ) -> (
++        resolved: ResolvedStore, stores: (session: SessionStore, settings: SettingsStore),
++        coordinator: SessionPersistenceCoordinator
++    )? {
++        guard let resolved = try? makeStoreContainer(url: url) else { return nil }
++        let stores = makeStores(from: resolved)
++        let coordinator = makePersistence(
++            controller: controller, store: stores.session, settingsStore: stores.settings,
++            storeIsDurable: resolved.isDurable
++        )
++        return (resolved, stores, coordinator)
++    }
++}
++
++/// The `@objc` target/action bridge a plain `NSMenuItem` needs (AC-01b's ⌘, command) — an
++/// `NSMenuItem` cannot carry a Swift closure directly. Retained by `AppDelegate` for the app's
++/// lifetime; a menu item's `target` is not itself a strong reference.
++@MainActor
++final class SettingsMenuTarget: NSObject {
++    private let openSettings: () -> Void
++    init(openSettings: @escaping () -> Void) { self.openSettings = openSettings }
++    @objc func openSettingsAction() { openSettings() }
++}
++
++extension AppComposition {
++    /// The app's main menu (T14, AC-01b): FocusBar has no Dock icon and no other window, so this
++    /// menu exists purely to carry the ⌘, key equivalent — macOS only routes a key equivalent
++    /// through `NSApp.mainMenu`, there is no lower-level hook for an `.accessory` app. Setting
++    /// `NSApp.mainMenu` does not itself add a Dock icon or change `activationPolicy`.
++    @MainActor
++    static func makeAppMenu(target: SettingsMenuTarget) -> NSMenu {
++        let mainMenu = NSMenu()
++        let appMenuItem = NSMenuItem()
++        mainMenu.addItem(appMenuItem)
++        let appMenu = NSMenu()
++        appMenuItem.submenu = appMenu
++        let settingsItem = NSMenuItem(
++            title: "Settings…", action: #selector(SettingsMenuTarget.openSettingsAction), keyEquivalent: ","
++        )
++        settingsItem.keyEquivalentModifierMask = .command
++        settingsItem.target = target
++        appMenu.addItem(settingsItem)
++        return mainMenu
++    }
++
++    /// Builds the target + menu bound to `windowController` and installs it as `NSApp.mainMenu`
++    /// (review round 8, R8-4a): extracted from `applicationDidFinishLaunching`'s `Task` tail
++    /// because nothing could reach it there — no test observed PRODUCTION performing the
++    /// `NSApp.mainMenu` assignment, only tests that built their own target and called
++    /// `makeAppMenu` directly (mutation-verified: deleting the delegate's whole target+assignment
++    /// block left the gate green). Mirrors `wirePersistence`'s own extraction (F34) for the same
++    /// reason. Returns the target so the caller can retain it — an `NSMenuItem`'s `target` is not
++    /// itself a strong reference.
++    @MainActor
++    @discardableResult
++    static func installAppMenu(windowController: SettingsWindowController) -> SettingsMenuTarget {
++        let target = SettingsMenuTarget { [weak windowController] in windowController?.show() }
++        NSApp.mainMenu = makeAppMenu(target: target)
++        return target
++    }
+ }
+ 
+ /// Resumes a continuation at most once, from whichever of two racing `Task`s gets there first.
+@@ -246,11 +560,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
+     private var controller: SessionController?
+     private var menuBar: MenuBarController?
+     private var persistenceCoordinator: SessionPersistenceCoordinator?
+-    private var lifecycleObserver: AppLifecycleObserver?
+     /// The launch restore's own handle, retained so `applicationShouldTerminate` can await it
+     /// before ever flushing (F45's guard 1) — discarding it, as before, left a ⌘Q free to race the
+     /// restore's disk read.
+     private var launchRestoreTask: Task<Void, Never>?
++    /// T14: the settings side of the launch wiring, retained for the app's lifetime alongside the
++    /// session side above. ONE property, not four (review round 17, test-adequacy) — see
++    /// `AppComposition.LaunchTail`'s own doc for why: the four values it bundles used to be four
++    /// separate `private var`s assigned by four separate statements, and dropping the last two
++    /// silently broke ⌘Q-during-a-settings-commit and the ⌘, command with the whole gate green.
++    private var launchTail: AppComposition.LaunchTail?
+ 
+     static func main() {
+         let app = NSApplication.shared
+@@ -290,20 +609,71 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
+ 
+         // If even the in-memory fallback cannot be built the process cannot persist anything at
+         // all; the timer still runs, so launch the menu bar without persistence rather than crash.
+-        guard let resolved = try? AppComposition.makeStoreContainer() else { return }
+-        let wiring = AppComposition.wirePersistence(
+-            controller: controller,
+-            menuBar: menuBar,
+-            store: SessionStore(container: resolved.container),
+-            storeIsDurable: resolved.isDurable
+-        )
+-        self.persistenceCoordinator = wiring.coordinator
+-        self.lifecycleObserver = wiring.lifecycleObserver
+-        self.launchRestoreTask = wiring.restored
++        //
++        // THIS CALL SITE is the actual reachable production caller AC-12 requires stay
++        // single-container (review round 14, R14-AC12; history: round 4 F7, rounds 5–13's
++        // `check-single-settings-container.sh` text scan, retired this round): `isRunningUnitTests`
++        // guards this whole block off under `xcodebuild test` (see the guard a few lines above), so
++        // nothing exercises `applicationDidFinishLaunching` directly — but `resolveLaunchStores`
++        // itself now IS the whole store-construction sequence, and
++        // `CompositionSettingsWiringTests.launchProductionStoreWiringSharesOnePhysicalContainer`
++        // calls this exact function (not a duplicate) and proves, behaviorally, that it shares one
++        // physical file; a sibling test in the same suite proves it threads `storeIsDurable`/
++        // `settingsStore` into the coordinator it returns too (review round 15). See that
++        // function's own doc for the three residuals this still doesn't cover.
++        guard let (resolved, stores, coordinator) = AppComposition.resolveLaunchStores(controller: controller) else { return }
++        // T14: `wirePersistence` is now `async` (the settings load must complete before
++        // `SettingsController` exists), so the rest of launch wiring runs inside a Task — the menu
++        // bar above is already up, and this still lands before the Engineer can plausibly act (the
++        // same "before it can be acted on" guarantee `restore()` already has).
++        //
++        // The coordinator itself is published to `persistenceCoordinator` synchronously, BEFORE the
++        // Task below and its first `await`: `applicationShouldTerminate` guards on
++        // `persistenceCoordinator == nil` to decide whether there is anything to flush, and a
++        // build-then-publish-later ordering left a window — a ⌘Q landing between launch and the
++        // Task's first suspension — where that guard saw `nil` and returned `.terminateNow`
++        // immediately, skipping both the restore wait and `flushBeforeExit()` (review 2026-08-22,
++        // F10). Publishing first closes it: the guard sees a real coordinator throughout.
++        self.persistenceCoordinator = coordinator
++        // The restore task itself is ALSO built and published synchronously here, before any
++        // `await` — not only inside `wirePersistence` once it eventually returns (review round 2,
++        // G5): `wirePersistence` is `async` (it awaits the settings-load read), so a ⌘Q landing
++        // during that read used to still find `launchRestoreTask == nil`, a narrower version of the
++        // same race F10 closed for the coordinator above.
++        let restoreTask = Task { @MainActor in await coordinator.restore() }
++        self.launchRestoreTask = restoreTask
++        Task { @MainActor in
++            // `store:`/`settingsStore:`/`storeIsDurable:` below are dead at THIS call site (review
++            // round 15, stage-2): `wirePersistence`'s own doc above states the general rule
++            // ("coordinator, when supplied, is used as-is instead of building a new one from
++            // store/settingsStore") — since `coordinator:` is always supplied here, these three are
++            // always ignored, kept only because `resolveLaunchStores` already resolved them and
++            // `wirePersistence`'s signature still requires them. Editing one of these three to "fix"
++            // a durability/settings bug here would change nothing; that state lives in `coordinator`
++            // (built by `resolveLaunchStores`, `App/FocusBarTests` covers its own threading via
++            // `CompositionSettingsWiringTests.launchProductionStoreWiringThreadsDurabilityAndSettingsStoreIntoTheCoordinator`).
++            //
++            // ONE call, ONE assignment (review round 17, test-adequacy) — see `LaunchTail`'s own
++            // doc: four separate assignments here used to let two be silently dropped with the
++            // whole gate green.
++            self.launchTail = await AppComposition.completeLaunchWiring(
++                controller: controller,
++                menuBar: menuBar,
++                store: stores.session,
++                settingsStore: stores.settings,
++                storeIsDurable: resolved.isDurable,
++                coordinator: coordinator,
++                restoreTask: restoreTask
++            )
++        }
+     }
+ 
+     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+-        AppComposition.terminate(coordinator: persistenceCoordinator, awaiting: launchRestoreTask) { success in
++        AppComposition.handleShouldTerminate(
++            coordinator: persistenceCoordinator,
++            launchRestoreTask: launchRestoreTask,
++            settingsWindowController: launchTail?.settingsWindowController
++        ) { success in
+             NSApp.reply(toApplicationShouldTerminate: success)
+         }
+     }
+diff --git a/App/FocusBar/MenuBar/MenuBarController.swift b/App/FocusBar/MenuBar/MenuBarController.swift
+index 9709dd3..7403273 100644
+--- a/App/FocusBar/MenuBar/MenuBarController.swift
++++ b/App/FocusBar/MenuBar/MenuBarController.swift
+@@ -53,6 +53,16 @@ final class MenuBarController {
+         return content.view.fittingSize.height
+     }
+ 
++    /// The hosted content's actual `NSView` tree, laid out — so a test can locate a real,
++    /// AppKit-rendered control (e.g. the "Settings…" `NSButton` SwiftUI's `Button` produces) and
++    /// drive it directly, rather than invoking the composed closure a level above the view that
++    /// would actually receive the click (review round 5, NEW-1a).
++    var popoverContentView: NSView? {
++        guard let content = popover.contentViewController else { return nil }
++        content.view.layoutSubtreeIfNeeded()
++        return content.view
++    }
++
+     /// Push the current state's monospaced attributed title (T5) onto the status-item button, plus a
+     /// basic VoiceOver label/value so the timer is accessible (sad §8).
+     func syncTitle() {
+diff --git a/App/FocusBar/Popover/FocusPickerView.swift b/App/FocusBar/Popover/FocusPickerView.swift
+index 37663a8..2171a09 100644
+--- a/App/FocusBar/Popover/FocusPickerView.swift
++++ b/App/FocusBar/Popover/FocusPickerView.swift
+@@ -1,5 +1,6 @@
+ import SwiftUI
+ import FocusCore
++import FocusData
+ 
+ /// The AC-03 input guard, isolated as a pure function so it is testable without any view. Accepts a
+ /// positive number of minutes (fractional allowed, e.g. `0.1` = 6 s); blocks empty / zero / negative
+@@ -8,12 +9,27 @@ import FocusCore
+ enum FocusDurationValidator {
+     static let errorMessage = "a positive focus length is required"
+ 
++    /// Reuses `RhythmDurationValidator`'s overflow ceiling and message (review round 17, stage-2 —
++    /// a real, reachable crash, mutation/coverage-confirmed): this validator's own `minutes * 60`
++    /// conversion had NO overflow ceiling at all, despite this file's own doc above already
++    /// calling `RhythmDurationValidator` (`Settings/RhythmValidation.swift`) a "mirror" of this
++    /// one's shape. A large-enough input (e.g. `"1e20"` typed into the popover's "Custom minutes"
++    /// field) overflows `Duration.seconds(_:)`'s internal `Int64` conversion and crashes the app
++    /// outright — the EXACT defect `RhythmDurationValidator`'s ceiling (F11/F22) exists to prevent
++    /// on the settings form's duration fields, left unguarded here the whole time. The message is
++    /// shared rather than duplicated a third time, mirroring how `RhythmValidation.swift` already
++    /// reads `SettingsStore.maxFiniteSeconds` directly instead of an independent literal, for the
++    /// same drift reason.
+     static func validate(_ text: String) -> ValidatedDuration {
+         let trimmed = text.trimmingCharacters(in: .whitespaces)
+         guard let minutes = Double(trimmed), minutes > 0, minutes.isFinite else {
+             return .invalid(errorMessage)
+         }
+-        return .valid(.seconds(minutes * 60))
++        let seconds = minutes * 60
++        guard seconds.isFinite, seconds < SettingsStore.maxFiniteSeconds else {
++            return .invalid(RhythmDurationValidator.overflowErrorMessage)
++        }
++        return .valid(.seconds(seconds))
+     }
+ }
+ 
+@@ -78,6 +94,15 @@ final class FocusPickerModel {
+ /// persisted (Month 3). Reuses native SwiftUI primitives — no new design-system component.
+ struct FocusPickerView: View {
+ 
++    /// The Engineer's stored rhythm's focus length (review round 3, H8) — AC-08's "the next focus
++    /// is offered the stored focus duration again". `nil` only in the narrow window before launch
++    /// ever seeds a rhythm (`SessionController.lastAppliedSettings` is `nil`); production always
++    /// seeds it first (T14's `wirePersistence` guarantee), so the primary action is absent only in
++    /// that theoretical gap, never in practice. Before this, the picker's `quickPicks` were a fixed
++    /// `[15, 25, 45, 60]` unrelated to the stored rhythm — the stored focus length governed only
++    /// engine-chained segments, never a focus the Engineer actually started from this picker.
++    let storedFocusDuration: Duration?
++
+     /// Handed a validated positive duration + the optional title when the user commits a valid focus.
+     let onStart: (Duration, String?) -> Void
+ 
+@@ -90,6 +115,13 @@ struct FocusPickerView: View {
+             Text("Start a focus")
+                 .font(.headline)
+ 
++            if let storedFocusDuration {
++                Button("Start (\(RhythmDurationValidator.minutesText(storedFocusDuration))m)") {
++                    model.startQuickPick(storedFocusDuration) { onStart($0, model.titleOrNil) }
++                }
++                .buttonStyle(.borderedProminent)
++            }
++
+             HStack {
+                 ForEach(quickPicks, id: \.self) { minutes in
+                     Button("\(minutes)m") {
+@@ -118,5 +150,4 @@ struct FocusPickerView: View {
+         }
+         .padding(12)
+     }
+-
+ }
+diff --git a/App/FocusBar/Popover/NoticeBannerView.swift b/App/FocusBar/Popover/NoticeBannerView.swift
+index 73cb252..bf96787 100644
+--- a/App/FocusBar/Popover/NoticeBannerView.swift
++++ b/App/FocusBar/Popover/NoticeBannerView.swift
+@@ -8,13 +8,15 @@ struct NoticeBannerView: View {
+     let notice: PendingNotice
+     let onDismiss: () -> Void
+ 
++    static let dismissButtonTitle = "Dismiss"
++
+     var body: some View {
+         HStack {
+             Text(Self.text(for: notice))
+                 .font(.callout)
+                 .fixedSize(horizontal: false, vertical: true)
+             Spacer()
+-            Button("Dismiss", action: onDismiss)
++            Button(Self.dismissButtonTitle, action: onDismiss)
+                 .buttonStyle(.borderless)
+         }
+         .padding(10)
+@@ -34,6 +36,22 @@ struct NoticeBannerView: View {
+             return "Some records in your history couldn't be read."
+         case .writeFailure:
+             return "This session currently can't be saved."
++        case .settingsWriteFailure:
++            return "Your rhythm couldn't be saved."
++        case .corruptedSettings:
++            // "Part of" (review round 3, H4): this is specifically the per-field fallback — every
++            // valid field is preserved, only the invalid one(s) reset to Deep Work's number. The
++            // round-2 fix (G9) reworded this away from "part of" to also cover a total read
++            // failure, which made THIS branch's copy untrue of its own dominant case; the total
++            // failure now has its own notice below.
++            return "Part of your saved rhythm couldn't be used, so those values were reset to the Deep Work default."
++        case .settingsUnreadable:
++            // The total-read-failure case (review round 3, H4): nothing was read, so nothing was
++            // preserved — distinct wording from `.corruptedSettings` above, which is a partial
++            // fallback.
++            return "Your saved rhythm couldn't be read, so Deep Work's defaults were used instead."
++        case .historyUnavailable:
++            return "Your history couldn't be opened and hasn't been discarded."
+         }
+     }
+ }
+diff --git a/App/FocusBar/Popover/PopoverView.swift b/App/FocusBar/Popover/PopoverView.swift
+index e56bf6c..afeb709 100644
+--- a/App/FocusBar/Popover/PopoverView.swift
++++ b/App/FocusBar/Popover/PopoverView.swift
+@@ -11,6 +11,11 @@ struct PopoverView: View {
+ 
+     let controller: SessionController
+     var persistence: SessionPersistenceCoordinator?
++    /// Opens the settings window (review round 3, H16). Before this, the only entry point was a
++    /// ⌘, key equivalent on `NSApp.mainMenu` — but AC-01b's own Given is "no window currently
++    /// visible", the exact state where FocusBar is not the active app and ⌘, routes to whatever
++    /// IS frontmost instead. `nil` by default so tests that don't exercise settings need no stub.
++    var onOpenSettings: (() -> Void)?
+ 
+     var body: some View {
+         VStack(spacing: 0) {
+@@ -20,13 +25,34 @@ struct PopoverView: View {
+                 }
+             }
+             if case .idle = controller.state {
+-                FocusPickerView { duration, title in
+-                    controller.start(focusDuration: duration, title: title)
+-                }
++                focusPicker
+             } else {
+                 ControlsView(controller: controller)
+             }
++            if let onOpenSettings {
++                Divider()
++                HStack {
++                    Spacer()
++                    Button("Settings…", action: onOpenSettings)
++                        .buttonStyle(.borderless)
++                        .font(.caption)
++                }
++                .padding(.horizontal, 12)
++                .padding(.vertical, 6)
++            }
+         }
+         .frame(minWidth: 260)
+     }
++
++    /// Extracted from `body` for testability (review round 3, H8): a plain, non-`private`
++    /// computed property so a test can construct a `PopoverView` and directly inspect the
++    /// `FocusPickerView` it would embed — proving the wiring actually reaches
++    /// `controller.lastAppliedSettings?.focusDuration`, not just that `SessionController.start`
++    /// accepts an override duration when called directly (the pre-existing AC-08 test proved only
++    /// that, tautologically, per its own flagged comment — the picker itself never called it).
++    var focusPicker: FocusPickerView {
++        FocusPickerView(storedFocusDuration: controller.lastAppliedSettings?.focusDuration) { duration, title in
++            controller.start(focusDuration: duration, title: title)
++        }
++    }
+ }
+diff --git a/App/FocusBar/Session/SessionController.swift b/App/FocusBar/Session/SessionController.swift
+index ca54e43..14d0a56 100644
+--- a/App/FocusBar/Session/SessionController.swift
++++ b/App/FocusBar/Session/SessionController.swift
+@@ -62,12 +62,47 @@ final class SessionController {
+ 
+     // MARK: Commands — wrap the engine surface (contract §2): mutate, then re-read `state`.
+ 
+-    /// Start a focus of the picked duration, building `AppSettings` from the fixed MVP defaults
+-    /// (spec §1¶3 / sad §4). A non-positive duration is guarded in the picker (T7); should one slip
+-    /// through, the engine throws (AC-07) and the caught error leaves the state unchanged.
++    /// Start a focus of the picked duration — a one-shot override (T11, AC-08): `focusDuration`
++    /// reaches the engine untouched and is never written to the stored rhythm, while the other
++    /// five values come from whatever was last committed/loaded (`lastAppliedSettings`, seeded at
++    /// launch and refreshed by every `applyCommittedSettings` call). Falls back to the fixed MVP
++    /// defaults only if nothing has ever been applied yet (a controller used standalone, e.g. in
++    /// a test that never seeds a rhythm) — production always seeds this at launch (T14). A
++    /// non-positive duration is guarded in the picker (T7); should one slip through, the engine
++    /// throws (AC-07) and the caught error leaves the state — and every override/settings-forwarding
++    /// bookkeeping field below — genuinely unchanged (review round 7, R7-8: the mutations that used
++    /// to follow `try?` unconditionally now sit behind the success path only). `engine.updateSettings(base)`
++    /// immediately after `start` un-latches the override from the engine's *live* settings — the
++    /// current segment already froze the overridden duration at `start`, but without this call the
++    /// override would keep feeding `startNext()`/auto-start for the rest of the cycle (review
++    /// 2026-08-22, F1).
+     func start(focusDuration: Duration, title: String?) {
+-        try? engine.start(settings: .mvpDefaults(focusDuration: focusDuration), title: title)
++        // The un-seeded fallback's focus duration must NEVER be the override itself — production
++        // always seeds `lastAppliedSettings` before any `start` can be reached (T14's `wirePersistence`
++        // guarantee), but if it somehow weren't, using `focusDuration` here would re-latch the very
++        // override this method exists to un-latch below, via `updateSettings(base)` (review round 2,
++        // G12 — the same class of bug F1 fixed, in this narrower fallback path).
++        let base = lastAppliedSettings ?? .mvpDefaults(focusDuration: RhythmPreset.deepWork.focusDuration)
++        let settings = AppSettings(
++            focusDuration: focusDuration,
++            shortBreakDuration: base.shortBreakDuration,
++            longBreakDuration: base.longBreakDuration,
++            focusesBeforeLongBreak: base.focusesBeforeLongBreak,
++            overtimeEnabled: base.overtimeEnabled,
++            autoStartEnabled: base.autoStartEnabled
++        )
++        do {
++            try engine.start(settings: settings, title: title)
++        } catch {
++            return
++        }
++        engine.updateSettings(base)
+         refresh()
++        // Set AFTER `refresh()` (which resets it to `false` on this case change, along with every
++        // other segment-start bookkeeping): a deliberate per-focus choice (AC-08), not a sign the
++        // stored rhythm changed while the app was closed — `restoredValuesDiffering` must not report
++        // it as an AC-09 "restored difference" (review round 2, G3).
++        isOneShotOverrideSegment = (focusDuration != base.focusDuration)
+     }
+ 
+     func pause() { engine.pause(); refresh() }
+@@ -106,11 +141,274 @@ final class SessionController {
+ 
+     /// The one timer-driven entry point — `origin: .timer`, so the persistence coordinator does not
+     /// mistake a tick for Engineer input (F112). Every other command defaults to `.command`.
+-    @discardableResult func tick() -> FocusSession? { let e = engine.tick(); refresh(emitting: e, origin: .timer); return e }
++    @discardableResult func tick() -> FocusSession? {
++        // Auto-start is read live only when a counting segment (focus/break) actually completes and
++        // the engine decides what comes next (contract §2.2) — not when a focus merely rolls into
++        // overtime, which reads `overtimeEnabled`, not `autoStartEnabled`, and consults nothing.
++        // `newCase != priorCase` is load-bearing (review round 3, H1): without it, an ORDINARY tick
++        // that merely counts down within the same `.focus`/`.breakRunning` segment (case unchanged)
++        // satisfied the old focus/break clauses too, re-baselining `autoStartInEffectAtSegmentStart`
++        // roughly once a second and clearing AC-07's note before its boundary ever arrived.
++        let priorCase = segmentCase(of: state)
++        let e = engine.tick()
++        let newCase = segmentCase(of: engine.state)
++        let consulted = newCase != priorCase && ((priorCase == .focus && newCase != .overtime) || priorCase == .breakRunning)
++        refresh(emitting: e, origin: .timer, consultsAutoStart: consulted)
++        return e
++    }
+     @discardableResult func endFocus() -> FocusSession? { let e = engine.endFocus(); refresh(emitting: e); return e }
+-    @discardableResult func finishOvertime() -> FocusSession? { let e = engine.finishOvertime(); refresh(emitting: e); return e }
++    @discardableResult func finishOvertime() -> FocusSession? {
++        // Only valid from `.overtime`; always resolves via a decision that reads live
++        // `autoStartEnabled` (contract §2.2: "record → awaitingNext; or chain if auto-start on").
++        let e = engine.finishOvertime()
++        refresh(emitting: e, consultsAutoStart: true)
++        return e
++    }
+     @discardableResult func convertToBreak() -> FocusSession? { let e = engine.convertToBreak(); refresh(emitting: e); return e }
+ 
++    // MARK: Settings forwarding (T9, AC-06/AC-07)
++
++    /// True while the running segment's latched values (duration/threshold/overtime) differ from
++    /// what was last committed — AC-06's "applies from the next segment" note shows only while
++    /// this is true. `false` whenever no segment is active.
++    ///
++    /// A **computed** property, re-evaluated against the live latched values on every read, rather
++    /// than a flag written once inside `applyCommittedSettings` and never revisited: the stored-flag
++    /// shape left the note showing forever once set, because nothing re-checked it once the next
++    /// segment actually latched the new values and the difference it described had genuinely
++    /// resolved (review 2026-08-22, F2). Computing it fresh each time is self-clearing: once
++    /// `snapshot().latched` catches up to `lastAppliedSettings`, this returns `false` with no extra
++    /// bookkeeping.
++    ///
++    /// Also gated PER FIELD on `isLiveEdited(_:applied:)` (review round 2, G2/G3; per-field, review
++    /// round 5, NEW-2; value-based, review round 7, R7-1): the raw diff above is equally true right
++    /// after a launch seed restoring a rhythm that changed while the app was closed, or right after
++    /// a one-shot override (AC-08) — neither is an Engineer edit made THIS run, so without the gate
++    /// this note falsely claimed a live edit was queued in both cases.
++    var hasPendingSegmentRhythmChange: Bool {
++        guard hasActiveSegment, let applied = lastAppliedSettings else { return false }
++        let latched = snapshot().latched
++        return isLiveEdited(.focusDuration, applied: applied) && applied.focusDuration != latched.focusDuration ||
++            isLiveEdited(.shortBreakDuration, applied: applied) && applied.shortBreakDuration != latched.shortBreakDuration ||
++            isLiveEdited(.longBreakDuration, applied: applied) && applied.longBreakDuration != latched.longBreakDuration ||
++            isLiveEdited(.focusesBeforeLongBreak, applied: applied) && applied.focusesBeforeLongBreak != latched.focusesBeforeLongBreak ||
++            isLiveEdited(.overtimeEnabled, applied: applied) && applied.overtimeEnabled != latched.overtimeEnabled
++    }
++
++    /// True while the just-committed auto-start value differs from the value that was in effect
++    /// when the CURRENT segment started — AC-07's "applies at the next boundary" note. `false`
++    /// whenever no segment is active. Same self-clearing shape as `hasPendingSegmentRhythmChange`
++    /// above (F2): computed against `autoStartInEffectAtSegmentStart`, which `refresh()` re-captures
++    /// every time a new segment starts, rather than a flag frozen at commit time.
++    var hasPendingAutoStartChange: Bool {
++        guard hasActiveSegment, let baseline = autoStartInEffectAtSegmentStart, let applied = lastAppliedSettings else {
++            return false
++        }
++        return applied.autoStartEnabled != baseline
++    }
++
++    /// The same question as `hasPendingSegmentRhythmChange` above, but against a CANDIDATE rhythm
++    /// that has not yet been committed — the settings window's staged (unsaved) edits (review
++    /// round 3, H5/H7). Callers OR this with the committed-based property above, never use it
++    /// alone: the committed one keeps reporting a change that is still pending from an EARLIER
++    /// commit even after the window is closed and reopened with nothing further edited; this one
++    /// adds the preview of an edit made in the CURRENTLY open window, before `commitOnClose` ever
++    /// fires. Without it, the note computed only against `lastAppliedSettings` could never appear
++    /// while the window was open — `onCommit` fires exactly once, from `commitOnClose()`, so
++    /// `lastAppliedSettings` never moves until the window is already closed.
++    ///
++    /// Gated PER FIELD on `staged.field != applied.field` (a genuine edit to THAT field happened
++    /// in THIS window), not on a whole-struct `staged != applied` (review round 4, F2): the
++    /// whole-struct gate let ANY field's edit — e.g. auto-start alone — unlock comparing every
++    /// OTHER field against `latched`, so a restored-session difference the Engineer never touched
++    /// (AC-09's own territory) was reported here too, duplicating that note for a field nobody
++    /// staged. Per-field gating also replaces the old blanket `isOneShotOverrideSegment` exclusion
++    /// on `focusDuration` (review round 4, F3): during an override, an UNEDITED reopen has
++    /// `staged.focusDuration == applied.focusDuration` (both the stored rhythm; the override lives
++    /// only in `latched`) so it's excluded for free — but a GENUINE staged edit to Focus during
++    /// the override now correctly still raises the note, which the blanket exclusion used to
++    /// suppress entirely.
++    ///
++    /// A field is pending purely on `stagedValue != appliedValue` — a genuine staged edit relative
++    /// to what's currently committed — with NO further `stagedValue != latchedValue` exclusion
++    /// (review round 5, NEW-3: that second clause is gone). It used to suppress the note whenever
++    /// the staged value happened to already equal what the running segment latched — plausible for
++    /// an UNEDITED field (where it's redundant with the first clause anyway, since staged == applied
++    /// there), but wrong for a genuinely EDITED one: e.g. stored Focus 25 min, a 30-min one-shot
++    /// override running (AC-08), the Engineer edits stored Focus to 30 — a real, staged change
++    /// (`staged(30) != applied(25)`) that happened to coincide with the override's own latched
++    /// length, which the old second clause silently swallowed even though the stored rhythm
++    /// genuinely changed and AC-06 promises the note "the change is stated as applying from the
++    /// next segment" for any genuine edit, coincidence or not.
++    func hasPendingSegmentRhythmChange(against staged: AppSettings) -> Bool {
++        guard hasActiveSegment, let applied = lastAppliedSettings else { return false }
++        return staged.focusDuration != applied.focusDuration ||
++            staged.shortBreakDuration != applied.shortBreakDuration ||
++            staged.longBreakDuration != applied.longBreakDuration ||
++            staged.focusesBeforeLongBreak != applied.focusesBeforeLongBreak ||
++            staged.overtimeEnabled != applied.overtimeEnabled
++    }
++
++    /// The same question as `hasPendingAutoStartChange` above, but against a candidate (not yet
++    /// committed) auto-start value — the settings window's staged toggle (review round 3, H5/H7).
++    /// Same OR-with-the-committed-property contract and same "genuine edit this window" gate as
++    /// `hasPendingSegmentRhythmChange(against:)` above.
++    func hasPendingAutoStartChange(against stagedAutoStartEnabled: Bool) -> Bool {
++        guard hasActiveSegment, let baseline = autoStartInEffectAtSegmentStart,
++              let applied = lastAppliedSettings, stagedAutoStartEnabled != applied.autoStartEnabled
++        else { return false }
++        return stagedAutoStartEnabled != baseline
++    }
++
++    /// The most recently forwarded rhythm (i.e. the current stored/committed rhythm) — read by
++    /// both pending-note computations above and exposed to the settings UI so its AC-09
++    /// "differs from the stored rhythm" comparison always tracks the live committed value instead
++    /// of a value snapshotted once at launch (review 2026-08-22, F3). NOT `@ObservationIgnored`:
++    /// unlike `engine`, this one IS meant to be read by a view.
++    private(set) var lastAppliedSettings: AppSettings?
++
++    /// The auto-start value in effect when the currently active segment began — the baseline
++    /// `hasPendingAutoStartChange` compares the latest commit against. `nil` whenever no segment is
++    /// active; re-captured by `refresh()` at the instant a new segment starts.
++    @ObservationIgnored private var autoStartInEffectAtSegmentStart: Bool?
++
++    /// The rhythm in force when the current segment began — the fixed baseline `isLiveEdited(_:applied:)`
++    /// compares the latest commit's OWN value against, field by field. `nil` whenever no segment is
++    /// active or none was ever committed before an un-seeded `start()` (see `isLiveEdited`'s own doc
++    /// for that fallback). Re-captured at every genuine new-segment boundary (`refresh()`), and
++    /// re-captured again by an `isLaunchSeed` commit that arrives WHILE a segment is already active
++    /// (a rhythm restored/changed mid-session, AC-09's own scenario) — both are "what's in force now,
++    /// before any Engineer edit this segment", never an Engineer edit itself.
++    ///
++    /// Replaces a per-field `Set<RestoredRhythmField>` that recorded MEMBERSHIP (has this field ever
++    /// been live-edited this segment) rather than VALUE (does it still differ from the segment's own
++    /// baseline) — review round 6, RD6-A, fixed the note-duplication bug that shape caused, but the
++    /// membership itself was insert-only and never revisited: a field edited and then edited BACK to
++    /// its baseline value stayed permanently flagged, leaving `hasPendingSegmentRhythmChange` true for
++    /// a change that had already netted to zero, while `restoredValuesDiffering` stayed wrongly
++    /// excluded for a difference that was never resolved (review round 7, R7-1). Comparing against a
++    /// fixed baseline is self-correcting: a round-tripped field's current value equals the baseline
++    /// again, so `isLiveEdited` returns `false` for it with no separate "un-edit" bookkeeping.
++    @ObservationIgnored private var rhythmAtSegmentStart: AppSettings?
++
++    /// Whether `field`'s value in `applied` genuinely differs from what was in force when the current
++    /// segment began (`rhythmAtSegmentStart`) — `hasPendingSegmentRhythmChange`'s and
++    /// `restoredValuesDiffering`'s shared per-field gate (review round 7, R7-1).
++    ///
++    /// `rhythmAtSegmentStart == nil` only when a segment started with NOTHING ever committed first —
++    /// a controller used standalone (production always seeds via `wirePersistence` before any `start`,
++    /// T14) — and is deliberately never established retroactively: every field counts as edited for
++    /// the rest of that segment, matching the old Set's practical effect on this already-defensive-only
++    /// path (nothing here claims round-trip precision for a segment that was never given a real
++    /// baseline to round-trip against).
++    private func isLiveEdited(_ field: RestoredRhythmField, applied: AppSettings) -> Bool {
++        guard let baseline = rhythmAtSegmentStart else { return true }
++        switch field {
++        case .focusDuration: return applied.focusDuration != baseline.focusDuration
++        case .shortBreakDuration: return applied.shortBreakDuration != baseline.shortBreakDuration
++        case .longBreakDuration: return applied.longBreakDuration != baseline.longBreakDuration
++        case .focusesBeforeLongBreak: return applied.focusesBeforeLongBreak != baseline.focusesBeforeLongBreak
++        case .overtimeEnabled: return applied.overtimeEnabled != baseline.overtimeEnabled
++        }
++    }
++
++    /// True for the lifetime of the current segment when it was opened via a one-shot override
++    /// (`start(focusDuration:title:)` with a duration differing from the stored rhythm) — AC-08,
++    /// not AC-09: a deliberate per-focus choice, not a sign the stored rhythm changed while the app
++    /// was closed, so `restoredValuesDiffering` must exclude `.focusDuration` while this is `true`
++    /// (review round 2, G3). Reset to `false` on every segment-case change (`refresh()`); set by
++    /// `start(focusDuration:title:)` itself, AFTER calling `refresh()`.
++    ///
++    /// `internal`, not `private` (review round 8, R8-4c): while `hasActiveSegment` is `false`
++    /// (i.e. `.idle`), nothing public reads this — `restoredValuesDiffering` and
++    /// `hasPendingSegmentRhythmChange` both gate on `hasActiveSegment` first — so a value R7-8's
++    /// throw-path guard left dirty after a REJECTED `start` is otherwise unobservable until the
++    /// NEXT genuine segment start, which unconditionally re-derives it anyway (`refresh()` resets
++    /// it to `false`, then `start`'s own success-path assignment supersedes that). `@testable
++    /// import` needs this visibility so a test can assert the value directly, in the narrow window
++    /// where the bug actually lives, instead of only through a later segment that would mask it
++    /// regardless of whether the guard is present. Mirrors `SessionPersistenceCoordinator`'s
++    /// `onDrainBegan` precedent for the same reason.
++    @ObservationIgnored var isOneShotOverrideSegment = false
++
++    /// Whether a segment is currently active — counting or paused. `.idle` has nothing latched to
++    /// compare against (a commit there simply becomes tomorrow's starting point, no note owed);
++    /// `.awaitingNext` has no CURRENT segment either (the prior one already completed).
++    private var hasActiveSegment: Bool {
++        switch state {
++        case .focus, .overtime, .breakRunning, .paused: return true
++        case .idle, .awaitingNext: return false
++        }
++    }
++
++    /// Forwards a committed rhythm to the live engine (T9; `SettingsController.onCommit` calls
++    /// this via the composition root, T14) — no transition, no emit (`engine.updateSettings`'s
++    /// contract): the running segment continues exactly as it started (AC-06), and the completed
++    /// record it eventually emits still reflects the values it actually ran on.
++    ///
++    /// `isLaunchSeed` (review round 2, G2/G3): `true` for the one-time restore of a previously-saved
++    /// rhythm into a freshly-created controller (`wirePersistence`, T14) — NOT an Engineer edit. While
++    /// a segment is already active, an `isLaunchSeed` commit re-establishes `rhythmAtSegmentStart`
++    /// (AC-09's own scenario: the stored rhythm changed/restored mid-session) rather than counting as
++    /// a live edit against it (review round 7, R7-1). `false` (the default) is every other caller:
++    /// `SettingsController.onCommit`'s real, Engineer-issued commits.
++    func applyCommittedSettings(_ settings: AppSettings, isLaunchSeed: Bool = false) {
++        engine.updateSettings(settings)
++        if hasActiveSegment {
++            if autoStartInEffectAtSegmentStart == nil {
++                // A segment started before any rhythm was ever committed (a controller used
++                // standalone, never seeded via `applyCommittedSettings` before `start` — production
++                // always commits at launch first, per `wirePersistence`'s own guarantee). Treat THIS
++                // commit as the segment's own baseline retroactively, so it does not spuriously flag
++                // itself as "pending" — only a LATER commit that changes auto-start again should.
++                autoStartInEffectAtSegmentStart = settings.autoStartEnabled
++            }
++            if isLaunchSeed {
++                rhythmAtSegmentStart = settings
++            }
++        }
++        lastAppliedSettings = settings
++    }
++
++    /// Which of a restored/active segment's latched values differ from the current stored rhythm
++    /// (T10, AC-09) — a rhythm changed while the session was interrupted lands here. Auto-start is
++    /// deliberately never a candidate: it is never frozen into a segment (public-api.md §1.7), so
++    /// there is nothing latched to compare it against.
++    ///
++    /// `.focusDuration` is excluded outright while `isOneShotOverrideSegment` is `true` (review
++    /// round 2, G3): a one-shot override (AC-08) deliberately makes the latched focus length differ
++    /// from the stored rhythm, and without this exclusion this method reported that deliberate
++    /// choice as if the stored rhythm had changed while the app was closed (AC-09) — a claim that
++    /// is simply untrue of a live override in the same run.
++    ///
++    /// Every field is ALSO excluded while `isLiveEdited(_:applied:)` reports it edited this segment
++    /// (review round 6, RD6-A — the mirror image of round 5's NEW-2; value-based, review round 7,
++    /// R7-1): a field the Engineer genuinely live-edited THIS run, relative to `rhythmAtSegmentStart`,
++    /// is AC-06's territory (`hasPendingSegmentRhythmChange`'s note already explains it as "applies
++    /// from the next segment"), not AC-09's — nothing was restored. Without this exclusion,
++    /// `storedRhythm` (now equal to the just-committed value) diverges from `latched` (the running
++    /// segment's frozen-at-entry value) for exactly the field the Engineer just touched, and this
++    /// method wrongly reported it as if the app had been reopened onto a rhythm changed while closed.
++    /// Gating on VALUE rather than membership is what lets a round-tripped edit (touched, then
++    /// committed back to its starting value) fall back OUT of AC-06's territory and INTO this note
++    /// again, exactly where a value that never actually changed net belongs (R7-1).
++    func restoredValuesDiffering(fromStoredRhythm storedRhythm: AppSettings) -> Set<RestoredRhythmField> {
++        guard hasActiveSegment, let applied = lastAppliedSettings else { return [] }
++        let latched = snapshot().latched
++        var diffs: Set<RestoredRhythmField> = []
++        if !isOneShotOverrideSegment, !isLiveEdited(.focusDuration, applied: applied),
++           latched.focusDuration != storedRhythm.focusDuration { diffs.insert(.focusDuration) }
++        if !isLiveEdited(.shortBreakDuration, applied: applied),
++           latched.shortBreakDuration != storedRhythm.shortBreakDuration { diffs.insert(.shortBreakDuration) }
++        if !isLiveEdited(.longBreakDuration, applied: applied),
++           latched.longBreakDuration != storedRhythm.longBreakDuration { diffs.insert(.longBreakDuration) }
++        if !isLiveEdited(.focusesBeforeLongBreak, applied: applied),
++           latched.focusesBeforeLongBreak != storedRhythm.focusesBeforeLongBreak { diffs.insert(.focusesBeforeLongBreak) }
++        if !isLiveEdited(.overtimeEnabled, applied: applied),
++           latched.overtimeEnabled != storedRhythm.overtimeEnabled { diffs.insert(.overtimeEnabled) }
++        return diffs
++    }
++
+     // MARK: Persistence seam (session-persistence)
+ 
+     /// A serializable snapshot of the current engine state — the persistence coordinator's write
+@@ -139,8 +437,94 @@ final class SessionController {
+     /// the loop is (re)started or cancelled exactly when the state crosses the counting boundary.
+     /// `emitting` carries any record the triggering command produced, forwarded to the persistence
+     /// observer alongside the new state.
+-    private func refresh(emitting session: FocusSession? = nil, origin: StateChangeOrigin = .command) {
++    /// Case-only identity of a `TimerState`, ignoring its time payload — lets `tick()` tell "a
++    /// counting segment completed and the engine decided what's next" apart from "the same segment
++    /// just ticked down another second" or "a focus rolled into overtime" (review round 2, G1).
++    private enum SegmentCase: Equatable { case idle, focus, overtime, breakRunning, paused, awaitingNext }
++
++    private func segmentCase(of state: TimerState) -> SegmentCase {
++        switch state {
++        case .idle: return .idle
++        case .focus: return .focus
++        case .overtime: return .overtime
++        case .breakRunning: return .breakRunning
++        case .paused: return .paused
++        case .awaitingNext: return .awaitingNext
++        }
++    }
++
++    /// Whether a `priorCase → newCase` transition is the SAME latched segment continuing, rather
++    /// than a new one starting or the current one ending (review round 3, H2/H3). Only two pairs
++    /// qualify: `.focus ↔ .overtime` (a focus rolling into overtime latches nothing new — contract
++    /// §2.2 reads `overtimeEnabled`, not a fresh settings commit) and pausing/resuming a segment
++    /// that stays active (`Paused.segment` — public-api.md's own guarantee — restores the EXACT
++    /// prior case, so neither edge latches a new segment either). Narrowed to exclude `.idle` on
++    /// either side (review round 4, F13): a bare `.paused ↔ anything` match also covered
++    /// `.paused → .idle` (a `cancel()` that genuinely ENDS the segment) and `.idle → .paused` (a
++    /// restored-paused snapshot, which is a fresh controller's first case, not a continuation of
++    /// anything this instance latched) — no production path reaches either edge today
++    /// (`hasActiveSegment` suppresses the notes while idle, and `restore()` only ever runs on a
++    /// fresh controller), but the doc below already claimed these were genuine boundaries, which the
++    /// unnarrowed code did not actually implement. Every other differing pair (`.focus →
++    /// .breakRunning`, `.breakRunning → .focus`, `.overtime → .breakRunning`, entering/leaving
++    /// `.idle`/`.awaitingNext`) is a genuine boundary: the previous segment ended and/or a new one
++    /// began. Before this helper existed, `refresh()` reset AC-06/AC-09's bookkeeping on ANY case
++    /// change, so a pause or an overtime rollover wrongly wiped a live commit's "pending" note and a
++    /// one-shot override's exclusion marker, even though the segment they described was still
++    /// running.
++    private func isContinuationOfSameSegment(_ priorCase: SegmentCase, _ newCase: SegmentCase) -> Bool {
++        switch (priorCase, newCase) {
++        case (.focus, .overtime), (.overtime, .focus): return true
++        case (.paused, let n) where n != .idle: return true
++        case (let p, .paused) where p != .idle: return true
++        default: return priorCase == newCase
++        }
++    }
++
++    private func refresh(
++        emitting session: FocusSession? = nil, origin: StateChangeOrigin = .command,
++        consultsAutoStart: Bool = false
++    ) {
++        let wasActive = hasActiveSegment
++        let priorCase = segmentCase(of: state)
+         state = engine.state
++        if !wasActive && hasActiveSegment {
++            // A new segment just started from rest: whatever is currently committed becomes its
++            // baseline, so `hasPendingAutoStartChange` starts this segment clear and only flips once
++            // a LATER commit changes auto-start again. Unconditional — this always overwrites
++            // whatever `autoStartInEffectAtSegmentStart` held while resting, which is why there is
++            // no separate `!hasActiveSegment → nil` reset branch here: `hasPendingAutoStartChange`
++            // and its `against:` sibling both gate on `hasActiveSegment` first, so a stale value
++            // sitting there while inactive is read by nothing (review round 8, R8-8 — deleted after
++            // mutation-proving the whole app-bundle gate stays green with it removed; R7-7's
++            // `endingEarlyRestsWithNoPendingAutoStartNote` was pinning this exact unreachable line;
++            // strengthened round 9, R9-4, to actually exercise this reset via a subsequent
++            // `startNext()` rather than only the trivially-gated inactive state).
++            autoStartInEffectAtSegmentStart = lastAppliedSettings?.autoStartEnabled
++        } else if consultsAutoStart {
++            // Active → active, but through a boundary that genuinely read live `autoStartEnabled`
++            // (a focus/break completing via `tick`, or `finishOvertime`) — auto-start's current
++            // value has now taken effect for real, so the baseline must catch up here too, not only
++            // on inactive→active. Without this, auto-start chaining straight into the next segment
++            // left the note claiming a change was still queued after it had already landed (review
++            // round 2, G1) — `convertToBreak`/`endFocus` deliberately do NOT pass `consultsAutoStart`
++            // (contract §2.2: neither reads the toggle at all), so the note correctly survives them.
++            autoStartInEffectAtSegmentStart = lastAppliedSettings?.autoStartEnabled
++        }
++        // Every genuine NEW segment (a fresh start, a chaining boundary, convert-to-break, ending
++        // early, going idle) resets both AC-06/AC-09 bookkeeping — a one-shot override or a live
++        // commit is scoped to the ONE segment it happened in, never carried into the next (review
++        // round 2, G2/G3). Gated on `isContinuationOfSameSegment` (review round 3, H2/H3), NOT on a
++        // bare case difference: `.focus → .overtime` and any `.paused` edge are the SAME segment
++        // continuing, and resetting on those wrongly dropped AC-06's note on an overtime rollover and
++        // resurrected AC-09's false override note on a pause. `start(focusDuration:title:)` re-sets
++        // `isOneShotOverrideSegment` immediately AFTER calling this, so its own override is not wiped
++        // out by this reset.
++        let newCase = segmentCase(of: state)
++        if priorCase != newCase, !isContinuationOfSameSegment(priorCase, newCase) {
++            rhythmAtSegmentStart = lastAppliedSettings
++            isOneShotOverrideSegment = false
++        }
+         syncTickLoop()
+         onStateChange?(state, session, origin)
+     }
+@@ -191,10 +575,24 @@ enum SessionAction: Hashable, CaseIterable {
+     }
+ }
+ 
++/// One of the five values a segment can latch at entry (AC-09) — the candidates
++/// `SessionController.restoredValuesDiffering(fromStoredRhythm:)` compares. Auto-start is
++/// deliberately absent: it is never latched (public-api.md §1.7).
++enum RestoredRhythmField: Hashable, CaseIterable {
++    case focusDuration, shortBreakDuration, longBreakDuration, focusesBeforeLongBreak, overtimeEnabled
++}
++
+ extension AppSettings {
+-    /// The five non-focus settings are fixed in the MVP (spec §1¶3 / sad §4): overtime **on**,
+-    /// auto-start **off**, 5-min short / 15-min long break, long break every **4** focuses. Only the
+-    /// focus duration is user-chosen (the picker, T7). Settings editing/persistence is a later feature.
++    /// Historically the MVP's ONLY rhythm (spec §1¶3 / sad §4: overtime **on**, auto-start **off**,
++    /// 5-min short / 15-min long break, long break every **4** focuses) — corrected (review round
++    /// 16, stage-2): the settings-presets feature made all five of these Engineer-editable and
++    /// persisted (`SettingsController`/`SettingsStore`), so this is no longer what most launches
++    /// actually use. Read today only as `SessionController.start`'s FALLBACK (`base = ... ??
++    /// .mvpDefaults(...)`), reached when `lastAppliedSettings` is still `nil` — a state production
++    /// never has by the time `start` can be called (T14's `wirePersistence` guarantee seeds it
++    /// first) — and by tests that construct a `SessionController` directly, without going through
++    /// that seeding. The real values, whenever a rhythm has ever been committed, come from
++    /// `SettingsStore` via `SessionPersistenceCoordinator.loadSettingsAtLaunch()`.
+     static func mvpDefaults(focusDuration: Duration) -> AppSettings {
+         AppSettings(
+             focusDuration: focusDuration,
+diff --git a/App/FocusBar/Session/SessionPersistenceCoordinator.swift b/App/FocusBar/Session/SessionPersistenceCoordinator.swift
+index 9b8992a..a8542de 100644
+--- a/App/FocusBar/Session/SessionPersistenceCoordinator.swift
++++ b/App/FocusBar/Session/SessionPersistenceCoordinator.swift
+@@ -2,15 +2,24 @@ import Foundation
+ import Observation
+ import FocusCore
+ 
+-/// The **only** path to the `SessionStoring` store (ADR-0004, sad.md §5) — every write, whether
+-/// triggered by a transition, restore, wake, or exit, goes through this type. That is not
+-/// tidiness: it is the component that counts *consecutive* write failures for AC-10, so a write
+-/// that bypassed it would be a failure nothing counts.
++/// The **only** path to EITHER durable store — `SessionStoring` and, since T6, `SettingsStoring`
++/// too (ADR-0004, sad.md §5; widened review round 8, R8-18, which found this doc still scoped to
++/// one store after the other was added — `commitSettings`'s own doc already stated the wider
++/// truth) — every write, whether triggered by a transition, restore, wake, exit, or a settings
++/// commit, goes through this type. That is not tidiness: it is the component that counts
++/// *consecutive* write failures for AC-10, independently for each store, so a write that bypassed
++/// it would be a failure nothing counts.
+ @MainActor
+ @Observable
+ final class SessionPersistenceCoordinator {
+ 
+     private let store: any SessionStoring
++    /// The settings adapter (T6, sad.md §4 point 3: "the coordinator gains a settings write path
++    /// and a **separate** consecutive-failure counter from the session one"). Optional with a
++    /// `nil` default so every existing `SessionPersistenceCoordinator(store:)` call site — the
++    /// session-persistence suite has dozens — keeps compiling unchanged; the composition root
++    /// (T14) is the only production caller that supplies a real one.
++    private let settingsStore: (any SettingsStoring)?
+     /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc below for the rule (round 13,
+     /// F145: three rounds running had closed an enumerated list instead of this rule, leaving
+     /// properties like this one behind).
+@@ -23,7 +32,30 @@ final class SessionPersistenceCoordinator {
+     private(set) var pendingNotice: PendingNotice?
+ 
+     /// The order a notice is shown in when more than one is pending — most urgent first.
+-    private static let noticePriority: [PendingNotice] = [.unrestorableState, .writeFailure, .damagedHistory, .restoreBanner]
++    /// `.settingsWriteFailure` ranks above `.historyUnavailable` (review round 3, H6): the two are
++    /// unrelated failures (a settings commit vs. the history store's own launch open/migration),
++    /// and `.historyUnavailable` sat first only because it is set at launch — with the old order, a
++    /// settings write that failed *after* an undismissed launch-time history notice never surfaced
++    /// at all, which is exactly the "must never... mask one" AC-10 forbids, just from an unrelated
++    /// notice instead of `writeFailure`'s own session-loss warning. It stays below
++    /// `.unrestorableState`/`.writeFailure` (genuine session-loss) — that relationship is untouched.
++    private static let noticePriority: [PendingNotice] = [.unrestorableState, .writeFailure, .settingsWriteFailure, .historyUnavailable, .corruptedSettings, .settingsUnreadable, .damagedHistory, .restoreBanner]
++
++    /// The settings-scoped notice shown in the SETTINGS WINDOW, computed and ranked independently
++    /// of `pendingNotice` above (review round 5, NEW-1b). `pendingNotice` picks ONE notice across
++    /// every kind by a single global ranking — a session-level notice (e.g. `.unrestorableState`)
++    /// can legitimately outrank a settings write failure there, which is correct for the POPOVER
++    /// (only one notice fits) but wrong for the settings window: filtering that single globally-
++    /// ranked value to "is it settings-related" then finds nothing to show whenever a higher-ranked
++    /// session notice is already pending, silently hiding a genuine settings write failure — AC-10's
++    /// "tells the Engineer plainly" violated by the exact write it exists to report. This field
++    /// answers a narrower question — "which settings notice, if any, is pending" — entirely
++    /// independent of whatever session-level notice is also pending.
++    private(set) var pendingSettingsNotice: PendingNotice?
++
++    /// The order `pendingSettingsNotice` is picked in when more than one settings notice is
++    /// pending — a subsequence of `noticePriority` above, restricted to the three settings kinds.
++    private static let settingsNoticePriority: [PendingNotice] = [.settingsWriteFailure, .corruptedSettings, .settingsUnreadable]
+ 
+     /// The last state *case* observed — compared by case, never by payload, since
+     /// `.focus(remaining:)` changes its associated value every tick with no case change owed.
+@@ -32,11 +64,13 @@ final class SessionPersistenceCoordinator {
+     /// reads it either. **The rule this type follows, stated once so it never needs recounting:**
+     /// every **mutable** stored property is `@ObservationIgnored` unless a view reads it directly —
+     /// `let` properties (e.g. `store` above) are never instrumented by `@Observable` and need no
+-    /// annotation. In this type the one view-read `var` is `pendingNotice` (the popover's seam); in
++    /// annotation. In this type the view-read `var`s are `pendingNotice` (the popover's seam) and
++    /// `pendingSettingsNotice` (the settings window's seam, review round 5, NEW-1b); in
+     /// `SessionController` it is `state`. Three rounds in a row (11 F132, 12 F135, 13 F145) each
+     /// closed a specific enumerated list of properties without re-deriving it from this rule, so the
+-    /// list itself kept going stale as new properties were added (round 14, F151). Verify against
+-    /// the rule, not against a count.
++    /// list itself kept going stale as new properties were added (round 14, F151; round 6, RD6-3 —
++    /// this list itself went stale again the moment `pendingSettingsNotice` was added). Verify
++    /// against the rule, not against a count.
+     @ObservationIgnored
+     private var lastCase: TimerStateCase?
+ 
+@@ -283,8 +317,194 @@ final class SessionPersistenceCoordinator {
+     @ObservationIgnored
+     private var isApplyingControlledReconcile = false
+ 
+-    init(store: any SessionStoring) {
++    /// Consecutive failed SETTINGS writes — fully independent of `consecutiveFailures` above (T6,
++    /// sad.md §4 point 3): neither counter resets or increments the other, so a broken settings
++    /// write can never mask session-loss accounting and vice versa. Reset to zero on any
++    /// successful settings write.
++    ///
++    /// **Not exact on one specific race** — see `noteSettingsCommitTimedOut`'s doc: a write that
++    /// both times out and later genuinely fails is counted twice, a known, accepted debt (review
++    /// round 10 R10-3, reverted round 11 R11-2; tracked in `sad.md` §11).
++    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above for the rule.
++    @ObservationIgnored
++    private(set) var consecutiveSettingsWriteFailures = 0
++
++    init(store: any SessionStoring, settingsStore: (any SettingsStoring)? = nil) {
+         self.store = store
++        self.settingsStore = settingsStore
++    }
++
++    /// The fixed MVP numbers offered when no stored rhythm can be used — a fresh install, a
++    /// genuinely corrupted row, or a launch-read that threw (AC-04b).
++    private static let deepWorkFallback = AppSettings(
++        focusDuration: RhythmPreset.deepWork.focusDuration,
++        shortBreakDuration: RhythmPreset.deepWork.shortBreakDuration,
++        longBreakDuration: RhythmPreset.deepWork.longBreakDuration,
++        focusesBeforeLongBreak: RhythmPreset.deepWork.focusesBeforeLongBreak,
++        overtimeEnabled: true,
++        autoStartEnabled: false
++    )
++
++    /// Settings launch-restore (T7, AC-02/AC-04b). No row (fresh install) offers Deep Work's
++    /// numbers with no notice (data-model.md: "no seed row... read exactly like nothing stored
++    /// yet", same fallback value AC-04b uses for a genuinely corrupted row, two distinct causes
++    /// sharing one recovery value by design). A row present but failing the floor rule on one or
++    /// more of the four numbers falls back to Deep Work's number for just those fields — the
++    /// other fields, and both behaviour toggles, are never touched — and queues
++    /// `.corruptedSettings`. A fully valid row is offered back unchanged (AC-02).
++    func loadSettingsAtLaunch() async -> AppSettings {
++        guard let settingsStore else { return Self.deepWorkFallback }
++
++        // A THROW here is a genuinely broken read against an open store — distinct from `loaded ==
++        // nil`, the ordinary "no row yet" fresh-install case (data-model.md: both fall back to the
++        // same Deep Work numbers, but only the throw is a fault worth telling the Engineer about).
++        // Collapsing both into one `try?` silently presented a broken read exactly as a working,
++        // empty app — the outcome spec §2 forbids (review 2026-08-22, F4).
++        let loaded: AppSettings?
++        do {
++            loaded = try await settingsStore.loadSettings()
++        } catch {
++            // Nothing was read at all — distinct from the per-field fallback below, which
++            // preserves every valid field and only substitutes the invalid one(s) (review round 3,
++            // H4: the two used to share `.corruptedSettings`, whose copy then had to describe both
++            // a partial fallback and a total loss, and could only be true of one of them).
++            loaded = nil
++            undurableNotices.insert(.settingsUnreadable)
++            offerNoticeCandidate(.settingsUnreadable)
++        }
++        guard let loaded else {
++            // `loaded == nil` with no throw is ordinarily just "no row yet" (a genuine fresh
++            // install) — silent by design (data-model.md). But when the store itself is degraded
++            // (`!isStoreDurable`, review round 7, R7-2), a nil read is indistinguishable from a
++            // fresh install for the WRONG reason: the fallback in-memory container never had the
++            // Engineer's row to begin with, so their real rhythm is being silently replaced with
++            // Deep Work's numbers. `.historyUnavailable` (set by `markStoreNotDurable()`) already
++            // tells the Engineer their HISTORY is at risk; it says nothing about the RHYTHM, so
++            // this queues the rhythm-scoped notice too — same copy, same recovery value, as the
++            // genuine-throw branch above, because from the Engineer's chair the two are the same
++            // fact: nothing durable could be read, so Deep Work's defaults were used instead.
++            if !isStoreDurable {
++                undurableNotices.insert(.settingsUnreadable)
++                offerNoticeCandidate(.settingsUnreadable)
++            }
++            return Self.deepWorkFallback
++        }
++
++        var anyFieldInvalid = false
++        let focusDuration = Self.validatedOrDeepWorkFallback(loaded.focusDuration, deepWork: RhythmPreset.deepWork.focusDuration, invalid: &anyFieldInvalid)
++        let shortBreakDuration = Self.validatedOrDeepWorkFallback(loaded.shortBreakDuration, deepWork: RhythmPreset.deepWork.shortBreakDuration, invalid: &anyFieldInvalid)
++        let longBreakDuration = Self.validatedOrDeepWorkFallback(loaded.longBreakDuration, deepWork: RhythmPreset.deepWork.longBreakDuration, invalid: &anyFieldInvalid)
++        let focusesBeforeLongBreak: Int
++        switch LongBreakThresholdValidator.validate(stored: loaded.focusesBeforeLongBreak) {
++        case .valid(let value):
++            focusesBeforeLongBreak = value
++        case .invalid:
++            focusesBeforeLongBreak = RhythmPreset.deepWork.focusesBeforeLongBreak
++            anyFieldInvalid = true
++        }
++
++        if anyFieldInvalid {
++            undurableNotices.insert(.corruptedSettings)
++            offerNoticeCandidate(.corruptedSettings)
++        }
++
++        return AppSettings(
++            focusDuration: focusDuration,
++            shortBreakDuration: shortBreakDuration,
++            longBreakDuration: longBreakDuration,
++            focusesBeforeLongBreak: focusesBeforeLongBreak,
++            overtimeEnabled: loaded.overtimeEnabled,
++            autoStartEnabled: loaded.autoStartEnabled
++        )
++    }
++
++    private static func validatedOrDeepWorkFallback(_ duration: Duration, deepWork: Duration, invalid: inout Bool) -> Duration {
++        switch RhythmDurationValidator.validate(duration) {
++        case .valid(let value): return value
++        case .invalid:
++            invalid = true
++            return deepWork
++        }
++    }
++
++    /// The settings write path (T6) — `SettingsController.onCommit` (T5's seam) is wired to call
++    /// this from the composition root (T14), keeping this coordinator the only path to either
++    /// store (CLAUDE.md). Unlike the session counter, this notifies the Engineer on the very
++    /// FIRST failure, not the second: a commit-on-close write is rare (once per settings-window
++    /// visit), so waiting for a second failure could let a silently-lost edit go unremarked for
++    /// an entire visit — AC-10's "tells the Engineer plainly" is unconditional for settings.
++    /// Returns whether the write actually landed durably (review round 3, H15) — the settings
++    /// window keeps itself open on `false` rather than closing and hoping the popover eventually
++    /// shows the failure; see `SettingsWindowController.windowShouldClose(_:)`.
++    @discardableResult
++    func commitSettings(_ settings: AppSettings) async -> Bool {
++        guard let settingsStore else { return true }
++        do {
++            try await settingsStore.saveSettings(settings)
++            // The reset is gated on `isStoreDurable` (review round 3, H14): a write against a
++            // non-durable store "succeeds" from `saveSettings`'s point of view (the in-memory
++            // fallback accepts everything) but discards the rhythm exactly as surely as a thrown
++            // error, and falls straight through to `.settingsWriteFailure` below — resetting the
++            // counter here made that fall-through write show as a failure while claiming zero
++            // consecutive failures, the two disagreeing about the same event.
++            if isStoreDurable {
++                consecutiveSettingsWriteFailures = 0
++                undurableNotices.remove(.settingsWriteFailure)
++                // Checked against `pendingSettingsNotice`, not `pendingNotice` (NEW-1b): a session
++                // notice can outrank `.settingsWriteFailure` in the GLOBAL ranking while it is still
++                // the settings-scoped notice actually showing in the settings window, so refreshing
++                // only when the global field happened to equal it would leave a stale settings
++                // notice on screen after a since-recovered write.
++                if pendingSettingsNotice == .settingsWriteFailure {
++                    await refreshPendingNotice()
++                }
++                return true
++            }
++            // Falls through: the write "succeeded" against a non-durable store, which is itself a
++            // failure to persist the rhythm — counted here so the counter and the notice agree
++            // about the same event (review round 3, H14).
++            consecutiveSettingsWriteFailures += 1
++        } catch {
++            consecutiveSettingsWriteFailures += 1
++        }
++        // Either the write threw, or it "succeeded" against a non-durable (in-memory-fallback)
++        // store — which discards the rhythm just as surely as a thrown error would. Both land on
++        // `.settingsWriteFailure`, never `.historyUnavailable`: that notice names the HISTORY
++        // store's own open/migration failure, a different cause, and reusing it here re-committed
++        // the exact misattribution AC-10 exists to prevent (review 2026-08-22, F14; the reuse
++        // survived that fix and was caught again in review round 2, G4). Re-asserted on every such
++        // write so a dismissed notice doesn't let a later commit vanish silently.
++        undurableNotices.insert(.settingsWriteFailure)
++        offerNoticeCandidate(.settingsWriteFailure)
++        return false
++    }
++
++    /// Told that a settings commit-on-close attempt timed out (review round 8, R8-1) — the write
++    /// itself may still land later (the loser of `SettingsWindowController.commitOrTimeout`'s race
++    /// keeps running in the background, per that function's own doc), but AC-10 requires the
++    /// Engineer see a failure notice at the moment they closed the window on unconfirmed data, not
++    /// silently after the fact. Before this existed, the timeout branch resumed `false` without
++    /// telling the coordinator anything: `pendingSettingsNotice` stayed `nil` and
++    /// `consecutiveSettingsWriteFailures` stayed 0 for the whole visit, contradicting
++    /// `commitOrTimeout`'s own doc comment ("the Engineer sees the same failure notice a fast
++    /// rejection would show"). Mirrors `commitSettings`'s failure bookkeeping without touching the
++    /// store, since no store call is involved on this path.
++    ///
++    /// **Known, accepted double-count** (review round 10, R10-3; the attempted fix reverted round
++    /// 11, R11-2): if the same underlying write BOTH times out here AND later genuinely fails
++    /// through `commitSettings`, the counter increments twice for one attempt. Round 10 tried
++    /// reconciling the two with a boolean flag; that flag had no attempt identity, so it also
++    /// introduced a stuck-`true` case that silently swallowed a LATER, unrelated genuine failure —
++    /// a worse defect than the one it fixed, since `consecutiveSettingsWriteFailures` has no
++    /// production reader today (`SettingsController.onCommitTimeout` fires the notice unconditionally,
++    /// independent of this counter) but its own doc promises exactness. A correct fix needs a real
++    /// per-attempt token threaded from `SettingsWindowController.commitOrTimeout` through both this
++    /// method and `commitSettings` — worth doing if a reader of this counter is ever added; not
++    /// worth the state until then.
++    func noteSettingsCommitTimedOut() {
++        consecutiveSettingsWriteFailures += 1
++        undurableNotices.insert(.settingsWriteFailure)
++        offerNoticeCandidate(.settingsWriteFailure)
+     }
+ 
+     /// Wires this coordinator to observe `controller`'s state changes. Called once, from the
+@@ -660,20 +880,31 @@ final class SessionPersistenceCoordinator {
+         // stop it — and the wake observer is still installed, which is precisely the premise of this
+         // function's own regression tests. The real bound is two-part:
+         //  1. The supply of chain-moving events is finite — CONDITIONAL on `autoStartEnabled: false`
+-        //     (`AppSettings.mvpDefaults`, `SessionController.swift`): a same-case tick owes no write
+-        //     and moves neither chain (see `attach`'s closure), so only CASE-CROSSING ticks re-arm
+-        //     the loop, and a segment sequence can cross a finite number of boundaries without a new
+-        //     command (`.focus`→`.overtime` once, a focus expiring once, a break ending once) — ONLY
++        //     currently being in effect for THIS Engineer: a same-case tick owes no write and moves
++        //     neither chain (see `attach`'s closure), so only CASE-CROSSING ticks re-arm the loop,
++        //     and a segment sequence can cross a finite number of boundaries without a new command
++        //     (`.focus`→`.overtime` once, a focus expiring once, a break ending once) — ONLY
+         //     because nothing auto-chains into the next segment (round 11, F131: an earlier version
+         //     of this point omitted that condition; with auto-start on, `settleFocusBoundary` and
+         //     `completeBreak`, `Packages/FocusCore/Sources/FocusCore/Engine/Transitions.swift`, chain
+         //     focus↔break indefinitely, and point 1 alone would not bound the loop). Wakes are
+         //     external OS events, not something this loop generates.
++        //
++        //     Corrected (review round 16, stage-2): this point previously cited `autoStartEnabled:
++        //     false` as `AppSettings.mvpDefaults`' fixed value, as though every launch had it off.
++        //     The settings-presets feature made auto-start Engineer-settable and persisted
++        //     (`SettingsController.setAutoStartEnabled`, restored at launch via
++        //     `loadSettingsAtLaunch`) — `mvpDefaults` is now only the never-normally-reached
++        //     fallback (`AppSettings.mvpDefaults`'s own doc). For any Engineer who currently
++        //     has auto-start ON, point 1 does NOT bound the loop at all, same as F131 already
++        //     described for that setting; point 2 below is the sole bound in that case, not merely
++        //     a backstop "not normally needed".
+         //  2. `AppComposition.terminate` races this entire call against `terminateFlushTimeout`
+         //     using `awaitWithTimeout`, which ABANDONS the loser rather than joining it — so even a
+         //     pathologically re-armed loop cannot delay `reply(true)` past that bound, and the app
+-        //     stays quittable. That is the guarantee the app actually rests on; point 1 is why it is
+-        //     not normally needed.
++        //     stays quittable. That is the guarantee the app actually rests on; point 1 is a bound
++        //     only while auto-start is off — no longer the safe assumption it once was, now that
++        //     it's an Engineer setting rather than a fixed default.
+         await drainPendingOperations()
+ 
+         // Guard 2 of F45's fix (the composition root supplies guard 1: awaiting the launch restore's
+@@ -711,11 +942,30 @@ final class SessionPersistenceCoordinator {
+     /// Told at composition time that the store is the in-memory fallback: writes will succeed but
+     /// nothing survives quit, so the write-failure counter can never notice. Warn immediately
+     /// instead — AC-10's "never silently presents an unsaved session as a protected one" (F02).
++    ///
++    /// Uses `.historyUnavailable`, not `.writeFailure` (T8, AC-11 misattribution fix): the truth
++    /// of an in-memory fallback is that the on-disk history could not be opened (or a migration
++    /// failed/overran its budget) and has NOT been discarded — not that the current session may
++    /// not be saved, which is what the pre-fix code told the Engineer.
+     func markStoreNotDurable() {
+-        undurableNotices.insert(.writeFailure)
+-        pendingNotice = .writeFailure
++        isStoreDurable = false
++        undurableNotices.insert(.historyUnavailable)
++        // Routed through the rank-respecting path (review round 14, stage-2 minor), not a blind
++        // assignment: today this is only ever reached at composition time
++        // (`AppComposition.makePersistence`), before `attach(to:)`/`restore()` ever run, so
++        // `pendingNotice` is always nil here in production — but that was call-site discipline,
++        // not a code-level guarantee, and `offerNoticeCandidate` already exists specifically so a
++        // notice can never silently downgrade a higher-ranked one already pending.
++        offerNoticeCandidate(.historyUnavailable)
+     }
+ 
++    /// Set once at composition time by `markStoreNotDurable()`; read by `commitSettings` so a
++    /// settings write into the fallback container re-warns instead of reporting a clean success
++    /// (F14 above). `@ObservationIgnored` — no view reads it directly; see `lastCase`'s doc above
++    /// for the rule this follows (review round 2, G10: this property had drifted from it).
++    @ObservationIgnored
++    private var isStoreDurable = true
++
+     /// Re-reads which notices are pending and picks the one to show, by priority. Called when the
+     /// popover is about to open (spec AC-01/05/05b/10: "the next popover open").
+     ///
+@@ -724,9 +974,22 @@ final class SessionPersistenceCoordinator {
+     /// needs warning about, so those are still shown, just not across a relaunch (ADR-0005's
+     /// "degrade to in-memory for this session").
+     func refreshPendingNotice() async {
+-        let durable = (try? await store.pendingNotices()) ?? []
+-        let pending = durable.union(undurableNotices)
++        let pending = await allPendingNotices
+         pendingNotice = Self.noticePriority.first { pending.contains($0) }
++        pendingSettingsNotice = Self.settingsNoticePriority.first { pending.contains($0) }
++    }
++
++    /// Every notice currently pending, durable and in-memory together — not just the one
++    /// `pendingNotice` surfaces by priority. `pendingNotice` is a single nullable field, so a test
++    /// that only checks it against every OTHER class is tautological the moment the first
++    /// `== expected` assertion holds (review 2026-08-22, F8): this exposes the real underlying set,
++    /// which can genuinely hold more than one member even though only its highest-priority entry is
++    /// ever shown.
++    var allPendingNotices: Set<PendingNotice> {
++        get async {
++            let durable = (try? await store.pendingNotices()) ?? []
++            return durable.union(undurableNotices)
++        }
+     }
+ 
+     /// Durably clears the currently shown notice, then re-checks for another pending one.
+@@ -741,6 +1004,15 @@ final class SessionPersistenceCoordinator {
+     /// what this code does (review 2026-08-05 round 4, F50).
+     func dismissNotice() async {
+         guard let notice = pendingNotice else { return }
++        await dismissNotice(notice)
++    }
++
++    /// Dismisses a SPECIFIC notice, whether or not it is currently `pendingNotice` (review round 5,
++    /// NEW-1b): the settings window's dismiss button shows `pendingSettingsNotice`, which can
++    /// legitimately differ from the globally-ranked `pendingNotice` when a session notice outranks
++    /// it — dismissing via the no-argument overload above would then have cleared the WRONG
++    /// (session) notice, since it only ever looks at `pendingNotice`.
++    func dismissNotice(_ notice: PendingNotice) async {
+         undurableNotices.remove(notice)
+         try? await store.setNoticePending(notice, false)
+         await refreshPendingNotice()
+@@ -780,11 +1052,28 @@ final class SessionPersistenceCoordinator {
+     }
+ 
+     /// Mark a notice pending durably if the store will take it, in memory if it will not.
++    ///
++    /// Checks `notice.isDurable` FIRST (review round 17, stage-2), rather than always attempting
++    /// `store.setNoticePending` and reading a non-throwing return as proof of durability: for one
++    /// of the four memory-only kinds (`.settingsWriteFailure`, `.corruptedSettings`,
++    /// `.settingsUnreadable`, `.historyUnavailable`), `SessionStore.setNoticePending` is a
++    /// documented no-op — it returns successfully without writing anything, since those four carry
++    /// no column on the stored row. The OLD shape here would have called `undurableNotices.remove
++    /// (notice)` on that successful-but-empty return, silently ERASING the in-memory record of a
++    /// notice `markStoreNotDurable()` (or a future caller) had inserted — the notice would then
++    /// vanish from `allPendingNotices` on the next `refreshPendingNotice()`, unseen, the exact
++    /// thing ADR-0005 exists to prevent. Not reachable through any call site today (`queueNotice`
++    /// is currently called only with `.writeFailure`/`.damagedHistory`, both durable) — closed
++    /// before a FUTURE call site could trip it, rather than left to call-site discipline alone.
+     private func queueNotice(_ notice: PendingNotice) async {
+-        do {
+-            try await store.setNoticePending(notice, true)
+-            undurableNotices.remove(notice)
+-        } catch {
++        if notice.isDurable {
++            do {
++                try await store.setNoticePending(notice, true)
++                undurableNotices.remove(notice)
++            } catch {
++                undurableNotices.insert(notice)
++            }
++        } else {
+             undurableNotices.insert(notice)
+         }
+         if pendingNotice == nil || Self.rank(notice) < Self.rank(pendingNotice!) {
+@@ -795,6 +1084,25 @@ final class SessionPersistenceCoordinator {
+     private static func rank(_ notice: PendingNotice) -> Int {
+         noticePriority.firstIndex(of: notice) ?? noticePriority.count
+     }
++
++    /// Offers `notice` as a candidate for both `pendingNotice` (global ranking) and, when it is one
++    /// of the three settings kinds, `pendingSettingsNotice` (settings-scoped ranking) — the call
++    /// site every settings-notice-setting branch above shares, so the two fields stay in sync there
++    /// (review round 5, NEW-1b). `queueNotice` below sets `pendingNotice` alone through a separate
++    /// path — harmless today since it is only ever called with non-settings kinds (`.writeFailure`,
++    /// `.damagedHistory`), but the "in sync" guarantee rests on that call-site discipline, not on
++    /// any code-level constraint (review round 6, RD6-4 — this comment previously overclaimed the
++    /// two fields "can never drift out of sync").
++    private func offerNoticeCandidate(_ notice: PendingNotice) {
++        if pendingNotice == nil || Self.rank(notice) < Self.rank(pendingNotice!) {
++            pendingNotice = notice
++        }
++        if let settingsRank = Self.settingsNoticePriority.firstIndex(of: notice) {
++            if pendingSettingsNotice == nil || settingsRank < (Self.settingsNoticePriority.firstIndex(of: pendingSettingsNotice!) ?? Int.max) {
++                pendingSettingsNotice = notice
++            }
++        }
++    }
+ }
+ 
+ /// Carries an error out of the write chain's non-throwing `Task` back to the caller that owned it.
