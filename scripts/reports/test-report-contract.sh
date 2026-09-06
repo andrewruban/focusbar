@@ -55,6 +55,12 @@ grep -Fq 'SOURCE_BASE="$(git rev-parse HEAD^)"' scripts/reports/create-part-repo
   || fail 'generator does not record an immutable source base'
 grep -Fq 'SOURCE_HEAD="$(git rev-parse HEAD)"' scripts/reports/create-part-report.sh \
   || fail 'generator does not record an immutable source head'
+! grep -Fq 'Next — Part $((PART + 1))' scripts/reports/create-part-report.sh \
+  || fail 'generator seeds a reference to the next part'
+grep -Fq 'must not name or link to a later part' CLAUDE.md \
+  || fail 'CLAUDE.md does not protect delivery folders from future-part references'
+grep -Fq 'must not name or link to a later part' .claude/skills/part-report/SKILL.md \
+  || fail 'part-report skill does not protect delivery folders from future-part references'
 
 # A delivery folder must not advertise prepared later parts. PATCH.md may name only its immediate
 # predecessor, because that is necessary to apply a sequential git-am patch. The shared reports

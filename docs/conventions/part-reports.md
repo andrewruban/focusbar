@@ -42,8 +42,14 @@ reports/part<N>/
 └── SUMMARY.txt                1-3 plain-text sentences — what this part's code is about
 ```
 
-Every report must state the predecessor (or historical base), a narrow incremental goal, and the
-gate command. A recipient must not need a later part to compile the applied increment.
+`PATCH.md` must state the predecessor (or historical base), a narrow incremental goal, and the gate
+command. Every other delivery artifact must stand on its own and must not name or link to a later
+part. A recipient must not need a later part to compile the applied increment.
+
+Do not include a “Next — Part …” section, a future-part index, or an announcement of later prepared
+work anywhere in `reports/partN/`. The immediate predecessor is permitted only in `PATCH.md` and
+technical patch metadata. Keep the internal delivery plan in `reports/README.md`,
+`reports/series.tsv`, or documentation outside the folder.
 
 For an implementation increment the gate must build the production app. A test-only increment may
 use the production build until the final test bundle is complete; the final part in a test series
@@ -55,8 +61,7 @@ unchanged. Its app source becomes buildable at the first subsequent delivery bou
 
 `SUMMARY.txt` exists for a fast scan across `reports/` without opening any part's full report —
 plain text, no markdown, 1–3 sentences, written for someone deciding whether to open the part at
-all. For a code-only chunk of a larger feature (see the split-diff pattern below), say so and point
-at the part carrying the narrative, matching that part's own header.
+all. It describes only the current increment; it never points to another part.
 
 Anything else in the folder is a **standalone evidence file**, added only when a specific claim
 needs backing (e.g. `ac-08-sandbox-container-evidence.md` in `reports/part2/`, which records a
@@ -103,9 +108,8 @@ enough to orient a reader who opened this folder directly.
 diff across two parts. Group by logical cohesion first (new modules together, extensions to
 existing files together, tests grouped by what they exercise) and let the resulting sizes fall
 where they do — close to the 15–20pp target is the goal, not a hard requirement each chunk must hit
-exactly. The **first part's header** (`part3`'s, in the reference example) carries the index: a
-table of every chunk, its file count, its line count, and links to its diff — that table is the
-map a reader needs before diving into any individual chunk.
+exactly. This legacy arrangement must not be copied into a new delivery folder: a modern part keeps
+its own narrative and must not index, link to, or announce later parts.
 
 This is the one exception to "every feature/release gets its own part" above: it does not mean the
 *feature* spans multiple parts conceptually (there is still exactly one `v0.3.0`, one PR, one

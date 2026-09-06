@@ -67,6 +67,12 @@ make report PART=8                 # explicit next part number, same one-commit 
 Every new part is an installable **step in the sequence**: name its predecessor/base, ship a
 canonical mail-format patch, and pass its declared gate immediately after application.
 
+**Delivery-folder privacy:** content inside `reports/partN/` must not name or link to a later part.
+Do not add a “Next — Part …” section, a future-part index, or a statement about work that will
+arrive later. Only `PATCH.md` and its technical metadata may name the immediate predecessor needed
+for `git am`; `reports/README.md`, `reports/series.tsv`, and project documentation may retain the
+internal delivery plan.
+
 | File | What it is |
 |---|---|
 | `reports/part<N>/exports/full-report.md` | the report — what we did, 11 sections |

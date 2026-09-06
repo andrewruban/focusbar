@@ -198,8 +198,6 @@ seed "$DIR/exports/full-report.md" <<EOF
      until actually cleared, with the fact that they are overdue visible. -->
 
 **Owed / open — carried forward:**
-
-**Next — Part $((PART + 1)):**
 EOF
 
 # --- the code diff: always regenerated ----------------------------------------

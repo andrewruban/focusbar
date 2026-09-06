@@ -51,6 +51,14 @@ The generator creates the canonical mail patch, raw diff, patch paths, prose ske
 next code step. The generated part is a patch in a sequence, so its `PATCH.md` must identify and
 require the preceding part.
 
+## Delivery-folder privacy
+
+Content in `reports/partN/` **must not name or link to a later part**. Do not write a “Next — Part
+…” section, a future-part index, or prose that announces later prepared work. The one exception is
+the immediate predecessor in `PATCH.md`, because it is required to apply the patch in sequence.
+Keep the full internal delivery plan only in `reports/README.md`, `reports/series.tsv`, and project
+documentation outside the delivery folder.
+
 ## 3. Gather the evidence — measure, never assert
 
 Every number in the report is something you ran. Collect before drafting:
@@ -122,3 +130,5 @@ make verify-report-series
   backs a specific claim (e.g. `ac-08-sandbox-container-evidence.md`).
 - **One committed product step per part, always** — never share a part across two commits. The
   source patch is applied after its listed predecessor, in manifest order.
+- **Delivery-folder privacy** — the part must not name or link to a later part; run the report
+  contract before committing to enforce this.
