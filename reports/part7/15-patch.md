@@ -1,10 +1,8 @@
-# Code Patch — Part 7 (chunk 5 of 5: the remaining test files)
+# Code Patch — Part 7 — remaining test files
 
 > **Version:** `v0.3.0` — Settings presets · **Range:** `ff2bb85..8b3a98c` (branch `sdd/settings-presets`, merged `6090722`)
-> This is **one of five sized code chunks** for `v0.3.0` — the narrative report lives at
-> [`../part3/exports/full-report.md`](../part3/exports/full-report.md) (its header indexes all
-> five). This chunk: the twelve smaller test files not already covered by parts 5 or 6 — unit
-> tests, validation tests, and the remaining smaller extensions to Part 2's suites.
+> This patch covers twelve focused test files: unit tests, validation tests, and smaller extensions
+> to existing persistence suites.
 
 The patch is **not inlined here**. It lives at [`diffs/code.diff`](diffs/code.diff) (1 703 lines,
 ~17 A4 pages); this file is the map to it.
@@ -56,4 +54,3 @@ git diff ff2bb85..8b3a98c -- \
 ## What the diff does *not* show
 
 - **Deleted-then-rewritten work** — see `docs/features/settings-presets/_review/`.
-- **The other four chunks of this feature** — see `../part3/exports/full-report.md`'s header.

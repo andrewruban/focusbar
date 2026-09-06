@@ -1,9 +1,7 @@
-# Code Patch — Part 4 (chunk 2 of 5: extensions to existing production files)
+# Code Patch — Part 4 — extensions to existing production files
 
 > **Version:** `v0.3.0` — Settings presets · **Range:** `ff2bb85..8b3a98c` (branch `sdd/settings-presets`, merged `6090722`)
-> This is **one of five sized code chunks** for `v0.3.0` — the narrative report lives at
-> [`../part3/exports/full-report.md`](../part3/exports/full-report.md) (its header indexes all
-> five). This chunk: every **pre-existing** `App/FocusBar` production file this feature touched —
+> This patch covers every **pre-existing** `App/FocusBar` production file this increment touches —
 > the composition root, the session/coordinator seam, and the three small popover-side hooks.
 
 The patch is **not inlined here**. It lives at [`diffs/code.diff`](diffs/code.diff) (1 618 lines,
@@ -51,4 +49,3 @@ git diff ff2bb85..8b3a98c -- \
 
 - **Deleted-then-rewritten work** — see `docs/features/settings-presets/_review/` for the rounds
   that rewrote pieces of this file more than once (`SessionPersistenceCoordinator.swift` especially).
-- **The other four chunks of this feature** — see `../part3/exports/full-report.md`'s header.

@@ -1,10 +1,8 @@
-# Code Patch — Part 6 (chunk 4 of 5: the two largest existing-suite extensions)
+# Code Patch — Part 6 — the two largest existing-suite extensions
 
 > **Version:** `v0.3.0` — Settings presets · **Range:** `ff2bb85..8b3a98c` (branch `sdd/settings-presets`, merged `6090722`)
-> This is **one of five sized code chunks** for `v0.3.0` — the narrative report lives at
-> [`../part3/exports/full-report.md`](../part3/exports/full-report.md) (its header indexes all
-> five). This chunk: the two pre-existing test files (from Part 2) that grew the most to cover this
-> feature — `SessionControllerTests.swift` and `CompositionPersistenceTests.swift`.
+> This patch extends the two pre-existing test files that grew the most to cover this increment —
+> `SessionControllerTests.swift` and `CompositionPersistenceTests.swift`.
 
 The patch is **not inlined here**. It lives at [`diffs/code.diff`](diffs/code.diff) (2 040 lines,
 ~20 A4 pages); this file is the map to it.
@@ -39,4 +37,3 @@ git diff ff2bb85..8b3a98c -- \
 ## What the diff does *not* show
 
 - **Deleted-then-rewritten work** — see `docs/features/settings-presets/_review/`.
-- **The other four chunks of this feature** — see `../part3/exports/full-report.md`'s header.

@@ -5,7 +5,8 @@
 
 ## 1. Executive summary
 
-Part 5 adds tests that exercise real hosted settings-window and popover view trees. It includes `ViewTreeSearch`, so it has no dependency on a future patch to compile.
+Part 5 adds tests that exercise real hosted settings-window and popover view trees, including the
+tree-search support those tests use.
 
 ## 2. Product goal & the problem
 
@@ -37,7 +38,7 @@ These tests target repeated render-site defects: controls that exist in code but
 
 ## 8. Verification — it actually runs
 
-The app test bundle renders the new window and popover tests. Controller/composition scenarios are delivered in Part 6.
+The app test bundle renders the new window and popover tests.
 
 ## 9. Release status
 
@@ -57,4 +58,4 @@ The app test bundle renders the new window and popover tests. Controller/composi
 
 ## 11. Known issues & what's next
 
-Part 6 supplies controller and composition integration coverage. It has no hidden prerequisite for this patch.
+This increment has no prerequisite beyond Part 4.

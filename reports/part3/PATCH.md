@@ -13,9 +13,8 @@ Start from the historical base commit `ff2bb85`.
 
 ## Historical compatibility note
 
-Part 3 was already delivered as a foundation archive. It extends `PendingNotice` before the app
-render-site switch is extended, so the app bundle is not buildable until Part 4 is applied. Its
-honest standalone gate is `make test-packages`; Part 4 is the first full `make test` boundary.
+This foundation archive changes a shared enum before every render site is updated, so its app
+bundle does not build in isolation. Its honest standalone gate is `make test-packages`.
 
 ## Apply
 

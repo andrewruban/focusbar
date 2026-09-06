@@ -4,24 +4,10 @@
 > **Feature:** `settings-presets` · **Size:** M · **Surface:** `desktop-app`
 > **Head:** `8b3a98c` (branch `sdd/settings-presets`), merged via PR #4 at `6090722`
 > **Feature range:** `70b784c..8b3a98c`
-> This single file **is** the narrative report for `v0.3.0` — one feature, one narrative. The
-> **code** is archived as **five sized chunks** (each ≈15–20 A4 pages / ~1,300–2,000 diff lines, by
-> architecture layer), reconstructing the whole feature's diff exactly with no overlap:
->
-> | Part | Chunk | Files | Lines | Diff |
-> |---|---|---:|---:|---|
-> | **3** *(here)* | Foundation — new port/schema/store + new Settings UI + build wiring | 19 | 1 675 | [`diffs/code.diff`](../diffs/code.diff) (1 904 ll.) |
-> | [4](../../part4/) | Extensions to existing production files (`FocusBarApp`, `SessionController`, `SessionPersistenceCoordinator`, popover files) | 7 | 1 281 | [`part4/diffs/code.diff`](../../part4/diffs/code.diff) (1 618 ll.) |
-> | [5](../../part5/) | Tests — new UI/render-site suites (`SettingsViewTests`, `SettingsWindowControllerTests`, `PopoverViewTests`) | 3 | 2 003 | [`part5/diffs/code.diff`](../../part5/diffs/code.diff) (2 021 ll.) |
-> | [6](../../part6/) | Tests — the two largest existing-suite extensions (`SessionControllerTests`, `CompositionPersistenceTests`) | 2 | 1 979 | [`part6/diffs/code.diff`](../../part6/diffs/code.diff) (2 040 ll.) |
-> | [7](../../part7/) | Tests — everything else (12 smaller files) | 12 | 1 489 | [`part7/diffs/code.diff`](../../part7/diffs/code.diff) (1 703 ll.) |
->
-> Parts are otherwise numbered per shipped feature/release, not keyed to calendar time — see
-> `docs/conventions/part-reports.md`. **This feature is the one exception**: it alone spans parts
-> 3–7 because its diff was too large to read as one chunk; parts 4–7 each carry only a patch map +
-> diff, pointing back here for the narrative rather than duplicating it. This part follows directly
-> on `reports/part2/` (`v0.2.0`, session persistence), which it depends on: settings writes extend
-> that part's `SessionPersistenceCoordinator` rather than introducing a second one.
+> This single file **is** the narrative report for this delivered foundation increment. Its complete
+> source patch is archived at [`diffs/code.diff`](../diffs/code.diff). This part follows directly on
+> `reports/part2/` (`v0.2.0`, session persistence), whose `SessionPersistenceCoordinator` is
+> extended rather than replaced.
 
 ---
 
@@ -687,8 +673,7 @@ At ship time, `make vet && make test` was re-run fresh and green (packages + app
 | Milestone | `v0.3.0` — Settings presets (**merged, untagged** — no KPI hold; simply not yet cut, §9) |
 | Feature branch | `sdd/settings-presets`, pre-merge head `8b3a98c`, merged via PR #4 at `6090722` (2026-08-30) |
 | Feature commit range | `70b784c..8b3a98c` — 70 commits vs `main` at branch time; 16 `SDD-Task` trailers |
-| Code diff since the `v0.2.0` merge | 43 files, **+8 314 / −113**, archived as **5 sized chunks** across parts 3–7 (see header table) — not one `create-part-report.sh` run; each chunk's exact `git diff` command is in that part's own `15-patch.md` |
-| **Archived patch** | [`../diffs/code.diff`](../diffs/code.diff) (this chunk) · parts [4](../../part4/diffs/code.diff)/[5](../../part5/diffs/code.diff)/[6](../../part6/diffs/code.diff)/[7](../../part7/diffs/code.diff) (the rest) · mapped in [`../15-patch.md`](../15-patch.md) and each part's own |
+| **Archived patch** | [`../diffs/code.diff`](../diffs/code.diff), mapped in [`../15-patch.md`](../15-patch.md) |
 | New schema version | `SchemaV2` (`FocusData`) — `StoredSettings`, the store's first-ever migration (+543 LOC incl. tests across the package; `SchemaV2`+`StoredSettings` itself is 77 production LOC, `SettingsStore` another 77) |
 | Core addition | `SettingsStoring` port (16 LOC) + 4 new `PendingNotice` cases — engine untouched |
 | App additions | `App/FocusBar/Settings/` (5 files, 919 LOC: `SettingsWindowController` 241, `SettingsView` 358, `SettingsController` 101, `RhythmValidation` 145, `Presets` 74) + `SessionPersistenceCoordinator` extension |
@@ -722,7 +707,3 @@ At ship time, `make vet && make test` was re-run fresh and green (packages + app
 - The dogfood KPI for `v0.2.0` is unmet — see `reports/part2/` §9/§11 for the current, growing overdue count.
 - Spec §8 open questions from `session-persistence` (F18, F19, F20/F63, F161) — all still open; see `reports/part2/`.
 - Two FocusBar instances at once remains explicitly undefined (spec §3 non-goal).
-
-### Next — Part 4, `v0.4.0` — notifications, sound, session flow
-
-Per `ROADMAP.md`, Part 4 adds actionable `UNUserNotification`s matched to state, calm session/break sounds + a global mute, and a post-session one-line note prompt — plus, carried in from this part's own scope narrowing (spec §3 non-goal), **focus intent**: an optional single-line task name before start with autocomplete from a capped local history, pairing naturally with the post-session note as the second per-session-text feature. Both features consume this part's `SettingsStoring` port shape and the coordinator's dual-counter pattern as their own foundation, the same way this part consumed Part 2's `SessionStoring`/`FocusData` foundation.

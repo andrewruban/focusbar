@@ -861,4 +861,3 @@ Beyond green tests, the real app was built and launched:
 
 - **Owed before a public `v0.1.0` build:** the on-screen e2e-through-UI smoke test (§8).
 - **In-memory only:** quitting mid-session loses it (documented non-goal N1).
-- **Next — Part 2, `v0.2.0` — Persistence & restore (trust gate):** wire the engine's existing `reconcile(snapshot, now)` to real persisted snapshots (SwiftData) so kill/relaunch and sleep/wake restore the correct state. The tick-loop + observation seam shipped this part is the foundation it builds on.

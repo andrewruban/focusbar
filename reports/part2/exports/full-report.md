@@ -1024,7 +1024,7 @@ to `main`, KPI window not started, tag pending it.**
 
 ## 11. Known issues & what's next
 
-**Owed / open — carried into Part 3 (`settings-presets`, see `reports/part3/`):**
+**Owed / open:**
 
 - **The on-screen e2e click-through smoke run** (§8) — owed since Month 1, still not cleared. This is now the longest-standing debt in the project.
 - **The dogfood KPI is unmet.** Spec §7 targets *0 self-reported lost or duplicated sessions across ≥ 7 consecutive days of daily use immediately before the `v0.2.0` tag*, logged as it happens. **The window has not been run** — the feature was built and reviewed over roughly one week and has not yet been lived with. The tag should not go out until 7 consecutive days are logged; merging the PR first is fine, since the window can run against `main`. This is the one KPI that tests the feature the way the Engineer will actually meet it — real sleeps, real quits, real crashes, across real days — and it is the only one the test suite structurally cannot stand in for.
@@ -1034,5 +1034,3 @@ to `main`, KPI window not started, tag pending it.**
   - **F20/F63** — `AppLifecycleObserver` owns only the wake hook while `sad.md` §5 assigns it launch, terminate, sleep and wake. Either it absorbs them or the SAD is amended to match the shipped `AppComposition` split.
   - **F161** — `ModelContainer` construction and migration-plan resolution are paid on the real launch path but sit **outside** the measured restore budget. A schema change that makes opening a 1000-record store expensive would blow the §6 budget in production without failing any test.
 - **Two FocusBar instances at once** remains explicitly undefined (spec §3 non-goal) — the app assumes exactly one.
-
-**Next — Part 3, `v0.3.0` — presets & durable settings** (shipped; see `reports/part3/`). Settings persistence was deliberately excluded from this part (spec §3) to keep the trust gate scoped: default durations, the overtime toggle, and presets were still in-memory defaults here. The `FocusData` package, the `SessionStoring` port shape, and the coordinator's write-detection pattern shipped in this part are the foundation Part 3 builds on — a second `@Model` and a second port, following the same adapter boundary.

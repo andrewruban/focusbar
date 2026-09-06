@@ -1,11 +1,8 @@
-# Code Patch — Part 3 (chunk 1 of 5: Foundation + new Settings UI)
+# Code Patch — Part 3 — Foundation + new Settings UI
 
 > **Version:** `v0.3.0` — Settings presets · **Range:** `ff2bb85..8b3a98c` (branch `sdd/settings-presets`, merged `6090722`)
-> This is **one of five sized code chunks** for `v0.3.0` — see
-> [`../exports/full-report.md`](../exports/full-report.md) for the full narrative (one report covers
-> all five chunks) and the index of the other four in its header. This chunk: the wholly new
-> modules — the `SettingsStoring` port, `SchemaV2`/`SettingsStore`, and the whole `Settings/` UI
-> folder — plus the `Makefile` wiring that turns it on.
+> This patch adds the wholly new modules — the `SettingsStoring` port, `SchemaV2`/`SettingsStore`,
+> and the whole `Settings/` UI folder — plus the `Makefile` wiring that turns it on.
 
 The patch is **not inlined here** — even sized to ~19 pages it would drown the document. It lives at
 [`diffs/code.diff`](diffs/code.diff) (1 904 lines); this file is the map to it.

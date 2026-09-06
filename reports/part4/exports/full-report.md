@@ -29,7 +29,7 @@ Read `AppComposition.resolveLaunchStores` and `SessionPersistenceCoordinator.loa
 
 ## 6. Testing / QA
 
-Apply after Part 3 and run `make app-build`. The full app test suite becomes available after the test increments through Part 7.
+Apply after Part 3 and run `make app-build`.
 
 ## 7. Independent review
 
@@ -37,7 +37,8 @@ The patch preserves the no-second-coordinator, no-second-container, and no-bypas
 
 ## 8. Verification — it actually runs
 
-The full gate is the verification command. Manual settings-window behavior is covered by the render-site suites in Part 5, not claimed by this part.
+The build gate verifies production composition. Manual settings-window behavior is not claimed by
+this increment.
 
 ## 9. Release status
 
@@ -57,4 +58,4 @@ The full gate is the verification command. Manual settings-window behavior is co
 
 ## 11. Known issues & what's next
 
-Part 5 adds render-site tests and the view-tree helper they need. Send it only after this patch and its gate pass.
+Manual settings-window behavior remains outside this increment's declared build gate.

@@ -37,7 +37,7 @@ The composition assertion is behavioral: it writes through both stores and reope
 
 ## 8. Verification — it actually runs
 
-The full gate executes the extended app bundle. Remaining unit, restore, and benchmark tests belong to Part 7.
+The full gate executes the extended app bundle.
 
 ## 9. Release status
 
@@ -57,4 +57,5 @@ The full gate executes the extended app bundle. Remaining unit, restore, and ben
 
 ## 11. Known issues & what's next
 
-Part 7 completes focused validation, restoration, persistence, degraded-store, and latency coverage.
+Focused validation, restoration, persistence, degraded-store, and latency coverage remain outside
+this increment's scope.
