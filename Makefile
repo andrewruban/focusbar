@@ -97,20 +97,19 @@ app-path:
 
 # --- Release part report ------------------------------------------------------
 #
-# Scaffolds this release part's three artifacts (report, patch map, code diff) — see
+# Scaffolds the next sequential one-commit patch part — see
 # docs/conventions/part-reports.md. One part per shipped feature/release, numbered
 # sequentially — NOT keyed to calendar time, since more than one feature can ship in the
 # same month (parts 2 and 3 both shipped in August 2026). Defaults to the next unused part
-# number; override with PART=N, and FROM/TO to pin the range (FROM defaults to the
-# previous release tag).
+# number; override with PART=N. The range is always HEAD^..HEAD.
 #
-#   make report                     # next part number, since the last tag
-#   make report PART=4 FROM=v0.3.0
+#   make report                     # next part, from HEAD^..HEAD
+#   make report PART=8
 #
-# Safe to re-run: the report and patch map are never overwritten, only the diff is refreshed.
+# A generated part is immutable. Commit its artifacts before beginning the next code step.
 PART ?= $(shell n=1; while [ -d reports/part$$n ]; do n=$$((n+1)); done; echo $$n)
 report:
-	./scripts/reports/create-part-report.sh $(PART) $(FROM) $(TO)
+	./scripts/reports/create-part-report.sh $(PART)
 
 verify-report-series:
 	./scripts/reports/verify-patch-series.sh reports/series.tsv

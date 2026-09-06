@@ -43,4 +43,17 @@ for part in 4 5 6 7; do
     || fail "part$part still declares itself a narrative stub"
 done
 
+# Future parts are one committed development step. The generator must not quietly archive an
+# arbitrary range or emit a patch without recording its predecessor in the sequence manifest.
+grep -Fq 'ONE_COMMIT_RANGE="HEAD^..HEAD"' scripts/reports/create-part-report.sh \
+  || fail 'generator does not constrain a new part to HEAD^..HEAD'
+grep -Fq 'append_manifest_row' scripts/reports/create-part-report.sh \
+  || fail 'generator does not append the new part to reports/series.tsv'
+grep -Fq 'previous_part' scripts/reports/create-part-report.sh \
+  || fail 'generator does not derive the predecessor part'
+grep -Fq 'SOURCE_BASE="$(git rev-parse HEAD^)"' scripts/reports/create-part-report.sh \
+  || fail 'generator does not record an immutable source base'
+grep -Fq 'SOURCE_HEAD="$(git rev-parse HEAD)"' scripts/reports/create-part-report.sh \
+  || fail 'generator does not record an immutable source head'
+
 echo 'report-contract: PASS'

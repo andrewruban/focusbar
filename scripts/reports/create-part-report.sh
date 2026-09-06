@@ -2,13 +2,12 @@
 #
 # create-part-report.sh — scaffold a release part's report artifacts for FocusBar.
 #
-# Usage:  ./scripts/reports/create-part-report.sh PART [FROM] [TO]
-# Example:./scripts/reports/create-part-report.sh 4 v0.3.0 HEAD
+# Usage:  ./scripts/reports/create-part-report.sh PART
+# Example:./scripts/reports/create-part-report.sh 8
 #
 # Produces the canonical artifact set defined in docs/conventions/part-reports.md.
-# One part per shipped feature/release, numbered sequentially — NOT keyed to calendar
-# time. More than one feature can ship in the same calendar month (parts 2 and 3 both
-# shipped in August 2026); each still gets its own part, never a shared folder.
+# One part per committed product-development step, numbered sequentially — NOT keyed to calendar
+# time. Each has one predecessor and is applied after that predecessor.
 #
 #   reports/partN/exports/full-report.md   the narrative record (11 sections)   [seeded once]
 #   reports/partN/PATCH.md                 prerequisite + apply/verify guide     [seeded once]
@@ -16,18 +15,21 @@
 #   reports/partN/diffs/code.diff          review-friendly raw diff               [REGENERATED]
 #   reports/partN/15-patch.md              optional hunk map                     [seeded once]
 #
-# Prose files are seeded once and NEVER overwritten — re-running is safe and is the
-# intended way to refresh the diff as the part progresses. The diff is always
-# regenerated, because a stale archived diff is worse than none.
+# A generated part is immutable. This script rejects an existing part folder rather than
+# silently changing an archived patch.
 #
-# FROM defaults to the previous release tag; TO defaults to HEAD. FROM is exclusive,
-# per git range semantics. On a repo with no tags yet, FROM falls back to the root commit.
+# A new part always represents the one committed development step at HEAD. Historical reports are
+# reconstructed by rebuild-patch-series.sh; this generator never creates an arbitrary file archive.
 #
 set -euo pipefail
 
 PART="${1:-}"
 if [[ -z "$PART" ]]; then
-  echo "usage: $0 PART [FROM] [TO]" >&2
+  echo "usage: $0 PART" >&2
+  exit 2
+fi
+if [[ $# -ne 1 ]]; then
+  echo "error: a new part must be exactly one committed step; usage: $0 PART" >&2
   exit 2
 fi
 # Accept a bare number ("4") or a "partN" spelling ("part4") — normalize to the number.
@@ -39,21 +41,23 @@ fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-DIR="$ROOT/reports/part$PART"
 cd "$ROOT"
+DIR="$ROOT/reports/part$PART"
+ONE_COMMIT_RANGE="HEAD^..HEAD"
+SOURCE_BASE="$(git rev-parse HEAD^)"
+SOURCE_HEAD="$(git rev-parse HEAD)"
 
-TO="${3:-HEAD}"
-if [[ -n "${2:-}" ]]; then
-  FROM="$2"
-elif git describe --tags --exact-match "$TO" >/dev/null 2>&1; then
-  FROM="$(git describe --tags --abbrev=0 "$TO^" 2>/dev/null || git rev-list --max-parents=0 "$TO" | tail -1)"
-else
-  FROM="$(git describe --tags --abbrev=0 "$TO" 2>/dev/null || git rev-list --max-parents=0 "$TO" | tail -1)"
-fi
+previous_part="$(awk -F '\t' '$1 !~ /^#/ && $1 != "" { part=$1 } END { print part }' reports/series.tsv)"
+[[ -n "$previous_part" ]] || { echo "error: reports/series.tsv has no prior part" >&2; exit 2; }
+[[ "$PART" -eq $((previous_part + 1)) ]] || {
+  echo "error: part$PART must immediately follow part$previous_part" >&2
+  exit 2
+}
+[[ ! -e "$DIR" ]] || { echo "error: reports/part$PART already exists" >&2; exit 2; }
 
 mkdir -p "$DIR"/{exports,diffs,patches}
 
-echo "== part report scaffold: part$PART   range: $FROM..$TO"
+echo "== part report scaffold: part$PART   range: $ONE_COMMIT_RANGE   predecessor: part$previous_part"
 
 # --- seed <path> — write only if absent; body arrives on stdin -----------------
 seed() {
@@ -73,7 +77,7 @@ seed "$DIR/exports/full-report.md" <<EOF
 
 > **Milestone:** \`vX.Y.Z\` — **"<name>"** · **Status:** <SHIPPED (merged + tagged) | REVIEWED, READY TO SHIP — not yet merged>
 > **Feature:** \`<slug>\` · **Size:** <XS-XL> · **Surface:** \`<surface>\`
-> **Head:** \`<sha>\` · **Feature range:** \`$FROM..<sha>\`
+> **Head:** \`$(git rev-parse --short HEAD)\` · **Feature range:** \`$ONE_COMMIT_RANGE\`
 > This single file **is** this part's report — narrative + the curated key source code inline. Parts
 > are numbered per shipped feature/release, not keyed to calendar time — see
 > \`docs/conventions/part-reports.md\`.
@@ -202,10 +206,10 @@ EOF
 # Only the project's own source. The archived diff itself lives under reports/partN/diffs/, so it
 # is never in scope — an unfiltered diff would embed a previous run's own output and compound on
 # every regeneration (observed: 31k -> 69k lines in a single re-run before this was scoped down).
-git diff "$FROM..$TO" -- App Packages project.yml Makefile > "$DIR/diffs/code.diff"
+git diff "$ONE_COMMIT_RANGE" -- App Packages project.yml Makefile > "$DIR/diffs/code.diff"
 CODE_LINES=$(wc -l < "$DIR/diffs/code.diff" | tr -d ' ')
 echo "write reports/part$PART/diffs/code.diff ($CODE_LINES lines)"
-git format-patch --stdout --no-signature "$FROM..$TO" > "$DIR/patches/part$PART.patch"
+git format-patch --stdout --no-signature "$ONE_COMMIT_RANGE" > "$DIR/patches/part$PART.patch"
 echo "write reports/part$PART/patches/part$PART.patch"
 
 seed "$DIR/PATCH.md" <<EOF
@@ -213,7 +217,8 @@ seed "$DIR/PATCH.md" <<EOF
 
 ## Prerequisite
 
-Start from the commit before this report's range: \`$FROM\`.
+Apply Part $previous_part first. This part is the single commit \`$(git rev-parse --short HEAD)\`
+(\`$SOURCE_HEAD\`), based on \`$SOURCE_BASE\`.
 
 ## Apply
 
@@ -244,7 +249,7 @@ EOF
 # `git diff --shortstat` -> "N files changed, I insertions(+), D deletions(-)"; pull out the numbers.
 area_row() {
   local label="$1"; shift
-  local s; s=$(git diff "$FROM..$TO" --shortstat -- "$@")
+  local s; s=$(git diff "$ONE_COMMIT_RANGE" --shortstat -- "$@")
   local files ins del
   files=$(echo "$s" | grep -oE '[0-9]+ files? changed' | grep -oE '[0-9]+' || echo 0)
   ins=$(echo "$s"   | grep -oE '[0-9]+ insertions?' | grep -oE '[0-9]+' || echo 0)
@@ -259,13 +264,13 @@ STAT_TABLE=$(
   area_row "App/FocusBarTests"    App/FocusBarTests
   area_row "project.yml, Makefile" project.yml Makefile
 )
-SOURCE_TOTAL=$(git diff "$FROM..$TO" --shortstat -- App Packages project.yml Makefile | sed 's/^ *//')
+SOURCE_TOTAL=$(git diff "$ONE_COMMIT_RANGE" --shortstat -- App Packages project.yml Makefile | sed 's/^ *//')
 
 # --- the patch map ------------------------------------------------------------
 seed "$DIR/15-patch.md" <<EOF
 # Code Patch — Part $PART
 
-> **Version:** \`vX.Y.Z\` · **Range:** \`$FROM..<sha>\`
+> **Version:** \`vX.Y.Z\` · **Range:** \`$ONE_COMMIT_RANGE\` · **Predecessor:** \`part$previous_part\`
 > This part's code changes, archived as a raw diff alongside this file.
 
 The patch is **not inlined here** — at $CODE_LINES lines it would drown the document. It lives at
@@ -274,10 +279,10 @@ The patch is **not inlined here** — at $CODE_LINES lines it would drown the do
 ## How to (re)generate
 
 \`\`\`bash
-./scripts/reports/create-part-report.sh $PART $FROM <tag-or-HEAD>
+./scripts/reports/create-part-report.sh $PART
 \`\`\`
 
-Re-running never touches this file or the report — only the diff is refreshed.
+The part maps exactly one committed development step. Re-running is rejected once the folder exists.
 
 ## What changed, per area
 
@@ -299,8 +304,15 @@ $STAT_TABLE
      generated files that aren't tracked. -->
 EOF
 
+append_manifest_row() {
+  printf '%s\tpart%s\t%s\t%s\treports/part%s/patch-paths.txt\tmake test\tpending\n' \
+    "$PART" "$previous_part" "$SOURCE_BASE" "$SOURCE_HEAD" "$PART" >> reports/series.tsv
+}
+
+append_manifest_row
+
 echo
-echo "== done. Canonical patch artifacts:"
+echo "== done. Canonical sequential patch artifacts:"
 echo "   reports/part$PART/exports/full-report.md   the report — fill it"
 echo "   reports/part$PART/PATCH.md                 apply and verification guide"
 echo "   reports/part$PART/patches/part$PART.patch  canonical git-am patch"

@@ -60,12 +60,12 @@ was run against the real app from what was deferred.
 The scaffold alone, if you need it directly:
 
 ```bash
-make report                       # next unused part number, since the last release tag
-make report PART=4 FROM=v0.3.0    # explicit part / range
+make report                       # next unused part, generated from HEAD^..HEAD
+make report PART=8                 # explicit next part number, same one-commit rule
 ```
 
-Every new part must be independently installable: name its predecessor/base, ship a canonical
-mail-format patch, and pass its declared gate immediately after application.
+Every new part is an installable **step in the sequence**: name its predecessor/base, ship a
+canonical mail-format patch, and pass its declared gate immediately after application.
 
 | File | What it is |
 |---|---|
@@ -76,8 +76,8 @@ mail-format patch, and pass its declared gate immediately after application.
 | `reports/part<N>/patch-paths.txt` | exact source paths owned by this increment |
 | `reports/part<N>/15-patch.md` | optional historical hunk map |
 
-The narrative and application guide are seeded once and never overwritten; regenerate the
-canonical patch and raw diff at ship time to match what actually shipped.
+The generated part is immutable. Commit its report artifacts before beginning the next code step;
+do not regenerate an existing part.
 
 - Convention, required sections, honesty rules:
   [`docs/conventions/part-reports.md`](docs/conventions/part-reports.md)

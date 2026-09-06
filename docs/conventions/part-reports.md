@@ -122,22 +122,23 @@ coverage), drafts all eleven sections, and closes by stating what is still owed.
 **By hand**, one command produces all three:
 
 ```bash
-make report                     # next unused part number, since the last release tag
-make report PART=4 FROM=v0.3.0  # explicit part / range
+make report                     # next unused part, generated from HEAD^..HEAD
+make report PART=8              # explicit next part number, same one-commit rule
 ```
 
-(`make report` wraps `./scripts/reports/create-part-report.sh <PART> [FROM] [TO]`, which you can
-also call directly — `PART` accepts a bare number or a `partN` spelling.) `PART` defaults to the
-next number not already used under `reports/`, `FROM` to the previous release tag, `TO` to `HEAD`.
+(`make report` wraps `./scripts/reports/create-part-report.sh <PART>`, which you can also call
+directly — `PART` accepts a bare number or a `partN` spelling.) `PART` defaults to the
+next number not already used under `reports/`. The part is always exactly the already-committed
+product change at `HEAD^..HEAD`; the manifest records both endpoint SHAs, not moving `HEAD` names.
 
-- `full-report.md` and `15-patch.md` are **seeded once and never overwritten** — safe to re-run.
-- `diffs/code.diff` is **always regenerated**, because a stale archived diff is worse than none.
+- A new folder is created once. Re-running for that part is rejected: a part is an immutable,
+  one-commit archive, not a mutable release bundle.
 - `15-patch.md`'s per-area stat table is **auto-filled** from `git diff --shortstat` at scaffold
   time, so the numbers start correct.
 
-Re-run it freely as the part progresses, and once more at ship time so the archived diff matches
-what actually shipped. The report skeleton carries the section-by-section bar as inline comments,
-so filling it in is transcription plus judgement, not archaeology.
+Run it immediately after the one code commit, then commit the generated report artifacts before
+starting the next code step. The report skeleton carries the section-by-section bar as inline
+comments, so filling it in is transcription plus judgement, not archaeology.
 
 The diff is scoped to `App/`, `Packages/`, `project.yml`, `Makefile` — the project's own source.
 It deliberately excludes `reports/`, since an unscoped diff would archive a previous run's own
