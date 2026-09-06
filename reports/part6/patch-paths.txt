@@ -1,0 +1,2 @@
+App/FocusBarTests/SessionControllerTests.swift
+App/FocusBarTests/CompositionPersistenceTests.swift

@@ -9,19 +9,21 @@ plain-text sentences) for a scan without opening the full report.
 
 | Part | Feature | Version | Content | Status | Sent |
 |---|---|---|---|---|---|
-| [part1](part1/) | Menu-bar MVP | `v0.1.0` | Full report | ✅ Sent | — |
-| [part2](part2/) | Session persistence | `v0.2.0` | Full report | ✅ Sent | — |
-| [part3](part3/) | Settings presets | `v0.3.0` | Full report (narrative) + code chunk 1/5 | ✅ Sent | 2026-08-31 |
-| [part4](part4/) | Settings presets | `v0.3.0` | Code chunk 2/5 (no separate narrative — see part3) | ⬜ Not sent | — |
-| [part5](part5/) | Settings presets | `v0.3.0` | Code chunk 3/5 (no separate narrative — see part3) | ⬜ Not sent | — |
-| [part6](part6/) | Settings presets | `v0.3.0` | Code chunk 4/5 (no separate narrative — see part3) | ⬜ Not sent | — |
-| [part7](part7/) | Settings presets | `v0.3.0` | Code chunk 5/5 (no separate narrative — see part3) | ⬜ Not sent | — |
+| [part1](part1/) | Menu-bar MVP | `v0.1.0` | Standalone legacy patch | ✅ Sent | — |
+| [part2](part2/) | Session persistence | `v0.2.0` | Standalone legacy patch | ✅ Sent | — |
+| [part3](part3/) | Settings presets | `v0.3.0` | Foundation patch + original full report | ✅ Sent | 2026-08-31 |
+| [part4](part4/) | Settings presets | `v0.3.0` | Production integration patch | ⬜ Not sent | — |
+| [part5](part5/) | Settings presets | `v0.3.0` | Render-site verification patch | ⬜ Not sent | — |
+| [part6](part6/) | Settings presets | `v0.3.0` | Controller/composition verification patch | ⬜ Not sent | — |
+| [part7](part7/) | Settings presets | `v0.3.0` | Remaining focused verification patch | ⬜ Not sent | — |
 
 **Sent** column: fill in the date you actually sent it (`2026-08-31`, etc.) when you flip a row to
 ✅. Left blank above for part1/part2 since the exact date isn't tracked yet — fill in if it matters.
 
-Parts 3–7 are one feature (`settings-presets`) split across five parts because its diff was too
-large for one — see `part3/exports/full-report.md`'s header for why, and
-`docs/conventions/part-reports.md`'s "When one feature's diff is too large for one part" for the
-convention. Sending "part3" only sends the narrative and its first code chunk; if whoever you're
-sending this to needs the full code, all five need to go.
+Parts 3–7 are an ordered patch sequence for `settings-presets`. Part 3 has already been sent;
+send **Part 4 next**, then Parts 5, 6, and 7 in that order. Each folder has a canonical
+`patches/partN.patch`, its own [`PATCH.md`](part4/PATCH.md), and a standalone report. Apply with
+`git am --3way`; run the gate named in that part's `PATCH.md`. Parts 4–6 build the production app;
+Part 7 runs the full `make test` suite. Part 3 is a preserved historical foundation and has the
+narrower, documented `make test-packages` gate. See
+[PATCH-SERIES.md](PATCH-SERIES.md).

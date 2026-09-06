@@ -1,0 +1,8 @@
+# part	parent	source_base	source_head	paths	gate	status
+1	initial	1c67ad9	0d7cd50	reports/part1/patch-paths.txt	make test	delivered
+2	initial	v0.1.0	77a1293	reports/part2/patch-paths.txt	make test	delivered
+3	initial	ff2bb85	8b3a98c	reports/part3/patch-paths.txt	make test-packages	sent-foundation
+4	part3	ff2bb85	8b3a98c	reports/part4/patch-paths.txt	xcodegen generate && xcodebuild build -project FocusBar.xcodeproj -scheme FocusBar -destination 'platform=macOS' -quiet	pending
+5	part4	ff2bb85	8b3a98c	reports/part5/patch-paths.txt	xcodegen generate && xcodebuild build -project FocusBar.xcodeproj -scheme FocusBar -destination 'platform=macOS' -quiet	pending
+6	part5	ff2bb85	8b3a98c	reports/part6/patch-paths.txt	xcodegen generate && xcodebuild build -project FocusBar.xcodeproj -scheme FocusBar -destination 'platform=macOS' -quiet	pending
+7	part6	ff2bb85	8b3a98c	reports/part7/patch-paths.txt	make test	pending

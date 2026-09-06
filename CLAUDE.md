@@ -64,17 +64,20 @@ make report                       # next unused part number, since the last rele
 make report PART=4 FROM=v0.3.0    # explicit part / range
 ```
 
-That produces **exactly three files** — nothing else belongs in the part's folder unless it is a
-standalone evidence file backing a specific claim:
+Every new part must be independently installable: name its predecessor/base, ship a canonical
+mail-format patch, and pass its declared gate immediately after application.
 
 | File | What it is |
 |---|---|
 | `reports/part<N>/exports/full-report.md` | the report — what we did, 11 sections |
-| `reports/part<N>/15-patch.md` | the patch info — per-area stats (auto-filled) + notable hunks |
-| `reports/part<N>/diffs/code.diff` | the code changes — raw git diff, regenerated every run |
+| `reports/part<N>/PATCH.md` | prerequisite, `git am --3way` command, gate, rollback |
+| `reports/part<N>/patches/part<N>.patch` | canonical mail-format patch, regenerated at ship time |
+| `reports/part<N>/diffs/code.diff` | review-friendly raw diff of the canonical patch |
+| `reports/part<N>/patch-paths.txt` | exact source paths owned by this increment |
+| `reports/part<N>/15-patch.md` | optional historical hunk map |
 
-The two prose files are seeded once and never overwritten; the diff always is, so re-run at ship
-time to match what actually shipped.
+The narrative and application guide are seeded once and never overwritten; regenerate the
+canonical patch and raw diff at ship time to match what actually shipped.
 
 - Convention, required sections, honesty rules:
   [`docs/conventions/part-reports.md`](docs/conventions/part-reports.md)

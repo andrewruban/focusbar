@@ -1,13 +1,60 @@
-# FocusBar — Technical Report — Part 7 (code chunk 5 of 5)
+# FocusBar — Technical Report — Part 7
 
-> **This part carries no separate narrative.** It is one of five sized code chunks archived for
-> `v0.3.0` — **"Settings presets"** — because the feature's full diff (43 files, +8,314/−113) was
-> too large to read as a single ~15–20-page chunk. The complete narrative lives in **one place**:
-> [`../part3/exports/full-report.md`](../part3/exports/full-report.md), whose header indexes all
-> five chunks (parts 3–7) with their file lists and sizes.
->
-> **This chunk's content:** [`../15-patch.md`](../15-patch.md) (the patch map) and
-> [`../diffs/code.diff`](../diffs/code.diff) (the raw diff, 1,703 lines / ~17 A4 pages) — the
-> remaining twelve smaller test files not already covered by part 5 (new UI suites) or part 6 (the
-> two largest existing-suite extensions): validator tests, the preset/restore-matrix/controller unit
-> tests, the two new NFR benchmarks, and small touch-ups to five more Part-2 test files.
+> **Increment:** Settings presets — remaining focused verification · **Status:** ready after Part 6
+> **Prerequisite:** Part 6 applied · **Canonical patch:** [`../patches/part7.patch`](../patches/part7.patch)
+
+## 1. Executive summary
+
+Part 7 closes the series with focused validation, restoration, persistence, degraded-store, and latency tests. It no longer owns a helper needed by an earlier patch.
+
+## 2. Product goal & the problem
+
+The final boundary proves edge cases not covered by rendering or composition tests: malformed persistence, restore matrices, notices, and NFR budgets.
+
+## 3. Acceptance criteria delivered
+
+| Criterion | Outcome | Source |
+|---|---|---|
+| Domain validation | Presets and rhythm validation tested | `PresetsTests`, `RhythmValidationTests` |
+| Durable recovery | Restore and coordinator paths tested | `SettingsRestoreMatrixTests`, `SessionPersistenceCoordinatorTests` |
+| Performance | Launch and upgrade timing measured | `RestoreLatencyTests` |
+
+## 4. Architecture & key decisions
+
+This patch contains tests and small test support only. Production composition is in Part 4 and reusable render-site support stays in Part 5.
+
+## 5. Code — curated key sources
+
+Start with the restore matrix and latency benchmarks. Full code is [`../diffs/code.diff`](../diffs/code.diff).
+
+## 6. Testing / QA
+
+Apply after Part 6 and run `make test`. This final boundary verifies the complete settings-presets series.
+
+## 7. Independent review
+
+Behavioral tests stay close to the scenario they protect: validation, persistence, and restore paths call production seams.
+
+## 8. Verification — it actually runs
+
+The full gate validates all package and app-bundle suites. Hand-operated dogfooding remains a separate release activity.
+
+## 9. Release status
+
+| Step | State |
+|---|---|
+| Patch | Ready after Part 6 |
+| Gate | `make test` |
+| Delivery | Pending |
+
+## 10. Evidence index
+
+| Item | Evidence |
+|---|---|
+| Apply instructions | [`../PATCH.md`](../PATCH.md) |
+| Canonical patch | [`../patches/part7.patch`](../patches/part7.patch) |
+| Review diff | [`../diffs/code.diff`](../diffs/code.diff) |
+
+## 11. Known issues & what's next
+
+This completes the patch series. Future reports must begin a new autonomous release patch, not an archive-only code chunk.

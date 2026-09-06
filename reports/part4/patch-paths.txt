@@ -1,0 +1,7 @@
+App/FocusBar/FocusBarApp.swift
+App/FocusBar/MenuBar/MenuBarController.swift
+App/FocusBar/Popover/FocusPickerView.swift
+App/FocusBar/Popover/NoticeBannerView.swift
+App/FocusBar/Popover/PopoverView.swift
+App/FocusBar/Session/SessionController.swift
+App/FocusBar/Session/SessionPersistenceCoordinator.swift
