@@ -341,17 +341,23 @@ ADR files live under `docs/features/session-flow/adr/NNNN-<title>.md`.
      📋 Write: a risk/debt table — severity — mitigation — owner. Accepted debt in its own block.
      📌 The first risk is often a product risk, not a technical one. That's normal. -->
 
-<!-- Severity literals: Low / Medium / High for regular risks; "Open question" for rows created by
-     a Save-as-OQ resolution during the Socratic walk (see references/socratic.md). -->
-
 | Risk / debt | Severity | Mitigation | Owner |
 |---|---|---|---|
-| <e.g. Worker lag may reach hours during a downstream outage> | Medium | <alert >10 min, on-call playbook, retry backoff> | <DevOps> |
-| <e.g. No event-schema versioning in v1> | Medium | <ADR-NNNN planned for v2, tolerate unknown fields> | <Backend> |
-| Open architectural decision: <decision-headline> | Open question | Resolve before <stage trigger or YYYY-MM-DD>; <inline rationale from the Save-as-OQ> | <owner> |
+| Whether `UNUserNotifications`/`NSSound` need a new App Sandbox entitlement in `project.yml` — the brownfield scan's "likely not" is inferred from Apple docs, not verified in this repo | Medium | Verify empirically against a signed build (`make run`) at the start of implementation, before any task assumes no entitlement change | Tech Lead |
+| `SessionPersistenceCoordinator`'s registered-observer array (ADR-0001) has no unregister path in v1 | Low | Acceptable — the composition root creates exactly one `NotificationManager` and one `SoundPlayer` for the app's lifetime; revisit only if a future feature needs dynamic registration | Tech Lead |
+| The coordinator's responsibility widens from pure persistence to persistence-then-dispatch (ADR-0001) | Low | Keep the two concerns structurally separate in code (a distinct dispatch method, not interleaved logic); revisit if a third observer type emerges | Tech Lead |
+| Open architectural decision: exact UI affordance for removing a single history entry (swipe / button / context menu) | Open question | Resolve before `sdd:tasks`; spec §8 leaves per-item removal itself committed (AC-05), only the widget choice open | PM |
+| Open architectural decision: which two built-in macOS System Sounds for focus-end vs. break-end | Open question | Resolve before `sdd:tasks`; spec §8's stated default (`Glass` / `Pop`) stands unless revisited | PM |
+
+**Superseded spec Open Questions (resolved differently here, not carried forward):** spec §8's
+default of "extend the `SessionStoring` port" for note-attachment was superseded by ADR-0002 — a
+new, separate `SessionEnrichmentStoring` port, not an extension of the frozen port. The SchemaV3
+migration-shape question is resolved by sad §2's hard constraint (additive-only, new `@Model` types).
 
 **Accepted debt (acceptable in v1, plan to fix later):**
-- <e.g. the entity is immutable / unversioned — OK for v1, may need audit versioning in v2>
+- The single-slot, oldest-first note-prompt queue (spec AC-12) can lag behind reality if the Engineer
+  goes several days without opening the popover — acceptable, since notes are explicitly low-friction
+  and skippable, not a guaranteed capture mechanism.
 
 ## 12. Glossary
 
@@ -362,6 +368,10 @@ ADR files live under `docs/features/session-flow/adr/NNNN-<title>.md`.
 
 | Term | Meaning |
 |---|---|
-| <e.g. domain object A> | <its meaning in this domain> |
-| <e.g. domain object B> | <its meaning> |
-| <e.g. domain invariant name> | <the rule, in plain language> |
+| Focus intent | The optional single-line task name captured before a focus starts; already flows through the frozen `FocusCore` contract as `FocusSession.title` |
+| Post-session note | The optional one-line "what did you complete?" text captured after a focus ends; app+persistence-layer only, never touches the frozen `FocusSession` |
+| Recent-task history | The local, 20-entry-capped, case-insensitive-deduped list of past focus-intent names powering autocomplete |
+| Live completion | A `FocusSession` emitted while FocusBar was actively running and ticking — the only kind that triggers a notification or sound |
+| Reconciled completion | A `FocusSession` materialized after the fact via `TimerEngine.reconcile()` on relaunch/wake — never triggers a notification or sound |
+| Chained focus | A focus entered via `startNext()` or auto-start, as opposed to a manual `start()` from `.idle`; inherits its intent at the app layer (spec AC-14) |
+| Stale notification action | A notification action tapped after the engine has moved on to a different, currently-active session — resolved as a silent no-op (spec AC-09, sad §6 Flow 2) |
