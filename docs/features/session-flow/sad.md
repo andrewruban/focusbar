@@ -4,7 +4,7 @@ owner: "Andrii R"
 reviewers: ["Tech Lead", "Security Lead"]
 updated_at: "2026-09-17"
 feature_size: "M"
-target_surfaces: []  # filled in §4 — subset of: backend-service | web-frontend | mobile-app | desktop-app | cli | worker | library-sdk. Read (never re-derived) by api/sequences/tasks/plan-tests/review → _shared/surfaces.md
+target_surfaces: [desktop-app]  # filled in §4 — subset of: backend-service | web-frontend | mobile-app | desktop-app | cli | worker | library-sdk. Read (never re-derived) by api/sequences/tasks/plan-tests/review → _shared/surfaces.md
 ---
 
 # Software Architecture Document — session-flow
@@ -124,19 +124,35 @@ C4Context
 
 ## 4. Solution strategy
 
-<!-- 🎯 Why: the 3–4 STRATEGIC PILLARS every ADR grows from. Without §4 each ADR looks random —
-     there's no umbrella. ⭐ The densest section — the blast-radius gate fires almost always here
-     (decisions are irreversible + multi-module).
-     📋 Write: 3–4 choices; each a heading + 2–3 sentences of rationale.
-     📌 «Store content as a table of typed blocks» is a pillar — ADR-0001 grows from it. -->
+**Target surface:** `desktop-app` only — this feature adds UI, persistence, and system-integration
+entirely inside the existing FocusBar app; it introduces no new public contract or library surface.
+The app's underlying native SwiftUI+AppKit choice is inherited from the project's foundational
+architecture (`docs/adr/0002`, `docs/adr/0004`) and is not reconsidered here — no legitimate
+alternative exists for this feature to weigh, so no new UI-architecture ADR is spawned for it.
 
 **Top strategic choices (the seeds for ADRs):**
 
-1. **<e.g. Module isolation through events>** — <2–3 sentences citing quality goals + constraints>.
-2. **<e.g. Single-store persistence>** — <2–3 sentences>.
-3. **<e.g. Server-rendered read side>** — <2–3 sentences>.
+1. **State-change fan-out through a coordinator-owned dispatcher (ADR-0001).** `SessionController.onStateChange`
+   is a single-assignment closure already claimed by `SessionPersistenceCoordinator`; sound and
+   notifications must react to the same transitions without silently displacing persistence. The
+   coordinator becomes the one owner of the closure and fans out to registered secondary observers
+   after its own persistence work completes.
+2. **One new persistence port, `SessionEnrichmentStoring` (ADR-0002).** Note-attach, recent-task
+   history, and the sound-mute preference are all app-layer concerns the frozen `SessionStoring` /
+   `SettingsStoring` ports must never absorb (spec §3 Non-goal). One new port + one new `FocusData`
+   adapter, sharing the existing single physical `ModelContainer` (extending, not duplicating, the
+   AC-12 "one container" invariant `settings-presets` already enforces).
+3. **Notification and sound live as app-layer protocols, not `FocusCore` ports (ADR-0003).** Unlike
+   `Clock` — which the engine actively consults every tick — nothing in `TimerEngine` ever reads or
+   calls through a notification/sound abstraction; they are pure downstream side effects of state
+   changes. Elevating them to `FocusCore` ports would widen the engine's port surface for something
+   it never consumes.
+4. **No new caching or concurrency tier.** The recent-task history is a ≤20-row table read in full on
+   each keystroke (well within the ≤50ms NFR without a cache); the new adapter is an `actor`, matching
+   `SessionStore`/`SettingsStore`'s existing concurrency model — no optimistic/pessimistic scheme
+   needed since there is exactly one writer (the Engineer's own app instance).
 
-Each tactical decision in later sections should trace to one of these seeds. Tactical decisions that *contradict* a strategic choice are red flags — surface them in §11.
+Each tactical decision in later sections traces to one of these seeds.
 
 ## 5. Building block view
 
