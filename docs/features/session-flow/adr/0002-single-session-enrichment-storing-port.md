@@ -17,20 +17,26 @@ ticket: "session-flow"
 
 Three new pieces of state need durable storage: a post-session note (attached after a `FocusSession`
 is already recorded, spec AC-12/AC-13), a capped 20-entry recent-task-name history (AC-03/AC-04), and
-a sound-mute preference (AC-11). None of the three are consumed by `TimerEngine` — the frozen
-`SessionStoring` port is scoped to the completed-session log the engine's own commands drive, and
-`SettingsStoring`'s `AppSettings` is explicitly "the six fields the engine latches," per its own doc
-comment. Extending either frozen port would conflate engine-consumed state with pure app-layer
-bookkeeping (spec §3 Non-goal: no engine API changes).
+a sound-mute preference (AC-11). None of the three are consumed by `TimerEngine`. Spec §3's Non-goal
+only forbids *engine*-side changes (a new `TimerEngine` command, a new `FocusSession` field) — it
+explicitly permits "the same kind of persistent-store extension `settings-presets` already
+established," and spec §8's own OQ2 defaults to exactly that: extending the `SessionStoring` port
+with a new method, mirroring how `settings-presets` added four `PendingNotice` cases. This ADR
+**overrides that spec default** — the port-extension path remains a real, legitimate alternative, not
+one excluded by any constraint; the decision below is a deliberate design-stage judgment call, not a
+constraint-driven exclusion.
 
 ## Decision drivers
 
-- spec §3 Non-goal: `SessionStoring`/`SettingsStoring` stay untouched.
-- sad §2 hard constraint: `SchemaV3` may only add new `@Model` types — reinforces that this is
-  new-port, new-adapter territory, not an extension of an existing one.
+- Frozen-contract cohesion: `SessionStoring` is the completed-session log the engine's commands
+  drive; `SettingsStoring`'s `AppSettings` is explicitly "the six fields the engine latches." Neither
+  note/history/mute overlaps that vocabulary — bolting them on would widen a narrowly-scoped port
+  for state the port's own name doesn't describe.
+- sad §2 hard constraint: `SchemaV3` may only add new `@Model` types — reinforces new-adapter
+  territory (though this alone doesn't force a *new port*, only a new table).
 - The existing `settings-presets` precedent: one feature introduced exactly one new port
-  (`SettingsStoring`) for its whole persisted surface (four rhythm numbers + two toggles), even
-  though those are conceptually two different kinds of setting.
+  (`SettingsStoring`) for its whole persisted surface, even though its two sub-concerns (rhythm
+  numbers vs. toggles) were conceptually distinct too.
 
 ## Considered options
 
@@ -38,19 +44,23 @@ bookkeeping (spec §3 Non-goal: no engine API changes).
    `recentTaskNames()` / `recordTaskName(_:)` / `removeTaskName(_:)`, `loadSoundMuted()` /
    `saveSoundMuted(_:)`. One new `FocusData` adapter implements it, sharing the existing physical
    `ModelContainer`.
-2. **Two new ports** — `SessionAnnotationStoring` (note + history, both "text tied to focus work")
-   and `NotificationSoundPreferencesStoring` (mute, with room for future sound/notification
-   preferences). More semantically separated; more new-module surface for an already-M-sized feature.
-3. **Extend `SessionStoring`/`SettingsStoring` directly** — rejected outright by spec §3 Non-goal; not
-   a legitimate alternative.
+2. **Two new ports** — `SessionAnnotationStoring` (note + history) and
+   `NotificationSoundPreferencesStoring` (mute). More semantically separated; more new-module surface
+   for an already-M-sized feature.
+3. **Extend `SessionStoring` with a new method** — **spec §8 OQ2's own stated default**, mirroring
+   `settings-presets`' four `PendingNotice` additions. A real, legitimate alternative: the port would
+   grow one method but stay a single abstraction the app already depends on.
 
 ## Decision outcome
 
-**Chosen:** Option 1. All three concerns are this feature's *own* new, cohesive slice of app state —
-none pre-exists, none is shared with another feature today — so one port matches the
-`settings-presets` precedent of "one feature, one new port" and keeps the new-module count to
-exactly one port + one adapter, consistent with the feature's `M` classification (which counted
-"new module + migration" as its dominant blast-radius signals, not "new module ×2").
+**Chosen:** Option 1, **overriding spec §8 OQ2's stated default (Option 3)**. Rationale: `PendingNotice`
+is a *notification-kind enum* `settings-presets` extended because a notice is inherently one closed
+vocabulary regardless of which feature raises it; `SessionStoring` is a *narrowly-named persistence
+port* for the completed-session log specifically, and note/history/mute are not sessions — extending
+it would make its name stop matching its contents. One new, cohesively-scoped port (all three are
+this feature's own new app-layer state, none pre-existing, none shared today) keeps `SessionStoring`
+honestly scoped and costs exactly one new port + one new adapter, consistent with the feature's `M`
+classification.
 
 ## Consequences
 
@@ -64,6 +74,10 @@ exactly one port + one adapter, consistent with the feature's `M` classification
 - The port's name and method list span three not-obviously-related concerns (a note, a history list,
   a boolean preference) — a reader meeting `SessionEnrichmentStoring` for the first time must read
   its doc comment to see why they're grouped.
+- By the same reasoning ADR-0003 applies to notification/sound (the engine never consults this
+  either), the protocol is declared in `Packages/FocusData/Sources/FocusData/`, not
+  `FocusCore/Ports/` — unlike `Clock`/`SessionStoring`/`SettingsStoring`, which sit in `FocusCore`
+  precisely because the engine's own vocabulary (or its constructor) touches them.
 
 **Neutral**
 - Splitting into two ports later (Option 2) remains straightforward if a future feature adds enough

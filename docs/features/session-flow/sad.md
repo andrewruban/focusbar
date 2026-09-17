@@ -41,7 +41,10 @@ without touching its public API (spec §3 Non-goals).
 | Tech Lead | SAD approval, owns the persistence + composition-root decisions | Yes |
 | Security Lead | Confidential data classification (spec §6.1) — recent-task history + notes | No |
 
-<!-- Decision overrides (¶4) — populated by the critic resolution loop, empty otherwise. -->
+**Decision override:** spec §8 OQ2 defaulted to extending the `SessionStoring` port for
+note-attachment. ADR-0002 overrides that default — a new `SessionEnrichmentStoring` port instead —
+because `SessionStoring` is narrowly named for the completed-session log, and note/history/mute
+would widen it past what its name describes. See ADR-0002 for the full rationale.
 
 ## 2. Constraints
 
@@ -137,11 +140,13 @@ alternative exists for this feature to weigh, so no new UI-architecture ADR is s
    notifications must react to the same transitions without silently displacing persistence. The
    coordinator becomes the one owner of the closure and fans out to registered secondary observers
    after its own persistence work completes.
-2. **One new persistence port, `SessionEnrichmentStoring` (ADR-0002).** Note-attach, recent-task
-   history, and the sound-mute preference are all app-layer concerns the frozen `SessionStoring` /
-   `SettingsStoring` ports must never absorb (spec §3 Non-goal). One new port + one new `FocusData`
-   adapter, sharing the existing single physical `ModelContainer` (extending, not duplicating, the
-   AC-12 "one container" invariant `settings-presets` already enforces).
+2. **One new persistence port, `SessionEnrichmentStoring` (ADR-0002) — overriding spec §8 OQ2's
+   stated default.** Note-attach, recent-task history, and the sound-mute preference don't fit
+   `SessionStoring`'s narrowly-named scope (the completed-session log); a new, cohesively-scoped port
+   keeps that name honest instead. Both the protocol and its one new `FocusData` adapter live in
+   `Packages/FocusData/` — not `FocusCore/Ports/`, since the engine never consults it — sharing the
+   existing single physical `ModelContainer` (extending, not duplicating, the AC-12 "one container"
+   invariant `settings-presets` already enforces).
 3. **Notification and sound live as app-layer protocols, not `FocusCore` ports (ADR-0003).** Unlike
    `Clock` — which the engine actively consults every tick — nothing in `TimerEngine` ever reads or
    calls through a notification/sound abstraction; they are pure downstream side effects of state
@@ -158,8 +163,10 @@ Each tactical decision in later sections traces to one of these seeds.
 
 Unchanged three-layer style (ports/adapters, ADR-0002/0004 project-wide): `FocusCore` (frozen,
 no I/O) → `FocusData` (SwiftData adapters) → `App/FocusBar` (composition root + UI). This feature
-adds two new app-layer protocol-and-implementation pairs (`ADR-0003`) plus one new port-and-adapter
-pair (`ADR-0002`); it modifies zero existing `FocusCore` or `FocusData` types.
+adds two new app-layer protocol-and-implementation pairs (`ADR-0003`) plus one new protocol+adapter
+pair co-located in `FocusData` (`ADR-0002`); **it modifies zero `FocusCore` types**, but does modify
+two existing `FocusData` files (the migration plan gaining a stage) and the composition root
+(wiring the new observers in).
 
 **Internal decomposition (new/modified paths only):**
 
@@ -167,6 +174,9 @@ pair (`ADR-0002`); it modifies zero existing `FocusCore` or `FocusData` types.
 App/FocusBar/
 ├── Notifications/         <NEW — NotificationManager (protocol + UNUserNotificationCenter adapter)>
 ├── Sound/                 <NEW — SoundPlayer (protocol + NSSound adapter)>
+├── FocusBarApp.swift                          <MODIFIED — wirePersistence() registers notifier+sound
+│                                                  as coordinator observers (ADR-0001); bumps the
+│                                                  resolved schema from SchemaV2 to SchemaV3>
 ├── Session/
 │   └── SessionPersistenceCoordinator.swift   <MODIFIED — sole owner + fan-out (ADR-0001)>
 ├── Popover/
@@ -175,11 +185,15 @@ App/FocusBar/
     └── SettingsView.swift                    <MODIFIED — new "Notifications & Sound" section>
 
 Packages/FocusData/Sources/FocusData/
-├── SessionEnrichmentStore.swift   <NEW — actor adapter for SessionEnrichmentStoring (ADR-0002)>
-└── Schema/SchemaV3.swift          <NEW — 3 new @Model types, additive only (sad §2 hard constraint)>
-
-Packages/FocusCore/Sources/FocusCore/Ports/
-└── SessionEnrichmentStoring.swift <NEW — the one new port (ADR-0002)>
+├── SessionEnrichmentStoring.swift <NEW — the one new protocol (ADR-0002); lives here, not
+│                                     FocusCore/Ports/, since the engine never consults it (same
+│                                     reasoning as ADR-0003)>
+├── SessionEnrichmentStore.swift   <NEW — actor adapter implementing it, sharing the existing
+│                                     physical ModelContainer>
+└── Schema/
+    ├── SchemaV1.swift             <MODIFIED — SessionSchemaMigrationPlan.schemas/.stages gains
+    │                                 a SchemaV2 → SchemaV3 lightweight stage>
+    └── SchemaV3.swift             <NEW — 3 new @Model types, additive only (sad §2 hard constraint)>
 ```
 
 **C4 Container (L2):**
@@ -285,6 +299,7 @@ sequenceDiagram
 | Internationalisation | N/A — single language (English UI strings), unchanged | — |
 | Observability | N/A — no telemetry (N4); spec §7 KPIs are dogfood-log entries, not metrics | spec §7 |
 | Events | None — no event bus in v1 (`docs/architecture-map.md`); the coordinator's synchronous fan-out (ADR-0001) is the only propagation mechanism this feature adds | ADR-0001 |
+| Notification permission | `NotificationManager` checks `UNUserNotificationCenter`'s current authorization status immediately before every delivery attempt — never cached — so a later grant via System Settings resumes notifying without any app-side reset (spec AC-10) | spec AC-10 |
 | Citation style | Cite by symbol name, not line number, in all new doc comments and this SAD | CLAUDE.md |
 
 ## 9. Architecture decisions
@@ -334,13 +349,18 @@ ADR files live under `docs/features/session-flow/adr/NNNN-<title>.md`.
 | Whether `UNUserNotifications`/`NSSound` need a new App Sandbox entitlement in `project.yml` — the brownfield scan's "likely not" is inferred from Apple docs, not verified in this repo | Medium | Verify empirically against a signed build (`make run`) at the start of implementation, before any task assumes no entitlement change | Tech Lead |
 | `SessionPersistenceCoordinator`'s registered-observer array (ADR-0001) has no unregister path in v1 | Low | Acceptable — the composition root creates exactly one `NotificationManager` and one `SoundPlayer` for the app's lifetime; revisit only if a future feature needs dynamic registration | Tech Lead |
 | The coordinator's responsibility widens from pure persistence to persistence-then-dispatch (ADR-0001) | Low | Keep the two concerns structurally separate in code (a distinct dispatch method, not interleaved logic); revisit if a third observer type emerges | Tech Lead |
-| Open architectural decision: exact UI affordance for removing a single history entry (swipe / button / context menu) | Open question | Resolve before `sdd:tasks`; spec §8 leaves per-item removal itself committed (AC-05), only the widget choice open | PM |
-| Open architectural decision: which two built-in macOS System Sounds for focus-end vs. break-end | Open question | Resolve before `sdd:tasks`; spec §8's stated default (`Glass` / `Pop`) stands unless revisited | PM |
-
-**Superseded spec Open Questions (resolved differently here, not carried forward):** spec §8's
-default of "extend the `SessionStoring` port" for note-attachment was superseded by ADR-0002 — a
-new, separate `SessionEnrichmentStoring` port, not an extension of the frozen port. The SchemaV3
-migration-shape question is resolved by sad §2's hard constraint (additive-only, new `@Model` types).
+**Resolved spec §8 Open Questions (both were due "before `sdd:design`" — resolved now, not
+re-deferred):**
+- **OQ3 (history-entry removal widget):** a trailing "×" button on each row, matching the
+  `.borderless` button convention `SettingsView`'s existing preset picker already uses — no new UI
+  pattern introduced.
+- **OQ4 (System Sounds):** confirmed as spec's stated default — `Glass` for focus-end, `Pop` for
+  break-end.
+- **OQ2 (note-attachment persistence shape):** superseded by ADR-0002 — a new, separate
+  `SessionEnrichmentStoring` port, not an extension of the frozen `SessionStoring` port (recorded as
+  a Decision override in sad §1 ¶4).
+- **OQ1 (SchemaV3 migration shape):** resolved by sad §2's hard constraint (additive-only, new
+  `@Model` types, one `.lightweight` stage on `SessionSchemaMigrationPlan`).
 
 **Accepted debt (acceptable in v1, plan to fix later):**
 - The single-slot, oldest-first note-prompt queue (spec AC-12) can lag behind reality if the Engineer
