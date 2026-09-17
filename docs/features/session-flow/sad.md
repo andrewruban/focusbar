@@ -289,17 +289,13 @@ sequenceDiagram
 
 ## 9. Architecture decisions
 
-<!-- 🎯 Why: the REVERSE INDEX onto the adr/ folder. `ls adr/` gives the files; §9 gives the
-     semantics — why they exist, which SAD section they attach to, what status.
-     📋 Write: a 4-column table, one row per ADR. Mixed status is fine.
-     📌 e.g. «0001 | Store content as a table of typed blocks | Accepted | §4». -->
-
 | # | Title | Status | Section |
 |---|---|---|---|
-| <NNNN> | <imperative — e.g. "Use a sliding-window counter for rate limiting"> | Accepted | §<N> |
-| <NNNN> | <imperative — e.g. "Co-locate the worker in the API process"> | Accepted | §<N> |
+| 0001 | Coordinator-owned state-change dispatcher | Accepted | §4 |
+| 0002 | Single `SessionEnrichmentStoring` port for note, history, and mute | Accepted | §4 |
+| 0003 | App-layer protocols for notification and sound, not `FocusCore` ports | Accepted | §4 |
 
-ADR files live under `docs/features/<slug>/adr/NNNN-<title>.md`.
+ADR files live under `docs/features/session-flow/adr/NNNN-<title>.md`.
 
 ## 10. Quality requirements
 
@@ -310,22 +306,33 @@ ADR files live under `docs/features/<slug>/adr/NNNN-<title>.md`.
      round ≤250ms to ≤300ms — that's a critic F6 hit).
      📌 e.g. «p95 ≤ 500 ms on a block update, verified by a 100 req/s load test». -->
 
-Each top-3 goal from §1 expanded into a full scenario:
+**QG-1. Live-only signalling**
+- **When:** a focus or break's planned duration is reached while FocusBar is actively running (a
+  live completion) — vs. a segment discovered already-complete via `reconcile()` on relaunch/wake
+  (a reconciled completion).
+- **Then:** the live case fires notification + sound "within the existing ≤1s tick cadence (N2) of
+  the triggering completion" (spec §6, verbatim); the reconciled case fires neither, ever.
+- **How verify:** host-loop test with an injected `Clock` asserting delivery latency for the live
+  case; a `reconcile()`-path test asserting zero `NotificationManager`/`SoundPlayer` invocations for
+  the reconciled case.
 
-**QG-1. <quality attribute>**
-- **When:** <trigger condition>
-- **Then:** <expected behaviour with numbers from spec §6 NFR>
-- **How verify:** <test / chaos drill / load test / metric>
+**QG-2. Durability without loss**
+- **When:** a note is attached to a completed focus, and that same session is later reconciled again
+  (e.g. a sleep/wake cycle revisiting an already-recorded session).
+- **Then:** the previously attached note is neither lost nor silently overwritten (AC-13); the
+  note-attach write itself meets "Note-attach write | ≤ 50 ms p95" (spec §6, verbatim).
+- **How verify:** a persistence test attaching a note, re-invoking `reconcile()` for the same session
+  id, and asserting the note field is unchanged; a benchmark asserting ≤50ms p95 over 100 iterations,
+  matching `SettingsStore`/`SessionStore`'s existing benchmark convention.
 
-**QG-2. <quality attribute>**
-- **When:** <trigger>
-- **Then:** <expected>
-- **How verify:** <how>
-
-**QG-3. <quality attribute>**
-- **When:** <trigger>
-- **Then:** <expected>
-- **How verify:** <how>
+**QG-3. Non-intrusiveness**
+- **When:** the Engineer types a character into the focus-intent field with an existing recent-task
+  history; separately, a focus completes and a note prompt becomes eligible.
+- **Then:** suggestions render within "Autocomplete suggestion latency | ≤ 50 ms p95 from keystroke
+  to offered list" (spec §6, verbatim); the note prompt never activates the app or steals window
+  focus — it only appears the next time the Engineer opens the popover on their own.
+- **How verify:** an in-process benchmark for the latency number; a behavioral test asserting no
+  `NSApp.activate` (or equivalent) call occurs when a note becomes eligible.
 
 ## 11. Risks and technical debt
 
