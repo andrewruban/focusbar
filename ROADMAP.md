@@ -166,7 +166,7 @@ Legend for per-month blocks: **Core** = `FocusCore` engine; **App** = SwiftUI/Ap
 - **Persistence:** note attached to `FocusSession`; migration v3.
 - **Tests:** notification-action → engine-command mapping, mute honored, note attach.
 - **Docs:** `user-guide/notifications.md`, `troubleshooting/notifications.md`.
-- **Evidence:** `diffs/notifications.diff`, UN tests, sound-asset licenses, `v0.4.0` tag.
+- **Evidence:** `diffs/notifications.diff`, UN tests, System Sounds — no licenses required, `v0.4.0` tag.
 - **Expected report volume:** ✅ ≥15pp.
 
 ### Month 5 — `v0.5.0` — Today view & worklog
