@@ -233,7 +233,74 @@ C4Container
 
 ## 6. Runtime view
 
-**Critical flow 1: live completion → notification → action tap (AC-07)**
+Flows are ordered to match spec §4's US-01 → US-07 sequence.
+
+### Flow D (US-01): manual start with an optional intent (AC-01, AC-02)
+
+```mermaid
+sequenceDiagram
+    actor User as Engineer
+    participant UI as <ui>
+    participant Service as <service>
+    participant DataStore as <data-store>
+
+    User->>UI: Opens the focus picker at idle
+    User->>UI: Types a task name (an intent)
+    alt intent is up to 200 characters
+        UI->>UI: Accepts every typed character
+    else intent would exceed 200 characters
+        UI->>UI: Refuses input past the 200th character — never blocks starting
+    end
+    User->>UI: Starts the focus, with or without an intent — always optional
+    UI->>Service: Starts the focus, carrying the typed intent
+    Service->>DataStore: The session runs, carrying that intent for its duration
+    Service-->>UI: The intent is shown in the popover for the session's duration
+```
+
+### Flow F (US-01, US-05): a chained focus inherits its intent (AC-14, AC-15)
+
+```mermaid
+sequenceDiagram
+    actor User as Engineer
+    participant Service as <service>
+    participant DataStore as <data-store>
+
+    Note over Service: A manually-started focus is running, carrying a typed intent
+    Service->>Service: The focus completes; auto-start (or "Start Next") chains into the next focus
+    Note over Service: The chained focus starts with no user interaction — its intent is never shown for editing
+    Service->>DataStore: The chained focus inherits the immediately preceding focus's intent, unchanged
+    Note over Service,DataStore: Inheriting does not move that name's position in the recent-task history — only a manual entry does
+    alt the Engineer edits the stored rhythm while the chained focus is running
+        Service-->>Service: The inherited intent is unaffected — intent and rhythm are independent per-segment properties
+    end
+```
+
+### Flow E (US-02): autocomplete from recent-task history (AC-03, AC-04)
+
+```mermaid
+sequenceDiagram
+    actor User as Engineer
+    participant UI as <ui>
+    participant Service as <service>
+    participant DataStore as <data-store>
+
+    Note over DataStore: The recent-task history already holds up to 20 unique names
+    User->>UI: Types the first character into the intent field
+    UI->>Service: Requests matching suggestions
+    Service->>DataStore: Reads case-insensitive prefix matches (up to 5), most-recent-first
+    DataStore-->>UI: Returns the matching entries
+    User->>UI: Selects a suggestion or keeps typing
+    User->>UI: Completes the focus with the chosen (or typed) name
+    alt the name already exists in history (case-insensitive)
+        DataStore->>DataStore: Moves that entry to most-recent — no duplicate created
+    else the name is new and history already holds 20 entries
+        DataStore->>DataStore: Evicts the least-recently-used entry, then adds the new one
+    else the name is new and history has room
+        DataStore->>DataStore: Adds the new entry
+    end
+```
+
+### Flow 1 (US-03): live completion → notification → action tap (AC-07)
 
 ```mermaid
 sequenceDiagram
@@ -257,7 +324,7 @@ sequenceDiagram
     Controller-->>Engineer: popover/menu bar reflect the new state
 ```
 
-**Critical flow 2: stale notification action is a no-op (AC-09)**
+### Flow 2 (US-03): stale notification action is a no-op (AC-09)
 
 ```mermaid
 sequenceDiagram
@@ -277,6 +344,141 @@ sequenceDiagram
         Notifier->>Controller: Issue the matching command
     end
 ```
+
+### Flow J (US-03): auto-start already chained by notification time (AC-07b)
+
+```mermaid
+sequenceDiagram
+    actor User as Engineer
+    participant Service as <service>
+    participant External as <external-system>
+
+    Note over Service: A focus or break's planned duration is reached; auto-start is enabled
+    Service->>Service: The engine immediately chains into the next segment
+    Service->>External: Requests notification delivery for the completion that just happened
+    Note over Service: By the time the notification is prepared, the next segment is already running
+    External-->>User: Displays an informational notification — no action buttons, since there is nothing left to start
+```
+
+### Flow C (US-03, US-05): reconciled completion — no notification, note still eligible (AC-08, AC-13)
+
+```mermaid
+sequenceDiagram
+    actor User as Engineer
+    participant UI as <ui>
+    participant Service as <service>
+    participant DataStore as <data-store>
+
+    Note over User,DataStore: A focus or break finished while the app was asleep or not running
+    User->>UI: Relaunches or wakes the Mac
+    UI->>Service: Triggers restore/reconcile
+    Service->>DataStore: Reconciles and persists the completed segment normally
+    alt reconciled segment is a focus that already carries a note from an earlier session
+        DataStore-->>Service: The previously attached note is preserved, not overwritten
+    end
+    alt reconciled segment is a focus
+        Service-->>UI: Becomes eligible for the post-session note prompt (next popover open)
+    else reconciled segment is a break
+        Service-->>UI: No note prompt — notes are a focus-only concept
+    end
+    Note over Service: No notification and no sound fire for this reconciliation — only a live completion does
+```
+
+### Flow G (US-05): post-session note prompt (AC-12)
+
+```mermaid
+sequenceDiagram
+    actor User as Engineer
+    participant UI as <ui>
+    participant Service as <service>
+    participant DataStore as <data-store>
+
+    Note over DataStore: One or more completed live focuses are not yet noted
+    User->>UI: Opens the popover
+    UI->>Service: Asks whether a note prompt is owed
+    Service->>DataStore: Finds the oldest unnoted focus
+    DataStore-->>UI: Offers a one-line note prompt for that focus
+    alt Engineer types up to 200 characters and submits
+        UI->>DataStore: Attaches the note to that specific session
+    else Engineer skips
+        UI->>DataStore: Marks that session resolved with no note — permanently, never re-asked
+    end
+    Note over UI: The next-oldest unnoted focus's prompt, if any, becomes available next time the popover opens
+```
+
+### Flow H (US-06): remove a history entry (AC-05)
+
+```mermaid
+sequenceDiagram
+    actor User as Engineer
+    participant UI as <ui>
+    participant Service as <service>
+    participant DataStore as <data-store>
+
+    User->>UI: Opens the recent-task history list (in Settings)
+    User->>UI: Taps the trailing "×" on one specific entry
+    UI->>Service: Requests removal of that one name
+    Service->>DataStore: Removes only that entry
+    DataStore-->>UI: Every other entry is unaffected; already-recorded sessions keep their own titles unchanged
+```
+
+### Flow I (US-07): notification permission declined — the rest keeps working (AC-10)
+
+```mermaid
+sequenceDiagram
+    actor User as Engineer
+    participant UI as <ui>
+    participant Service as <service>
+    participant External as <external-system>
+
+    User->>UI: Starts the first focus after this feature ships
+    Service->>External: Requests notification permission (lazy, first-use only)
+    User->>External: Declines
+    Note over Service: The app never asks again through its own prompting
+    loop Every later focus/break completion
+        Service->>External: Checks the current authorization status before attempting delivery
+        External-->>Service: Still declined — no notification is delivered
+        Service->>Service: Sound, the note prompt, and focus intent continue working normally
+    end
+    Note over UI: A "Notifications & Sound" Settings section states notifications are off and how to turn them on
+    alt Engineer later grants permission via System Settings
+        Service->>External: The next check succeeds — notifications resume, no app-side reset needed
+    end
+```
+
+**Non-runtime AC:** AC-06 (authorization/access boundary) is a static App Sandbox property — no
+dynamic runtime steps beyond the sandbox itself; no flow needed. AC-11 (sound + mute) is already
+shown as a parallel step inside Flow 1 (the design-seeded live-completion flow above).
+
+**Coverage check.**
+
+| US | Flow(s) |
+|---|---|
+| US-01 | D, F |
+| US-02 | E |
+| US-03 | 1, 2, J, C |
+| US-04 | 1 (parallel sound step; no dedicated flow needed) |
+| US-05 | F, C, G |
+| US-06 | H |
+| US-07 | I |
+
+| AC | Shown by |
+|---|---|
+| AC-01, AC-02 | Flow D |
+| AC-03, AC-04 | Flow E |
+| AC-05 | Flow H |
+| AC-06 | Non-runtime N/A — static App Sandbox property |
+| AC-07 | Flow 1 |
+| AC-07b | Flow J |
+| AC-08, AC-13 | Flow C |
+| AC-09 | Flow 2 |
+| AC-10 | Flow I |
+| AC-11 | Flow 1 (parallel step) |
+| AC-12 | Flow G |
+| AC-14, AC-15 | Flow F |
+
+Every §4 user story maps to ≥1 flow; every §5 AC maps to a flow, a branch, or an explicit N/A. No
+gaps.
 
 ## 7. Deployment view
 
