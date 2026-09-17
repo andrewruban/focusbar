@@ -19,7 +19,7 @@
 | T12 | Notifications & Sound settings | ui | Andrii R | S | T4, T6 | done |
 | T13 | Chained-intent inheritance | app | Andrii R | M | — | done |
 | T14 | Composition root wiring | wiring | Andrii R | M | T1, T2, T4, T6, T7 | done |
-| T15 | Integration tests | tests | Andrii R | L | T14 | todo |
+| T15 | Integration tests | tests | Andrii R | L | T14 | done |
 | T16 | Docs | docs | Andrii R | S | T14 | todo |
 
 **Total:** 16 tasks, ~9–11 person-days (5×S ≈ 2.5d, 9×M ≈ 6–9d, 1×L ≈ 1.5–2d — solo pace, no parallelism discount taken).

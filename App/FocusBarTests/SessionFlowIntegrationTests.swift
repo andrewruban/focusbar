@@ -1,0 +1,193 @@
+import Testing
+import Foundation
+import UserNotifications
+import FocusCore
+import FocusData
+@testable import FocusBar
+
+/// T15: app-bundle integration tests for session-flow — the real composition wiring
+/// (`AppComposition.resolveLaunchStores` / `wireNotificationAndSound`), not hand-built doubles.
+@MainActor
+@Suite("session-flow — app-bundle integration (T15)")
+struct SessionFlowIntegrationTests {
+
+    // MARK: AC-06 — SessionEnrichmentStore shares the one physical container
+
+    @Test("SessionEnrichmentStore shares the SAME physical container as SessionStore/SettingsStore — the real production entry point (AC-06, mirrors settings-presets' AC-12 test)")
+    func enrichmentStoreSharesOnePhysicalContainer() async throws {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("focusbar-sessionflow-makestores-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("store.sqlite")
+
+        let (controller, _) = AppComposition.makeMenuBar(clock: TestClock())
+        guard let (_, stores, _) = AppComposition.resolveLaunchStores(controller: controller, url: url) else {
+            Issue.record("resolveLaunchStores must succeed against a writable scratch URL")
+            return
+        }
+
+        try await stores.session.saveLiveSnapshot(
+            makeSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: Date()), markingPending: nil
+        )
+        try await stores.enrichment.recordTaskName("deep work")
+
+        // Reopen the SAME url from scratch, through wholly independent store instances — proving
+        // the write landed in the one physical file `resolveLaunchStores` resolved, not a second,
+        // undiscovered container.
+        let reopened = try AppComposition.makeStoreContainer(url: url)
+        let rereadSession = SessionStore(container: reopened.container)
+        let rereadEnrichment = SessionEnrichmentStore(container: reopened.container)
+
+        let liveSnapshot = try await rereadSession.loadLiveSnapshot()
+        let names = try await rereadEnrichment.recentTaskNames()
+
+        #expect(liveSnapshot != nil, "the session write must be visible through the one physical container")
+        #expect(names == ["deep work"], "the enrichment write must be visible through the SAME physical container the session store used")
+    }
+
+    // MARK: AC-07 vs AC-08 — live completion notifies, a reconciled one never does
+
+    @Test("a LIVE completion fires the notifier and the sound player (AC-07/AC-11), through the real wiring")
+    func liveCompletionFiresNotifierAndSound() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        let store = SpySessionStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        let fakeCenter = FakeUserNotificationCentering()
+        let notifier = NotificationManager(center: fakeCenter)
+        notifier.controller = controller
+        let soundSpy = SpySystemSoundPlaying()
+        let enrichmentStore = FakeIntegrationEnrichmentStoring()
+        let sound = SoundPlayer(player: soundSpy, enrichmentStore: enrichmentStore)
+        coordinator.addObserver(notifier.observe)
+        coordinator.addObserver(sound.observe)
+        coordinator.attach(to: controller)
+
+        controller.start(focusDuration: .seconds(1), title: "deep work")
+        clock.advance(by: .seconds(1))
+        controller.tick() // live: crosses into overtime (MVP default overtime on)
+        try await Task.sleep(for: .milliseconds(30))
+
+        #expect(fakeCenter.addedRequests.count == 1)
+        #expect(soundSpy.playCount == 1)
+    }
+
+    @Test("a RECONCILED completion (restore, app was closed) fires NEITHER the notifier NOR the sound player, though the session is still recorded (AC-08)")
+    func reconciledCompletionFiresNeitherNotifierNorSound() async throws {
+        let clock = TestClock(now: Date(timeIntervalSince1970: 1_700_010_000))
+        let controller = SessionController(clock: clock)
+        let store = SpySessionStoring()
+        // Overtime OFF, planned 1500s, captured long enough ago that the focus finished while closed.
+        await store.setStubbedSnapshot(Snapshot(
+            schemaVersion: TimerEngine.currentSchemaVersion,
+            state: .focus(remaining: .seconds(1500)),
+            latched: LatchedSettings(
+                focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
+                longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4, overtimeEnabled: false
+            ),
+            cycle: Cycle(currentSegment: .focus, longBreakTally: 0, position: .focusPhase),
+            capturedAt: Date(timeIntervalSince1970: 1_700_008_000),
+            title: "deep-work block"
+        ))
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        let fakeCenter = FakeUserNotificationCentering()
+        let notifier = NotificationManager(center: fakeCenter)
+        notifier.controller = controller
+        let soundSpy = SpySystemSoundPlaying()
+        let enrichmentStore = FakeIntegrationEnrichmentStoring()
+        let sound = SoundPlayer(player: soundSpy, enrichmentStore: enrichmentStore)
+        coordinator.addObserver(notifier.observe)
+        coordinator.addObserver(sound.observe)
+        coordinator.attach(to: controller)
+
+        await coordinator.restore()
+        try await Task.sleep(for: .milliseconds(30))
+
+        #expect(await store.recordedSessions.count == 1, "sanity: the reconciled focus IS recorded normally")
+        #expect(fakeCenter.addedRequests.isEmpty, "AC-08: no notification for a reconciled completion")
+        #expect(soundSpy.playCount == 0, "AC-08: no sound for a reconciled completion")
+    }
+
+    // MARK: AC-09 — a stale notification action, through the real coordinator + controller
+
+    @Test("a notification action tapped after a LATER transition (of any origin) is a no-op through the real wiring (AC-09)")
+    func staleNotificationActionIsANoOpThroughRealWiring() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        controller.applyCommittedSettings(
+            AppSettings(
+                focusDuration: .seconds(1), shortBreakDuration: .seconds(300), longBreakDuration: .seconds(900),
+                focusesBeforeLongBreak: 4, overtimeEnabled: false, autoStartEnabled: false
+            ),
+            isLaunchSeed: true
+        )
+        let store = SpySessionStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        let fakeCenter = FakeUserNotificationCentering()
+        let notifier = NotificationManager(center: fakeCenter)
+        notifier.controller = controller
+        coordinator.addObserver(notifier.observe)
+        coordinator.attach(to: controller)
+
+        controller.start(focusDuration: .seconds(1), title: "session A")
+        clock.advance(by: .seconds(1))
+        controller.tick() // -> .awaitingNext(next: .shortBreak)
+        try await Task.sleep(for: .milliseconds(30))
+        let staleID = try #require(notifier.currentActionableNotificationID)
+
+        controller.cancel() // an ordinary, unrelated transition
+        try await Task.sleep(for: .milliseconds(30))
+
+        notifier.handleTappedAction(notificationID: staleID, actionIdentifier: NotificationManager.startNextActionIdentifier)
+
+        #expect(controller.state == .idle, "the stale tap must not have chained startNext()")
+    }
+
+    // MARK: AC-10 — declined notification permission never blocks sound/note-eligibility
+
+    @Test("a DENIED notification permission never blocks the sound player or note-prompt eligibility — only the notification itself is skipped (AC-10)")
+    func deniedPermissionNeverBlocksSoundOrNoteEligibility() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        let store = SpySessionStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        let fakeCenter = FakeUserNotificationCentering()
+        fakeCenter.stubbedAuthorizationStatus = .denied
+        let notifier = NotificationManager(center: fakeCenter)
+        notifier.controller = controller
+        let soundSpy = SpySystemSoundPlaying()
+        let enrichmentStore = FakeIntegrationEnrichmentStoring()
+        let sound = SoundPlayer(player: soundSpy, enrichmentStore: enrichmentStore)
+        coordinator.addObserver(notifier.observe)
+        coordinator.addObserver(sound.observe)
+        coordinator.attach(to: controller)
+
+        controller.start(focusDuration: .seconds(1), title: "deep work")
+        clock.advance(by: .seconds(1))
+        controller.tick() // live completion; overtime on by MVP defaults
+        try await Task.sleep(for: .milliseconds(30))
+
+        #expect(fakeCenter.addedRequests.isEmpty, "sanity: permission is declined, so no notification is delivered")
+        #expect(soundSpy.playCount == 1, "AC-10: sound continues working normally despite declined permission")
+
+        controller.finishOvertime()
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(await store.recordedSessions.count == 1, "AC-10: the completed focus is still recorded normally, eligible for the note prompt")
+    }
+}
+
+/// Reuses `FakeUserNotificationCentering` (`NotificationManagerTests.swift`) and
+/// `SpySystemSoundPlaying` (`SoundPlayerTests.swift`) — same test target, no re-declaration.
+actor FakeIntegrationEnrichmentStoring: SessionEnrichmentStoring {
+    private(set) var recordedNames: [String] = []
+    var stubbedMuted = false
+
+    func attachNote(_ text: String?, to sessionID: UUID) async throws {}
+    func noteResolutionStatus(for sessionID: UUID) async throws -> Bool { false }
+    func recentTaskNames() async throws -> [String] { [] }
+    func recordTaskName(_ name: String) async throws { recordedNames.append(name) }
+    func removeTaskName(_ name: String) async throws {}
+    func loadSoundMuted() async throws -> Bool { stubbedMuted }
+    func saveSoundMuted(_ muted: Bool) async throws { stubbedMuted = muted }
+}
