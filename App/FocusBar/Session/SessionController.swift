@@ -103,6 +103,15 @@ final class SessionController {
         // stored rhythm changed while the app was closed — `restoredValuesDiffering` must not report
         // it as an AC-09 "restored difference" (review round 2, G3).
         isOneShotOverrideSegment = (focusDuration != base.focusDuration)
+        // Also set AFTER `refresh()`, for the identical reason: a genuine new-segment boundary just
+        // reset `currentFocusIsManualStart` to `false` (the chained default) inside `refresh()`
+        // itself — this is the manual override (AC-14's "until the Engineer manually starts a focus
+        // with a different (or blank) intent"). `title` may itself be `nil` (a deliberate blank
+        // intent), which correctly breaks the chain to "no intent" rather than leaving the prior
+        // run's name displayed.
+        inheritedIntent = title
+        currentFocusIsManualStart = true
+        displayedIntent = inheritedIntent
     }
 
     func pause() { engine.pause(); refresh() }
@@ -331,6 +340,37 @@ final class SessionController {
     /// `onDrainBegan` precedent for the same reason.
     @ObservationIgnored var isOneShotOverrideSegment = false
 
+    /// The intent shown for the currently running (or overtime) focus segment — `nil` outside a
+    /// focus/overtime state (session-flow, AC-14). Purely a display overlay: `FocusCore` carries no
+    /// title for a chained segment (`Transitions.swift` clears `TimerEngine.title` on every chain),
+    /// so this tracks `inheritedIntent` instead of the engine's own title, entirely in-memory
+    /// (sad.md "modifies zero `FocusCore` types"). View-read — not `@ObservationIgnored`.
+    private(set) var displayedIntent: String?
+
+    /// The intent of the current unbroken manual→chained run, or `nil` once the Engineer manually
+    /// starts with a blank intent. Set only by `start(focusDuration:title:)`; a chain
+    /// (`startNext()` or an engine-internal auto-start boundary) never touches it — that is exactly
+    /// what "inherits" means here (AC-14). Survives any number of intervening breaks and is
+    /// unaffected by a mid-chain rhythm commit (AC-15) since nothing here reads
+    /// `lastAppliedSettings`.
+    @ObservationIgnored private var inheritedIntent: String?
+
+    /// Whether the segment currently completing (captured at the top of `refresh()`, before this
+    /// flag is possibly reset for the next one) was opened by a MANUAL `start(focusDuration:title:)`
+    /// rather than inherited via a chain. `SessionPersistenceCoordinator` reads
+    /// `manualIntentToRecord` — never this flag directly — to decide whether a just-completed
+    /// focus's name is eligible for the recent-task history (AC-04: only a manual entry bumps
+    /// recency; AC-14: inheriting never does).
+    @ObservationIgnored private var currentFocusIsManualStart = false
+
+    /// The name to record into recent-task history for the focus session `refresh()` is currently
+    /// emitting, or `nil` when nothing is owed — no session emitted, a chained (non-manual) focus
+    /// completed, or the manual focus that completed carried no typed name in the first place. Valid
+    /// only for the duration of the synchronous `onStateChange` callback this same `refresh()` call
+    /// fires (mirrors `session`'s own lifetime). `SessionPersistenceCoordinator` (T7) reads this
+    /// inside that callback, alongside `session`, to call `SessionEnrichmentStoring.recordTaskName`.
+    @ObservationIgnored private(set) var manualIntentToRecord: String?
+
     /// Whether a segment is currently active — counting or paused. `.idle` has nothing latched to
     /// compare against (a commit there simply becomes tomorrow's starting point, no note owed);
     /// `.awaitingNext` has no CURRENT segment either (the prior one already completed).
@@ -487,6 +527,9 @@ final class SessionController {
     ) {
         let wasActive = hasActiveSegment
         let priorCase = segmentCase(of: state)
+        // Captured BEFORE any reset below — this is "was the segment that's completing (if any) a
+        // manual start", answering for THIS transition, not whatever the next segment turns out to be.
+        let completingFocusWasManualStart = currentFocusIsManualStart
         state = engine.state
         if !wasActive && hasActiveSegment {
             // A new segment just started from rest: whatever is currently committed becomes its
@@ -524,7 +567,17 @@ final class SessionController {
         if priorCase != newCase, !isContinuationOfSameSegment(priorCase, newCase) {
             rhythmAtSegmentStart = lastAppliedSettings
             isOneShotOverrideSegment = false
+            // Default: a genuine new focus boundary reached WITHOUT going through
+            // `start(focusDuration:title:)` is a chain (`startNext()` or an engine-internal
+            // auto-start boundary) — `start` itself overrides this to `true` immediately after
+            // calling `refresh()` (same pattern as `isOneShotOverrideSegment` above).
+            if newCase == .focus { currentFocusIsManualStart = false }
         }
+        displayedIntent = (newCase == .focus || newCase == .overtime) ? inheritedIntent : nil
+        // AC-04/AC-14: only a MANUALLY-typed name is eligible for recent-task history — an inherited
+        // (chained) focus's completion must never bump its recency, even though it displays that
+        // same name for its duration.
+        manualIntentToRecord = (session != nil && completingFocusWasManualStart) ? inheritedIntent : nil
         syncTickLoop()
         onStateChange?(state, session, origin)
     }
