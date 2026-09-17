@@ -53,6 +53,11 @@ final class FocusPickerModel {
     var customMinutes: String = ""
     var errorMessage: String?
 
+    /// The recent-task history, most-recent-first — loaded once via `loadRecentTaskNames(from:)`
+    /// when the picker appears (T9, AC-03/AC-04). Empty until then, which is indistinguishable
+    /// from "no history yet" — both correctly offer no suggestions.
+    private(set) var recentTaskNames: [String] = []
+
     /// The optional task title. Capped on assignment so the bound holds however the field is
     /// driven — typing, paste, or a programmatic set. Assigning inside `didSet` does not re-enter
     /// it, so this settles in one pass.
@@ -68,6 +73,26 @@ final class FocusPickerModel {
     var titleOrNil: String? {
         let trimmed = title.trimmingCharacters(in: .whitespaces)
         return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// Up to 5 case-insensitive prefix matches from the recent-task history, most-recent-first —
+    /// `recentTaskNames` is already most-recent-first, so filtering preserves that order (AC-03).
+    /// Empty whenever the field itself is empty/untouched (AC-03: "nothing... until the Engineer
+    /// has typed at least one character").
+    var suggestions: [String] {
+        let query = title.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { return [] }
+        let lowercasedQuery = query.lowercased()
+        return Array(recentTaskNames.filter { $0.lowercased().hasPrefix(lowercasedQuery) }.prefix(5))
+    }
+
+    /// Fills the field with the EXACT suggested name (AC-03).
+    func selectSuggestion(_ name: String) {
+        title = name
+    }
+
+    func loadRecentTaskNames(from store: any SessionEnrichmentStoring) async {
+        recentTaskNames = (try? await store.recentTaskNames()) ?? []
     }
 
     func commit(onStart: (Duration) -> Void) {
@@ -106,6 +131,14 @@ struct FocusPickerView: View {
     /// Handed a validated positive duration + the optional title when the user commits a valid focus.
     let onStart: (Duration, String?) -> Void
 
+    /// Recent-task history source (T9, AC-03/AC-04) — the composition root (T14) supplies the real
+    /// `SessionEnrichmentStore`, sharing the app's one physical `ModelContainer`. Defaults to a
+    /// no-op so every existing `FocusPickerView(storedFocusDuration:onStart:)` call site (the
+    /// session-persistence/settings-presets suites have dozens, and `PopoverView` itself predates
+    /// this parameter) keeps compiling unchanged — the same pattern
+    /// `SessionPersistenceCoordinator`'s optional `settingsStore`/`enrichmentStore` already use.
+    var enrichmentStore: any SessionEnrichmentStoring = NoOpSessionEnrichmentStoring()
+
     @State private var model = FocusPickerModel()
 
     private let quickPicks: [Int] = [15, 25, 45, 60]
@@ -134,6 +167,16 @@ struct FocusPickerView: View {
             TextField("Task (optional)", text: $model.title)
                 .textFieldStyle(.roundedBorder)
 
+            if !model.suggestions.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(model.suggestions, id: \.self) { suggestion in
+                        Button(suggestion) { model.selectSuggestion(suggestion) }
+                            .buttonStyle(.plain)
+                            .font(.caption)
+                    }
+                }
+            }
+
             HStack {
                 TextField("Custom minutes", text: $model.customMinutes)
                     .textFieldStyle(.roundedBorder)
@@ -149,5 +192,20 @@ struct FocusPickerView: View {
             }
         }
         .padding(12)
+        .task { await model.loadRecentTaskNames(from: enrichmentStore) }
     }
+}
+
+/// The default `enrichmentStore` — never wired to any real storage. `FocusBarApp.wirePersistence`
+/// (T14) passes the real `SessionEnrichmentStore` explicitly; a `FocusPickerView` built without
+/// naming the parameter (every pre-T9 call site) simply offers no autocomplete suggestions, which
+/// is the correct degraded behavior, not a crash.
+struct NoOpSessionEnrichmentStoring: SessionEnrichmentStoring {
+    func attachNote(_ text: String?, to sessionID: UUID) async throws {}
+    func noteResolutionStatus(for sessionID: UUID) async throws -> Bool { false }
+    func recentTaskNames() async throws -> [String] { [] }
+    func recordTaskName(_ name: String) async throws {}
+    func removeTaskName(_ name: String) async throws {}
+    func loadSoundMuted() async throws -> Bool { false }
+    func saveSoundMuted(_ muted: Bool) async throws {}
 }
