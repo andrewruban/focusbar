@@ -2,7 +2,7 @@
 status: Draft
 owner: "Andrii R"
 reviewers: ["Tech Lead", "Security Lead"]
-updated_at: "2026-09-16"
+updated_at: "2026-09-17"
 feature_size: "M"
 ---
 
@@ -143,7 +143,9 @@ re-run `classify-size` to promote it.
 
 **Given** an Engineer at idle who types a task name of ≤200 characters into the focus picker
 **When** they start the focus
-**Then** the session runs carrying that name, and the name is visible for the session's duration
+**Then** the session runs carrying that name, and the name is visible in the popover for the
+session's duration — the menu-bar title's existing format (glyph + time, distinct overtime
+indicator) is unchanged and never carries the intent text
 
 ### AC-02 (US-01) — domain invariant
 
@@ -154,27 +156,31 @@ starting for having a long or an empty intent — intent is always optional
 
 ### AC-03 (US-02) — happy path
 
-**Given** an Engineer who has started at least one manually-titled focus before
-**When** they begin typing a new focus's task name
-**Then** the field offers matching entries from the recent-task history, most-recently-used first,
-and selecting one fills the field with that exact name
+**Given** an Engineer who has completed at least one manually-titled focus before
+**When** they type one or more characters into a new focus's task field
+**Then** the field offers up to 5 case-insensitive prefix-matching entries from the recent-task
+history, most-recently-used first, and selecting one fills the field with that exact name. An empty,
+untouched field offers no suggestions — nothing from the history is shown until the Engineer has
+typed at least one character, so a glance at a shared screen reveals nothing by itself
 
 ### AC-04 (US-02) — domain invariant
 
 **Given** the recent-task history already holds 20 unique names (case-insensitive) and an Engineer
-starts a focus with a 21st, distinct name
+completes a focus manually started with a 21st, distinct name
 **When** that focus is recorded
 **Then** the least-recently-used entry is evicted so the history never exceeds 20 entries, and
-starting a focus whose name matches an existing entry case-insensitively moves that entry to
-most-recent rather than creating a duplicate
+completing a focus whose name matches an existing entry case-insensitively moves that entry to
+most-recent rather than creating a duplicate. A focus that is cancelled or ended early without
+completing leaves no trace in the history, regardless of what was typed into it
 
 ### AC-05 (US-06) — error / actor-initiated correction
 
-**Given** a name sitting in the recent-task history that the Engineer no longer wants surfaced (for
-example, it names a confidential project)
-**When** the Engineer asks to remove it
-**Then** it is removed from the history and never appears in autocomplete again, while every
-already-recorded session that used that name keeps its own title unchanged
+**Given** a single, specific name sitting in the recent-task history that the Engineer no longer
+wants surfaced (for example, it names a confidential project)
+**When** the Engineer asks to remove that one name
+**Then** it is removed from the history and never appears in autocomplete again, every other entry
+in the history is unaffected, and every already-recorded session that used that name keeps its own
+title unchanged
 
 ### AC-06 (US-06) — authorization / access boundary
 
@@ -189,12 +195,22 @@ already-accepted limits
 
 ### AC-07 (US-03) — happy path
 
-**Given** an Engineer with a focus or break that completes while FocusBar is running and actively
-tracking it (a live completion)
-**When** the segment ends
-**Then** the Engineer receives a system notification carrying the action matching the new state
-(Start Break / Continue Focus / Start Next / Finish), and tapping that action issues the same command
-the equivalent popover button would
+**Given** an Engineer with a focus or break whose planned duration is reached while FocusBar is
+running and actively tracking it (a live completion)
+**When** that moment arrives — whether or not overtime is enabled, and including the moment a focus
+crosses into overtime rather than only the moment a session record is emitted
+**Then** the Engineer receives a system notification carrying the action(s) matching the resulting
+state (Start Break / Continue Focus / Start Next / Finish, whichever the popover would offer right
+then), and tapping an action issues the same command the equivalent popover button would. Later
+manually ending overtime (Finish or Convert to Break) does not trigger a second notification for the
+same focus — the Engineer's own action, not a segment boundary, drives that
+
+### AC-07b (US-03) — domain invariant (auto-start already chained)
+
+**Given** an Engineer whose auto-start setting has already begun the next segment by the time a
+completion notification would be delivered
+**Then** the notification is informational only — it announces the completion but offers no action
+buttons, since there is nothing left for the Engineer to start
 
 ### AC-08 (US-03) — cross-context
 
@@ -203,39 +219,51 @@ discovered when the app relaunches or wakes (a reconciled completion, per `sessi
 restore path)
 **When** that reconciliation happens
 **Then** no end-of-session notification or sound fires for it — the session is still recorded
-normally and still becomes eligible for the post-session note prompt the next time the Engineer opens
-the popover
+normally, and if the reconciled segment was a **focus**, it still becomes eligible for the
+post-session note prompt the next time the Engineer opens the popover. A reconciled **break**
+carries no note prompt of its own — the post-session note is a focus-only concept (US-05)
 
 ### AC-09 (US-03) — domain invariant
 
-**Given** a notification the Engineer received for one focus or break
+**Given** a notification the Engineer received for one focus or break, identified by the session or
+segment it was issued for
 **When** the Engineer taps its action after FocusBar has already moved on to a different,
 currently-active session (the notification has gone stale)
-**Then** the action is not applied to that new, unrelated session — it has no effect on any session
-other than the one it was issued for
+**Then** the action is a silent no-op with respect to any session other than the one it was issued
+for — the same convention the engine already uses for any disallowed command (no error shown, no
+state change), so a stale tap never disturbs whatever is currently running
 
 ### AC-10 (US-07) — error / degraded-permission handling
 
 **Given** an Engineer who is asked for notification permission at their first focus start and
 declines it
 **When** any later focus or break completes
-**Then** no notification fires and the Engineer is not asked again; sound, the note prompt, and focus
-intent continue to work exactly as if permission had never been requested; and a persistent,
-discoverable place in the app states that notifications are off and how to turn them on
+**Then** no notification fires and the Engineer is not asked again through the app's own prompting;
+sound, the note prompt, and focus intent continue to work exactly as if permission had never been
+requested; and a new "Notifications & Sound" section in the existing Settings window states that
+notifications are off and how to turn them on. If the Engineer later grants the permission through
+System Settings, the app checks the current authorization status before each subsequent notification
+attempt and resumes notifying — the decline is never cached as permanent
 
 ### AC-11 (US-04) — happy path
 
 **Given** an Engineer with the sound setting on (the default)
 **When** a live focus or break completes
-**Then** a calm, built-in system sound plays once; turning the mute setting on silences it for every
-future completion until turned off again
+**Then** the app itself plays a calm, built-in system sound once — independently of whether a system
+notification is delivered or notification permission was ever granted — and turning the mute setting,
+in the same "Notifications & Sound" Settings section, on silences it for every future completion
+until turned off again. A delivered system notification never carries its own sound, so the two
+never double up
 
 ### AC-12 (US-05) — happy path
 
-**Given** an Engineer who just finished a live focus
+**Given** an Engineer with one or more completed live focuses not yet noted
 **When** they next open the popover
-**Then** they are offered a one-line prompt to note what they completed, can type up to 200
-characters or skip it in one action, and a submitted note attaches to that specific completed session
+**Then** exactly one pending prompt is shown at a time — for the oldest unnoted focus first — where
+they can type up to 200 characters or skip it in one action; a submitted note attaches to that
+specific completed session, and skipping is permanent for that session (the prompt for it never
+returns). Once resolved, the next-oldest unnoted focus's prompt, if any, becomes available the
+following time the popover opens
 
 ### AC-13 (US-05) — domain invariant
 
@@ -244,10 +272,20 @@ characters or skip it in one action, and a submitted note attaches to that speci
 session already recorded)
 **Then** the previously attached note is neither lost nor silently overwritten
 
-### AC-14 (US-01, US-05) — cross-context
+### AC-14 (US-01, US-05) — happy path (intent inheritance)
 
-**Given** an Engineer running a chained focus (started via auto-start or "Start Next," not a manual
-start from idle) that inherited its intent from the immediately preceding focus
+**Given** an Engineer who manually started a focus carrying an intent
+**When** the engine chains into a subsequent focus without a manual start — via auto-start or
+"Start Next," across any number of intervening breaks — without the Engineer typing a new intent
+**Then** each chained focus in that unbroken chain carries the same intent forward, exactly as
+typed, until the Engineer manually starts a focus with a different (or blank) intent. A chained
+focus starts with no user interaction at all, so its inherited intent is never shown for editing
+before it starts, and inheriting it does not move that name's position in the recent-task history —
+only a manual entry does that (AC-04)
+
+### AC-15 (US-01, US-05) — cross-context
+
+**Given** an Engineer running a chained focus that inherited its intent per AC-14
 **When** the Engineer edits the stored rhythm while that chained focus is running
 (`settings-presets` AC-06's "applies from the next segment" rule)
 **Then** the inherited intent is unaffected by the rhythm edit — intent and rhythm are independent
@@ -309,10 +347,10 @@ per-segment properties, and the rhythm change is still stated as applying only f
   shape entirely, so a later re-reconcile of the same session can never overwrite an attached note
   (AC-13). Default now: extend the `SessionStoring` port, following the precedent `settings-presets`
   set when it added four `PendingNotice` cases. — owner: Tech Lead, due: before `sdd:design`.
-- [ ] Whether removing a history entry (AC-05) ships as per-item delete or only a clear-all-history
-  action in v1. Default now: clear-all only — simplest to ship; per-item delete is a candidate
-  follow-up if dogfooding shows a single unwanted entry needs removing without losing the rest. —
-  owner: PM, due: before `sdd:tasks`.
+- [ ] Exact UI affordance for removing a single history entry (AC-05) — swipe-to-delete, a delete
+  button per row, or a context menu. Default now: whichever the settings/history surface's existing
+  list-row convention already uses, for consistency; per-item removal itself is committed (AC-05),
+  only the exact widget is open. — owner: PM, due: before `sdd:design`.
 - [ ] Which two built-in macOS System Sounds to use for focus-end vs. break-end (R16's "calm... sounds
   matching the state"). Default now: `Glass` for focus-end, `Pop` for break-end. — owner: PM, due:
   before `sdd:design`.
