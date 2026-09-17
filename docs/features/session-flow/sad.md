@@ -266,43 +266,26 @@ sequenceDiagram
 
 ## 7. Deployment view
 
-<!-- 🎯 Why: the TOPOLOGY DevOps must know without reading the deploy charts — how many replicas,
-     where the background worker lives, AT WHAT NUMBERS we scale.
-     📋 Write: 2–3 sentences on topology + monitoring + concrete threshold numbers.
-     📌 e.g. «500 authors → partition by quarter» (not «we'll think about scale later»).
-     🎯 N/A allowed for XS/S that reuses an existing deployment unit with no change.
-     Deployment-diagram scaffold → templates/deployment.md. -->
-
-<Topology in 2–3 sentences. Where it runs, replicas, scaling thresholds.>
-
-**Monitoring:**
-- <Metrics — e.g. `<metric_name>`>
-- <Alerts — e.g. «worker lag > 10 min → page on-call»>
-- <Tracing — e.g. spans on the request boundary>
-
-**Scaling thresholds:**
-- <e.g. comfortable in one table up to N rows/year>
-- <e.g. partition by quarter above N rows/year>
-
-<!-- For XS/S with no deployment change: <!-- N/A: reuses existing deployment unit, no infra change --> -->
+<!-- N/A: this feature adds zero new deployment units — it ships inside the same signed, sandboxed
+     FocusBar.app bundle as every prior feature, with no new process, no server, and no scaling
+     concern (single Engineer, single Mac, no network per spec N4). "Monitoring" in the conventional
+     sense doesn't apply either — there is no telemetry (N4); the spec's own §7 KPIs are measured via
+     manual dogfood-log entries, not an automated metrics pipeline, so there is nothing for this
+     section to instrument. Not lazily N/A: `sdd:classify-size`'s M rating came from PR count / new
+     module+migration count / breaking-change signals, none of which imply a deployment change. -->
 
 ## 8. Crosscutting concepts
 
-<!-- 🎯 Why: CROSS-CUTTING PATTERNS spanning several modules: logging, errors, authorization, ID
-     strategy, events, caching. ⭐ The second-densest section. A pattern inside one module is NOT
-     here; a project-wide convention belongs in the convention file.
-     📋 Write: a table — concept / convention / where defined. One row per concept.
-     📌 e.g. «sortable time-based IDs generated in the app layer» as a default from the convention file. -->
-
 | Concept | Convention | Where defined |
 |---|---|---|
-| Logging | <e.g. structured, fields `module=<name>`> | <convention file §X or here> |
-| Authentication | <e.g. token-based via middleware> | <convention file §X> |
-| Error handling | <e.g. domain sentinel → ports error mapping → JSON> | <convention file §X> |
-| ID strategy | <e.g. sortable time-based ID in the app layer> | <convention file §X> |
-| Internationalisation | <e.g. N/A, single language> | — |
-| Observability | <e.g. tracing on the request boundary> | — |
-| Events | <module-specific patterns, if any> | <here> |
+| Concurrency | `@MainActor` for all UI/controller-touching code (`NotificationManager`'s delegate callback re-enters main before issuing a command); `actor` for `SessionEnrichmentStore`, matching `SessionStore`/`SettingsStore` | brownfield scan; here |
+| Error handling | Typed `throws` + a per-adapter sentinel `enum ...Error: Error`; no `fatalError` on a recoverable path | CLAUDE.md; existing `TimerError`/store error patterns |
+| ID strategy | `UUID` for any new row identity, matching `FocusSession.id` | `focusbar_v1_plan.md` §7 |
+| Sendability | All new app-layer DTOs crossing an actor/task boundary conform to `Sendable`, matching every existing `FocusCore` type | brownfield scan |
+| Internationalisation | N/A — single language (English UI strings), unchanged | — |
+| Observability | N/A — no telemetry (N4); spec §7 KPIs are dogfood-log entries, not metrics | spec §7 |
+| Events | None — no event bus in v1 (`docs/architecture-map.md`); the coordinator's synchronous fan-out (ADR-0001) is the only propagation mechanism this feature adds | ADR-0001 |
+| Citation style | Cite by symbol name, not line number, in all new doc comments and this SAD | CLAUDE.md |
 
 ## 9. Architecture decisions
 
