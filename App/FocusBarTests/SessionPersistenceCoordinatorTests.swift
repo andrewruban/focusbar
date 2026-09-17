@@ -26,6 +26,10 @@ actor SpySessionStoring: SessionStoring {
     /// A history READ failure, which must not be mistaken for a write failure (F08).
     var stubbedHistoryError: Error?
     private(set) var noticeWriteAttempts = 0
+    /// Artificial delay before `recordCompletedFocus` records the write — lets a test observe
+    /// that the fan-out to secondary observers (T7) waits for the write to actually land, not
+    /// just for the write call to be issued.
+    var writeDelay: Duration = .zero
 
     struct Failure: Error {}
     struct UnreadableSnapshot: Error {}
@@ -36,6 +40,7 @@ actor SpySessionStoring: SessionStoring {
     }
 
     func saveLiveSnapshot(_ snapshot: Snapshot, markingPending notice: PendingNotice?) async throws {
+        if writeDelay > .zero { try? await Task.sleep(for: writeDelay) }
         if shouldThrowOnWrite { throw Failure() }
         savedSnapshots.append(snapshot)
         if let notice { noticesOnWrites.append(notice) }
@@ -47,6 +52,7 @@ actor SpySessionStoring: SessionStoring {
         advancingTo snapshot: Snapshot,
         markingPending notice: PendingNotice?
     ) async throws {
+        if writeDelay > .zero { try? await Task.sleep(for: writeDelay) }
         if shouldThrowOnWrite { throw Failure() }
         recordedSessions.append((session, snapshot))
         if let notice { noticesOnWrites.append(notice) }
@@ -78,6 +84,7 @@ actor SpySessionStoring: SessionStoring {
     func setShouldThrowOnWrite(_ value: Bool) { shouldThrowOnWrite = value }
     func setShouldThrowOnNoticeWrite(_ value: Bool) { shouldThrowOnNoticeWrite = value }
     func setStubbedHistoryError(_ error: Error?) { stubbedHistoryError = error }
+    func setWriteDelay(_ value: Duration) { writeDelay = value }
 }
 
 /// T6's settings-write double — mirrors `SpySessionStoring`'s shape, scoped to the two

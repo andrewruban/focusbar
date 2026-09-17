@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import FocusCore
+import FocusData
 
 /// The **only** path to EITHER durable store — `SessionStoring` and, since T6, `SettingsStoring`
 /// too (ADR-0004, sad.md §5; widened review round 8, R8-18, which found this doc still scoped to
@@ -20,6 +21,18 @@ final class SessionPersistenceCoordinator {
     /// session-persistence suite has dozens — keeps compiling unchanged; the composition root
     /// (T14) is the only production caller that supplies a real one.
     private let settingsStore: (any SettingsStoring)?
+    /// Note/history adapter (T2, ADR-0002). Optional with a `nil` default for the same reason
+    /// `settingsStore` is — existing `SessionPersistenceCoordinator(store:)` call sites keep
+    /// compiling unchanged; the composition root (T14) supplies a real one.
+    private let enrichmentStore: (any SessionEnrichmentStoring)?
+
+    /// Secondary observers registered via `addObserver(_:)` (ADR-0001) — `NotificationManager` and
+    /// `SoundPlayer` (T14), each forwarded the SAME transition, in registration order, strictly
+    /// AFTER `performTransitionWrite` has landed. An array, not a single closure slot: registering a
+    /// second observer APPENDS, it never displaces the first (T8's regression net pins exactly
+    /// this). `@ObservationIgnored` — no view reads it; see `lastCase`'s doc below for the rule.
+    @ObservationIgnored
+    private var observers: [(TimerState, FocusSession?, SessionController.StateChangeOrigin) -> Void] = []
     /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc below for the rule (round 13,
     /// F145: three rounds running had closed an enumerated list instead of this rule, leaving
     /// properties like this one behind).
@@ -329,9 +342,22 @@ final class SessionPersistenceCoordinator {
     @ObservationIgnored
     private(set) var consecutiveSettingsWriteFailures = 0
 
-    init(store: any SessionStoring, settingsStore: (any SettingsStoring)? = nil) {
+    init(
+        store: any SessionStoring,
+        settingsStore: (any SettingsStoring)? = nil,
+        enrichmentStore: (any SessionEnrichmentStoring)? = nil
+    ) {
         self.store = store
         self.settingsStore = settingsStore
+        self.enrichmentStore = enrichmentStore
+    }
+
+    /// Registers a secondary observer of every LIVE transition (never a reconciled one — see
+    /// `attach`'s closure, which is skipped entirely while `isApplyingControlledReconcile`, so a
+    /// restore/wake completion never reaches here; AC-08). Appends — never replaces a previously
+    /// registered observer (T7/T8).
+    func addObserver(_ observer: @escaping (TimerState, FocusSession?, SessionController.StateChangeOrigin) -> Void) {
+        observers.append(observer)
     }
 
     /// The fixed MVP numbers offered when no stored rhythm can be used — a fresh install, a
@@ -535,11 +561,25 @@ final class SessionPersistenceCoordinator {
             // transitions happened and so `flushBeforeExit()` has a single handle to await
             // (review F17). Without this, the durability of a focus completed moments before ⌘Q
             // rested on unspecified task ordering.
+            // Captured now, at command time, alongside `state`/`session` themselves — by the time
+            // the chained write below actually runs, `controller` may have moved further (another
+            // command queued right behind this one), and both the fan-out and the recent-task
+            // recording must describe THIS transition, not whatever the controller reads later.
+            let manualIntentToRecord = self.controller?.manualIntentToRecord
+
             let previous = self.pendingWrite
             self.pendingWrite = Task { @MainActor [weak self] in
                 await previous?.value
                 guard let self else { return }
                 await self.performTransitionWrite(emitting: session)
+                // Fan-out strictly AFTER the write above has landed (T7) — never before, and never
+                // for a reconciled completion (this whole closure is skipped while
+                // `isApplyingControlledReconcile`, so a restore/wake completion never reaches here;
+                // AC-08).
+                for observer in self.observers { observer(state, session, origin) }
+                if let name = manualIntentToRecord, let enrichmentStore = self.enrichmentStore {
+                    try? await enrichmentStore.recordTaskName(name)
+                }
             }
         }
     }
