@@ -1,0 +1,171 @@
+import Testing
+import Foundation
+import UserNotifications
+import FocusCore
+@testable import FocusBar
+
+/// A fake `UserNotificationCentering` — no real system permission dialog, full control over the
+/// authorization status a test sees.
+@MainActor
+final class FakeUserNotificationCentering: UserNotificationCentering {
+    var stubbedAuthorizationStatus: UNAuthorizationStatus = .authorized
+    var stubbedRequestAuthorizationResult = true
+    private(set) var requestAuthorizationCallCount = 0
+    private(set) var addedRequests: [UNNotificationRequest] = []
+    private(set) var registeredCategories: Set<UNNotificationCategory> = []
+    private(set) var currentAuthorizationStatusCallCount = 0
+
+    func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool {
+        requestAuthorizationCallCount += 1
+        return stubbedRequestAuthorizationResult
+    }
+
+    func currentAuthorizationStatus() async -> UNAuthorizationStatus {
+        currentAuthorizationStatusCallCount += 1
+        return stubbedAuthorizationStatus
+    }
+
+    func add(_ request: UNNotificationRequest) async throws {
+        addedRequests.append(request)
+    }
+
+    func setNotificationCategories(_ categories: Set<UNNotificationCategory>) {
+        registeredCategories = categories
+    }
+}
+
+/// T4: request delivery + fresh permission recheck (AC-07, AC-10).
+@MainActor
+@Suite("NotificationManager — delivery + permission (T4)")
+struct NotificationManagerTests {
+
+    @Test("requestPermissionIfNeeded requests authorization exactly once, even across repeated calls (AC-10: lazy, first-use only)")
+    func requestPermissionIfNeededIsOneShot() async {
+        let fake = FakeUserNotificationCentering()
+        let sut = NotificationManager(center: fake)
+
+        await sut.requestPermissionIfNeeded()
+        await sut.requestPermissionIfNeeded()
+        await sut.requestPermissionIfNeeded()
+
+        #expect(fake.requestAuthorizationCallCount == 1)
+    }
+
+    @Test("a live completion into .overtime requests delivery with the overtime category (Finish / Convert to Break)")
+    func overtimeCompletionRequestsOvertimeCategory() async {
+        let fake = FakeUserNotificationCentering()
+        let sut = NotificationManager(center: fake)
+
+        await sut.handleLiveCompletion(resultingState: .overtime(elapsed: .zero))
+
+        #expect(fake.addedRequests.count == 1)
+        #expect(fake.addedRequests.first?.content.categoryIdentifier == "session-flow.overtime")
+    }
+
+    @Test("a live completion into awaitingNext(.shortBreak) requests delivery with the awaiting-break category")
+    func awaitingBreakCompletionRequestsBreakCategory() async {
+        let fake = FakeUserNotificationCentering()
+        let sut = NotificationManager(center: fake)
+
+        await sut.handleLiveCompletion(resultingState: .awaitingNext(next: .shortBreak))
+
+        #expect(fake.addedRequests.count == 1)
+        #expect(fake.addedRequests.first?.content.categoryIdentifier == "session-flow.awaitingBreak")
+    }
+
+    @Test("a live completion into awaitingNext(.focus) requests delivery with the awaiting-focus category")
+    func awaitingFocusCompletionRequestsFocusCategory() async {
+        let fake = FakeUserNotificationCentering()
+        let sut = NotificationManager(center: fake)
+
+        await sut.handleLiveCompletion(resultingState: .awaitingNext(next: .focus))
+
+        #expect(fake.addedRequests.count == 1)
+        #expect(fake.addedRequests.first?.content.categoryIdentifier == "session-flow.awaitingFocus")
+    }
+
+    @Test("a non-boundary state (.focus, .idle, .paused) requests no delivery at all")
+    func nonBoundaryStatesRequestNothing() async {
+        let fake = FakeUserNotificationCentering()
+        let sut = NotificationManager(center: fake)
+
+        await sut.handleLiveCompletion(resultingState: .idle)
+        await sut.handleLiveCompletion(resultingState: .focus(remaining: .seconds(10)))
+        await sut.handleLiveCompletion(resultingState: .paused(Paused(segment: .focus, remaining: .seconds(10))))
+
+        #expect(fake.addedRequests.isEmpty)
+    }
+
+    @Test("authorization is checked FRESH on every single attempt — never cached (AC-10)")
+    func authorizationCheckedFreshEveryAttempt() async {
+        let fake = FakeUserNotificationCentering()
+        let sut = NotificationManager(center: fake)
+
+        await sut.handleLiveCompletion(resultingState: .overtime(elapsed: .zero))
+        await sut.handleLiveCompletion(resultingState: .awaitingNext(next: .shortBreak))
+        await sut.handleLiveCompletion(resultingState: .awaitingNext(next: .focus))
+
+        #expect(fake.currentAuthorizationStatusCallCount == 3, "one fresh check per attempt, not a single cached read reused three times")
+    }
+
+    @Test("a declined authorization status delivers nothing, without ever throwing or crashing (AC-10)")
+    func declinedAuthorizationDeliversNothing() async {
+        let fake = FakeUserNotificationCentering()
+        fake.stubbedAuthorizationStatus = .denied
+        let sut = NotificationManager(center: fake)
+
+        await sut.handleLiveCompletion(resultingState: .overtime(elapsed: .zero))
+
+        #expect(fake.addedRequests.isEmpty)
+    }
+
+    @Test("a later-granted authorization resumes delivery on the very next attempt, no app-side reset needed (AC-10)")
+    func laterGrantedAuthorizationResumesWithoutReset() async {
+        let fake = FakeUserNotificationCentering()
+        fake.stubbedAuthorizationStatus = .denied
+        let sut = NotificationManager(center: fake)
+
+        await sut.handleLiveCompletion(resultingState: .overtime(elapsed: .zero))
+        #expect(fake.addedRequests.isEmpty)
+
+        fake.stubbedAuthorizationStatus = .authorized // e.g. the Engineer granted it via System Settings
+        await sut.handleLiveCompletion(resultingState: .awaitingNext(next: .shortBreak))
+        #expect(fake.addedRequests.count == 1)
+    }
+
+    @Test("categories are registered at init, matching every state's action identifiers")
+    func categoriesRegisteredAtInit() {
+        let fake = FakeUserNotificationCentering()
+        _ = NotificationManager(center: fake)
+
+        let overtimeCategory = fake.registeredCategories.first { $0.identifier == "session-flow.overtime" }
+        #expect(Set(overtimeCategory?.actions.map(\.identifier) ?? []) == [
+            NotificationManager.finishOvertimeActionIdentifier, NotificationManager.convertToBreakActionIdentifier,
+        ])
+
+        let awaitingBreak = fake.registeredCategories.first { $0.identifier == "session-flow.awaitingBreak" }
+        #expect(awaitingBreak?.actions.map(\.identifier) == [NotificationManager.startNextActionIdentifier])
+    }
+
+    @Test("observe(_:_:_:) ignores a .command-origin transition (finishOvertime/convertToBreak are the Engineer's own action, not a segment boundary — AC-07's own carve-out)")
+    func observeIgnoresCommandOrigin() async throws {
+        let fake = FakeUserNotificationCentering()
+        let sut = NotificationManager(center: fake)
+
+        sut.observe(.overtime(elapsed: .zero), nil, .command)
+        try await Task.sleep(for: .milliseconds(20))
+
+        #expect(fake.addedRequests.isEmpty)
+    }
+
+    @Test("observe(_:_:_:) requests delivery for a .timer-origin transition")
+    func observeHandlesTimerOrigin() async throws {
+        let fake = FakeUserNotificationCentering()
+        let sut = NotificationManager(center: fake)
+
+        sut.observe(.overtime(elapsed: .zero), nil, .timer)
+        try await Task.sleep(for: .milliseconds(20))
+
+        #expect(fake.addedRequests.count == 1)
+    }
+}
