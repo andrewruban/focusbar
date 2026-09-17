@@ -219,31 +219,50 @@ C4Container
 
 ## 6. Runtime view
 
-<!-- 🎯 Why: the RUNTIME FLOW of 1–2 critical scenarios — who talks to whom, when, in what order.
-     Without §6, §5 is just boxes with no life.
-     📋 Write: a Mermaid sequenceDiagram. Participants are names from §5 (don't invent new ones).
-     Messages are semantic («saves a draft»), NO HTTP verbs / paths / status codes — endpoint-level
-     sequences arrive at the `api` stage.
-     📌 e.g. «author → web: composes draft → web → content API: save». Seed the primary flow(s) here;
-     the `sequences` stage then covers every §5 AC (no cap). Never N/A for M+; XS/S keeps ≥1 happy-path flow. -->
-
-**Critical flow 1: <flow name>**
+**Critical flow 1: live completion → notification → action tap (AC-07)**
 
 ```mermaid
 sequenceDiagram
-    actor Actor
-    participant Web
-    participant Service
-    participant Store
-    Actor->>Web: <action>
-    Web->>Service: <call>
-    Service->>Store: <write>
-    Store-->>Service: ok
-    Service-->>Web: result
-    Web-->>Actor: confirmation
+    actor Engineer
+    participant Controller as SessionController
+    participant Coordinator as SessionPersistenceCoordinator
+    participant Notifier as NotificationManager
+    participant Sound as SoundPlayer
+    participant NotifCenter as macOS Notification Center
+
+    Controller->>Coordinator: onStateChange (planned duration reached, live)
+    Coordinator->>Coordinator: persist to the existing session/settings store
+    Coordinator->>Notifier: forward the live completion
+    Coordinator->>Sound: forward the live completion
+    Sound->>Sound: play the calm completion sound
+    Notifier->>NotifCenter: request delivery (actions matching the resulting state)
+    NotifCenter->>Engineer: displays the notification
+    Engineer->>NotifCenter: taps an action
+    NotifCenter->>Notifier: delegate callback (action + originating session id)
+    Notifier->>Controller: issue the matching command
+    Controller-->>Engineer: popover/menu bar reflect the new state
 ```
 
-**Critical flow 2: <e.g. async event propagation>** — <if applicable, otherwise N/A>.
+**Critical flow 2: stale notification action is a no-op (AC-09)**
+
+```mermaid
+sequenceDiagram
+    actor Engineer
+    participant NotifCenter as macOS Notification Center
+    participant Notifier as NotificationManager
+    participant Controller as SessionController
+
+    Note over NotifCenter: A notification issued for session A is still showing
+    Engineer->>Controller: Meanwhile starts/cancels manually — the engine is now on session B
+    Engineer->>NotifCenter: Taps the action on session A's (now stale) notification
+    NotifCenter->>Notifier: Delegate callback (action, session A's id)
+    Notifier->>Controller: Compare session A's id against the current session
+    alt current session ≠ A (stale)
+        Notifier->>Notifier: No-op — dismiss the notification only, no command issued
+    else current session = A (still valid)
+        Notifier->>Controller: Issue the matching command
+    end
+```
 
 ## 7. Deployment view
 
