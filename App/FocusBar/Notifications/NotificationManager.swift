@@ -78,41 +78,50 @@ final class NotificationManager: NSObject {
         _ = try? await center.requestAuthorization(options: [.alert, .sound])
     }
 
-    /// The coordinator's secondary-observer closure shape (T7). Only a TIMER-driven transition is
-    /// a "live completion" boundary (AC-07's own carve-out: `finishOvertime`/`convertToBreak` are
-    /// the Engineer's own action, `.command`-origin, and must never re-notify for the same focus).
+    /// The coordinator's secondary-observer closure shape (T7). Unconditionally invalidates the
+    /// staleness token FIRST (AC-09: a tap that arrives after ANY later transition — a manual
+    /// start/cancel just as much as a new completion — must be a no-op), THEN, only for a
+    /// TIMER-driven transition, requests a fresh notification (AC-07's own carve-out:
+    /// `finishOvertime`/`convertToBreak` are the Engineer's own action, `.command`-origin, and must
+    /// never re-notify for the same focus).
     nonisolated func observe(_ state: TimerState, _ session: FocusSession?, _ origin: SessionController.StateChangeOrigin) {
-        guard origin == .timer else { return }
         Task { @MainActor [weak self] in
-            await self?.handleLiveCompletion(resultingState: state)
+            guard let self else { return }
+            self.currentActionableNotificationID = nil
+            guard origin == .timer else { return }
+            await self.handleLiveCompletion(resultingState: state)
         }
     }
 
     /// T4: request delivery for a live completion, with the action(s) matching `resultingState`
-    /// (AC-07). T5 extends this to also fire an informational-only notification when auto-start has
-    /// already chained past `resultingState` into a running segment (AC-07b) — see
-    /// `Self.makeRequest`.
+    /// (AC-07). T5 (AC-07b): a `resultingState` that auto-start has already chained PAST — a
+    /// running `.breakRunning`/`.focus`, not the waiting `.overtime`/`.awaitingNext` — still
+    /// delivers, but informational-only, since there's nothing left for the Engineer to start.
     func handleLiveCompletion(resultingState: TimerState) async {
         // AC-10: fresh on EVERY attempt — never gated on `hasRequestedPermission` or any cached
         // status, so a permission granted later (via System Settings, outside the app) resumes
         // delivery on the very next completion with no app-side reset.
         guard await center.currentAuthorizationStatus() == .authorized else { return }
         guard let (request, isActionable) = Self.makeRequest(for: resultingState) else { return }
-        currentActionableNotificationID = isActionable ? request.identifier : nil
+        // `observe` already cleared this at the top of its own Task; only actionable requests
+        // re-arm it, one per live notification (T5, AC-09).
+        if isActionable { currentActionableNotificationID = request.identifier }
         try? await center.add(request)
     }
 
-    /// `nil` for a state that is not itself a notifiable boundary (T4 scope: `.idle`, `.focus`,
-    /// `.paused`, `.breakRunning` — the last two are T5's informational branch, added there).
-    /// The `Bool` says whether the built request carries action buttons (AC-07) vs. is
-    /// informational-only (AC-07b, added in T5).
+    /// `nil` for a state that is not itself a notifiable boundary (`.idle`, `.paused` — a
+    /// TIMER-origin transition never lands on either, but `handleLiveCompletion` is also callable
+    /// directly in tests). The `Bool` says whether the built request carries action buttons
+    /// (AC-07) vs. is informational-only (AC-07b).
     private static func makeRequest(for state: TimerState) -> (UNNotificationRequest, isActionable: Bool)? {
         let content = UNMutableNotificationContent()
+        let isActionable: Bool
         switch state {
         case .overtime:
             content.title = "Focus complete"
             content.body = "Your planned focus time is up — still counting."
             content.categoryIdentifier = overtimeCategory
+            isActionable = true
         case .awaitingNext(let next):
             switch next {
             case .shortBreak, .longBreak:
@@ -124,10 +133,56 @@ final class NotificationManager: NSObject {
                 content.body = "Ready for the next focus."
                 content.categoryIdentifier = awaitingFocusCategory
             }
+            isActionable = true
+        case .focus:
+            // AC-07b: auto-start already chained straight into the next focus.
+            content.title = "Break complete"
+            content.body = "The next focus has already started."
+            content.categoryIdentifier = informationalCategory
+            isActionable = false
+        case .breakRunning:
+            // AC-07b: auto-start already chained straight into the break.
+            content.title = "Focus complete"
+            content.body = "Your break has already started."
+            content.categoryIdentifier = informationalCategory
+            isActionable = false
         default:
             return nil
         }
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
-        return (request, true)
+        return (request, isActionable)
+    }
+
+    /// The one real entry point for a tapped notification action (wired from
+    /// `UNUserNotificationCenterDelegate` below) — kept separate and directly callable so a test
+    /// can exercise the staleness/dispatch logic without constructing a real
+    /// `UNNotificationResponse` (no usable public initializer). AC-09: a tap whose notification id
+    /// no longer matches the CURRENT actionable one — because a later transition, of ANY origin,
+    /// already invalidated it in `observe` — is a no-op: the notification is dismissed, no command
+    /// is issued.
+    func handleTappedAction(notificationID: String, actionIdentifier: String) {
+        guard notificationID == currentActionableNotificationID else { return }
+        currentActionableNotificationID = nil
+        switch actionIdentifier {
+        case Self.startNextActionIdentifier: controller?.startNext()
+        case Self.finishOvertimeActionIdentifier: controller?.finishOvertime()
+        case Self.convertToBreakActionIdentifier: controller?.convertToBreak()
+        default: break
+        }
+    }
+}
+
+extension NotificationManager: UNUserNotificationCenterDelegate {
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping @Sendable () -> Void
+    ) {
+        let notificationID = response.notification.request.identifier
+        let actionIdentifier = response.actionIdentifier
+        Task { @MainActor [weak self] in
+            self?.handleTappedAction(notificationID: notificationID, actionIdentifier: actionIdentifier)
+            completionHandler()
+        }
     }
 }

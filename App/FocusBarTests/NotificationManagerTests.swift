@@ -84,13 +84,12 @@ struct NotificationManagerTests {
         #expect(fake.addedRequests.first?.content.categoryIdentifier == "session-flow.awaitingFocus")
     }
 
-    @Test("a non-boundary state (.focus, .idle, .paused) requests no delivery at all")
+    @Test("a non-boundary state (.idle, .paused) requests no delivery at all")
     func nonBoundaryStatesRequestNothing() async {
         let fake = FakeUserNotificationCentering()
         let sut = NotificationManager(center: fake)
 
         await sut.handleLiveCompletion(resultingState: .idle)
-        await sut.handleLiveCompletion(resultingState: .focus(remaining: .seconds(10)))
         await sut.handleLiveCompletion(resultingState: .paused(Paused(segment: .focus, remaining: .seconds(10))))
 
         #expect(fake.addedRequests.isEmpty)
