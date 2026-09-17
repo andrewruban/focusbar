@@ -135,6 +135,9 @@ struct SettingsView: View {
     /// plainly" needs to fire at the moment a settings write fails, not whenever the popover next
     /// happens to open. `nil` by default so tests that don't exercise the write path need no stub.
     let persistence: SessionPersistenceCoordinator?
+    /// The "Notifications & Sound" section's seam (T11/T12) — `nil` by default so every existing
+    /// `SettingsView` call site keeps compiling unchanged; the composition root (T14) supplies one.
+    var notificationSoundModel: NotificationSoundSettingsModel?
 
     /// Convenience wrapper that builds a FRESH `SettingsFormModel` internally (review round 3, H9)
     /// — used by tests that don't need to drive a specific `focusText`/error state through the
@@ -145,11 +148,13 @@ struct SettingsView: View {
     /// view, so `resyncContent` can revisit the SAME instance.
     init(
         settingsController: SettingsController, sessionController: SessionController,
-        storedRhythmAtLaunch: AppSettings, persistence: SessionPersistenceCoordinator? = nil
+        storedRhythmAtLaunch: AppSettings, persistence: SessionPersistenceCoordinator? = nil,
+        notificationSoundModel: NotificationSoundSettingsModel? = nil
     ) {
         self.init(
             model: SettingsFormModel(controller: settingsController),
-            sessionController: sessionController, storedRhythmAtLaunch: storedRhythmAtLaunch, persistence: persistence
+            sessionController: sessionController, storedRhythmAtLaunch: storedRhythmAtLaunch, persistence: persistence,
+            notificationSoundModel: notificationSoundModel
         )
     }
 
@@ -162,12 +167,14 @@ struct SettingsView: View {
     /// proven to actually render — the same seam, used both ways.
     init(
         model: SettingsFormModel, sessionController: SessionController,
-        storedRhythmAtLaunch: AppSettings, persistence: SessionPersistenceCoordinator? = nil
+        storedRhythmAtLaunch: AppSettings, persistence: SessionPersistenceCoordinator? = nil,
+        notificationSoundModel: NotificationSoundSettingsModel? = nil
     ) {
         _model = State(initialValue: model)
         self.sessionController = sessionController
         self.storedRhythmAtLaunch = storedRhythmAtLaunch
         self.persistence = persistence
+        self.notificationSoundModel = notificationSoundModel
     }
 
     /// The window's own heading (review round 10, R10 minors — B2): a named constant, not an
@@ -210,8 +217,14 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+
+            if let notificationSoundModel {
+                Divider()
+                RecentTaskHistoryView(model: notificationSoundModel)
+            }
         }
         .padding(12)
+        .task { await notificationSoundModel?.refresh() }
     }
 
     private var presetPicker: some View {
