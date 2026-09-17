@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import SwiftData
+import UserNotifications
 import FocusCore
 import FocusData
 
@@ -36,12 +37,37 @@ enum AppComposition {
         controller: SessionController,
         store: any SessionStoring,
         settingsStore: (any SettingsStoring)? = nil,
+        enrichmentStore: (any SessionEnrichmentStoring)? = nil,
         storeIsDurable: Bool = true
     ) -> SessionPersistenceCoordinator {
-        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore)
+        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore, enrichmentStore: enrichmentStore)
         coordinator.attach(to: controller)
         if !storeIsDurable { coordinator.markStoreNotDurable() }
         return coordinator
+    }
+
+    /// T14: builds `NotificationManager` + `SoundPlayer` and registers BOTH as
+    /// `SessionPersistenceCoordinator` secondary observers (ADR-0001/ADR-0003) — the caller must do
+    /// this before any tick can possibly fire (`resolveLaunchStores`'s caller does, synchronously,
+    /// before the launch restore task is even built).
+    struct NotificationAndSound {
+        let notifier: NotificationManager
+        let sound: SoundPlayer
+    }
+
+    @MainActor
+    static func wireNotificationAndSound(
+        coordinator: SessionPersistenceCoordinator,
+        controller: SessionController,
+        enrichmentStore: any SessionEnrichmentStoring,
+        notificationCenter: any UserNotificationCentering = UNUserNotificationCenter.current()
+    ) -> NotificationAndSound {
+        let notifier = NotificationManager(center: notificationCenter)
+        notifier.controller = controller
+        let sound = SoundPlayer(player: NSSoundPlayer(), enrichmentStore: enrichmentStore)
+        coordinator.addObserver(notifier.observe)
+        coordinator.addObserver(sound.observe)
+        return NotificationAndSound(notifier: notifier, sound: sound)
     }
 
     /// Everything the launch wiring produces, so the caller can retain it (and a test can assert it).
@@ -94,8 +120,10 @@ enum AppComposition {
         menuBar: MenuBarController,
         store: any SessionStoring,
         settingsStore: (any SettingsStoring)? = nil,
+        enrichmentStore: (any SessionEnrichmentStoring)? = nil,
         storeIsDurable: Bool,
         notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
+        notificationAuthorizationCenter: any UserNotificationCentering = UNUserNotificationCenter.current(),
         coordinator existingCoordinator: SessionPersistenceCoordinator? = nil,
         restoreTask existingRestoreTask: Task<Void, Never>? = nil,
         /// Threaded into `SettingsWindowController`'s own `commitTimeout` (review round 8, R8-1) —
@@ -105,16 +133,35 @@ enum AppComposition {
         settingsCommitTimeout: Duration = AppComposition.terminateRestoreTimeout
     ) async -> PersistenceWiring {
         let coordinator = existingCoordinator ?? makePersistence(
-            controller: controller, store: store, settingsStore: settingsStore, storeIsDurable: storeIsDurable
+            controller: controller, store: store, settingsStore: settingsStore,
+            enrichmentStore: enrichmentStore, storeIsDurable: storeIsDurable
         )
         let observer = AppLifecycleObserver(coordinator: coordinator, notificationCenter: notificationCenter)
 
+        // T10: the post-session note prompt seam — `NoOpSessionEnrichmentStoring` when no real
+        // store was supplied (mirrors `FocusPickerView`'s own default), so every existing
+        // `wirePersistence` call site (dozens, across session-persistence/settings-presets) keeps
+        // compiling and behaving unchanged.
+        let resolvedEnrichmentStore = enrichmentStore ?? NoOpSessionEnrichmentStoring()
+        let notePrompt = NotePromptModel(sessionStore: store, enrichmentStore: resolvedEnrichmentStore)
+        let notificationSoundModel = NotificationSoundSettingsModel(
+            enrichmentStore: resolvedEnrichmentStore, notificationCenter: notificationAuthorizationCenter
+        )
+
         // Swap in the notice-aware popover content now that the coordinator exists (makeMenuBar
         // built the plain, persistence-unaware content first — it has no coordinator to give it).
-        menuBar.setPopoverContent(PopoverView(controller: controller, persistence: coordinator))
+        menuBar.setPopoverContent(PopoverView(
+            controller: controller, persistence: coordinator, notePrompt: notePrompt,
+            enrichmentStore: resolvedEnrichmentStore
+        ))
         menuBar.onWillShowPopover = { [weak coordinator] in
             guard let coordinator else { return }
-            Task { @MainActor in await coordinator.refreshPendingNotice() }
+            Task { @MainActor in
+                await coordinator.refreshPendingNotice()
+                // Flow G (AC-12): "the next time the Engineer opens the popover" — the same
+                // pre-open refresh hook `pendingNotice` already uses.
+                await notePrompt.refresh()
+            }
         }
 
         // Restore before the Engineer can interact with the popover. MenuBarController's existing
@@ -163,14 +210,18 @@ enum AppComposition {
                 model: settingsFormModel,
                 sessionController: controller,
                 storedRhythmAtLaunch: loadedRhythm,
-                persistence: coordinator
+                persistence: coordinator,
+                notificationSoundModel: notificationSoundModel
             ))
         }
         // review round 4, F15: without this, a notice that became pending while the window was
         // closed (or was pending before construction) would not be picked up until some later
         // popover open — mirrors `menuBar.onWillShowPopover` above.
         settingsWindowController.onWillShow = { [weak coordinator] in
-            Task { @MainActor in await coordinator?.refreshPendingNotice() }
+            Task { @MainActor in
+                await coordinator?.refreshPendingNotice()
+                await notificationSoundModel.refresh()
+            }
         }
         // round 6, RD6-11: a rejected value left in a field from a PRIOR visit (never validly
         // committed, so the stored rhythm itself was untouched) must not still be showing, with its
@@ -185,7 +236,8 @@ enum AppComposition {
         // a ⌘, key equivalent on `NSApp.mainMenu` is unreachable (FocusBar is not the active app).
         let openSettingsAction: () -> Void = { [weak settingsWindowController] in settingsWindowController?.show() }
         menuBar.setPopoverContent(PopoverView(
-            controller: controller, persistence: coordinator, onOpenSettings: openSettingsAction
+            controller: controller, persistence: coordinator, notePrompt: notePrompt,
+            enrichmentStore: resolvedEnrichmentStore, onOpenSettings: openSettingsAction
         ))
 
         return PersistenceWiring(
@@ -225,11 +277,13 @@ enum AppComposition {
     @MainActor
     static func completeLaunchWiring(
         controller: SessionController, menuBar: MenuBarController, store: any SessionStoring,
-        settingsStore: (any SettingsStoring)?, storeIsDurable: Bool,
+        settingsStore: (any SettingsStoring)?, enrichmentStore: (any SessionEnrichmentStoring)? = nil,
+        storeIsDurable: Bool,
         coordinator: SessionPersistenceCoordinator, restoreTask: Task<Void, Never>
     ) async -> LaunchTail {
         let wiring = await wirePersistence(
             controller: controller, menuBar: menuBar, store: store, settingsStore: settingsStore,
+            enrichmentStore: enrichmentStore,
             storeIsDurable: storeIsDurable, coordinator: coordinator, restoreTask: restoreTask
         )
         let target = installAppMenu(windowController: wiring.settingsWindowController)
@@ -380,7 +434,7 @@ enum AppComposition {
     /// unsandboxed test host, i.e. outside any container and in a user-visible, shared-by-default
     /// location — the exact thing AC-08 forbids (review 2026-08-05 round 2, F27).
     static func makeStoreContainer(url: URL? = nil) throws -> ResolvedStore {
-        let schema = Schema(versionedSchema: SchemaV2.self)
+        let schema = Schema(versionedSchema: SchemaV3.self)
         let onDisk: ModelContainer? = if let url {
             try? ModelContainer(
                 for: schema,
@@ -416,8 +470,11 @@ enum AppComposition {
     /// `CompositionSettingsWiringTests.launchProductionStoreWiringSharesOnePhysicalContainer`
     /// (renamed round 14; this citation itself went stale for one round — R14's own comment still
     /// named the pre-rename `makeStoresSharesOnePhysicalContainer`, review round 15, stage-2).
-    static func makeStores(from resolved: ResolvedStore) -> (session: SessionStore, settings: SettingsStore) {
-        (SessionStore(container: resolved.container), SettingsStore(container: resolved.container))
+    static func makeStores(from resolved: ResolvedStore) -> (session: SessionStore, settings: SettingsStore, enrichment: SessionEnrichmentStore) {
+        (
+            SessionStore(container: resolved.container), SettingsStore(container: resolved.container),
+            SessionEnrichmentStore(container: resolved.container)
+        )
     }
 
     /// Resolves the physical store and builds both storage adapters + the coordinator from it —
@@ -477,14 +534,14 @@ enum AppComposition {
     static func resolveLaunchStores(
         controller: SessionController, url: URL? = nil
     ) -> (
-        resolved: ResolvedStore, stores: (session: SessionStore, settings: SettingsStore),
+        resolved: ResolvedStore, stores: (session: SessionStore, settings: SettingsStore, enrichment: SessionEnrichmentStore),
         coordinator: SessionPersistenceCoordinator
     )? {
         guard let resolved = try? makeStoreContainer(url: url) else { return nil }
         let stores = makeStores(from: resolved)
         let coordinator = makePersistence(
             controller: controller, store: stores.session, settingsStore: stores.settings,
-            storeIsDurable: resolved.isDurable
+            enrichmentStore: stores.enrichment, storeIsDurable: resolved.isDurable
         )
         return (resolved, stores, coordinator)
     }
@@ -635,6 +692,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // immediately, skipping both the restore wait and `flushBeforeExit()` (review 2026-08-22,
         // F10). Publishing first closes it: the guard sees a real coordinator throughout.
         self.persistenceCoordinator = coordinator
+        // T14: registers NotificationManager + SoundPlayer as coordinator observers — synchronously,
+        // before the restore task below (and therefore before any tick can possibly fire), so
+        // neither can ever miss a live completion.
+        _ = AppComposition.wireNotificationAndSound(
+            coordinator: coordinator, controller: controller, enrichmentStore: stores.enrichment
+        )
         // The restore task itself is ALSO built and published synchronously here, before any
         // `await` — not only inside `wirePersistence` once it eventually returns (review round 2,
         // G5): `wirePersistence` is `async` (it awaits the settings-load read), so a ⌘Q landing
@@ -661,6 +724,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 menuBar: menuBar,
                 store: stores.session,
                 settingsStore: stores.settings,
+                enrichmentStore: stores.enrichment,
                 storeIsDurable: resolved.isDurable,
                 coordinator: coordinator,
                 restoreTask: restoreTask

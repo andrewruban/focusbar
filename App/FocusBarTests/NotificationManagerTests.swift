@@ -167,4 +167,26 @@ struct NotificationManagerTests {
 
         #expect(fake.addedRequests.count == 1)
     }
+
+    @Test("observe(_:_:_:) requests permission on a MANUAL (.command-origin) arrival at .focus (AC-10: lazy, at a focus start)")
+    func observeRequestsPermissionOnManualFocusStart() async throws {
+        let fake = FakeUserNotificationCentering()
+        let sut = NotificationManager(center: fake)
+
+        sut.observe(.focus(remaining: .seconds(1500)), nil, .command)
+        try await Task.sleep(for: .milliseconds(20))
+
+        #expect(fake.requestAuthorizationCallCount == 1)
+    }
+
+    @Test("observe(_:_:_:) does NOT request permission on a chained (.timer-origin) arrival at .focus — the manual start that began its chain already did")
+    func observeDoesNotRequestPermissionOnChainedFocusStart() async throws {
+        let fake = FakeUserNotificationCentering()
+        let sut = NotificationManager(center: fake)
+
+        sut.observe(.focus(remaining: .seconds(1500)), nil, .timer)
+        try await Task.sleep(for: .milliseconds(20))
+
+        #expect(fake.requestAuthorizationCallCount == 0)
+    }
 }

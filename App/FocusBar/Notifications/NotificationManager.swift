@@ -88,6 +88,13 @@ final class NotificationManager: NSObject {
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.currentActionableNotificationID = nil
+            // AC-10: "requested only at a focus start" — a MANUAL start (`.command`-origin arrival
+            // at `.focus`; a chained/auto-started one is `.timer`-origin and already covered by the
+            // manual start that began its chain). `requestPermissionIfNeeded()` is itself a one-shot
+            // no matter how many focuses this fires for.
+            if case .focus = state, origin == .command {
+                await self.requestPermissionIfNeeded()
+            }
             guard origin == .timer else { return }
             await self.handleLiveCompletion(resultingState: state)
         }
