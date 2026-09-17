@@ -299,13 +299,6 @@ ADR files live under `docs/features/session-flow/adr/NNNN-<title>.md`.
 
 ## 10. Quality requirements
 
-<!-- 🎯 Why: the QUALITY TREE — take a goal from §1 and break it into concrete leaves: tests,
-     metrics, configs, drills. ⭐ Without §10, §1 is a manifesto. With §10 each declaration maps
-     to something PROVABLE.
-     📋 Write: per §1 goal — When / Then / How-verify. Numbers from spec §6 NFR VERBATIM (don't
-     round ≤250ms to ≤300ms — that's a critic F6 hit).
-     📌 e.g. «p95 ≤ 500 ms on a block update, verified by a 100 req/s load test». -->
-
 **QG-1. Live-only signalling**
 - **When:** a focus or break's planned duration is reached while FocusBar is actively running (a
   live completion) — vs. a segment discovered already-complete via `reconcile()` on relaunch/wake
@@ -336,11 +329,6 @@ ADR files live under `docs/features/session-flow/adr/NNNN-<title>.md`.
 
 ## 11. Risks and technical debt
 
-<!-- 🎯 Why: ⭐ collects EVERYTHING that can break — not only the technical. Without §11 risks get
-     discussed at standups and lost; debt lives only in the head of whoever accepted it.
-     📋 Write: a risk/debt table — severity — mitigation — owner. Accepted debt in its own block.
-     📌 The first risk is often a product risk, not a technical one. That's normal. -->
-
 | Risk / debt | Severity | Mitigation | Owner |
 |---|---|---|---|
 | Whether `UNUserNotifications`/`NSSound` need a new App Sandbox entitlement in `project.yml` — the brownfield scan's "likely not" is inferred from Apple docs, not verified in this repo | Medium | Verify empirically against a signed build (`make run`) at the start of implementation, before any task assumes no entitlement change | Tech Lead |
@@ -360,11 +348,6 @@ migration-shape question is resolved by sad §2's hard constraint (additive-only
   and skippable, not a guaranteed capture mechanism.
 
 ## 12. Glossary
-
-<!-- 🎯 Why: ⭐ the DOMAIN GLOSSARY that ends arguments a year later («checkpoint — weekly or
-     biweekly? quarter — calendar or fiscal?»).
-     📋 Write: a term / meaning table. Business + technical terms mixed.
-     📌 e.g. «Lesson | a unit inside a course made of blocks (text, video)». -->
 
 | Term | Meaning |
 |---|---|
