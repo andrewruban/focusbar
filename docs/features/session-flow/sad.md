@@ -15,90 +15,111 @@ target_surfaces: []  # filled in §4 — subset of: backend-service | web-fronte
 
 ## 1. Introduction and goals
 
-<!-- 🎯 Why: durable memory of «what + the three dominant qualities + who cares». A year from
-     now nobody recalls which three qualities were critical for this system.
-     📋 Write: 1 ¶ intent + 3 lines of top-3 quality goals + a stakeholders table.
-     ¶4 is the override slot — critic `Override` resolutions emit «Decision override: <headline>
-     — rationale: <reason>» bullets here so downstream skills see the deliberate choice. -->
-
-**Intent.** <One paragraph from spec §2 Goals — what we're building and for whom.>
+**Intent.** FocusBar's timer currently runs silently and anonymously: a completed session goes
+unannounced unless the Engineer is watching the menu bar, and no session carries any memory of what
+it was for or what came of it. This feature closes that loop — actionable end-of-session
+notifications, a calm app-played sound with a mute, focus-intent capture with autocomplete over a
+capped local history, and a skippable post-session note — all built on the frozen `TimerEngine`
+without touching its public API (spec §3 Non-goals).
 
 **Top-3 quality goals (1-liners; full scenarios in §10):**
 
-1. <e.g. "Availability under partial failure of a downstream module">
-2. <e.g. "Read performance for the dashboard under data-scale growth">
-3. <e.g. "Recoverability with <30 min RTO">
+1. **Live-only signalling** — notifications and sound fire only for a live completion, never a
+   reconciled one (spec AC-08); a stale notification action is a no-op outside its own session
+   (AC-09).
+2. **Durability without loss** — a note or a history write survives a later re-reconcile of the same
+   session without being lost or overwritten (AC-13), within the existing ≤50ms write / ≤2KB
+   footprint budgets (spec §6).
+3. **Non-intrusiveness** — autocomplete suggestions render within ≤50ms of a keystroke (spec §6);
+   the note prompt is strictly passive and never steals window focus (spec §1 committed approach).
 
 **Stakeholders.**
 
 | Role | Interest | Sign-off owner? |
 |---|---|---|
-| <author role from glossary> | <feature usage> | No |
-| <consumer role from glossary> | <read usage> | No |
-| Tech Lead | SAD approval | Yes |
+| Engineer (spec CONTEXT glossary) | Uses focus intent, notifications, sound, notes daily | No |
+| Tech Lead | SAD approval, owns the persistence + composition-root decisions | Yes |
+| Security Lead | Confidential data classification (spec §6.1) — recent-task history + notes | No |
 
 <!-- Decision overrides (¶4) — populated by the critic resolution loop, empty otherwise. -->
 
 ## 2. Constraints
 
-<!-- 🎯 Why: §4 strategy only works when §2 has fixed WHAT IS ALREADY FIXED — stack, versions,
-     deadline, regulatory. This is an input, not an output.
-     📋 Write: four blocks — Technical / Organisational / Conventions / Regulatory.
-     📌 Pin versions («<datastore> 18», not «<datastore>»); «Q3 deadline — hard», not «ideally».
-     Never N/A — every feature inherits at least Conventions + Technical. -->
-
 **Technical.**
-- <Language + version>
-- <Framework(s) + version>
-- <Datastore(s) + version>
-- <Architecture convention — e.g. the layering style from the project convention file>
+- Swift 6, macOS 14.0+ minimum (SwiftData / Observation / Swift Testing requirement, unchanged).
+- SwiftUI + AppKit (menu bar / popover / settings window); no web views, no third-party dependencies.
+- SwiftData (`ModelContainer`), App Sandbox enabled, no network access (spec §3 Non-goal, N4).
+- Three-layer architecture, unchanged: `Packages/FocusCore` (frozen engine, no I/O) → `Packages/FocusData`
+  (SwiftData adapters implementing `FocusCore`'s ports) → `App/FocusBar` (composition root + UI). No
+  new dependency from `FocusCore` on SwiftData/AppKit/SwiftUI is permitted (CLAUDE.md).
+- **Hard schema constraint (verified against the running code, not assumed):** `SchemaV1.models` and
+  `SchemaV2.models` both reference the *same live* `StoredLiveSnapshot` / `StoredFocusSession` class —
+  not frozen per-version snapshots. This has been safe only because neither version has ever changed
+  an existing model's structure (`SchemaV1 → SchemaV2` added one wholly new type, `StoredSettings`,
+  with zero property changes to either pre-existing model). **`SchemaV3` must preserve this discipline:
+  every new need (note storage, recent-task history, the sound-mute preference) becomes a new `@Model`
+  type added to `SchemaV3.models`; none of it is added as a new column on `StoredSettings`,
+  `StoredFocusSession`, or `StoredLiveSnapshot`.** Violating this reopens the aliasing hazard for a
+  hash/version mismatch on every existing installed database.
+- All store writes go through `SessionPersistenceCoordinator` — the only path to either store
+  (CLAUDE.md); a write that bypasses it is a failure nothing counts.
 
 **Organisational.**
-- <Effort budget — e.g. 3 person-weeks>
-- <Deadline — e.g. 2026-Q3 hard>
-- <Team composition>
+- Solo/small-team pace (ROADMAP.md); this is the Month 4 (`v0.4.0`) milestone, no hard calendar
+  deadline beyond the monthly release cadence.
+- Tech Lead + Architect role held by the same person driving this SAD.
 
 **Conventions.**
-- <Link to the project's convention file>
-- <Naming, ID strategy, error-handling pattern>
+- `CLAUDE.md` (module boundaries, the `make test` gate, cite-by-symbol rule).
+- `docs/architecture-map.md` §Module inventory / §Conventions (stale on target-state details, but its
+  layering + ports/adapters convention still holds and is confirmed directly against source above).
+- The established "new capability = new port + new `FocusData` adapter, wired at
+  `AppComposition`" pattern (`Clock` → `SystemClock`; `SessionStoring` → `SessionStore`;
+  `SettingsStoring` → `SettingsStore`).
+- Single-assignment closure properties are a known sharp edge: `SessionController.onStateChange`,
+  `MenuBarController.onWillShowPopover` are each set exactly once today; a second unconditional
+  assignment silently overwrites the first (flagged by the brownfield scan — this constrains §4's
+  integration decision).
 
 **Regulatory / external.**
-- <e.g. data-retention / deletion behaviour per ADR-NNNN>
-- <e.g. applicable compliance controls, or N/A with a reason>
+- Spec §6.1: data classification **Confidential** (free-text task names + notes, on-device only,
+  never transmitted). Security review: N/A — no new authorization boundary, no new external
+  interface (spec §6.1).
 
 ## 3. Context and scope
 
-<!-- 🎯 Why: draws the SYSTEM BOUNDARY — who talks to it from outside, where the trust zone ends.
-     Without §3, §5 and §8 (authorization) blur — unclear what's «inside» vs «outside».
-     📋 Write: 2–3 sentences of business context + an external-systems table + a C4Context block.
-     📌 «External: none (deliberate, no third-party in v1)» is itself a decision worth stating.
-     Trust boundary — the line past which you don't trust data without checking it.
-     Never N/A — greenfield still draws the planned actors + external systems. -->
+FocusBar is a native macOS menu-bar focus timer used by one Engineer on one Mac. This feature adds
+the pieces that make a session's end and its content visible outside the app itself — a system
+notification with actions, an app-played sound, and locally-remembered task names — while staying
+fully offline (spec §3 Non-goal, N4: no network).
 
-<Business context in 2–3 sentences. What the system does for whom.>
-
-<!-- brownfield: <one-line scan summary> (or «N/A — greenfield repo» if no source existed) -->
+<!-- brownfield: verified against source — 3-layer stack (FocusCore engine / FocusData SwiftData
+     adapters / App composition root); no existing notification or sound subsystem; the only
+     external-facing surface this feature adds is macOS's own Notification Center. -->
 
 **External systems (in / out):**
 
 | Actor or system | Type | Interaction |
 |---|---|---|
-| <author role> | Person | <what they do> |
-| <external service> | System (internal/external) | <interaction> |
-| <identity provider> | System (external) | <provides auth tokens> |
+| Engineer | Person | Starts/runs focus sessions, types an optional intent, taps notification actions, types post-session notes |
+| macOS Notification Center | System (external — a separate OS process/service, not a library call) | FocusBar requests delivery of an actionable notification; the Engineer's tap on an action routes back into FocusBar |
+| macOS System Sounds | *Not modeled as a System* — a synchronous framework call (`NSSound`) within FocusBar's own process, not a separate system with its own lifecycle |
 
-**C4 Context (L1):** <!-- syntax → references/c4-mermaid-syntax.md. Real names, no <placeholder> stubs. -->
+**C4 Context (L1):**
 
 ```mermaid
 C4Context
-    title <feature> — System Context
+    title session-flow — System Context
 
-    Person(actor, "<Actor role>", "<intent>")
-    System(app, "<Our system>", "<one-sentence description>")
-    System_Ext(ext, "<External system>", "<one-sentence description>")
+    Person(engineer, "Engineer", "Runs focus sessions; reads/acts on notifications; types intent and notes")
 
-    Rel(actor, app, "<interaction>", "<protocol>")
-    Rel(app, ext, "<interaction>", "<protocol>")
+    System(focusbar, "FocusBar", "macOS menu-bar focus timer — this feature adds notifications, sound, intent history, and post-session notes")
+    System_Ext(notifCenter, "macOS Notification Center", "Delivers the actionable end-of-session notification; routes the Engineer's tapped action back to FocusBar")
+
+    Rel(engineer, focusbar, "Starts/runs sessions, types intent/notes, opens the popover", "local UI")
+    Rel(focusbar, notifCenter, "Requests delivery of an actionable notification", "UNUserNotificationCenter")
+    Rel(notifCenter, engineer, "Displays the notification", "system UI")
+    Rel(notifCenter, focusbar, "Delivers the tapped action", "UNUserNotificationCenter delegate callback")
 ```
 
 ## 4. Solution strategy
