@@ -13,11 +13,19 @@ protocol UserNotificationCentering: AnyObject {
     func currentAuthorizationStatus() async -> UNAuthorizationStatus
     func add(_ request: UNNotificationRequest) async throws
     func setNotificationCategories(_ categories: Set<UNNotificationCategory>)
+    /// Installs the delegate that receives a tapped action (review session-flow F3) — without this
+    /// seam, production had no way to assign `UNUserNotificationCenter.current().delegate`, so
+    /// `NotificationManager`'s `UNUserNotificationCenterDelegate` conformance below was never reached
+    /// by the OS; every AC-07/AC-09 test called `handleTappedAction` directly, masking the gap.
+    func setDelegate(_ delegate: (any UNUserNotificationCenterDelegate)?)
 }
 
 extension UNUserNotificationCenter: UserNotificationCentering {
     func currentAuthorizationStatus() async -> UNAuthorizationStatus {
         await notificationSettings().authorizationStatus
+    }
+    func setDelegate(_ delegate: (any UNUserNotificationCenterDelegate)?) {
+        self.delegate = delegate
     }
 }
 
@@ -40,6 +48,18 @@ final class NotificationManager: NSObject {
     /// The identifier of the notification currently eligible to issue a command, or `nil` — T5's
     /// staleness token (AC-09): a tap whose identifier doesn't match this is a no-op.
     private(set) var currentActionableNotificationID: String?
+
+    /// Bumped synchronously at the top of every `observe(_:_:_:)` call, before any `await` — the
+    /// async-ordering guard for `currentActionableNotificationID` (review session-flow F8). Two live
+    /// completions arriving close together each spawn an independent `Task`; both call
+    /// `handleLiveCompletion`, which awaits `center.currentAuthorizationStatus()` before assigning
+    /// the token, and those awaits can resume in EITHER order — without this guard, an OLDER
+    /// completion's delayed resume could overwrite the token with its own (now-superseded)
+    /// notification id, right after a NEWER completion had correctly set it, letting AC-09's stale
+    /// tap protection be defeated by exactly the kind of tap it exists to reject. Only the
+    /// invocation whose captured generation still matches this one, at the moment it is ready to
+    /// assign, is allowed to.
+    private var observationGeneration = 0
 
     static let startNextActionIdentifier = "session-flow.startNext"
     static let finishOvertimeActionIdentifier = "session-flow.finishOvertime"
@@ -75,7 +95,11 @@ final class NotificationManager: NSObject {
     func requestPermissionIfNeeded() async {
         guard !hasRequestedPermission else { return }
         hasRequestedPermission = true
-        _ = try? await center.requestAuthorization(options: [.alert, .sound])
+        // `.alert` only (review session-flow F11) — a delivered notification never carries its own
+        // sound (AC-11: the app plays it itself, via `SoundPlayer`, independently of delivery), so
+        // requesting `.sound` authorization surfaced an inert "Play sound for notifications" toggle
+        // in System Settings that described a capability the app never uses.
+        _ = try? await center.requestAuthorization(options: [.alert])
     }
 
     /// The coordinator's secondary-observer closure shape (T7). Unconditionally invalidates the
@@ -87,6 +111,11 @@ final class NotificationManager: NSObject {
     nonisolated func observe(_ state: TimerState, _ session: FocusSession?, _ origin: SessionController.StateChangeOrigin) {
         Task { @MainActor [weak self] in
             guard let self else { return }
+            // Bumped FIRST, synchronously, before any `await` below — see the property's own doc
+            // (F8) for why: this is what lets a later completion's assignment win over an earlier
+            // one's delayed resume, however the two `await`s actually interleave.
+            self.observationGeneration += 1
+            let generation = self.observationGeneration
             self.currentActionableNotificationID = nil
             // AC-10: "requested only at a focus start" — a MANUAL start (`.command`-origin arrival
             // at `.focus`; a chained/auto-started one is `.timer`-origin and already covered by the
@@ -96,7 +125,7 @@ final class NotificationManager: NSObject {
                 await self.requestPermissionIfNeeded()
             }
             guard origin == .timer else { return }
-            await self.handleLiveCompletion(resultingState: state)
+            await self.handleLiveCompletion(resultingState: state, generation: generation)
         }
     }
 
@@ -104,15 +133,22 @@ final class NotificationManager: NSObject {
     /// (AC-07). T5 (AC-07b): a `resultingState` that auto-start has already chained PAST — a
     /// running `.breakRunning`/`.focus`, not the waiting `.overtime`/`.awaitingNext` — still
     /// delivers, but informational-only, since there's nothing left for the Engineer to start.
-    func handleLiveCompletion(resultingState: TimerState) async {
+    ///
+    /// `generation`, `nil` by default (every existing direct-call test passes none, and behaves
+    /// exactly as before — always assigns): `observe` passes its own captured generation (F8), so
+    /// only the invocation still current when it's ready to assign the staleness token actually does.
+    func handleLiveCompletion(resultingState: TimerState, generation: Int? = nil) async {
         // AC-10: fresh on EVERY attempt — never gated on `hasRequestedPermission` or any cached
         // status, so a permission granted later (via System Settings, outside the app) resumes
         // delivery on the very next completion with no app-side reset.
         guard await center.currentAuthorizationStatus() == .authorized else { return }
         guard let (request, isActionable) = Self.makeRequest(for: resultingState) else { return }
         // `observe` already cleared this at the top of its own Task; only actionable requests
-        // re-arm it, one per live notification (T5, AC-09).
-        if isActionable { currentActionableNotificationID = request.identifier }
+        // re-arm it, one per live notification (T5, AC-09) — and only if no NEWER completion has
+        // started since this one's generation was captured (F8).
+        if isActionable, generation == nil || generation == observationGeneration {
+            currentActionableNotificationID = request.identifier
+        }
         try? await center.add(request)
     }
 

@@ -11,13 +11,20 @@ final class FakeUserNotificationCentering: UserNotificationCentering {
     var stubbedAuthorizationStatus: UNAuthorizationStatus = .authorized
     var stubbedRequestAuthorizationResult = true
     private(set) var requestAuthorizationCallCount = 0
+    private(set) var lastRequestedOptions: UNAuthorizationOptions?
     private(set) var addedRequests: [UNNotificationRequest] = []
     private(set) var registeredCategories: Set<UNNotificationCategory> = []
     private(set) var currentAuthorizationStatusCallCount = 0
+    private(set) var delegate: (any UNUserNotificationCenterDelegate)?
 
     func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool {
         requestAuthorizationCallCount += 1
+        lastRequestedOptions = options
         return stubbedRequestAuthorizationResult
+    }
+
+    func setDelegate(_ delegate: (any UNUserNotificationCenterDelegate)?) {
+        self.delegate = delegate
     }
 
     func currentAuthorizationStatus() async -> UNAuthorizationStatus {
@@ -51,7 +58,17 @@ struct NotificationManagerTests {
         #expect(fake.requestAuthorizationCallCount == 1)
     }
 
-    @Test("a live completion into .overtime requests delivery with the overtime category (Finish / Convert to Break)")
+    @Test("requestPermissionIfNeeded requests ONLY .alert — the app never lets a delivered notification carry its own sound (AC-11, review F11)")
+    func requestPermissionIfNeededRequestsAlertOnly() async {
+        let fake = FakeUserNotificationCentering()
+        let sut = NotificationManager(center: fake)
+
+        await sut.requestPermissionIfNeeded()
+
+        #expect(fake.lastRequestedOptions == [.alert], "requesting .sound authorization describes a capability the app never uses — SoundPlayer plays the sound itself, independently of delivery")
+    }
+
+    @Test("a live completion into .overtime requests delivery with the overtime category (Finish / Convert to Break), carrying no sound of its own (AC-11)")
     func overtimeCompletionRequestsOvertimeCategory() async {
         let fake = FakeUserNotificationCentering()
         let sut = NotificationManager(center: fake)
@@ -60,6 +77,7 @@ struct NotificationManagerTests {
 
         #expect(fake.addedRequests.count == 1)
         #expect(fake.addedRequests.first?.content.categoryIdentifier == "session-flow.overtime")
+        #expect(fake.addedRequests.first?.content.sound == nil, "review F12c: a delivered notification must never carry its own sound — SoundPlayer plays it separately")
     }
 
     @Test("a live completion into awaitingNext(.shortBreak) requests delivery with the awaiting-break category")

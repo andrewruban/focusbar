@@ -71,7 +71,10 @@ struct SessionStoringTests {
     @Test("exactly the four session/history notices are durable; the four settings-presets ones are memory-only")
     func isDurableClassifiesEveryCase() {
         let durable: Set<PendingNotice> = [.restoreBanner, .unrestorableState, .damagedHistory, .writeFailure]
-        let memoryOnly: Set<PendingNotice> = [.settingsWriteFailure, .corruptedSettings, .settingsUnreadable, .historyUnavailable]
+        let memoryOnly: Set<PendingNotice> = [
+            .settingsWriteFailure, .corruptedSettings, .settingsUnreadable, .historyUnavailable,
+            .enrichmentWriteFailure,
+        ]
         #expect(durable.union(memoryOnly) == Set(PendingNotice.allCases), "sanity: every case must be classified as exactly one or the other")
         for notice in durable {
             #expect(notice.isDurable, "\(notice) must be durable")

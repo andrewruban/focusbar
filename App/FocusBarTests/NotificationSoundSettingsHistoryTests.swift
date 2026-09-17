@@ -47,4 +47,18 @@ actor FakeHistoryEnrichmentStoring: SessionEnrichmentStoring {
         #expect(model.recentTaskNames == ["alpha", "gamma"])
         #expect(await store.removedNames == ["beta"])
     }
+
+    @Test("removeTaskName routes through the coordinator when one is supplied (review F7)")
+    func removeTaskNameRoutesThroughTheCoordinator() async {
+        let store = FakeHistoryEnrichmentStoring()
+        await store.setStubbedNames(["alpha", "beta"])
+        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), enrichmentStore: store)
+        let model = NotificationSoundSettingsModel(enrichmentStore: store, coordinator: coordinator)
+        await model.refresh()
+
+        await model.removeTaskName("beta")
+
+        #expect(model.recentTaskNames == ["alpha"])
+        #expect(coordinator.consecutiveEnrichmentWriteFailures == 0, "a successful write through the coordinator must not count as a failure")
+    }
 }

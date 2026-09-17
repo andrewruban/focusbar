@@ -7,7 +7,11 @@ import FocusData
 @MainActor
 final class SpySystemSoundPlaying: SystemSoundPlaying {
     private(set) var playCount = 0
-    func play() { playCount += 1 }
+    private(set) var playedSounds: [SystemSound] = []
+    func play(_ sound: SystemSound) {
+        playCount += 1
+        playedSounds.append(sound)
+    }
 }
 
 actor FakeSoundMuteStoring: SessionEnrichmentStoring {
@@ -31,7 +35,7 @@ actor FakeSoundMuteStoring: SessionEnrichmentStoring {
 @Suite("SoundPlayer")
 struct SoundPlayerTests {
 
-    @Test("a live completion into .overtime plays the sound")
+    @Test("a live completion into .overtime plays the focus-end sound")
     func overtimeCompletionPlays() async throws {
         let player = SpySystemSoundPlaying()
         let enrichmentStore = FakeSoundMuteStoring()
@@ -41,22 +45,25 @@ struct SoundPlayerTests {
         try await Task.sleep(for: .milliseconds(20))
 
         #expect(player.playCount == 1)
+        #expect(player.playedSounds == [.focusEnd])
     }
 
-    @Test("a live completion into awaitingNext plays the sound")
-    func awaitingNextCompletionPlays() async throws {
+    @Test("a live completion into awaitingNext(.shortBreak/.longBreak) — a focus ending — plays the focus-end sound; into awaitingNext(.focus) — a break ending — plays the break-end sound (spec §8 OQ4, AC-11)")
+    func awaitingNextCompletionPlaysTheMatchingSound() async throws {
         let player = SpySystemSoundPlaying()
         let enrichmentStore = FakeSoundMuteStoring()
         let sut = SoundPlayer(player: player, enrichmentStore: enrichmentStore)
 
         sut.observe(.awaitingNext(next: .shortBreak), nil, .timer)
+        sut.observe(.awaitingNext(next: .longBreak), nil, .timer)
+        sut.observe(.awaitingNext(next: .focus), nil, .timer)
         try await Task.sleep(for: .milliseconds(20))
 
-        #expect(player.playCount == 1)
+        #expect(player.playedSounds == [.focusEnd, .focusEnd, .breakEnd])
     }
 
-    @Test("an auto-start-chained completion (into .breakRunning or .focus) still plays the sound — independent of any notification (AC-11)")
-    func autoStartChainedCompletionStillPlays() async throws {
+    @Test("an auto-start-chained completion still plays the sound, matching which segment actually ended — .breakRunning (a focus ended) plays focus-end, .focus (a break ended) plays break-end — independent of any notification (AC-11)")
+    func autoStartChainedCompletionPlaysTheMatchingSound() async throws {
         let player = SpySystemSoundPlaying()
         let enrichmentStore = FakeSoundMuteStoring()
         let sut = SoundPlayer(player: player, enrichmentStore: enrichmentStore)
@@ -66,6 +73,7 @@ struct SoundPlayerTests {
         try await Task.sleep(for: .milliseconds(20))
 
         #expect(player.playCount == 2)
+        #expect(player.playedSounds == [.focusEnd, .breakEnd])
     }
 
     @Test("muted silences the sound entirely")

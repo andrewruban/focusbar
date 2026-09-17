@@ -8,13 +8,23 @@ import FocusData
 /// inject a fake instead of the real system sound (which would audibly play during a test run).
 @MainActor
 protocol SystemSoundPlaying {
-    func play()
+    func play(_ sound: SystemSound)
+}
+
+/// The two built-in macOS System Sounds this feature uses (spec §8 OQ4, resolved default) — a
+/// focus ending plays a different sound from a break ending, matching R16's "sounds matching the
+/// state". Named after the completion they announce, not the system sound name, so the mapping
+/// lives in one place (`SoundPlayer.completionSound(for:)`) rather than being re-derived at each
+/// call site.
+enum SystemSound: String {
+    case focusEnd = "Glass"
+    case breakEnd = "Pop"
 }
 
 /// The real adapter: a calm, built-in system sound (AC-11).
 struct NSSoundPlayer: SystemSoundPlaying {
-    func play() {
-        NSSound(named: "Glass")?.play()
+    func play(_ sound: SystemSound) {
+        NSSound(named: sound.rawValue)?.play()
     }
 }
 
@@ -39,26 +49,36 @@ final class SoundPlayer {
     /// manually-issued `finishOvertime`/`convertToBreak` is the Engineer's own action, not a
     /// segment boundary, and must not sound again for the same focus).
     nonisolated func observe(_ state: TimerState, _ session: FocusSession?, _ origin: SessionController.StateChangeOrigin) {
-        guard origin == .timer, Self.isCompletionBoundary(state) else { return }
+        guard origin == .timer, let sound = Self.completionSound(for: state) else { return }
         Task { @MainActor [weak self] in
-            await self?.playIfNotMuted()
+            await self?.playIfNotMuted(sound)
         }
     }
 
     /// A segment reaching `.overtime` or `.awaitingNext` (the two "waiting for the Engineer" cases)
     /// and `.breakRunning`/`.focus` reached via auto-start (AC-07b's own chained boundary — the
     /// sound plays exactly where an informational notification would, per Flow 1) are all live
-    /// completions. `.idle` and `.paused` are not.
-    private nonisolated static func isCompletionBoundary(_ state: TimerState) -> Bool {
+    /// completions; `.idle` and `.paused` are not (`nil`). Which sound plays mirrors
+    /// `NotificationManager.makeRequest(for:)`'s own state→copy mapping: a FOCUS ending (`.overtime`,
+    /// `.awaitingNext(.shortBreak/.longBreak)`, or auto-start chaining into `.breakRunning`) plays
+    /// `.focusEnd`; a BREAK ending (`.awaitingNext(.focus)`, or auto-start chaining into `.focus`)
+    /// plays `.breakEnd` (review session-flow F6 — both used to play the same sound).
+    private nonisolated static func completionSound(for state: TimerState) -> SystemSound? {
         switch state {
-        case .overtime, .awaitingNext, .breakRunning, .focus: return true
-        case .idle, .paused: return false
+        case .overtime, .breakRunning: return .focusEnd
+        case .awaitingNext(let next):
+            switch next {
+            case .shortBreak, .longBreak: return .focusEnd
+            case .focus: return .breakEnd
+            }
+        case .focus: return .breakEnd
+        case .idle, .paused: return nil
         }
     }
 
-    private func playIfNotMuted() async {
+    private func playIfNotMuted(_ sound: SystemSound) async {
         let muted = (try? await enrichmentStore.loadSoundMuted()) ?? false
         guard !muted else { return }
-        player.play()
+        player.play(sound)
     }
 }

@@ -21,6 +21,19 @@ actor FakeMuteEnrichmentStoring: SessionEnrichmentStoring {
     func setStubbedMuted(_ value: Bool) { stubbedMuted = value }
 }
 
+private struct StubError: Error {}
+
+/// Always throws on `saveSoundMuted` — the silent-fail regression test (review F9).
+actor ThrowingMuteEnrichmentStoring: SessionEnrichmentStoring {
+    func attachNote(_ text: String?, to sessionID: UUID) async throws {}
+    func noteResolutionStatus(for sessionID: UUID) async throws -> Bool { false }
+    func recentTaskNames() async throws -> [String] { [] }
+    func recordTaskName(_ name: String) async throws {}
+    func removeTaskName(_ name: String) async throws {}
+    func loadSoundMuted() async throws -> Bool { false }
+    func saveSoundMuted(_ muted: Bool) async throws { throw StubError() }
+}
+
 @MainActor
 final class FakeMuteNotificationCentering: UserNotificationCentering {
     var stubbedStatus: UNAuthorizationStatus = .authorized
@@ -28,6 +41,7 @@ final class FakeMuteNotificationCentering: UserNotificationCentering {
     func currentAuthorizationStatus() async -> UNAuthorizationStatus { stubbedStatus }
     func add(_ request: UNNotificationRequest) async throws {}
     func setNotificationCategories(_ categories: Set<UNNotificationCategory>) {}
+    func setDelegate(_ delegate: (any UNUserNotificationCenterDelegate)?) {}
 }
 
 /// T12 (AC-10/AC-11): the mute toggle round-trip, and the declined-permission notice.
@@ -84,6 +98,29 @@ final class FakeMuteNotificationCentering: UserNotificationCentering {
 
         #expect(model.isNotificationPermissionDeclined == true)
         #expect(NotificationSoundSettingsModel.declinedPermissionGuidance.lowercased().contains("system settings"))
+    }
+
+    @Test("a failed write leaves the displayed mute state UNCHANGED — never falsely confirms a mute that didn't land (review F9)")
+    func failedWriteLeavesDisplayedStateUnchanged() async {
+        let enrichmentStore = ThrowingMuteEnrichmentStoring()
+        let model = NotificationSoundSettingsModel(enrichmentStore: enrichmentStore)
+
+        await model.setSoundMuted(true)
+
+        #expect(model.soundMuted == false, "a throwing write must not be reported as having landed")
+    }
+
+    @Test("setSoundMuted routes through the coordinator when one is supplied, and a failed write is counted (review F7)")
+    func setSoundMutedRoutesThroughTheCoordinatorAndCountsAFailure() async {
+        let enrichmentStore = ThrowingMuteEnrichmentStoring()
+        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), enrichmentStore: enrichmentStore)
+        let model = NotificationSoundSettingsModel(enrichmentStore: enrichmentStore, coordinator: coordinator)
+
+        await model.setSoundMuted(true)
+
+        #expect(model.soundMuted == false)
+        #expect(coordinator.consecutiveEnrichmentWriteFailures == 1)
+        #expect(coordinator.pendingNotice == .enrichmentWriteFailure)
     }
 
     @Test("no notification center supplied (a view built without it) never claims declined")

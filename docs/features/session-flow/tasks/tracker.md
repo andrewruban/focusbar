@@ -12,7 +12,7 @@
 | T5 | NotificationManager: staleness + collision | app | Andrii R | M | T4 | done |
 | T6 | SoundPlayer | infra | Andrii R | S | T2 | done |
 | T7 | Coordinator sole-owner + fan-out | app | Andrii R | M | — | done |
-| T8 | Coordinator dispatcher tests | tests | Andrii R | S | T7 | todo |
+| T8 | Coordinator dispatcher tests | tests | Andrii R | S | T7 | done |
 | T9 | Autocomplete UI | ui | Andrii R | M | T2 | done |
 | T10 | Note-prompt UI | ui | Andrii R | M | T2 | done |
 | T11 | History removal UI | ui | Andrii R | S | T2 | done |

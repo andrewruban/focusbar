@@ -47,31 +47,42 @@ struct StorageBudgetTests {
     /// whole file by a small record count charges every record for fixed overhead (~17 KB/record
     /// at n=200). Filling a warm store and measuring the delta over the next batch is what "per-
     /// record storage growth" in spec §6 actually means.
-    @Test("a completed session costs ≤ 2 KB on disk at the 200-character title bound (spec §6)")
+    @Test("a completed session costs ≤ 2 KB on disk at the 200-character title AND a 200-character note (spec §6)")
     func perRecordStorageGrowth() async throws {
         let (store, dir) = try makeOnDiskStore()
         defer { try? FileManager.default.removeItem(at: dir) } // review round 11, R11-9
         let title = String(repeating: "t", count: 200)   // the spec's stated bound
+        let note = String(repeating: "n", count: 200)    // review F13: the note lives in its own
+                                                          // StoredSessionNote row — the title-only
+                                                          // measurement this test used to take did
+                                                          // not cover it.
+        // A second container at the SAME url (SwiftData tolerates more than one over one file,
+        // per `AppComposition.makeStores`'s own doc) — `makeOnDiskStore()` returns only the
+        // `SessionStore` side.
+        let enrichmentStore = SessionEnrichmentStore(container: try makeStoreContainer(at: dir.appendingPathComponent("store.sqlite")))
 
-        // Warm-up: absorb the fixed page/WAL overhead.
+        // Warm-up: absorb the fixed page/WAL overhead — each session also carries a note, matching
+        // the measured batch below, so the baseline already reflects both tables' fixed cost.
         for _ in 0..<500 {
-            try await store.recordCompletedFocus(makeFocusSession(id: UUID(), title: title),
-                                                 advancingTo: makeSnapshot())
+            let id = UUID()
+            try await store.recordCompletedFocus(makeFocusSession(id: id, title: title), advancingTo: makeSnapshot())
+            try await enrichmentStore.attachNote(note, to: id)
         }
         let baseline = storeFileSize(dir)
 
         let measured = 1000
         for _ in 0..<measured {
-            try await store.recordCompletedFocus(makeFocusSession(id: UUID(), title: title),
-                                                 advancingTo: makeSnapshot())
+            let id = UUID()
+            try await store.recordCompletedFocus(makeFocusSession(id: id, title: title), advancingTo: makeSnapshot())
+            try await enrichmentStore.attachNote(note, to: id)
         }
         let perRecord = Double(storeFileSize(dir) - baseline) / Double(measured)
         let perRecordIncludingJournal = Double(directorySize(dir) - baseline) / Double(measured)
-        print("per-record: \(Int(perRecord)) bytes retained, \(Int(perRecordIncludingJournal)) bytes including journal")
+        print("per-record (session + 200-char note): \(Int(perRecord)) bytes retained, \(Int(perRecordIncludingJournal)) bytes including journal")
 
         #expect(try await store.loadHistory().sessions.count == 1500)
         #expect(perRecord <= 2048,
-                "spec §6 budgets ≤ 2 KB per completed session at a 200-char title; measured \(Int(perRecord)) bytes")
+                "spec §6 budgets ≤ 2 KB per completed session incl. its note at a 200-char title/note; measured \(Int(perRecord)) bytes")
     }
 
     /// The existing benchmark timed a raw ModelContext, so it did not guard the port's real write

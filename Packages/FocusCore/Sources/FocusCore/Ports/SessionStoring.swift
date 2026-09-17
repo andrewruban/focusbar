@@ -92,20 +92,28 @@ public enum PendingNotice: Sendable, Hashable, CaseIterable {
     /// different failure with a different truth (spec §1: "the gap is misattribution, not
     /// silence").
     case historyUnavailable
+    /// session-flow (review F7): a note-attach, sound-mute, or recent-task-history write that could
+    /// not be made durable — distinct from `writeFailure` (the session-snapshot one) and
+    /// `settingsWriteFailure` (the rhythm one), so a broken enrichment write is never read as, and
+    /// never masks, either of those. Memory-only, same shape as the three settings-presets notices
+    /// above: `SessionEnrichmentStoring` has no notice column of its own.
+    case enrichmentWriteFailure
 
     /// Whether a `SessionStoring` conformer is expected to durably record this flag across a
     /// relaunch (review round 17, stage-2). `SessionStore` (`FocusData`) durably backs only the
-    /// first four cases above; the remaining four (settings-presets T6/T7/T8) are memory-only for
-    /// this launch by design (ADR-0005's "degrade to in-memory for this session" — there is no
-    /// column for them on the stored row, and `setNoticePending` documents itself as a deliberate
-    /// no-op there). A caller must not treat `setNoticePending`'s non-throwing return as proof of
-    /// durability for a notice where this is `false` — `SessionPersistenceCoordinator.queueNotice`
+    /// first four cases above; the remaining five (settings-presets T6/T7/T8, session-flow F7) are
+    /// memory-only for this launch by design (ADR-0005's "degrade to in-memory for this session" —
+    /// there is no column for them on the stored row, and `setNoticePending` documents itself as a
+    /// deliberate no-op there). A caller must not treat `setNoticePending`'s non-throwing return as
+    /// proof of durability for a notice where this is `false` — `SessionPersistenceCoordinator.queueNotice`
     /// checks this before ever calling `setNoticePending`, rather than relying on every future call
-    /// site remembering which four are which.
+    /// site remembering which ones are which.
     public var isDurable: Bool {
         switch self {
         case .restoreBanner, .unrestorableState, .damagedHistory, .writeFailure: return true
-        case .settingsWriteFailure, .corruptedSettings, .settingsUnreadable, .historyUnavailable: return false
+        case .settingsWriteFailure, .corruptedSettings, .settingsUnreadable, .historyUnavailable,
+             .enrichmentWriteFailure:
+            return false
         }
     }
 }

@@ -156,7 +156,7 @@ public actor SessionStore: SessionStoring {
             // 2026-08-22, F15 — a prior version of this comment claimed it never did). This `break`
             // is a defensive backstop, not evidence the case is unreachable.
             break
-        case .historyUnavailable:
+        case .historyUnavailable, .enrichmentWriteFailure:
             // Same shape: `setNoticePending` early-returns before this ever runs; kept as a
             // defensive backstop.
             break

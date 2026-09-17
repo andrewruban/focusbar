@@ -202,7 +202,10 @@ struct FocusPickerView: View {
 /// is the correct degraded behavior, not a crash.
 struct NoOpSessionEnrichmentStoring: SessionEnrichmentStoring {
     func attachNote(_ text: String?, to sessionID: UUID) async throws {}
-    func noteResolutionStatus(for sessionID: UUID) async throws -> Bool { false }
+    /// `true` — nothing here can ever store a note, so there is nothing to prompt for; `false`
+    /// (review session-flow F10) left every session permanently "unresolved", producing a note
+    /// prompt neither Save nor Skip could ever dismiss wherever this no-op is the resolved store.
+    func noteResolutionStatus(for sessionID: UUID) async throws -> Bool { true }
     func recentTaskNames() async throws -> [String] { [] }
     func recordTaskName(_ name: String) async throws {}
     func removeTaskName(_ name: String) async throws {}

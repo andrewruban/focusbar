@@ -4,6 +4,35 @@ import UserNotifications
 import FocusCore
 @testable import FocusBar
 
+/// Lets a test control the ORDER two concurrent `currentAuthorizationStatus()` calls resolve in —
+/// the async-ordering race regression test (review F8) needs to hold an earlier call's authorization
+/// check suspended while a later one resolves immediately, then release the earlier one afterwards.
+@MainActor
+final class OrderControllableNotificationCentering: UserNotificationCentering {
+    /// When `true` (the default), every call resolves immediately with `.authorized`. Set to
+    /// `false` before a call that should hang until `releaseOldest()` is called.
+    var releaseAutomatically = true
+    private var pendingContinuations: [CheckedContinuation<UNAuthorizationStatus, Never>] = []
+    private(set) var addedRequests: [UNNotificationRequest] = []
+
+    func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool { true }
+
+    func currentAuthorizationStatus() async -> UNAuthorizationStatus {
+        if releaseAutomatically { return .authorized }
+        return await withCheckedContinuation { pendingContinuations.append($0) }
+    }
+
+    func add(_ request: UNNotificationRequest) async throws { addedRequests.append(request) }
+    func setNotificationCategories(_ categories: Set<UNNotificationCategory>) {}
+    func setDelegate(_ delegate: (any UNUserNotificationCenterDelegate)?) {}
+
+    /// Resumes the OLDEST still-suspended `currentAuthorizationStatus()` call with `.authorized`.
+    func releaseOldest() {
+        guard !pendingContinuations.isEmpty else { return }
+        pendingContinuations.removeFirst().resume(returning: .authorized)
+    }
+}
+
 /// T5 (AC-07b, AC-09): the auto-start-chained informational branch, and the stale-action no-op.
 @MainActor
 @Suite("NotificationManager — staleness + informational branch (T5)")
@@ -120,6 +149,26 @@ struct NotificationManagerStalenessTests {
         #expect(firstID != secondID)
         sut.handleTappedAction(notificationID: firstID, actionIdentifier: NotificationManager.startNextActionIdentifier)
         #expect(sut.currentActionableNotificationID == secondID, "the stale (first) tap must not have cleared the SECOND, still-current token")
+    }
+
+    @Test("an OLDER live completion's delayed authorization check can never overwrite a NEWER completion's staleness token (review F8: async-ordering guard)")
+    func olderDelayedCompletionNeverClobbersNewerToken() async throws {
+        let fake = OrderControllableNotificationCentering()
+        let sut = NotificationManager(center: fake)
+
+        fake.releaseAutomatically = false
+        sut.observe(.awaitingNext(next: .shortBreak), nil, .timer) // completion #1 — its authorization check hangs
+        try await Task.sleep(for: .milliseconds(20))
+
+        fake.releaseAutomatically = true
+        sut.observe(.awaitingNext(next: .focus), nil, .timer) // completion #2 — resolves immediately, sets the token
+        try await Task.sleep(for: .milliseconds(20))
+        let newerID = try #require(sut.currentActionableNotificationID)
+
+        fake.releaseOldest() // let completion #1's authorization check finally resolve
+        try await Task.sleep(for: .milliseconds(20))
+
+        #expect(sut.currentActionableNotificationID == newerID, "the older, just-resolved completion must not overwrite the newer, still-current token")
     }
 
     @Test("tapping an informational notification's (nonexistent) action is a no-op — there is no token to match")

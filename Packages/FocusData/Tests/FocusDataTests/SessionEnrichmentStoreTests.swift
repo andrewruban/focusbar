@@ -15,12 +15,20 @@ struct SessionEnrichmentStoreTests {
         #expect(try await store.noteResolutionStatus(for: UUID()) == false)
     }
 
-    @Test("attaching a note text marks the session resolved and the text round-trips")
+    @Test("attaching a note text marks the session resolved and the ACTUAL TEXT round-trips onto the stored row")
     func attachNoteResolvesAndRoundTrips() async throws {
-        let store = SessionEnrichmentStore(container: try makeTestStoreContainer())
+        let container = try makeTestStoreContainer()
+        let store = SessionEnrichmentStore(container: container)
         let id = UUID()
         try await store.attachNote("shipped the thing", to: id)
         #expect(try await store.noteResolutionStatus(for: id) == true)
+
+        // review F12d: `noteResolutionStatus` alone is also satisfied by a nil (skip) note — it
+        // proves resolution, not that the TEXT itself round-tripped. Read the row back directly, the
+        // same way `saveSoundMutedRoundTripsOnOneRow` below verifies its own round-trip.
+        let context = ModelContext(container)
+        let rows = try context.fetch(FetchDescriptor<StoredSessionNote>(predicate: #Predicate { $0.id == id }))
+        #expect(rows.first?.noteText == "shipped the thing", "the exact text attached must be what is stored, not merely SOME text")
     }
 
     @Test("attaching nil (skip) still marks the session resolved")
@@ -79,6 +87,22 @@ struct SessionEnrichmentStoreTests {
         try await store.recordTaskName("gamma")
         try await store.removeTaskName("beta")
         #expect(try await store.recentTaskNames() == ["gamma", "alpha"])
+    }
+
+    @Test("removeTaskName leaves every already-recorded session's own title unchanged (AC-05, review F12b)")
+    func removeTaskNameLeavesRecordedSessionTitlesUnchanged() async throws {
+        let container = try makeTestStoreContainer()
+        let enrichmentStore = SessionEnrichmentStore(container: container)
+        let sessionStore = SessionStore(container: container)
+        try await enrichmentStore.recordTaskName("beta")
+
+        try await sessionStore.recordCompletedFocus(
+            makeFocusSession(id: UUID(), title: "beta"), advancingTo: makeSnapshot()
+        )
+        try await enrichmentStore.removeTaskName("beta")
+
+        let history = try await sessionStore.loadHistory()
+        #expect(history.sessions.first?.title == "beta", "removing a history ENTRY must never touch an already-recorded session's own title")
     }
 
     // MARK: loadSoundMuted / saveSoundMuted

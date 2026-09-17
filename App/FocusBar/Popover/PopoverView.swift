@@ -65,8 +65,10 @@ struct PopoverView: View {
     /// accepts an override duration when called directly (the pre-existing AC-08 test proved only
     /// that, tautologically, per its own flagged comment — the picker itself never called it).
     var focusPicker: FocusPickerView {
-        FocusPickerView(storedFocusDuration: controller.lastAppliedSettings?.focusDuration) { duration, title in
-            controller.start(focusDuration: duration, title: title)
-        }
+        FocusPickerView(
+            storedFocusDuration: controller.lastAppliedSettings?.focusDuration,
+            onStart: { duration, title in controller.start(focusDuration: duration, title: title) },
+            enrichmentStore: enrichmentStore ?? NoOpSessionEnrichmentStoring()
+        )
     }
 }

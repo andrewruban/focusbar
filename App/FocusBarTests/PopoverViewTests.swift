@@ -3,7 +3,19 @@ import Foundation
 import AppKit
 import SwiftUI
 import FocusCore
+import FocusData
 @testable import FocusBar
+
+private actor StubEnrichmentStoring: SessionEnrichmentStoring {
+    var stubbedNames: [String] = []
+    func attachNote(_ text: String?, to sessionID: UUID) async throws {}
+    func noteResolutionStatus(for sessionID: UUID) async throws -> Bool { true }
+    func recentTaskNames() async throws -> [String] { stubbedNames }
+    func recordTaskName(_ name: String) async throws {}
+    func removeTaskName(_ name: String) async throws {}
+    func loadSoundMuted() async throws -> Bool { false }
+    func saveSoundMuted(_ muted: Bool) async throws {}
+}
 
 /// T8/T14 — the popover's focus picker (review round 3, H8: AC-08's "the next focus is offered
 /// the stored focus duration again" reached no production code — `FocusPickerView.quickPicks` was
@@ -94,6 +106,47 @@ struct PopoverViewTests {
         let withPrimaryAction = withButton.fittingSize.height
 
         #expect(withPrimaryAction > baseline, "the stored-duration primary button must actually render, not just be reachable in code")
+    }
+
+    @Test("the injected enrichmentStore reaches the embedded focus picker, not the NoOp default (review F1 — AC-03 was dead-wired in production)")
+    func injectedEnrichmentStoreReachesTheFocusPicker() {
+        let controller = SessionController(clock: TestClock())
+        let store = StubEnrichmentStoring()
+        let popover = PopoverView(controller: controller, enrichmentStore: store)
+
+        #expect(popover.focusPicker.enrichmentStore is StubEnrichmentStoring, "PopoverView.focusPicker must forward the real store, not fall back to NoOpSessionEnrichmentStoring")
+    }
+
+    @Test("with no enrichmentStore supplied, the focus picker falls back to the NoOp store — never a crash")
+    func noEnrichmentStoreFallsBackToNoOp() {
+        let controller = SessionController(clock: TestClock())
+        let popover = PopoverView(controller: controller)
+
+        #expect(popover.focusPicker.enrichmentStore is NoOpSessionEnrichmentStoring)
+    }
+}
+
+/// review F2 (AC-01/AC-14): the running focus's typed-or-inherited intent must actually render in
+/// the popover, not just be tracked on `SessionController.displayedIntent`.
+@MainActor
+@Suite("PopoverView — displayed intent (AC-01/AC-14, review F2)")
+struct PopoverViewDisplayedIntentTests {
+
+    @Test("a running focus with an intent renders taller than one without — the intent actually shows")
+    func displayedIntentRendersWhenPresent() {
+        let withoutIntent = SessionController(clock: TestClock())
+        withoutIntent.start(focusDuration: .seconds(1500), title: nil)
+        let withoutIntentView = NSHostingView(rootView: PopoverView(controller: withoutIntent))
+        withoutIntentView.layout()
+        let baseline = withoutIntentView.fittingSize.height
+
+        let withIntent = SessionController(clock: TestClock())
+        withIntent.start(focusDuration: .seconds(1500), title: "deep-work block")
+        let withIntentView = NSHostingView(rootView: PopoverView(controller: withIntent))
+        withIntentView.layout()
+        let withIntentHeight = withIntentView.fittingSize.height
+
+        #expect(withIntentHeight > baseline, "the running focus's intent must actually render, not just be reachable in code")
     }
 }
 

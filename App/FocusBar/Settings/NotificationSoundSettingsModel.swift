@@ -15,6 +15,10 @@ final class NotificationSoundSettingsModel {
     /// then leaves `isNotificationPermissionDeclined` at its safe default (`false`): absence of
     /// information is never presented as a declined permission.
     private let notificationCenter: (any UserNotificationCentering)?
+    /// Routes the mute-save and history-removal writes through the coordinator (review session-flow
+    /// F7) — same reasoning and same optional-with-nil-default pattern as `NotePromptModel`'s own
+    /// `coordinator`; `wirePersistence` (T14) always supplies a real one.
+    private let coordinator: SessionPersistenceCoordinator?
 
     /// Most-recent-first, ≤20 — loaded via `refresh()`. View-read, not `@ObservationIgnored`.
     private(set) var recentTaskNames: [String] = []
@@ -25,9 +29,13 @@ final class NotificationSoundSettingsModel {
 
     var isNotificationPermissionDeclined: Bool { notificationAuthorizationStatus == .denied }
 
-    init(enrichmentStore: any SessionEnrichmentStoring, notificationCenter: (any UserNotificationCentering)? = nil) {
+    init(
+        enrichmentStore: any SessionEnrichmentStoring, notificationCenter: (any UserNotificationCentering)? = nil,
+        coordinator: SessionPersistenceCoordinator? = nil
+    ) {
         self.enrichmentStore = enrichmentStore
         self.notificationCenter = notificationCenter
+        self.coordinator = coordinator
     }
 
     /// Called when the settings window opens/resyncs (mirrors `SettingsFormModel.resyncFromController`).
@@ -42,17 +50,30 @@ final class NotificationSoundSettingsModel {
         }
     }
 
-    /// AC-11: round-trips through `SessionEnrichmentStoring`.
+    /// AC-11: round-trips through `SessionEnrichmentStoring` — routed through the coordinator when
+    /// one is supplied (F7). Only assigns the displayed `soundMuted` on a SUCCESSFUL write (review
+    /// session-flow F9): assigning unconditionally, as this used to, showed "muted" in Settings —
+    /// and kept `SoundPlayer` re-reading a store that still held the OLD value — even when the write
+    /// had failed, falsely confirming AC-11's "silences it for every future completion".
     func setSoundMuted(_ muted: Bool) async {
-        try? await enrichmentStore.saveSoundMuted(muted)
-        soundMuted = muted
+        let succeeded: Bool
+        if let coordinator {
+            succeeded = await coordinator.saveSoundMuted(muted)
+        } else {
+            succeeded = (try? await enrichmentStore.saveSoundMuted(muted)) != nil
+        }
+        if succeeded { soundMuted = muted }
     }
 
     /// Removes exactly the one named entry (AC-05) — every other entry, and every already-recorded
     /// session's own title, is unaffected (the store's own contract; this only re-reads the list
-    /// after).
+    /// after). Routed through the coordinator when one is supplied (F7).
     func removeTaskName(_ name: String) async {
-        try? await enrichmentStore.removeTaskName(name)
+        if let coordinator {
+            await coordinator.removeTaskName(name)
+        } else {
+            try? await enrichmentStore.removeTaskName(name)
+        }
         await refresh()
     }
 }

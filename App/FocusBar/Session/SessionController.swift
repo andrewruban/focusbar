@@ -574,10 +574,14 @@ final class SessionController {
             if newCase == .focus { currentFocusIsManualStart = false }
         }
         displayedIntent = (newCase == .focus || newCase == .overtime) ? inheritedIntent : nil
-        // AC-04/AC-14: only a MANUALLY-typed name is eligible for recent-task history — an inherited
-        // (chained) focus's completion must never bump its recency, even though it displays that
-        // same name for its duration.
-        manualIntentToRecord = (session != nil && completingFocusWasManualStart) ? inheritedIntent : nil
+        // AC-04/AC-14: only a MANUALLY-typed name, on a GENUINE completion, is eligible for
+        // recent-task history — an inherited (chained) focus's completion must never bump its
+        // recency, and a focus ended early (`endFocus()`'s partial record, `actual < planned`) must
+        // leave no trace at all, "regardless of what was typed into it" (review session-flow F4:
+        // `session != nil` alone was also true of that partial record, so ending early still
+        // recorded the typed name).
+        let isGenuineCompletion = session.map { $0.actual >= $0.planned } ?? false
+        manualIntentToRecord = (isGenuineCompletion && completingFocusWasManualStart) ? inheritedIntent : nil
         syncTickLoop()
         onStateChange?(state, session, origin)
     }

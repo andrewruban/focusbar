@@ -106,7 +106,7 @@ struct SessionPersistenceCoordinatorObserverTests {
         #expect(await enrichmentStore.recordedNames == ["write the report"])
     }
 
-    @Test("a chained (auto-started) focus's inherited name is never recorded again (AC-14)")
+    @Test("a chained (auto-started) focus's inherited name is never recorded again, even once THAT chained focus itself completes (AC-14)")
     func chainedCompletionNeverRecordsAgain() async throws {
         let clock = TestClock()
         let controller = SessionController(clock: clock)
@@ -137,6 +137,49 @@ struct SessionPersistenceCoordinatorObserverTests {
             Issue.record("expected .focus, got \(controller.state)"); return
         }
 
-        #expect(await enrichmentStore.recordedNames == ["write the report"], "recorded exactly once, at the original manual completion — the chained focus hasn't even completed yet")
+        // review F12a: the ORIGINAL assertion here held vacuously — the chained focus had not
+        // completed yet, so a regression leaving `currentFocusIsManualStart` true across the chain
+        // would still have passed. Completing the chained focus too is what actually exercises
+        // AC-14's "inheriting never bumps recency" claim.
+        clock.advance(by: .seconds(1))
+        controller.tick() // the CHAINED focus itself completes; auto-start chains into its break
+        try await Task.sleep(for: .milliseconds(30))
+        guard case .breakRunning = controller.state else {
+            Issue.record("expected .breakRunning, got \(controller.state)"); return
+        }
+
+        #expect(await enrichmentStore.recordedNames == ["write the report"], "recorded exactly once, at the original manual completion — the chained focus's own completion must never record again")
+    }
+
+    @Test("a focus cancelled before completing leaves no trace in the recent-task history, even though a name was typed (AC-04)")
+    func cancelledFocusLeavesNoTrace() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        let store = SpySessionStoring()
+        let enrichmentStore = SpySessionEnrichmentStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store, enrichmentStore: enrichmentStore)
+        coordinator.attach(to: controller)
+
+        controller.start(focusDuration: .seconds(1500), title: "write the report")
+        controller.cancel()
+        try await Task.sleep(for: .milliseconds(30))
+
+        #expect(await enrichmentStore.recordedNames.isEmpty, "a cancelled focus must leave no trace in the history, regardless of what was typed into it")
+    }
+
+    @Test("a focus ended early leaves no trace in the recent-task history, even though a name was typed (AC-04, review F4)")
+    func endedEarlyFocusLeavesNoTrace() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        let store = SpySessionStoring()
+        let enrichmentStore = SpySessionEnrichmentStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store, enrichmentStore: enrichmentStore)
+        coordinator.attach(to: controller)
+
+        controller.start(focusDuration: .seconds(1500), title: "write the report")
+        controller.endEarly() // emits a PARTIAL FocusSession (actual < planned) — not a completion
+        try await Task.sleep(for: .milliseconds(30))
+
+        #expect(await enrichmentStore.recordedNames.isEmpty, "ending early must leave no trace in the history, regardless of what was typed into it — before this fix, the partial record's non-nil session still recorded the name")
     }
 }

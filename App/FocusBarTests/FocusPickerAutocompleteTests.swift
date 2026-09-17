@@ -79,6 +79,28 @@ actor FakeAutocompleteEnrichmentStoring: SessionEnrichmentStoring {
         let model = FocusPickerModel()
         #expect(model.titleOrNil == nil)
     }
+
+    @Test("suggestion filtering meets the ≤ 50 ms budget at a full 20-entry history (p95, 100 iterations, review F13)")
+    func suggestionsLatencyAtFullHistory() async {
+        let model = FocusPickerModel()
+        let store = FakeAutocompleteEnrichmentStoring()
+        await store.setStubbedNames((1...20).map { "task-\($0)" })
+        await model.loadRecentTaskNames(from: store)
+        model.title = "task"
+
+        var samples: [Double] = []
+        samples.reserveCapacity(100)
+        for _ in 0..<100 {
+            let start = DispatchTime.now()
+            _ = model.suggestions
+            let end = DispatchTime.now()
+            samples.append(Double(end.uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
+        }
+        samples.sort()
+        let p95 = samples[Int(Double(samples.count) * 0.95)]
+        print("FocusPickerModel.suggestions: p50=\(samples[samples.count / 2])ms p95=\(p95)ms (budget: ≤50ms)")
+        #expect(p95 <= 50, "spec §6 budgets ≤ 50 ms from keystroke to offered list; measured p95 \(p95) ms")
+    }
 }
 
 private extension FakeAutocompleteEnrichmentStoring {

@@ -52,7 +52,7 @@ final class SessionPersistenceCoordinator {
     /// at all, which is exactly the "must never... mask one" AC-10 forbids, just from an unrelated
     /// notice instead of `writeFailure`'s own session-loss warning. It stays below
     /// `.unrestorableState`/`.writeFailure` (genuine session-loss) — that relationship is untouched.
-    private static let noticePriority: [PendingNotice] = [.unrestorableState, .writeFailure, .settingsWriteFailure, .historyUnavailable, .corruptedSettings, .settingsUnreadable, .damagedHistory, .restoreBanner]
+    private static let noticePriority: [PendingNotice] = [.unrestorableState, .writeFailure, .settingsWriteFailure, .enrichmentWriteFailure, .historyUnavailable, .corruptedSettings, .settingsUnreadable, .damagedHistory, .restoreBanner]
 
     /// The settings-scoped notice shown in the SETTINGS WINDOW, computed and ranked independently
     /// of `pendingNotice` above (review round 5, NEW-1b). `pendingNotice` picks ONE notice across
@@ -531,6 +531,57 @@ final class SessionPersistenceCoordinator {
         consecutiveSettingsWriteFailures += 1
         undurableNotices.insert(.settingsWriteFailure)
         offerNoticeCandidate(.settingsWriteFailure)
+    }
+
+    /// Consecutive failed enrichment writes — note-attach, sound-mute, recent-task-history removal
+    /// (review session-flow F7) — fully independent of `consecutiveFailures` and
+    /// `consecutiveSettingsWriteFailures` above, for the same reason those two are independent of
+    /// each other: a broken enrichment write must never mask, or be masked by, either. Reset to
+    /// zero on any successful enrichment write.
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above for the rule.
+    @ObservationIgnored
+    private(set) var consecutiveEnrichmentWriteFailures = 0
+
+    /// Attaches (or clears, `text == nil`) a post-session note (T10, AC-12/AC-13) — routed through
+    /// the coordinator (review session-flow F7) so a failed write is counted and surfaced, instead
+    /// of the `try?` `NotePromptModel` used to swallow it with: CLAUDE.md states this coordinator is
+    /// the only path to the store, "a write that bypassed it would be a failure nothing counts" —
+    /// undercutting spec §7's "Note-loss incidents: target 0" with nothing to show for a lost write.
+    @discardableResult
+    func attachNote(_ text: String?, to sessionID: UUID) async -> Bool {
+        await performEnrichmentWrite { try await self.enrichmentStore?.attachNote(text, to: sessionID) }
+    }
+
+    /// AC-11: the sound-mute toggle, routed through the coordinator for the same reason
+    /// `attachNote` above is.
+    @discardableResult
+    func saveSoundMuted(_ muted: Bool) async -> Bool {
+        await performEnrichmentWrite { try await self.enrichmentStore?.saveSoundMuted(muted) }
+    }
+
+    /// AC-05: removing one recent-task-history entry, routed through the coordinator for the same
+    /// reason `attachNote` above is.
+    @discardableResult
+    func removeTaskName(_ name: String) async -> Bool {
+        await performEnrichmentWrite { try await self.enrichmentStore?.removeTaskName(name) }
+    }
+
+    /// Shared write path for the three enrichment writes above. A `nil` `enrichmentStore` (no real
+    /// one supplied — e.g. a narrower test's coordinator) is a silent no-op success, matching
+    /// `commitSettings`'s own `guard let settingsStore else { return true }`.
+    private func performEnrichmentWrite(_ operation: () async throws -> Void) async -> Bool {
+        guard enrichmentStore != nil else { return true }
+        do {
+            try await operation()
+            consecutiveEnrichmentWriteFailures = 0
+            undurableNotices.remove(.enrichmentWriteFailure)
+            return true
+        } catch {
+            consecutiveEnrichmentWriteFailures += 1
+            undurableNotices.insert(.enrichmentWriteFailure)
+            offerNoticeCandidate(.enrichmentWriteFailure)
+            return false
+        }
     }
 
     /// Wires this coordinator to observe `controller`'s state changes. Called once, from the

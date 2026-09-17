@@ -64,6 +64,10 @@ enum AppComposition {
     ) -> NotificationAndSound {
         let notifier = NotificationManager(center: notificationCenter)
         notifier.controller = controller
+        // review session-flow F3: without this, `NotificationManager`'s `UNUserNotificationCenterDelegate`
+        // conformance was never installed anywhere — a tapped notification action could never reach
+        // the app in production, however correct `handleTappedAction` itself was.
+        notificationCenter.setDelegate(notifier)
         let sound = SoundPlayer(player: NSSoundPlayer(), enrichmentStore: enrichmentStore)
         coordinator.addObserver(notifier.observe)
         coordinator.addObserver(sound.observe)
@@ -143,9 +147,12 @@ enum AppComposition {
         // `wirePersistence` call site (dozens, across session-persistence/settings-presets) keeps
         // compiling and behaving unchanged.
         let resolvedEnrichmentStore = enrichmentStore ?? NoOpSessionEnrichmentStoring()
-        let notePrompt = NotePromptModel(sessionStore: store, enrichmentStore: resolvedEnrichmentStore)
+        let notePrompt = NotePromptModel(
+            sessionStore: store, enrichmentStore: resolvedEnrichmentStore, coordinator: coordinator
+        )
         let notificationSoundModel = NotificationSoundSettingsModel(
-            enrichmentStore: resolvedEnrichmentStore, notificationCenter: notificationAuthorizationCenter
+            enrichmentStore: resolvedEnrichmentStore, notificationCenter: notificationAuthorizationCenter,
+            coordinator: coordinator
         )
 
         // Swap in the notice-aware popover content now that the coordinator exists (makeMenuBar
