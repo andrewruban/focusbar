@@ -65,7 +65,13 @@ public actor SessionStore: SessionStoring {
 
     public func loadHistory() throws -> HistoryLoadResult {
         let context = ModelContext(container)
-        let rows = try context.fetch(FetchDescriptor<StoredFocusSession>())
+        // Oldest-first (session-flow, AC-12: "the oldest unnoted focus" — the post-session note
+        // prompt needs this ordering and `FocusSession` itself carries no timestamp to re-derive it
+        // from; `completedAt` only exists on the stored row). No prior caller depended on a
+        // different order — SwiftData's own default is unspecified, not documented insertion order.
+        var descriptor = FetchDescriptor<StoredFocusSession>()
+        descriptor.sortBy = [SortDescriptor(\.completedAt, order: .forward)]
+        let rows = try context.fetch(descriptor)
         var sessions: [FocusSession] = []
         var damaged = false
         for row in rows {

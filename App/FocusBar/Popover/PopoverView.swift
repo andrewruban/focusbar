@@ -1,5 +1,6 @@
 import SwiftUI
 import FocusCore
+import FocusData
 
 /// The popover root (T8): observes the single `SessionController` and switches on its state —
 /// embedding the `FocusPickerView` when idle (to start a focus, AC-01) and the state-valid
@@ -11,6 +12,12 @@ struct PopoverView: View {
 
     let controller: SessionController
     var persistence: SessionPersistenceCoordinator?
+    /// The post-session note prompt seam (T10, Flow G) — `nil` by default so every existing
+    /// `PopoverView` call site keeps compiling unchanged; the composition root (T14) supplies one.
+    var notePrompt: NotePromptModel?
+    /// Recent-task history source, forwarded to `focusPicker` (T9) — `nil` uses `FocusPickerView`'s
+    /// own no-op default.
+    var enrichmentStore: (any SessionEnrichmentStoring)?
     /// Opens the settings window (review round 3, H16). Before this, the only entry point was a
     /// ⌘, key equivalent on `NSApp.mainMenu` — but AC-01b's own Given is "no window currently
     /// visible", the exact state where FocusBar is not the active app and ⌘, routes to whatever
@@ -23,6 +30,13 @@ struct PopoverView: View {
                 NoticeBannerView(notice: notice) {
                     Task { await persistence.dismissNotice() }
                 }
+            }
+            if let notePrompt, let session = notePrompt.pendingSession {
+                NotePromptView(
+                    session: session,
+                    onSubmit: { text in Task { await notePrompt.submit(text) } },
+                    onSkip: { Task { await notePrompt.skip() } }
+                )
             }
             if case .idle = controller.state {
                 focusPicker
