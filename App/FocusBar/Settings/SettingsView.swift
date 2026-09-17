@@ -220,6 +220,7 @@ struct SettingsView: View {
 
             if let notificationSoundModel {
                 Divider()
+                NotificationSoundSectionView(model: notificationSoundModel)
                 RecentTaskHistoryView(model: notificationSoundModel)
             }
         }
