@@ -156,49 +156,65 @@ Each tactical decision in later sections traces to one of these seeds.
 
 ## 5. Building block view
 
-<!-- 🎯 Why: INTERNAL DECOMPOSITION — modules, containers, datastores. The static topology: who
-     may talk to whom. Without §5, §6 (the flows) has no vocabulary of participants.
-     📋 Write: 1 ¶ on the style (layered / hexagonal / clean / event-driven) + a folder tree + a
-     C4Container block.
-     📌 Draw ONE Container per declared `target_surface` (frontmatter): a fullstack
-     [backend-service, web-frontend] = a backend-API container + a web/SPA container; a
-     [backend-service, mobile-app] = the API + the mobile app. The Container(web, …) line below is
-     just one surface's container — swap/add per what was declared in §4. → _shared/surfaces.md
-     📌 e.g. «web app, content API, media worker, datastore, object store, CDN». -->
+Unchanged three-layer style (ports/adapters, ADR-0002/0004 project-wide): `FocusCore` (frozen,
+no I/O) → `FocusData` (SwiftData adapters) → `App/FocusBar` (composition root + UI). This feature
+adds two new app-layer protocol-and-implementation pairs (`ADR-0003`) plus one new port-and-adapter
+pair (`ADR-0002`); it modifies zero existing `FocusCore` or `FocusData` types.
 
-<One paragraph: layered / hexagonal / clean / event-driven, and why.>
-
-**Internal decomposition:**
+**Internal decomposition (new/modified paths only):**
 
 ```
-<e.g. modules/<feature>/>
-├── domain/       <entities + sentinel errors>
-├── app/          <use cases / services>
-├── infra/        <repository + integration impl>
-├── ports/        <handlers, DTOs, error mapping>
-└── wiring        <self-wiring entry point>
+App/FocusBar/
+├── Notifications/         <NEW — NotificationManager (protocol + UNUserNotificationCenter adapter)>
+├── Sound/                 <NEW — SoundPlayer (protocol + NSSound adapter)>
+├── Session/
+│   └── SessionPersistenceCoordinator.swift   <MODIFIED — sole owner + fan-out (ADR-0001)>
+├── Popover/
+│   └── FocusPickerView.swift                 <MODIFIED — autocomplete + note-prompt>
+└── Settings/
+    └── SettingsView.swift                    <MODIFIED — new "Notifications & Sound" section>
+
+Packages/FocusData/Sources/FocusData/
+├── SessionEnrichmentStore.swift   <NEW — actor adapter for SessionEnrichmentStoring (ADR-0002)>
+└── Schema/SchemaV3.swift          <NEW — 3 new @Model types, additive only (sad §2 hard constraint)>
+
+Packages/FocusCore/Sources/FocusCore/Ports/
+└── SessionEnrichmentStoring.swift <NEW — the one new port (ADR-0002)>
 ```
 
-**C4 Container (L2):** <!-- syntax → references/c4-mermaid-syntax.md. Real names, no <placeholder> stubs. ONE Container per declared target_surface (frontmatter); the web container below is one example surface. -->
+**C4 Container (L2):**
 
 ```mermaid
 C4Container
-    title <feature> — Containers
+    title session-flow — Containers
 
-    Person(actor, "<Actor>")
+    Person(engineer, "Engineer")
 
-    Container_Boundary(app, "<Our system>") {
-        Container(web, "<Web/UI>", "<technology>", "<purpose>")
-        Container(api, "<API/handler>", "<technology>", "<purpose>")
-        ContainerDb(db, "<Datastore>", "<technology>", "<purpose>")
+    Container_Boundary(app, "FocusBar") {
+        Container(popover, "Popover / FocusPicker", "SwiftUI", "Intent capture + autocomplete; passive note-prompt")
+        Container(settings, "SettingsView", "SwiftUI", "Existing settings window + new Notifications & Sound section")
+        Container(controller, "SessionController", "Swift", "Owns TimerEngine; the single source of state changes")
+        Container(coordinator, "SessionPersistenceCoordinator", "Swift", "Sole owner of onStateChange; persists, then fans out to registered observers (ADR-0001)")
+        Container(notifier, "NotificationManager", "UserNotifications", "Requests/delivers actionable notifications; app-layer protocol (ADR-0003)")
+        Container(sound, "SoundPlayer", "NSSound", "Plays a calm completion sound; app-layer protocol (ADR-0003)")
+        Container(enrichStore, "SessionEnrichmentStore", "SwiftData actor", "Note/history/mute adapter for SessionEnrichmentStoring (ADR-0002)")
     }
 
-    System_Ext(ext, "<External>", "<purpose>")
+    ContainerDb(db, "SwiftData store", "SQLite-backed", "One shared physical container: sessions, settings, + new note/history/mute tables (SchemaV3)")
+    System_Ext(notifCenter, "macOS Notification Center", "Delivers the notification; routes the tapped action back")
 
-    Rel(actor, web, "<interaction>", "<protocol>")
-    Rel(web, api, "<calls>")
-    Rel(api, db, "<reads/writes>", "<driver>")
-    Rel(api, ext, "<emits>", "<protocol>")
+    Rel(engineer, popover, "Types intent, reads/answers the note prompt", "local UI")
+    Rel(engineer, settings, "Toggles mute", "local UI")
+    Rel(popover, controller, "Issues start/command", "in-process call")
+    Rel(controller, coordinator, "onStateChange (sole owner)", "closure callback")
+    Rel(coordinator, db, "Existing session/settings read-write (unchanged)", "SwiftData")
+    Rel(coordinator, enrichStore, "Attach note / record task name", "in-process call")
+    Rel(coordinator, notifier, "Forwards a live completion (registered observer)", "in-process call")
+    Rel(coordinator, sound, "Forwards a live completion (registered observer)", "in-process call")
+    Rel(enrichStore, db, "Reads/writes note, history, mute", "SwiftData")
+    Rel(notifier, notifCenter, "Requests delivery", "UNUserNotificationCenter")
+    Rel(notifCenter, notifier, "Delegate callback on tapped action", "UNUserNotificationCenter")
+    Rel(notifier, controller, "Issues the tapped action's command", "in-process call")
 ```
 
 ## 6. Runtime view
