@@ -265,3 +265,44 @@ actor ThrowingNotePromptEnrichmentStoring: SessionEnrichmentStoring {
         #expect(await enrichmentStore.attachedNotes.first?.1?.count == 200)
     }
 }
+
+/// Review round 3, T-F13: every other test in this file deliberately uses
+/// `FakeNotePromptBoundaryStoring`, never the real `UserDefaults` conformance
+/// (`NotePromptBoundaryStoring`'s extension in `NotePromptModel.swift`) — correctly, since touching
+/// `UserDefaults.standard` would pollute the developer's own machine and leak state across test
+/// runs. The consequence is that the real conformance itself — the key strings, the `UUID`
+/// encode/decode round-trip — was executed by NOTHING: a typo in either key, or a broken
+/// `UUID(uuidString:)` round-trip, would ship green. This test uses an isolated, uniquely-named
+/// suite (never `.standard`) so it stays hermetic.
+@Suite("UserDefaults + NotePromptBoundaryStoring (review round 3, T-F13)")
+struct NotePromptBoundaryStoringUserDefaultsTests {
+
+    @Test("the real UserDefaults conformance round-trips both the established flag and the session id")
+    func realUserDefaultsConformanceRoundTrips() throws {
+        let suiteName = "session-flow.T-F13.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        #expect(defaults.notePromptBoundaryEstablished == false, "sanity: an untouched suite starts unestablished")
+        #expect(defaults.notePromptBoundarySessionID == nil, "sanity: an untouched suite starts with no boundary id")
+
+        let sessionID = UUID()
+        defaults.notePromptBoundarySessionID = sessionID
+        defaults.notePromptBoundaryEstablished = true
+
+        #expect(defaults.notePromptBoundaryEstablished == true)
+        #expect(defaults.notePromptBoundarySessionID == sessionID, "the UUID must round-trip through the string-backed storage exactly")
+    }
+
+    @Test("clearing the session id back to nil is reflected on read")
+    func clearingTheSessionIDRoundTrips() throws {
+        let suiteName = "session-flow.T-F13.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        defaults.notePromptBoundarySessionID = UUID()
+        defaults.notePromptBoundarySessionID = nil
+
+        #expect(defaults.notePromptBoundarySessionID == nil)
+    }
+}
