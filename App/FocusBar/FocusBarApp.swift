@@ -160,13 +160,15 @@ enum AppComposition {
             sessionStore: store, enrichmentStore: resolvedEnrichmentStore, coordinator: coordinator,
             boundaryStore: notePromptBoundaryStore
         )
-        // review round 3, R3-F3/S2-F9: established HERE, before `restore()`'s Task below is even
-        // created — not lazily inside `refresh()`, which production previously called for the
-        // first time only once the Engineer opens the popover, well after `restore()` may have
-        // already reconciled (and recorded) a focus that finished while the app was closed. Calling
-        // this first fixes the boundary against the PREVIOUS run's history, so a session `restore()`
-        // is about to add this run is never mistaken for one that predates the feature — see
-        // `NotePromptModel.establishBoundaryIfNeeded()`'s own doc for the full AC-08 scenario.
+        // An idempotent safety net, NOT the ordering guarantee (corrected, review round 4, R4-F1).
+        // In production `AppComposition.makeLaunchRestoreTask` has already established the boundary
+        // before `restore()` ran, so this call finds it settled and returns immediately. It still
+        // matters for the many test call sites that build wiring without a launch restore task at
+        // all — they have no earlier establishment, and `refresh()` would otherwise be the first.
+        //
+        // Round 3 (R3-F3) claimed THIS call site was the guarantee, "before `restore()`'s Task is
+        // even created". It was not: `applicationDidFinishLaunching` creates that task first. See
+        // `makeLaunchRestoreTask`'s doc.
         await notePrompt.establishBoundaryIfNeeded()
         let notificationSoundModel = NotificationSoundSettingsModel(
             enrichmentStore: resolvedEnrichmentStore, notificationCenter: notificationAuthorizationCenter,
@@ -304,18 +306,70 @@ enum AppComposition {
         controller: SessionController, menuBar: MenuBarController, store: any SessionStoring,
         settingsStore: (any SettingsStoring)?, enrichmentStore: (any SessionEnrichmentStoring)? = nil,
         storeIsDurable: Bool,
-        coordinator: SessionPersistenceCoordinator, restoreTask: Task<Void, Never>
+        coordinator: SessionPersistenceCoordinator, restoreTask: Task<Void, Never>,
+        /// Forwarded to `wirePersistence` (review round 4, R4-F10). Without this parameter every
+        /// caller of `completeLaunchWiring` silently got `UserDefaults.standard`, so the tests that
+        /// drive the real launch wiring — `CompositionPersistenceTests`'
+        /// `completeLaunchWiringMenuTargetOpensTheSameWindowController`, both `RestoreLatencyTests`
+        /// call sites — wrote `session-flow.notePromptBoundaryEstablished` and a synthetic seed
+        /// session's UUID into the SHIPPED APP's own `com.focusbar.app` preference domain, where the
+        /// real app then read it as its live note-prompt cutoff. Round 3's S2-F5 added the parameter
+        /// to `wirePersistence` but stopped one level short, and round 3's own batch 3 widened the
+        /// leak by moving boundary establishment INTO `wirePersistence`. Measured, not inferred: the
+        /// domain was deleted, `RestoreLatencyTests` run alone, and the keys came back.
+        notePromptBoundaryStore: any NotePromptBoundaryStoring = UserDefaults.standard
     ) async -> LaunchTail {
         let wiring = await wirePersistence(
             controller: controller, menuBar: menuBar, store: store, settingsStore: settingsStore,
             enrichmentStore: enrichmentStore,
-            storeIsDurable: storeIsDurable, coordinator: coordinator, restoreTask: restoreTask
+            storeIsDurable: storeIsDurable, coordinator: coordinator, restoreTask: restoreTask,
+            notePromptBoundaryStore: notePromptBoundaryStore
         )
         let target = installAppMenu(windowController: wiring.settingsWindowController)
         return LaunchTail(
             lifecycleObserver: wiring.lifecycleObserver, settingsController: wiring.settingsController,
             settingsWindowController: wiring.settingsWindowController, settingsMenuTarget: target
         )
+    }
+
+    /// Builds the launch restore task with the note-prompt upgrade boundary established FIRST, in
+    /// the same Task — the happens-before edge AC-08 depends on (review round 4, R4-F1).
+    ///
+    /// This function exists to be the ONE place that ordering lives, and to be directly callable by
+    /// a test. Round 3 (R3-F3) expressed the same intent as a call order across two sibling Tasks in
+    /// `applicationDidFinishLaunching` — `restoreTask` created first, the boundary reached later via
+    /// `completeLaunchWiring` — and documented it as a guarantee. It was not one: the boundary won
+    /// only because `restore()` suspends on `loadLiveSnapshot()` before writing. Worse,
+    /// `applicationDidFinishLaunching` is skipped wholesale under `isRunningUnitTests`, so no test
+    /// could observe the ordering either way, and deleting the boundary call left the entire gate
+    /// green.
+    ///
+    /// Sequencing the two inside one Task makes the edge structural: `restore()` cannot begin until
+    /// `establishBoundaryIfNeeded()` has returned, whatever the scheduler does. And because
+    /// `applicationDidFinishLaunching` now does nothing but call this, a test driving THIS function
+    /// is driving the production path, not a re-creation of it.
+    ///
+    /// The boundary is established through a `NotePromptModel` built here rather than the one
+    /// `wirePersistence` later builds: both read and write the same injected `boundaryStore`, the
+    /// operation is idempotent ("once, ever"), and `wirePersistence`'s own call then finds it
+    /// already settled and returns immediately. Threading the eventual model back here would mean
+    /// awaiting `wirePersistence` — which is exactly the ordering this fix removes.
+    @MainActor
+    static func makeLaunchRestoreTask(
+        coordinator: SessionPersistenceCoordinator,
+        sessionStore: any SessionStoring,
+        enrichmentStore: (any SessionEnrichmentStoring)? = nil,
+        notePromptBoundaryStore: any NotePromptBoundaryStoring = UserDefaults.standard
+    ) -> Task<Void, Never> {
+        Task { @MainActor in
+            let boundaryModel = NotePromptModel(
+                sessionStore: sessionStore,
+                enrichmentStore: enrichmentStore ?? NoOpSessionEnrichmentStoring(),
+                boundaryStore: notePromptBoundaryStore
+            )
+            await boundaryModel.establishBoundaryIfNeeded()
+            await coordinator.restore()
+        }
     }
 
     /// How long `terminate` waits for the launch restore before proceeding to flush anyway.
@@ -736,7 +790,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // G5): `wirePersistence` is `async` (it awaits the settings-load read), so a ⌘Q landing
         // during that read used to still find `launchRestoreTask == nil`, a narrower version of the
         // same race F10 closed for the coordinator above.
-        let restoreTask = Task { @MainActor in await coordinator.restore() }
+        // The note-prompt upgrade boundary is established INSIDE this task, before `restore()` runs
+        // — a happens-before edge, not a call order across two sibling Tasks (review round 4,
+        // R4-F1). See `makeLaunchRestoreTask`'s own doc for why the previous shape was a scheduling
+        // accident that no test could observe.
+        let restoreTask = AppComposition.makeLaunchRestoreTask(
+            coordinator: coordinator,
+            sessionStore: stores.session,
+            enrichmentStore: stores.enrichment
+        )
         self.launchRestoreTask = restoreTask
         Task { @MainActor in
             // `store:`/`settingsStore:`/`storeIsDurable:` below are dead at THIS call site (review

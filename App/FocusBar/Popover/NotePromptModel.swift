@@ -53,6 +53,10 @@ final class NotePromptModel {
     /// writer. View-read, so not `@ObservationIgnored`.
     private(set) var pendingSession: FocusSession?
 
+    /// The in-flight `establishBoundaryIfNeeded()` call, if one is running — see that method's doc
+    /// for the interleaving it exists to prevent (round 4, R4-F1). Not view-read.
+    @ObservationIgnored private var boundaryEstablishment: Task<Void, Never>?
+
     init(
         sessionStore: any SessionStoring, enrichmentStore: any SessionEnrichmentStoring,
         coordinator: SessionPersistenceCoordinator? = nil,
@@ -90,23 +94,49 @@ final class NotePromptModel {
         pendingSession = nil
     }
 
-    /// Establishes the R2-F2 upgrade boundary, once, ever — called from `FocusBarApp.wirePersistence`
-    /// at launch, BEFORE `restore()`'s Task is created (review round 3, R3-F3/S2-F9). Previously
-    /// this only ever happened lazily, inside `refresh()`, which production calls for the first time
-    /// from `MenuBarController.onWillShowPopover` — i.e. whenever the Engineer first opens the
-    /// popover, which can be well AFTER launch. Concretely, AC-08's own scenario (a focus reconciled
-    /// during `restore()`, after the app was asleep or closed) landed a NEW session into history
-    /// before the boundary had ever been set, and the old code then swallowed that very session INTO
-    /// the boundary itself the first time the popover opened — breaking AC-08's "still becomes
-    /// eligible for the post-session note prompt the next time the Engineer opens the popover" for
-    /// exactly the case AC-08 exists to describe. Calling this before `restore()`'s Task starts
-    /// establishes the cutoff against the history as it stood at the END of the PREVIOUS run, so a
-    /// session reconciled THIS run is never mistaken for one that predates the feature.
+    /// Establishes the R2-F2 upgrade boundary, once, ever.
+    ///
+    /// WHY IT MUST PRECEDE `restore()`. Originally this happened lazily inside `refresh()`, which
+    /// production first calls from `MenuBarController.onWillShowPopover` — whenever the Engineer
+    /// opens the popover, potentially long after launch. AC-08's own scenario (a focus reconciled
+    /// during `restore()`, after the app was asleep or closed) lands a NEW session into history
+    /// before the boundary has ever been set, and the old code then swallowed that very session INTO
+    /// the boundary the first time the popover opened — breaking AC-08's "still becomes eligible for
+    /// the post-session note prompt the next time the Engineer opens the popover" for exactly the
+    /// case AC-08 exists to describe. Establishing the cutoff against the history as it stood at the
+    /// END of the PREVIOUS run is what keeps a session reconciled THIS run from being mistaken for
+    /// one that predates the feature.
+    ///
+    /// WHY A CALL ORDER IS NOT ENOUGH. Round 3 (R3-F3) moved the call into
+    /// `AppComposition.wirePersistence` and this doc then claimed it ran "before `restore()`'s Task
+    /// is even created". **That claim was false at the production call site** and round 4 (R4-F1)
+    /// caught it: `applicationDidFinishLaunching` creates `restoreTask` first and only then spawns
+    /// the Task that reaches `wirePersistence`. The boundary happened to land first solely because
+    /// `restore()` suspends on `loadLiveSnapshot()` before it writes — a scheduling accident, one
+    /// `await` away from silently reverting, with no test able to notice.
+    ///
+    /// The ordering is now a real happens-before edge instead: `AppComposition.makeLaunchRestoreTask`
+    /// awaits this and only then calls `restore()`, inside one Task. See that function's doc.
+    ///
+    /// Reentrancy-safe (round 4, R4-F1 stage-2): the `guard` and the two writes are separated by an
+    /// `await`, so two overlapping callers — `makeLaunchRestoreTask` at launch and `refresh()` from
+    /// the first popover open — could both pass the guard, the later one overwriting the boundary
+    /// with a history that by then includes a just-reconciled session. The in-flight `Task` makes
+    /// the second caller await the first's result instead of racing it, which is what "once, ever"
+    /// always claimed.
     func establishBoundaryIfNeeded() async {
+        if let inFlight = boundaryEstablishment {
+            await inFlight.value
+            return
+        }
         guard !boundaryStore.notePromptBoundaryEstablished else { return }
-        let sessions = (try? await sessionStore.loadHistory().sessions) ?? []
-        boundaryStore.notePromptBoundarySessionID = sessions.last?.id
-        boundaryStore.notePromptBoundaryEstablished = true
+        let task = Task { @MainActor [sessionStore, boundaryStore] in
+            let sessions = (try? await sessionStore.loadHistory().sessions) ?? []
+            boundaryStore.notePromptBoundarySessionID = sessions.last?.id
+            boundaryStore.notePromptBoundaryEstablished = true
+        }
+        boundaryEstablishment = task
+        await task.value
     }
 
     /// Applies the (by now already-established) R2-F2 boundary — see

@@ -93,7 +93,11 @@ struct RestoreLatencyTests {
             controller: controller, menuBar: menuBar,
             store: SessionStore(container: resolved.container),
             settingsStore: SettingsStore(container: resolved.container),
-            storeIsDurable: resolved.isDurable
+            storeIsDurable: resolved.isDurable,
+            // review round 4, R4-F10: this suite seeds 1000 synthetic sessions; without an injected
+            // boundary store it wrote one of their UUIDs into the SHIPPED app's own preference
+            // domain as the live note-prompt cutoff (measured).
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
         await wiring.restored.value
         let elapsedMs = Date().timeIntervalSince(start) * 1000
@@ -184,7 +188,8 @@ struct RestoreLatencyTests {
             let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
             let wiring = await AppComposition.wirePersistence(
                 controller: controller, menuBar: menuBar,
-                store: SessionStore(container: resolved.container), storeIsDurable: false
+                store: SessionStore(container: resolved.container), storeIsDurable: false,
+                notePromptBoundaryStore: FakeNotePromptBoundaryStoring() // review round 4, R4-F10
             )
             await wiring.coordinator.refreshPendingNotice()
             #expect(wiring.coordinator.pendingNotice == .historyUnavailable)

@@ -1167,7 +1167,10 @@ struct CompositionSettingsWiringTests {
         let tail = await AppComposition.completeLaunchWiring(
             controller: controller, menuBar: menuBar, store: launch.stores.session,
             settingsStore: launch.stores.settings, storeIsDurable: launch.resolved.isDurable,
-            coordinator: launch.coordinator, restoreTask: restoreTask
+            coordinator: launch.coordinator, restoreTask: restoreTask,
+            // review round 4, R4-F10: without this, this test wrote the boundary keys into the
+            // SHIPPED app's own `com.focusbar.app` defaults, which the real app then read.
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
         defer { tail.settingsWindowController.window?.close() }
 
@@ -1261,3 +1264,91 @@ struct CompositionSettingsWiringTests {
         #expect(windowController.hasWindow, "invoking the item actually installed on NSApp.mainMenu must route to the real window controller")
     }
 }
+
+/// A session store whose history GROWS the first time `loadLiveSnapshot()` is called — i.e. during
+/// `restore()`, modelling AC-08's own scenario: a focus that finished while the app was closed is
+/// reconciled at launch and lands in history mid-restore.
+///
+/// This is what makes the note-prompt boundary's ordering observable. If the boundary is fixed
+/// BEFORE `restore()` runs, it names the pre-existing session and the reconciled one stays eligible.
+/// If it is fixed after, it swallows the reconciled session — exactly the AC-08 break R3-F3 was
+/// raised for, and the one round 4 (R4-F1) found the production call site still exposed to.
+actor ReconcilingDuringRestoreSessionStoring: SessionStoring {
+    let preExisting: FocusSession
+    let reconciledDuringRestore: FocusSession
+    private var history: [FocusSession]
+
+    init(preExisting: FocusSession, reconciledDuringRestore: FocusSession) {
+        self.preExisting = preExisting
+        self.reconciledDuringRestore = reconciledDuringRestore
+        self.history = [preExisting]
+    }
+
+    func loadLiveSnapshot() async throws -> Snapshot? {
+        // restore()'s first read — the reconcile "discovers" the finished focus here.
+        history = [preExisting, reconciledDuringRestore]
+        return nil
+    }
+
+    func saveLiveSnapshot(_ snapshot: Snapshot, markingPending notice: PendingNotice?) async throws {}
+    func recordCompletedFocus(
+        _ session: FocusSession, advancingTo snapshot: Snapshot, markingPending notice: PendingNotice?
+    ) async throws {}
+    func loadHistory() async throws -> HistoryLoadResult {
+        HistoryLoadResult(sessions: history, hadDamagedRecords: false)
+    }
+    func setNoticePending(_ notice: PendingNotice, _ isPending: Bool) async throws {}
+    func pendingNotices() async throws -> Set<PendingNotice> { [] }
+}
+
+@Suite("AppComposition.makeLaunchRestoreTask — note-prompt boundary ordering (AC-08/AC-12, review round 4 R4-F1)")
+@MainActor
+struct LaunchRestoreBoundaryOrderingTests {
+    /// The regression test round 4 (R4-F1) found missing. Round 3's own test called
+    /// `establishBoundaryIfNeeded()` BY HAND and then swapped the stub history — its comment even
+    /// conceded it "models" the wiring. That pins the model's arithmetic, not the wiring: deleting
+    /// the production call left the whole app bundle green.
+    ///
+    /// This drives `AppComposition.makeLaunchRestoreTask`, the exact function
+    /// `applicationDidFinishLaunching` now calls, and lets the store itself add the session during
+    /// `restore()`. Nothing here orders anything by hand — the ordering under test is the
+    /// production one.
+    @Test("the boundary is fixed against PRE-restore history, so a focus reconciled during restore stays eligible")
+    func boundaryIsEstablishedBeforeRestoreRuns() async throws {
+        let preExisting = FocusSession(
+            id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero,
+            title: "finished before this run"
+        )
+        let reconciled = FocusSession(
+            id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero,
+            title: "reconciled during restore"
+        )
+        let store = ReconcilingDuringRestoreSessionStoring(
+            preExisting: preExisting, reconciledDuringRestore: reconciled
+        )
+        let boundaryStore = FakeNotePromptBoundaryStoring(established: false)
+        let controller = SessionController(clock: TestClock())
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        await AppComposition.makeLaunchRestoreTask(
+            coordinator: coordinator,
+            sessionStore: store,
+            notePromptBoundaryStore: boundaryStore
+        ).value
+
+        #expect(
+            boundaryStore.notePromptBoundaryEstablished,
+            "makeLaunchRestoreTask must establish the boundary — deleting that call is what round 4 found the gate could not notice"
+        )
+        #expect(
+            boundaryStore.notePromptBoundarySessionID == preExisting.id,
+            "the boundary must name the session that predates this run; naming the reconciled one means it was fixed AFTER restore wrote, which permanently swallows AC-08's focus"
+        )
+        #expect(
+            boundaryStore.notePromptBoundarySessionID != reconciled.id,
+            "the focus reconciled during restore must NOT be inside the boundary — AC-08 requires it stay eligible for the note prompt"
+        )
+    }
+}
+
