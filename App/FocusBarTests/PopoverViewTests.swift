@@ -17,6 +17,20 @@ private actor StubEnrichmentStoring: SessionEnrichmentStoring {
     func saveSoundMuted(_ muted: Bool) async throws {}
 }
 
+/// A plain (non-actor) double — its names are readable at CONSTRUCTION time, with no `await`
+/// needed before the view's own `.task` has a chance to load them (review round 3, R3-F5/T-F2).
+private final class ImmediateStubEnrichmentStoring: SessionEnrichmentStoring, @unchecked Sendable {
+    let stubbedNames: [String]
+    init(stubbedNames: [String]) { self.stubbedNames = stubbedNames }
+    func attachNote(_ text: String?, to sessionID: UUID) async throws {}
+    func noteResolutionStatus(for sessionID: UUID) async throws -> Bool { true }
+    func recentTaskNames() async throws -> [String] { stubbedNames }
+    func recordTaskName(_ name: String) async throws {}
+    func removeTaskName(_ name: String) async throws {}
+    func loadSoundMuted() async throws -> Bool { false }
+    func saveSoundMuted(_ muted: Bool) async throws {}
+}
+
 /// T8/T14 — the popover's focus picker (review round 3, H8: AC-08's "the next focus is offered
 /// the stored focus duration again" reached no production code — `FocusPickerView.quickPicks` was
 /// a hardcoded `[15, 25, 45, 60]` unrelated to the stored rhythm, and the only guarding test called
@@ -124,6 +138,46 @@ struct PopoverViewTests {
 
         #expect(popover.focusPicker.enrichmentStore is NoOpSessionEnrichmentStoring)
     }
+
+    /// review round 2, R2-F7 — closed the render gap for `SuggestionListView` in isolation
+    /// (`SuggestionListViewTests.rendersTallerWhenNamesArePresent`) and for `FocusPickerModel.suggestions`
+    /// computing correctly (`FocusPickerAutocompleteTests`), but nothing joined the two THROUGH the
+    /// real render site: `FocusPickerView.body`'s own `if !model.suggestions.isEmpty {
+    /// SuggestionListView(...) }` block, or the `.task { await model.loadRecentTaskNames(from:) }`
+    /// that populates the model in the first place, could be deleted and every other test stayed
+    /// green (review round 3, R3-F5/T-F2). This drives the REAL, hosted "Task (optional)" field —
+    /// not `FocusPickerModel` directly — so a regression on either join point turns this red.
+    @Test("typing a matching prefix into the real, hosted 'Task (optional)' field renders the suggestion list (review round 2 R2-F7, round 3 R3-F5/T-F2)")
+    func typingIntoHostedTaskFieldRendersSuggestions() async throws {
+        let store = ImmediateStubEnrichmentStoring(stubbedNames: ["deep-work block", "deep dive", "review PRs"])
+        let controller = SessionController(clock: TestClock())
+        let hostingView = NSHostingView(rootView: PopoverView(controller: controller, enrichmentStore: store))
+        hostingView.layout()
+        // Lets the view's own `.task` actually run and populate `FocusPickerModel.recentTaskNames`
+        // from the injected store, mirroring this suite's own async setup elsewhere.
+        try await Task.sleep(for: .milliseconds(50))
+        hostingView.layout()
+        let baseline = hostingView.fittingSize.height
+
+        let fields = findAllTextFields(in: hostingView)
+        let taskField = try #require(
+            fields.first { $0.placeholderString == "Task (optional)" },
+            "sanity: the real hosted 'Task (optional)' field must be findable in the rendered tree"
+        )
+
+        // The same technique `SettingsViewTests`' rhythm-field tests use for the WRITE direction:
+        // `stringValue =` alone does not propagate into a SwiftUI binding — `controlTextDidChange`
+        // is the actual AppKit delegate callback a genuine keystroke triggers.
+        taskField.stringValue = "deep"
+        taskField.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: taskField))
+        hostingView.layout()
+        let withSuggestions = hostingView.fittingSize.height
+
+        #expect(
+            withSuggestions > baseline,
+            "typing a matching prefix into the REAL hosted field must render the suggestion list — deleting FocusPickerView.body's join to SuggestionListView, or the .task that loads the names, must turn this test red"
+        )
+    }
 }
 
 /// review F2 (AC-01/AC-14): the running focus's typed-or-inherited intent must actually render in
@@ -147,6 +201,25 @@ struct PopoverViewDisplayedIntentTests {
         let withIntentHeight = withIntentView.fittingSize.height
 
         #expect(withIntentHeight > baseline, "the running focus's intent must actually render, not just be reachable in code")
+    }
+
+    @Test("a PAUSED titled focus still renders its intent — pausing must not blank it on screen (review round 3, R3-F4)")
+    func displayedIntentRendersWhilePaused() {
+        let withoutIntent = SessionController(clock: TestClock())
+        withoutIntent.start(focusDuration: .seconds(1500), title: nil)
+        withoutIntent.pause()
+        let withoutIntentView = NSHostingView(rootView: PopoverView(controller: withoutIntent))
+        withoutIntentView.layout()
+        let baseline = withoutIntentView.fittingSize.height
+
+        let withIntent = SessionController(clock: TestClock())
+        withIntent.start(focusDuration: .seconds(1500), title: "deep-work block")
+        withIntent.pause()
+        let withIntentView = NSHostingView(rootView: PopoverView(controller: withIntent))
+        withIntentView.layout()
+        let withIntentHeight = withIntentView.fittingSize.height
+
+        #expect(withIntentHeight > baseline, "the paused focus's intent must still render on screen, not just survive at the SessionController.displayedIntent level")
     }
 }
 

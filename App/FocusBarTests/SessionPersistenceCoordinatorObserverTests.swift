@@ -8,14 +8,24 @@ import FocusData
 /// manually-typed task name on focus completion (AC-04/AC-14).
 actor SpySessionEnrichmentStoring: SessionEnrichmentStoring {
     private(set) var recordedNames: [String] = []
+    /// Review round 3, R3-F7/T-F6: R2-F8 routed `recordTaskName` through the coordinator's failure
+    /// counter, but nothing exercised the throwing-store case round 2's own resolution asked for.
+    var shouldThrowOnRecordTaskName = false
+
+    struct Failure: Error {}
 
     func attachNote(_ text: String?, to sessionID: UUID) async throws {}
     func noteResolutionStatus(for sessionID: UUID) async throws -> Bool { false }
     func recentTaskNames() async throws -> [String] { [] }
-    func recordTaskName(_ name: String) async throws { recordedNames.append(name) }
+    func recordTaskName(_ name: String) async throws {
+        if shouldThrowOnRecordTaskName { throw Failure() }
+        recordedNames.append(name)
+    }
     func removeTaskName(_ name: String) async throws {}
     func loadSoundMuted() async throws -> Bool { false }
     func saveSoundMuted(_ muted: Bool) async throws {}
+
+    func setShouldThrowOnRecordTaskName(_ value: Bool) { shouldThrowOnRecordTaskName = value }
 }
 
 /// T7 (ADR-0001): `SessionPersistenceCoordinator` is the SOLE `onStateChange` owner — it persists
@@ -181,5 +191,68 @@ struct SessionPersistenceCoordinatorObserverTests {
         try await Task.sleep(for: .milliseconds(30))
 
         #expect(await enrichmentStore.recordedNames.isEmpty, "ending early must leave no trace in the history, regardless of what was typed into it — before this fix, the partial record's non-nil session still recorded the name")
+    }
+
+    @Test("a recordTaskName write that throws is counted on the enrichment failure counter and shown in the Settings window (review round 3, R3-F7/T-F6/T-F7)")
+    func recordTaskNameFailureIsCountedAndSurfacedInSettings() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        let store = SpySessionStoring()
+        let enrichmentStore = SpySessionEnrichmentStoring()
+        await enrichmentStore.setShouldThrowOnRecordTaskName(true)
+        let coordinator = SessionPersistenceCoordinator(store: store, enrichmentStore: enrichmentStore)
+        coordinator.attach(to: controller)
+
+        controller.start(focusDuration: .seconds(1500), title: "write the report")
+        clock.advance(by: .seconds(1600)) // past the deadline; overtime is on by MVP defaults
+        controller.tick()
+        controller.finishOvertime() // the actual completion — a manually-typed name is now eligible
+        try await Task.sleep(for: .milliseconds(30))
+
+        #expect(
+            coordinator.consecutiveEnrichmentWriteFailures == 1,
+            "R2-F8 routed recordTaskName through performEnrichmentWrite specifically so a throwing write here would be counted, exactly like the other three enrichment writes"
+        )
+        await coordinator.refreshPendingNotice()
+        #expect(
+            coordinator.pendingSettingsNotice == .enrichmentWriteFailure,
+            "recordTaskName's failure must surface in the Settings-scoped seam too (R2-F10 added .enrichmentWriteFailure to settingsNoticePriority for exactly this)"
+        )
+    }
+
+    @Test("a successful retry after a failed enrichment write clears the stale banner (review round 2 R2-F11, round 3 R3-F7/T-F8)")
+    func successfulRetryClearsStaleEnrichmentBanner() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        let store = SpySessionStoring()
+        let enrichmentStore = SpySessionEnrichmentStoring()
+        await enrichmentStore.setShouldThrowOnRecordTaskName(true)
+        let coordinator = SessionPersistenceCoordinator(store: store, enrichmentStore: enrichmentStore)
+        coordinator.attach(to: controller)
+
+        controller.start(focusDuration: .seconds(1500), title: "write the report")
+        clock.advance(by: .seconds(1600))
+        controller.tick()
+        controller.finishOvertime() // first completion — the write throws
+        try await Task.sleep(for: .milliseconds(30))
+        await coordinator.refreshPendingNotice()
+        #expect(coordinator.pendingSettingsNotice == .enrichmentWriteFailure, "sanity: the failure banner is showing before the recovery below")
+
+        await enrichmentStore.setShouldThrowOnRecordTaskName(false)
+        controller.cancel() // TimerEngine.start only accepts .idle — finishOvertime left it at .awaitingNext
+        controller.start(focusDuration: .seconds(1500), title: "review PRs")
+        clock.advance(by: .seconds(1600))
+        controller.tick()
+        controller.finishOvertime() // second completion — the write now succeeds
+        try await Task.sleep(for: .milliseconds(30))
+
+        #expect(
+            coordinator.consecutiveEnrichmentWriteFailures == 0,
+            "a since-recovered write must reset the counter, mirroring commitSettings's own success branch"
+        )
+        #expect(
+            coordinator.pendingSettingsNotice == nil,
+            "the stale banner must clear on the successful retry, without an intervening manual refreshPendingNotice() call — R2-F11's own fix, now exercised by an enrichment write actually going through the fail-then-succeed sequence"
+        )
     }
 }

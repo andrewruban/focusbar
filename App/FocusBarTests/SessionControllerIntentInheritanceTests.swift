@@ -89,6 +89,22 @@ import FocusCore
         #expect(sut.displayedIntent == nil)
     }
 
+    @Test("pausing a titled focus keeps its intent displayed, and it survives resume (review round 2 R2-F5, round 3 R3-F4)")
+    func pausingATitledFocusKeepsItsIntentDisplayed() {
+        let sut = SessionController(clock: TestClock())
+        sut.start(focusDuration: .seconds(1500), title: "deep-work block")
+        #expect(sut.displayedIntent == "deep-work block", "sanity: the intent shows while running")
+
+        sut.pause()
+        #expect(
+            sut.displayedIntent == "deep-work block",
+            "a paused FOCUS is still the same running segment (AC-01: shown 'for the session's duration') — pausing must not blank it, only for it to reappear on resume"
+        )
+
+        sut.resume()
+        #expect(sut.displayedIntent == "deep-work block", "the intent must survive the pause/resume round-trip unedited")
+    }
+
     @Test("inheriting an intent into a chained focus is unaffected by a mid-chain rhythm edit (AC-15)")
     func inheritedIntentUnaffectedByMidChainRhythmEdit() {
         let clock = TestClock()
