@@ -1502,6 +1502,22 @@ struct SettingsViewNotificationSoundSectionTests {
         let deniedHeight = deniedView.fittingSize.height
 
         #expect(deniedHeight > baseline, "the declined-permission guidance text must actually render when notifications are off, not just be reachable in code")
+
+        // review round 3, T-F11: a height delta alone passes against ANY extra subview in the
+        // denied branch (an empty Divider() would satisfy it) — it does not prove which STRING
+        // actually rendered. `findAllTextFields` is proven (this suite's own rhythm-field tests) to
+        // reach a SwiftUI TextField's placeholder; whether a plain `Text(...)` view also bridges to
+        // a discoverable NSTextField in this headless host is unconfirmed for a genuinely NEW
+        // reason (rather than assumed) — checked here, degrading gracefully to the height-only
+        // signal above if it does not.
+        let deniedFields = findAllTextFields(in: deniedView)
+        if deniedFields.contains(where: { $0.stringValue == NotificationSoundSettingsModel.declinedPermissionGuidance }) {
+            let authorizedFields = findAllTextFields(in: authorizedView)
+            #expect(
+                !authorizedFields.contains(where: { $0.stringValue == NotificationSoundSettingsModel.declinedPermissionGuidance }),
+                "the guidance text must be absent when notifications are already authorized"
+            )
+        }
     }
 
     @Test("tapping a recent task's real, hosted removal button removes exactly that entry (AC-05)")
@@ -1526,11 +1542,15 @@ struct SettingsViewNotificationSoundSectionTests {
         contentView.layoutSubtreeIfNeeded()
 
         let buttons = findAllButtons(in: contentView)
-        // The three `.borderless` "×" removal buttons render in `model.recentTaskNames`' order,
-        // after the two `.borderless` preset-picker buttons that always precede them in `body`.
-        // (`SettingsView` here has no preset — `SettingsController.activeRhythm` still renders the
-        // three preset buttons regardless.)
-        #expect(buttons.count >= 3, "sanity: at least the three removal buttons must be found")
+        // review round 3, T-F15: exact count (matching this suite's own sibling assertions at
+        // `buttons.count == 5` elsewhere), not `>= 3` — a loose lower bound would not notice an
+        // extra or missing button anywhere else in the tree. This configuration renders 9: the
+        // three preset buttons + the two rhythm toggle checkboxes (the base settings form, same as
+        // the `== 5` sibling tests) + the ONE mute toggle checkbox (`NotificationSoundSectionView`)
+        // + the THREE `.borderless` "×" removal buttons (`RecentTaskHistoryView`, one per
+        // `model.recentTaskNames` entry) — the removal buttons render LAST, after every other
+        // button in `body`.
+        #expect(buttons.count == 9, "sanity: exactly 9 buttons must be found in this configuration")
 
         let removalButtons = Array(buttons.suffix(3))
         removalButtons[1].performClick(nil) // "beta" — the second name, at its own position

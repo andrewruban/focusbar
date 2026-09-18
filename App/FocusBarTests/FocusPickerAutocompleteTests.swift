@@ -82,7 +82,7 @@ actor FakeAutocompleteEnrichmentStoring: SessionEnrichmentStoring {
         #expect(model.titleOrNil == nil)
     }
 
-    @Test("suggestion filtering meets the ≤ 50 ms budget at a full 20-entry history (p95, 100 iterations, review F13)")
+    @Test("the in-memory filter step alone meets the ≤ 50 ms budget at a full 20-entry history (p95, 100 iterations, review F13)")
     func suggestionsLatencyAtFullHistory() async {
         let model = FocusPickerModel()
         let store = FakeAutocompleteEnrichmentStoring()
@@ -100,8 +100,44 @@ actor FakeAutocompleteEnrichmentStoring: SessionEnrichmentStoring {
         }
         samples.sort()
         let p95 = samples[Int(Double(samples.count) * 0.95)]
-        print("FocusPickerModel.suggestions: p50=\(samples[samples.count / 2])ms p95=\(p95)ms (budget: ≤50ms)")
-        #expect(p95 <= 50, "spec §6 budgets ≤ 50 ms from keystroke to offered list; measured p95 \(p95) ms")
+        print("FocusPickerModel.suggestions (in-memory filter only): p50=\(samples[samples.count / 2])ms p95=\(p95)ms (budget: ≤50ms)")
+        #expect(p95 <= 50, "spec §6 budgets ≤ 50 ms from keystroke to offered list; measured p95 \(p95) ms — NOTE: this measures only the in-memory filter step (FocusPickerModel.suggestions over an already-loaded array), see suggestionsLatencyIncludingTheStoreReadAtFullHistory below for the store-read half")
+    }
+
+    /// Review round 3, T-F16: the test above times `FocusPickerModel.suggestions` — a filter over a
+    /// pre-loaded, in-memory `[String]` — which costs microseconds under ANY implementation and is
+    /// structurally incapable of catching a regression on the real path. Spec §6's row is "≤ 50 ms
+    /// p95 **from keystroke to offered list**", which includes `loadRecentTaskNames(from:)`'s own
+    /// store read — this measures that too, against a REAL on-disk `SessionEnrichmentStore`
+    /// (`AppComposition.makeStoreContainer`, the same production entry point
+    /// `SessionFlowIntegrationTests.enrichmentStoreSharesOnePhysicalContainer` uses), not the fake.
+    @Test("the FULL keystroke-to-offered-list path (store read + filter) meets the ≤ 50 ms budget at a full 20-entry history, against a real on-disk store (p95, 100 iterations, review round 3, T-F16)")
+    func suggestionsLatencyIncludingTheStoreReadAtFullHistory() async throws {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("focusbar-autocomplete-latency-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let resolved = try AppComposition.makeStoreContainer(url: dir.appendingPathComponent("store.sqlite"))
+        let enrichmentStore = SessionEnrichmentStore(container: resolved.container)
+        for i in 1...20 {
+            try await enrichmentStore.recordTaskName("task-\(i)")
+        }
+
+        var samples: [Double] = []
+        samples.reserveCapacity(100)
+        for _ in 0..<100 {
+            let model = FocusPickerModel()
+            let start = DispatchTime.now()
+            await model.loadRecentTaskNames(from: enrichmentStore)
+            model.title = "task"
+            _ = model.suggestions
+            let end = DispatchTime.now()
+            samples.append(Double(end.uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
+        }
+        samples.sort()
+        let p95 = samples[Int(Double(samples.count) * 0.95)]
+        print("FocusPickerModel full path (on-disk read + filter): p50=\(samples[samples.count / 2])ms p95=\(p95)ms (budget: ≤50ms)")
+        #expect(p95 <= 50, "spec §6 budgets ≤ 50 ms from keystroke to offered list, including the store read; measured p95 \(p95) ms")
     }
 }
 

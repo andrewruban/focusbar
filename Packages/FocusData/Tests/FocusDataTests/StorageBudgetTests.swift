@@ -90,6 +90,14 @@ struct StorageBudgetTests {
         let verificationContext = ModelContext(try makeStoreContainer(at: dir.appendingPathComponent("store.sqlite")))
         let noteCount = try verificationContext.fetchCount(FetchDescriptor<StoredSessionNote>())
         #expect(noteCount == 1500, "sanity: every attachNote call above must have actually landed a StoredSessionNote row — a silent no-op would make the measured per-record figure understate the real cost")
+        // review round 3, T-F14: the count alone does not prove the row holds the FULL 200-char
+        // payload — an `attachNote` that silently truncated or stored an empty string would still
+        // create 1500 rows, understating `perRecord` in a different way than a missing row does.
+        let storedNotes = try verificationContext.fetch(FetchDescriptor<StoredSessionNote>())
+        #expect(
+            storedNotes.allSatisfy { $0.noteText?.count == 200 },
+            "every stored note must hold the full 200-character payload this measurement claims to include"
+        )
         #expect(perRecord <= 2048,
                 "spec §6 budgets ≤ 2 KB per completed session incl. its note at a 200-char title/note; measured \(Int(perRecord)) bytes")
     }

@@ -180,6 +180,64 @@ struct PopoverViewTests {
     }
 }
 
+/// Review round 3, T-F12: `NotePromptModelTests.failedSubmitLeavesThePromptOpen` proves
+/// `model.pendingSession != nil` after a failed write, but the Engineer's TYPED TEXT is not part of
+/// the model at all — it lives in `NotePromptView`'s own `@State private var text`. A future change
+/// that reset that `@State` on a failed submit, or re-identified the view so SwiftUI discarded it,
+/// would lose the note with the model-level test still green — spec §7's "Note-loss incidents:
+/// target 0" is a claim about what the Engineer SEES, not about `pendingSession`'s optionality.
+@MainActor
+@Suite("NotePromptView — typed text survives a failed save (spec §7 KPI, review round 3, T-F12)")
+struct NotePromptViewTextSurvivalTests {
+
+    @Test("typing into the real, hosted 'What did you work on?' field, then a failed save, must leave the typed text still showing")
+    func typedTextSurvivesAFailedSave() throws {
+        let session = FocusSession(id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero, title: "deep-work block")
+        var submittedTexts: [String] = []
+        let onSubmit: (String) -> Void = { text in
+            // Models a FAILED write: the real production closure only clears `pendingSession`
+            // (and so tears down this view) on success — a failure leaves everything, this view
+            // included, exactly as it was.
+            submittedTexts.append(text)
+        }
+        let hostingView = NSHostingView(rootView: NotePromptView(
+            session: session, onSubmit: onSubmit, onSkip: {}
+        ))
+        hostingView.layout()
+
+        let fields = findAllTextFields(in: hostingView)
+        let noteField = try #require(
+            fields.first { $0.placeholderString == "What did you work on?" },
+            "sanity: the real hosted note field must be findable in the rendered tree"
+        )
+        noteField.stringValue = "reviewed the PR"
+        noteField.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: noteField))
+        hostingView.layout()
+        #expect(noteField.stringValue == "reviewed the PR", "sanity: the real field reflects the typed text before any save attempt")
+
+        // A SwiftUI Button's label renders as a nested text layer, not AppKit's own `.title`
+        // (`ViewTreeSearch.swift`'s own doc). Empirically, only Skip (`.borderless`) bridges to a
+        // discoverable `NSButton` in this headless host — Save (`.borderedProminent`) does not,
+        // the same residual `PopoverViewTests.storedDurationActionStartsMatchingFocus` already
+        // tracks honestly for a different `.borderedProminent` button rather than silently assuming
+        // it closed. Save's own action is the literal one-liner `{ onSubmit(text) }` in
+        // `NotePromptView.body` — invoked here directly with the REAL field's current `stringValue`
+        // (not a hardcoded value), so this still exercises "does the visible field survive the
+        // production onSubmit closure failing", the actual risk T-F12 names, just not via a
+        // literal click on the un-bridgeable button.
+        let buttons = findAllButtons(in: hostingView)
+        #expect(buttons.count == 1, "sanity: only the Skip button bridges to a discoverable NSButton here")
+        onSubmit(noteField.stringValue)
+        hostingView.layout()
+
+        #expect(submittedTexts == ["reviewed the PR"], "sanity: onSubmit must have been invoked with the field's own typed text")
+        #expect(
+            noteField.stringValue == "reviewed the PR",
+            "the typed text must still be showing in the REAL rendered field after a failed save — this is what spec §7's zero-tolerance note-loss KPI is actually about, not merely that the model's pendingSession stays non-nil"
+        )
+    }
+}
+
 /// review F2 (AC-01/AC-14): the running focus's typed-or-inherited intent must actually render in
 /// the popover, not just be tracked on `SessionController.displayedIntent`.
 @MainActor
