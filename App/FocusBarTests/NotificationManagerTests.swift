@@ -215,4 +215,25 @@ struct NotificationManagerTests {
         #expect(options == [.banner, .list], "without .banner/.list here, macOS suppresses the notification entirely whenever FocusBar itself is frontmost — e.g. the popover or Settings window has focus")
         #expect(!options.contains(.sound), "AC-11: the app plays its own sound via SoundPlayer — a delivered notification must never carry a second, system-chosen one")
     }
+
+    @Test("NotificationManager actually implements the willPresent delegate method the constant above claims to back (review round 3, R3-F6/T-F9)")
+    func implementsWillPresentDelegateMethod() {
+        // The test above only pins the CONSTANT `willPresent` returns — deleting the delegate
+        // method itself (which the OS calls to decide whether to show a banner while FocusBar is
+        // frontmost, R2-F1) left that test green, since `presentationOptionsWhileAppIsActive` is a
+        // plain, separately-defined constant. `UNNotification` has no public initializer, so the
+        // method body cannot be driven directly here — this instead proves the method EXISTS on the
+        // object the OS actually calls, via the `@objc` selector the `UNUserNotificationCenterDelegate`
+        // protocol declares it under.
+        let fake = FakeUserNotificationCentering()
+        let sut = NotificationManager(center: fake)
+
+        let selector = #selector(
+            UNUserNotificationCenterDelegate.userNotificationCenter(_:willPresent:withCompletionHandler:)
+        )
+        #expect(
+            sut.responds(to: selector),
+            "the willPresent delegate method itself must exist on NotificationManager — without it, macOS suppresses a notification's banner entirely whenever FocusBar is frontmost, no matter what presentationOptionsWhileAppIsActive contains"
+        )
+    }
 }

@@ -144,7 +144,7 @@ final class NotificationManager: NSObject {
         let generation = nextObservationGeneration()
         Task { @MainActor [weak self] in
             guard let self else { return }
-            self.currentActionableNotificationID = nil
+            self.clearStaleTokenIfCurrent(generation: generation)
             // AC-10: "requested only at a focus start" — a MANUAL start (`.command`-origin arrival
             // at `.focus`; a chained/auto-started one is `.timer`-origin and already covered by the
             // manual start that began its chain). `requestPermissionIfNeeded()` is itself a one-shot
@@ -155,6 +155,26 @@ final class NotificationManager: NSObject {
             guard origin == .timer else { return }
             await self.handleLiveCompletion(resultingState: state, generation: generation)
         }
+    }
+
+    /// Clears the staleness token, but only if `generation` is still the most recently allocated one
+    /// (review round 3, S2-F3) — mirrors the guard `handleLiveCompletion` already applies to the
+    /// ASSIGNMENT below. Before this existed, `observe`'s `Task` cleared the token
+    /// unconditionally: since these `Task`s are unstructured and can resume — or even BEGIN
+    /// running their synchronous prefix — in either order (`observationGeneration`'s own doc), an
+    /// OLDER invocation's belated clear could wipe a NEWER, still-current token a later `observe`
+    /// call had already written. AC-09's "no cross-session effect" survived regardless — the token
+    /// merely read `nil` instead of someone else's id — but that still silently broke AC-07's
+    /// "tapping an action issues the same command the popover button would" for the notification
+    /// the Engineer actually tapped: a stale-guarded no-op is not the same as the command firing.
+    ///
+    /// `internal`, not `private`: exposed so a test can drive the exact generation ordering
+    /// directly (mirroring `handleLiveCompletion`'s own `generation` parameter), without depending
+    /// on unstructured `Task` scheduling order, which this file's own doc already documents as
+    /// unreliable and therefore unusable as a deterministic test seam.
+    func clearStaleTokenIfCurrent(generation: Int) {
+        guard generation == currentObservationGeneration else { return }
+        currentActionableNotificationID = nil
     }
 
     /// T4: request delivery for a live completion, with the action(s) matching `resultingState`

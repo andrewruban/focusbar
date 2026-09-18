@@ -558,43 +558,77 @@ final class SessionPersistenceCoordinator {
     /// undercutting spec §7's "Note-loss incidents: target 0" with nothing to show for a lost write.
     @discardableResult
     func attachNote(_ text: String?, to sessionID: UUID) async -> Bool {
-        await performEnrichmentWrite { try await self.enrichmentStore?.attachNote(text, to: sessionID) }
+        await performEnrichmentWrite(.note) { try await self.enrichmentStore?.attachNote(text, to: sessionID) }
     }
 
     /// AC-11: the sound-mute toggle, routed through the coordinator for the same reason
     /// `attachNote` above is.
     @discardableResult
     func saveSoundMuted(_ muted: Bool) async -> Bool {
-        await performEnrichmentWrite { try await self.enrichmentStore?.saveSoundMuted(muted) }
+        await performEnrichmentWrite(.mute) { try await self.enrichmentStore?.saveSoundMuted(muted) }
     }
 
     /// AC-05: removing one recent-task-history entry, routed through the coordinator for the same
     /// reason `attachNote` above is.
     @discardableResult
     func removeTaskName(_ name: String) async -> Bool {
-        await performEnrichmentWrite { try await self.enrichmentStore?.removeTaskName(name) }
+        await performEnrichmentWrite(.historyRemoval) { try await self.enrichmentStore?.removeTaskName(name) }
     }
 
-    /// Shared write path for the three enrichment writes above. A `nil` `enrichmentStore` (no real
+    /// The four writes `performEnrichmentWrite` guards, tracked individually since review round 3
+    /// (S2-F6): before this, ANY one producer's success cleared the single shared
+    /// `.enrichmentWriteFailure` notice/counter, even while a DIFFERENT producer's write was still
+    /// failing — e.g. an automatic, Engineer-invisible `recordTaskName` succeeding on the very next
+    /// completed focus silently cleared a still-unsaved mute-toggle failure's banner.
+    private enum EnrichmentWriteKind: Hashable {
+        case note, mute, historyRemoval, taskNameRecord
+    }
+
+    /// Which of the four kinds above are CURRENTLY failing — the shared notice/counter clear only
+    /// once this is empty (S2-F6). `@ObservationIgnored` — no view reads it; see `lastCase`'s doc
+    /// above for the rule.
+    @ObservationIgnored
+    private var failingEnrichmentWriteKinds: Set<EnrichmentWriteKind> = []
+
+    /// Shared write path for the four enrichment writes above. A `nil` `enrichmentStore` (no real
     /// one supplied — e.g. a narrower test's coordinator) is a silent no-op success, matching
     /// `commitSettings`'s own `guard let settingsStore else { return true }`.
-    private func performEnrichmentWrite(_ operation: () async throws -> Void) async -> Bool {
+    private func performEnrichmentWrite(_ kind: EnrichmentWriteKind, _ operation: () async throws -> Void) async -> Bool {
         guard enrichmentStore != nil else { return true }
         do {
             try await operation()
-            consecutiveEnrichmentWriteFailures = 0
-            undurableNotices.remove(.enrichmentWriteFailure)
-            // R2-F11: mirrors `commitSettings`'s own re-check — without this, a successful retry
-            // after a prior failure left the stale `.enrichmentWriteFailure` banner on screen until
-            // the popover or Settings window happened to close and reopen, even though the write it
-            // was warning about had just succeeded. Checked against BOTH fields: a failed write can
-            // surface in either the popover (`pendingNotice`) or the Settings window
-            // (`pendingSettingsNotice`, since R2-F10), depending on which surface issued it.
-            if pendingNotice == .enrichmentWriteFailure || pendingSettingsNotice == .enrichmentWriteFailure {
-                await refreshPendingNotice()
+            // S2-F2 (review round 3): gated on `isStoreDurable`, mirroring `commitSettings`'s own
+            // `if isStoreDurable { … }` branch — a write against the in-memory fallback container
+            // "succeeds" from the store's point of view but discards the write exactly as surely as
+            // a thrown error would (`markStoreNotDurable()`'s doc), which used to report success
+            // for a note/mute/history write that would not survive quit — reinstating F9/R2-F17's
+            // false-success shape through a third door.
+            guard isStoreDurable else {
+                failingEnrichmentWriteKinds.insert(kind)
+                consecutiveEnrichmentWriteFailures += 1
+                undurableNotices.insert(.enrichmentWriteFailure)
+                offerNoticeCandidate(.enrichmentWriteFailure)
+                return false
+            }
+            failingEnrichmentWriteKinds.remove(kind)
+            // S2-F6: only once EVERY producer has recovered, not merely this one — see
+            // `failingEnrichmentWriteKinds`'s own doc.
+            if failingEnrichmentWriteKinds.isEmpty {
+                consecutiveEnrichmentWriteFailures = 0
+                undurableNotices.remove(.enrichmentWriteFailure)
+                // R2-F11: mirrors `commitSettings`'s own re-check — without this, a successful retry
+                // after a prior failure left the stale `.enrichmentWriteFailure` banner on screen until
+                // the popover or Settings window happened to close and reopen, even though the write it
+                // was warning about had just succeeded. Checked against BOTH fields: a failed write can
+                // surface in either the popover (`pendingNotice`) or the Settings window
+                // (`pendingSettingsNotice`, since R2-F10), depending on which surface issued it.
+                if pendingNotice == .enrichmentWriteFailure || pendingSettingsNotice == .enrichmentWriteFailure {
+                    await refreshPendingNotice()
+                }
             }
             return true
         } catch {
+            failingEnrichmentWriteKinds.insert(kind)
             consecutiveEnrichmentWriteFailures += 1
             undurableNotices.insert(.enrichmentWriteFailure)
             offerNoticeCandidate(.enrichmentWriteFailure)
@@ -644,16 +678,18 @@ final class SessionPersistenceCoordinator {
             self.pendingWrite = Task { @MainActor [weak self] in
                 await previous?.value
                 guard let self else { return }
-                await self.performTransitionWrite(emitting: session)
+                let transitionWriteLanded = await self.performTransitionWrite(emitting: session)
                 // Fan-out strictly AFTER the write above has landed (T7) — never before, and never
                 // for a reconciled completion (this whole closure is skipped while
                 // `isApplyingControlledReconcile`, so a restore/wake completion never reaches here;
-                // AC-08).
+                // AC-08). Fan-out is unconditional on the OUTCOME of the write — the popover/sound
+                // observers react to the state change itself, not to whether it persisted — so
+                // `transitionWriteLanded` is deliberately never consulted here, only below.
                 for observer in self.observers { observer(state, session, origin) }
                 // R2-F8: routed through `performEnrichmentWrite` — the one enrichment write that
                 // used to bypass the failure counter F7 introduced for the other three.
                 if let name = manualIntentToRecord {
-                    _ = await self.performEnrichmentWrite { try await self.enrichmentStore?.recordTaskName(name) }
+                    _ = await self.performEnrichmentWrite(.taskNameRecord) { try await self.enrichmentStore?.recordTaskName(name) }
                 }
                 // R2-F3: the chained session's own stored row still has `title == nil` at this
                 // point (the engine clears it for every chain) — this is the one write that backs
@@ -661,16 +697,26 @@ final class SessionPersistenceCoordinator {
                 // `session.id` is safe to force here: `inheritedIntentToRecord` is non-nil only when
                 // `refresh()` also computed a genuine completion, which is exactly when `session` is
                 // non-nil (both derive from the same `isGenuineCompletion` check).
-                if let name = inheritedIntentToRecord, let session {
-                    try? await self.store.updateSessionTitle(name, for: session.id)
+                //
+                // Gated on `transitionWriteLanded` (review round 3, R3-F8/S2-F1): attempting this
+                // against a row `performTransitionWrite` never wrote is a silent no-op
+                // (`SessionStore.updateSessionTitle`'s own doc), which used to lose AC-14's
+                // persisted intent with nothing counted or shown for it.
+                if let name = inheritedIntentToRecord, let session, transitionWriteLanded {
+                    await self.performTitleWrite(name, for: session.id)
                 }
             }
         }
     }
 
-    /// The write half of the transition path, once something is known to be owed.
-    private func performTransitionWrite(emitting session: FocusSession?) async {
-        guard let controller else { return }
+    /// The write half of the transition path, once something is known to be owed. Returns whether
+    /// the write actually landed (review round 3, R3-F8/S2-F1) — the chained-intent title write
+    /// right below this function's one call site must never attempt to update a row this call
+    /// itself failed to create; `SessionStore.updateSessionTitle`'s own doc makes an unmatched id a
+    /// silent no-op, so without this signal a failed session write silently ate the title too.
+    @discardableResult
+    private func performTransitionWrite(emitting session: FocusSession?) async -> Bool {
+        guard let controller else { return false }
 
         // Stamped once and reused for both the write and the wake anchor, so the anchor records
         // exactly what we tried to persist (F06).
@@ -682,6 +728,25 @@ final class SessionPersistenceCoordinator {
             } else {
                 try await store.saveLiveSnapshot(snapshot)
             }
+            consecutiveFailures = 0
+            return true
+        } catch {
+            await recordWriteFailure()
+            return false
+        }
+    }
+
+    /// The write backing AC-14's "carries the same intent forward" onto the RECORD (review round
+    /// 2, R2-F3) — routed through the SESSION failure counter (review round 3, R3-F8/S2-F1): a
+    /// bare `try?` here used to silently discard a failed title write with nothing counted,
+    /// reinstating the "a write whose failure nothing counts" shape R2-F8 had just closed on a
+    /// sibling write (`recordTaskName`), one commit later. Shares `consecutiveFailures` with the
+    /// session-record write it always follows, rather than a counter of its own — both write the
+    /// same `StoredFocusSession` row, and a title write immediately after a healthy record write is
+    /// the same class of failure AC-10 already tracks.
+    private func performTitleWrite(_ name: String, for sessionID: UUID) async {
+        do {
+            try await store.updateSessionTitle(name, for: sessionID)
             consecutiveFailures = 0
         } catch {
             await recordWriteFailure()
@@ -779,7 +844,24 @@ final class SessionPersistenceCoordinator {
             // normally", with no carve-out for its name. Captured here, right after `reconcile`
             // returns, for the same reason the live path captures them at command time: the
             // upcoming `await` could let this state move again before the write below runs.
-            let manualIntentToRecordAcrossReconcile = controller.manualIntentToRecord
+            //
+            // review round 3, S2-F4/R3-F2: on a genuine RELAUNCH (unlike sleep/wake, where the
+            // process and its in-memory `inheritedIntent` survive), `controller` is a BRAND-NEW
+            // instance — nothing ever called `start(title:)` on this object, so
+            // `controller.manualIntentToRecord`/`inheritedIntentToRecord` are unconditionally `nil`
+            // here regardless of what actually happened before the app closed. Left uncorrected,
+            // the paragraph above overclaimed AC-08's "still recorded normally" for the name
+            // specifically, which this path could not yet deliver. The `?? emitted?.title` fallback
+            // recovers the HISTORY write (AC-04) for exactly the case it can be recovered: a
+            // CHAINED focus's own stored row always has `title == nil` (`inheritedIntentToRecord`'s
+            // own doc — the engine clears it on every chain), so a non-nil `emitted.title` can only
+            // mean the completing focus was itself a MANUAL start — safe to treat as a manual name
+            // here without risking a wrongly-bumped inherited one (AC-14 unaffected). This does
+            // NOT recover the persisted CHAINED intent across a full relaunch — that information
+            // has no surviving source on this path (there is no in-memory `inheritedIntent` left to
+            // read, and the chained row's own `title` is nil by design), unlike wake, where the
+            // process never went away.
+            let manualIntentToRecordAcrossReconcile = controller.manualIntentToRecord ?? emitted?.title
             let inheritedIntentToRecordAcrossReconcile = controller.inheritedIntentToRecord
 
             // The version tag is not the only way a snapshot can be unrestorable. The engine's
@@ -829,10 +911,10 @@ final class SessionPersistenceCoordinator {
                 // path's own ordering (write, then the two enrichment writes).
                 if let emitted {
                     if let name = manualIntentToRecordAcrossReconcile {
-                        _ = await performEnrichmentWrite { try await self.enrichmentStore?.recordTaskName(name) }
+                        _ = await performEnrichmentWrite(.taskNameRecord) { try await self.enrichmentStore?.recordTaskName(name) }
                     }
                     if let name = inheritedIntentToRecordAcrossReconcile {
-                        try? await store.updateSessionTitle(name, for: emitted.id)
+                        await performTitleWrite(name, for: emitted.id)
                     }
                 }
             } catch {
@@ -986,10 +1068,10 @@ final class SessionPersistenceCoordinator {
             consecutiveFailures = 0
             if let emitted {
                 if let name = manualIntentToRecordAcrossReconcile {
-                    _ = await performEnrichmentWrite { try await self.enrichmentStore?.recordTaskName(name) }
+                    _ = await performEnrichmentWrite(.taskNameRecord) { try await self.enrichmentStore?.recordTaskName(name) }
                 }
                 if let name = inheritedIntentToRecordAcrossReconcile {
-                    try? await store.updateSessionTitle(name, for: emitted.id)
+                    await performTitleWrite(name, for: emitted.id)
                 }
             }
         } catch {
@@ -1212,11 +1294,12 @@ final class SessionPersistenceCoordinator {
     /// Mark a notice pending durably if the store will take it, in memory if it will not.
     ///
     /// Checks `notice.isDurable` FIRST (review round 17, stage-2), rather than always attempting
-    /// `store.setNoticePending` and reading a non-throwing return as proof of durability: for one
-    /// of the four memory-only kinds (`.settingsWriteFailure`, `.corruptedSettings`,
-    /// `.settingsUnreadable`, `.historyUnavailable`), `SessionStore.setNoticePending` is a
-    /// documented no-op — it returns successfully without writing anything, since those four carry
-    /// no column on the stored row. The OLD shape here would have called `undurableNotices.remove
+    /// `store.setNoticePending` and reading a non-throwing return as proof of durability: for a
+    /// memory-only kind (see `PendingNotice.isDurable`'s own doc — verify against that switch, not
+    /// against a remembered count here; S2-F8, review round 3, found this comment's own count had
+    /// already gone stale once), `SessionStore.setNoticePending` is a documented no-op — it returns
+    /// successfully without writing anything, since a memory-only kind carries no column on the
+    /// stored row. The OLD shape here would have called `undurableNotices.remove
     /// (notice)` on that successful-but-empty return, silently ERASING the in-memory record of a
     /// notice `markStoreNotDurable()` (or a future caller) had inserted — the notice would then
     /// vanish from `allPendingNotices` on the next `refreshPendingNotice()`, unseen, the exact

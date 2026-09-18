@@ -11,6 +11,10 @@ import FocusData
 actor SpySessionStoring: SessionStoring {
     private(set) var savedSnapshots: [Snapshot] = []
     private(set) var recordedSessions: [(FocusSession, Snapshot)] = []
+    /// Review round 3, R3-F1/T-F3: overrides the port's default no-op so a test can prove
+    /// `updateSessionTitle` was actually called, and with what — the default no-op meant every
+    /// existing spy silently absorbed the call with nothing to observe.
+    private(set) var updatedTitles: [(String, UUID)] = []
     private(set) var noticeChanges: [(PendingNotice, Bool)] = []
     /// Notices that rode along *inside* a write call (ADR-0005's one-transaction contract), as
     /// opposed to `noticeChanges`, which records standalone setNoticePending calls.
@@ -78,6 +82,13 @@ actor SpySessionStoring: SessionStoring {
         return Set(latest.filter(\.value).map(\.key))
     }
 
+    var shouldThrowOnUpdateTitle = false
+
+    func updateSessionTitle(_ title: String, for sessionID: UUID) async throws {
+        if shouldThrowOnUpdateTitle { throw Failure() }
+        updatedTitles.append((title, sessionID))
+    }
+
     func setStubbedSnapshot(_ snapshot: Snapshot?) { stubbedSnapshot = snapshot }
     func setStubbedHistory(_ history: HistoryLoadResult) { stubbedHistory = history }
     func setStubbedLoadError(_ error: Error?) { stubbedLoadError = error }
@@ -85,6 +96,7 @@ actor SpySessionStoring: SessionStoring {
     func setShouldThrowOnNoticeWrite(_ value: Bool) { shouldThrowOnNoticeWrite = value }
     func setStubbedHistoryError(_ error: Error?) { stubbedHistoryError = error }
     func setWriteDelay(_ value: Duration) { writeDelay = value }
+    func setShouldThrowOnUpdateTitle(_ value: Bool) { shouldThrowOnUpdateTitle = value }
 }
 
 /// T6's settings-write double — mirrors `SpySessionStoring`'s shape, scoped to the two
@@ -307,6 +319,179 @@ struct SessionPersistenceCoordinatorRestoreTests {
 extension Duration {
     var asTestSeconds: Double {
         Double(components.seconds) + Double(components.attoseconds) / 1e18
+    }
+}
+
+/// Review round 3: R3-F1/T-F3 found round 2's R2-F3 fix (`updateSessionTitle`) executed by zero
+/// tests — the port's default no-op extension meant `SpySessionStoring` silently absorbed the call
+/// with nothing to observe, so the whole fix was deletable with the gate green.
+/// `SessionControllerIntentInheritanceTests` only ever asserted `displayedIntent` (the on-screen
+/// overlay); these tests assert the outcome AC-14 actually promises — the record itself.
+@MainActor
+@Suite("SessionPersistenceCoordinator — chained-intent persistence onto the record (review round 2 R2-F3, round 3 R3-F1/S2-F1)")
+struct SessionPersistenceCoordinatorChainedIntentTests {
+
+    private func makeCommitted(autoStartEnabled: Bool) -> AppSettings {
+        AppSettings(
+            focusDuration: .seconds(1), shortBreakDuration: .seconds(1),
+            longBreakDuration: .seconds(1), focusesBeforeLongBreak: 4,
+            overtimeEnabled: false, autoStartEnabled: autoStartEnabled
+        )
+    }
+
+    @Test("a chained focus's inherited intent is persisted onto ITS OWN stored record, not merely displayed (AC-14)")
+    func chainedFocusPersistsInheritedIntentOntoItsOwnRecord() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        controller.applyCommittedSettings(makeCommitted(autoStartEnabled: true), isLaunchSeed: true)
+        let store = SpySessionStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        controller.start(focusDuration: .seconds(1), title: "write the report")
+        clock.advance(by: .seconds(1))
+        controller.tick() // focus completes; auto-start chains straight into the break
+        try await Task.sleep(for: .milliseconds(30))
+
+        clock.advance(by: .seconds(1))
+        controller.tick() // break completes; auto-start chains straight into the next (chained) focus
+        try await Task.sleep(for: .milliseconds(30))
+
+        guard case .focus = controller.state else {
+            Issue.record("expected the chained focus to be running, got \(controller.state)")
+            return
+        }
+
+        clock.advance(by: .seconds(1))
+        controller.tick() // the CHAINED focus itself completes
+        try await Task.sleep(for: .milliseconds(30))
+
+        let recorded = await store.recordedSessions
+        #expect(recorded.count == 2, "the manual focus and the chained focus each record their own session")
+        let chainedSession = recorded[1].0
+        #expect(chainedSession.title == nil, "sanity: the engine itself clears the chained session's own title (Transitions.swift)")
+
+        let updatedTitles = await store.updatedTitles
+        #expect(
+            updatedTitles.contains { $0.0 == "write the report" && $0.1 == chainedSession.id },
+            "the chained session's OWN record must be updated with the inherited intent via updateSessionTitle — this is the persisted outcome AC-14 promises, not merely SessionController.displayedIntent"
+        )
+    }
+
+    @Test("a failed title-persist write is counted on the session failure counter, not silently swallowed (review round 3, R3-F8/S2-F1)")
+    func failedTitlePersistIsCounted() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        controller.applyCommittedSettings(makeCommitted(autoStartEnabled: true), isLaunchSeed: true)
+        let store = SpySessionStoring()
+        await store.setShouldThrowOnUpdateTitle(true)
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        controller.start(focusDuration: .seconds(1), title: "write the report")
+        clock.advance(by: .seconds(1))
+        controller.tick()
+        try await Task.sleep(for: .milliseconds(30))
+        clock.advance(by: .seconds(1))
+        controller.tick()
+        try await Task.sleep(for: .milliseconds(30))
+        clock.advance(by: .seconds(1))
+        controller.tick() // the chained focus completes; its title-persist write throws
+        try await Task.sleep(for: .milliseconds(30))
+
+        #expect(
+            coordinator.consecutiveFailures == 1,
+            "a failed updateSessionTitle write must move the session counter, exactly like any other write this coordinator makes — CLAUDE.md: 'a write that bypassed it would be a failure nothing counts'"
+        )
+    }
+
+    @Test("a title-persist write is never attempted against a session record the transition write itself failed to create")
+    func titleWriteSkippedWhenTransitionWriteFails() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        controller.applyCommittedSettings(makeCommitted(autoStartEnabled: true), isLaunchSeed: true)
+        let store = SpySessionStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        controller.start(focusDuration: .seconds(1), title: "write the report")
+        clock.advance(by: .seconds(1))
+        controller.tick()
+        try await Task.sleep(for: .milliseconds(30))
+        clock.advance(by: .seconds(1))
+        controller.tick()
+        try await Task.sleep(for: .milliseconds(30))
+
+        await store.setShouldThrowOnWrite(true) // the chained focus's own recordCompletedFocus will now fail
+        clock.advance(by: .seconds(1))
+        controller.tick()
+        try await Task.sleep(for: .milliseconds(30))
+
+        #expect(
+            await store.updatedTitles.isEmpty,
+            "no row was ever created for the chained session, so updating its title must never be attempted"
+        )
+    }
+}
+
+/// Review round 3, S2-F2: `performEnrichmentWrite` used to report success even when the store had
+/// silently fallen back to a non-durable in-memory container — reinstating F9/R2-F17's
+/// false-success shape through a third door.
+@MainActor
+@Suite("SessionPersistenceCoordinator — enrichment writes against a non-durable store (review round 3, S2-F2)")
+struct SessionPersistenceCoordinatorEnrichmentDurabilityTests {
+
+    @Test("a note-attach that succeeds against a non-durable (in-memory-fallback) store still counts as a failure and warns the Engineer")
+    func attachNoteAgainstNonDurableStoreCountsAsFailure() async throws {
+        let store = SpySessionStoring()
+        let enrichmentStore = SpySessionEnrichmentStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store, enrichmentStore: enrichmentStore)
+        coordinator.markStoreNotDurable()
+
+        let succeeded = await coordinator.attachNote("done for today", to: UUID())
+
+        #expect(succeeded == false, "a write the in-memory fallback silently accepted must not be reported as a genuine success — it will not survive quit (spec §7's zero-tolerance note-loss KPI)")
+        #expect(coordinator.consecutiveEnrichmentWriteFailures == 1)
+        await coordinator.refreshPendingNotice()
+        #expect(coordinator.pendingNotice == .enrichmentWriteFailure)
+    }
+}
+
+/// Review round 3, S2-F6: a success on ANY of the four enrichment-write producers used to clear
+/// the shared `.enrichmentWriteFailure` notice for a DIFFERENT, still-failing producer.
+@MainActor
+@Suite("SessionPersistenceCoordinator — per-producer enrichment failure tracking (review round 3, S2-F6)")
+struct SessionPersistenceCoordinatorEnrichmentNoticeGranularityTests {
+
+    @Test("a successful recordTaskName must not clear a still-standing mute-write failure's banner")
+    func successOnOneProducerDoesNotMaskAnothersFailure() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        controller.applyCommittedSettings(AppSettings(
+            focusDuration: .seconds(1), shortBreakDuration: .seconds(1),
+            longBreakDuration: .seconds(1), focusesBeforeLongBreak: 4,
+            overtimeEnabled: false, autoStartEnabled: false
+        ), isLaunchSeed: true)
+        let store = SpySessionStoring()
+        let enrichmentStore = ThrowingMuteEnrichmentStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store, enrichmentStore: enrichmentStore)
+        coordinator.attach(to: controller)
+
+        let muteSucceeded = await coordinator.saveSoundMuted(true)
+        #expect(muteSucceeded == false, "sanity: the mute write itself failed")
+        await coordinator.refreshPendingNotice()
+        #expect(coordinator.pendingSettingsNotice == .enrichmentWriteFailure, "sanity: the failure is showing before the unrelated success below")
+
+        controller.start(focusDuration: .seconds(1), title: "deep-work block")
+        clock.advance(by: .seconds(1))
+        controller.tick() // a genuine completion, eligible for recordTaskName (AC-04) — recordTaskName itself no-ops successfully on this double
+        try await Task.sleep(for: .milliseconds(30))
+
+        await coordinator.refreshPendingNotice()
+        #expect(
+            coordinator.pendingSettingsNotice == .enrichmentWriteFailure,
+            "the mute write is STILL unsaved — an unrelated successful recordTaskName must never silently clear its banner"
+        )
     }
 }
 

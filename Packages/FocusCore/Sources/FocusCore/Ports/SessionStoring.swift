@@ -35,10 +35,12 @@ public protocol SessionStoring: Sendable {
     func loadHistory() async throws -> HistoryLoadResult
 
     /// Set or clear a pending-notice flag (ADR-0005). Corrected (review round 17, stage-2): this
-    /// said "one of the four" when `PendingNotice` had four cases; it has eight now, and a
-    /// conformer is not required to durably persist all of them — see `PendingNotice.isDurable`'s
-    /// own doc. A non-throwing return here is proof of durability ONLY for a notice where
-    /// `isDurable` is `true`; for the others, a conformer may legitimately no-op.
+    /// said "one of the four" when `PendingNotice` had four cases — a literal count that had
+    /// already gone stale once by round 3, S2-F8. Verify against `PendingNotice.allCases`/
+    /// `.isDurable`, never against a remembered count: a conformer is not required to durably
+    /// persist every case — see `PendingNotice.isDurable`'s own doc. A non-throwing return here is
+    /// proof of durability ONLY for a notice where `isDurable` is `true`; for the others, a
+    /// conformer may legitimately no-op.
     func setNoticePending(_ notice: PendingNotice, _ isPending: Bool) async throws
 
     /// The currently pending notices.

@@ -68,7 +68,7 @@ struct SessionStoringTests {
     /// `setNoticePending` and reading its non-throwing return as proof, whether a conformer is
     /// actually expected to persist a given notice. Pinned exhaustively — a new case added without
     /// updating this switch fails to compile, not silently defaults to one class or the other.
-    @Test("exactly the four session/history notices are durable; the four settings-presets ones are memory-only")
+    @Test("exactly the four session/history notices are durable; the rest (settings-presets + session-flow) are memory-only")
     func isDurableClassifiesEveryCase() {
         let durable: Set<PendingNotice> = [.restoreBanner, .unrestorableState, .damagedHistory, .writeFailure]
         let memoryOnly: Set<PendingNotice> = [

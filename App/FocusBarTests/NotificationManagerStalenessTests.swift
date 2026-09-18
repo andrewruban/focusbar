@@ -171,6 +171,47 @@ struct NotificationManagerStalenessTests {
         #expect(sut.currentActionableNotificationID == newerID, "the older, just-resolved completion must not overwrite the newer, still-current token")
     }
 
+    @Test("an OLDER invocation's belated CLEAR must never wipe a NEWER, already-set token (review round 3, S2-F3)")
+    func olderBelatedClearNeverWipesNewerToken() async throws {
+        let fake = FakeUserNotificationCentering()
+        let sut = NotificationManager(center: fake)
+
+        // Two genuine `observe()` calls, allocating generations 1 and 2 in order and letting each
+        // one's own Task run to completion — this is the ordinary, non-racing case, and leaves
+        // generation 2's token as the current one.
+        sut.observe(.awaitingNext(next: .shortBreak), nil, .timer)
+        try await Task.sleep(for: .milliseconds(20))
+        sut.observe(.awaitingNext(next: .focus), nil, .timer)
+        try await Task.sleep(for: .milliseconds(20))
+        let newerID = try #require(sut.currentActionableNotificationID, "sanity: generation 2's own Task must have set the token")
+
+        // Generation 1's `observe` Task is modeled as running its CLEAR late — after generation 2
+        // has already both cleared (harmlessly, onto `nil`) and set its own token above. Driven
+        // directly, since real unstructured-`Task` scheduling order is exactly the non-determinism
+        // this guard exists to be safe under (see `clearStaleTokenIfCurrent`'s own doc) and is not a
+        // reliable thing to reproduce deterministically by racing real `Task`s in a test.
+        sut.clearStaleTokenIfCurrent(generation: 1)
+
+        #expect(
+            sut.currentActionableNotificationID == newerID,
+            "a stale (generation 1) invocation's clear must be a no-op once a NEWER generation is current — it must never wipe the newer token"
+        )
+    }
+
+    @Test("the CURRENT generation's own clear still clears normally (sanity for clearStaleTokenIfCurrent)")
+    func currentGenerationClearStillClears() async throws {
+        let fake = FakeUserNotificationCentering()
+        let sut = NotificationManager(center: fake)
+
+        sut.observe(.awaitingNext(next: .shortBreak), nil, .timer)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(sut.currentActionableNotificationID != nil, "sanity: a token is set before the clear under test")
+
+        sut.clearStaleTokenIfCurrent(generation: 1)
+
+        #expect(sut.currentActionableNotificationID == nil, "the clear must still work when its generation IS the current one — this guard must not turn into a permanent no-op")
+    }
+
     @Test("tapping an informational notification's (nonexistent) action is a no-op — there is no token to match")
     func tappingInformationalNotificationIsANoOp() async throws {
         let clock = TestClock()
