@@ -6,6 +6,12 @@ import FocusCore
 /// A store whose reads and writes take real time, so a test can act in the window a caller leaves
 /// open — and can prove a caller truly awaited an outstanding write.
 actor DelayedSessionStoring: SessionStoring {
+
+    /// Explicit no-op (review round 4, R4-F3): the protocol no longer provides a default, because
+    /// that default silently won dispatch over `SessionStore`'s real implementation and made AC-14's
+    /// persisted intent a no-op in production. A double that genuinely does not care about title
+    /// writes says so here, in one line, where it is visible.
+    func updateSessionTitle(_ title: String, for sessionID: UUID) async throws {}
     var stubbedSnapshot: Snapshot?
     /// Makes `loadLiveSnapshot()` throw instead of returning `stubbedSnapshot` — drives
     /// `restore()` into its unreadable-snapshot catch branch, the same way a corrupt row would.

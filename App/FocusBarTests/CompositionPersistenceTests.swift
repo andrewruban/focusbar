@@ -1274,6 +1274,12 @@ struct CompositionSettingsWiringTests {
 /// If it is fixed after, it swallows the reconciled session — exactly the AC-08 break R3-F3 was
 /// raised for, and the one round 4 (R4-F1) found the production call site still exposed to.
 actor ReconcilingDuringRestoreSessionStoring: SessionStoring {
+
+    /// Explicit no-op (review round 4, R4-F3): the protocol no longer provides a default, because
+    /// that default silently won dispatch over `SessionStore`'s real implementation and made AC-14's
+    /// persisted intent a no-op in production. A double that genuinely does not care about title
+    /// writes says so here, in one line, where it is visible.
+    func updateSessionTitle(_ title: String, for sessionID: UUID) async throws {}
     let preExisting: FocusSession
     let reconciledDuringRestore: FocusSession
     private var history: [FocusSession]

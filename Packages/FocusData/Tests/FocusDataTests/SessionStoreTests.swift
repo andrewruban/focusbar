@@ -329,3 +329,72 @@ struct SessionStoreTests {
                 "a completed focus appears exactly once, however often the restore replays it")
     }
 }
+
+/// Review round 4, R4-F3. `SessionStore.updateSessionTitle` is the real adapter behind AC-14's
+/// persisted chained intent, and it was executed by NO test: every existing exercise of that path
+/// used `SpySessionStoring` in the app bundle, and the port carries a default no-op extension, so
+/// replacing this adapter's body with `{}` left the entire gate green. Round 3's R3-F1 asked for
+/// exactly these three behaviours and only its app-layer half was written.
+@Suite("SessionStore.updateSessionTitle (AC-14, review round 4 R4-F3)")
+struct SessionStoreUpdateTitleTests {
+
+    @Test("updates the title on the already-recorded row")
+    func updatesTheRow() async throws {
+        let container = try makeTestStoreContainer()
+        let store = SessionStore(container: container)
+        let session = makeFocusSession(title: nil) // the engine clears a chained focus's own title
+        try await store.recordCompletedFocus(session, advancingTo: makeSnapshot())
+
+        try await store.updateSessionTitle("write the report", for: session.id)
+
+        let context = ModelContext(container)
+        let rows = try context.fetch(FetchDescriptor<StoredFocusSession>())
+        #expect(rows.count == 1, "sanity: one recorded session")
+        #expect(
+            rows.first?.title == "write the report",
+            "the inherited intent must land on the session's OWN stored row — this is the persisted outcome AC-14 promises"
+        )
+    }
+
+    @Test("an unknown session id is a silent no-op that never inserts a row")
+    func unknownIDNeverInserts() async throws {
+        let container = try makeTestStoreContainer()
+        let store = SessionStore(container: container)
+        let session = makeFocusSession(title: nil)
+        try await store.recordCompletedFocus(session, advancingTo: makeSnapshot())
+
+        // Documented as a silent no-op: the title write raced ahead of, or never reached, this
+        // session's own recordCompletedFocus.
+        try await store.updateSessionTitle("orphaned intent", for: UUID())
+
+        let context = ModelContext(container)
+        let rows = try context.fetch(FetchDescriptor<StoredFocusSession>())
+        #expect(
+            rows.count == 1,
+            "an unmatched id must never INSERT — a phantom session row would corrupt history and the note prompt's oldest-first ordering"
+        )
+        #expect(
+            rows.first?.title == nil,
+            "and must leave the existing row's own title untouched"
+        )
+    }
+
+    @Test("updating one session's title leaves every other session's title alone")
+    func updatesOnlyTheTargetedRow() async throws {
+        let container = try makeTestStoreContainer()
+        let store = SessionStore(container: container)
+        let first = makeFocusSession(title: "first intent")
+        let second = makeFocusSession(title: nil)
+        try await store.recordCompletedFocus(first, advancingTo: makeSnapshot())
+        try await store.recordCompletedFocus(second, advancingTo: makeSnapshot())
+
+        try await store.updateSessionTitle("second intent", for: second.id)
+
+        let context = ModelContext(container)
+        let rows = try context.fetch(FetchDescriptor<StoredFocusSession>())
+        #expect(rows.count == 2)
+        #expect(rows.first { $0.id == first.id }?.title == "first intent", "an untargeted session keeps its own title")
+        #expect(rows.first { $0.id == second.id }?.title == "second intent")
+    }
+}
+

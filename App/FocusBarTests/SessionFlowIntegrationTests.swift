@@ -113,12 +113,16 @@ struct SessionFlowIntegrationTests {
             capturedAt: Date(timeIntervalSince1970: 1_700_008_000),
             title: "deep-work block"
         ))
-        let coordinator = SessionPersistenceCoordinator(store: store)
         let fakeCenter = FakeUserNotificationCentering()
         let notifier = NotificationManager(center: fakeCenter)
         notifier.controller = controller
         let soundSpy = SpySystemSoundPlaying()
         let enrichmentStore = FakeIntegrationEnrichmentStoring()
+        // review round 4, R4-F4: the coordinator is built WITH the enrichment store. Without it,
+        // `performEnrichmentWrite` short-circuited on its nil-store guard, so
+        // `FakeIntegrationEnrichmentStoring.recordedNames` could never populate and the assertion
+        // round 3 asked for was not merely missing — it was impossible to write here.
+        let coordinator = SessionPersistenceCoordinator(store: store, enrichmentStore: enrichmentStore)
         let sound = SoundPlayer(player: soundSpy, enrichmentStore: enrichmentStore)
         coordinator.addObserver(notifier.observe)
         coordinator.addObserver(sound.observe)
@@ -130,6 +134,16 @@ struct SessionFlowIntegrationTests {
         #expect(await store.recordedSessions.count == 1, "sanity: the reconciled focus IS recorded normally")
         #expect(fakeCenter.addedRequests.isEmpty, "AC-08: no notification for a reconciled completion")
         #expect(soundSpy.playCount == 0, "AC-08: no sound for a reconciled completion")
+
+        // AC-04/AC-08 (review round 4, R4-F4): the focus completed across a full quit/relaunch, so
+        // no in-memory intent survives — `restore()` must fall back to the engine's own restored
+        // `emitted.title` to get the name into recent-task history. The stubbed snapshot carries
+        // "deep-work block", so this fallback is the ONLY thing that can satisfy this assertion;
+        // before it was asserted, deleting `?? emitted?.title` left the whole gate green.
+        #expect(
+            await enrichmentStore.recordedNames == ["deep-work block"],
+            "a focus reconciled across a relaunch must still record its name into recent-task history — the in-memory intent is gone, so the restored session's own title is the only source"
+        )
     }
 
     // MARK: AC-09 — a stale notification action, through the real coordinator + controller

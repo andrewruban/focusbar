@@ -1108,7 +1108,7 @@ final class SessionPersistenceCoordinator {
             // R2-F4, same reasoning as `restore()`'s identical capture above: `reconcile()` just
             // computed these via its internal `refresh()`, but `attach`'s closure never sees them
             // while `isApplyingControlledReconcile` is `true`.
-            let manualIntentToRecordAcrossReconcile = controller.manualIntentToRecord
+            let manualIntentToRecordAcrossReconcile = controller.manualIntentToRecord ?? emitted?.title
             let inheritedIntentToRecordAcrossReconcile = controller.inheritedIntentToRecord
 
             let advanced = controller.snapshot()

@@ -58,9 +58,13 @@ public protocol SessionStoring: Sendable {
     /// the session's life" doc, AC-19) and never by writing through `SessionEnrichmentStoring`
     /// (`SessionEnrichmentStore`'s own doc states enrichment writes must never touch
     /// `StoredFocusSession`, specifically so a later re-reconcile can never clobber an attached
-    /// note, AC-13 — the same boundary would apply to a title write). A default no-op extension
-    /// below keeps every existing conformer (test doubles across the suite) compiling unchanged;
-    /// only `SessionStore` (`FocusData`) gives it a real implementation.
+    /// note, AC-13 — the same boundary would apply to a title write).
+    ///
+    /// **Every conformer must implement this explicitly, and the signature must match `async
+    /// throws` exactly** — see the note where the default used to live, below. A conformer that
+    /// merely *looks* like it implements this (an `actor` whose version is sync `throws`, say) does
+    /// not witness the requirement, and before round 4 that silently resolved to a no-op instead of
+    /// failing to compile.
     func updateSessionTitle(_ title: String, for sessionID: UUID) async throws
 }
 
@@ -75,8 +79,24 @@ public extension SessionStoring {
         try await recordCompletedFocus(session, advancingTo: snapshot, markingPending: nil)
     }
 
-    /// Default no-op — see `updateSessionTitle`'s own doc on the protocol for why this exists.
-    func updateSessionTitle(_ title: String, for sessionID: UUID) async throws {}
+    // NO default `updateSessionTitle` here, deliberately — and do not "restore" one for
+    // convenience (review round 4, R4-F3/R4-F14).
+    //
+    // There WAS one, a silent `{}`. Round 4's stage-2 pass flagged it as a fourth
+    // "reports success on a write that didn't happen" door and judged it unreachable in production
+    // because `SessionStore` implements the method. **It was not unreachable — it was the live
+    // behaviour.** `SessionStore` is an `actor` and declared the method `throws` while this
+    // requirement is `async throws`; the default extension won dispatch, so every production title
+    // write went to `{}`. AC-14's "each chained focus carries the same intent forward" never
+    // persisted at all, and nothing noticed for four review rounds because every test of that path
+    // used `SpySessionStoring` — which happens to declare `async throws`, matching exactly, so the
+    // spy ran real code while the shipping adapter ran none. Measured by instrumenting the adapter:
+    // it never printed.
+    //
+    // Without a default, that mismatch is a compile error instead of a silent no-op. That is the
+    // whole point: this port's conformers are few and all in-repo, so the cost of an explicit
+    // implementation is one line, and the cost of a silent one was a broken acceptance criterion
+    // that survived four rounds of review.
 }
 
 /// The notice kinds a `SessionPersistenceCoordinator` can queue (ADR-0005, spec AC-01/05/05b/10).
