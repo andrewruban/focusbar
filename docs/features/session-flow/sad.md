@@ -178,8 +178,8 @@ chained-intent persistence. `ADR-0002`'s own Decision outcome is amended to reco
 carve-out (see that ADR's Consequences section) rather than left contradicting the shipped code.
 
 **Exception, noted explicitly (review round 2, R2-F2):** `NotePromptModel`'s upgrade-eligibility
-boundary (which historical sessions predate this feature's first popover-open, so an upgrader with
-existing history isn't flooded with one note prompt per popover-open) is tracked in
+boundary (which historical sessions predate this feature, so an upgrader with existing history isn't
+flooded with one note prompt per popover-open) is tracked in
 `UserDefaults` (`NotePromptBoundaryStoring`, `App/FocusBar/Popover/NotePromptModel.swift`) — the
 FIRST use of `UserDefaults` anywhere in this codebase. `CLAUDE.md`'s "the coordinator is the only
 path to the store" rule governs durable SESSION/SETTINGS data, which this is not: it is one Bool +
@@ -577,9 +577,14 @@ re-deferred):**
   pattern introduced.
 - **OQ4 (System Sounds):** confirmed as spec's stated default — `Glass` for focus-end, `Pop` for
   break-end.
-- **OQ2 (note-attachment persistence shape):** superseded by ADR-0002 — a new, separate
-  `SessionEnrichmentStoring` port, not an extension of the frozen `SessionStoring` port (recorded as
-  a Decision override in sad §1 ¶4).
+- **OQ2 (note-attachment persistence shape):** superseded by ADR-0002 — note/history/mute
+  persistence lives in a new, separate `SessionEnrichmentStoring` port. **Corrected (review round 4,
+  R4-F13):** this entry used to end "not an extension of the frozen `SessionStoring` port", which
+  contradicted the Correction recorded in §5 of this same document. `SessionStoring` *was* narrowly
+  extended, by exactly one method (`updateSessionTitle`), for chained-intent persistence — spec §8
+  OQ2 explicitly sanctions that, and ADR-0002 carries the amendment. NOTE persistence remains
+  entirely on the separate port, which is what ADR-0002's decision was actually about. See §5's
+  Correction paragraph, which is canonical.
 - **OQ1 (SchemaV3 migration shape):** resolved by sad §2's hard constraint (additive-only, new
   `@Model` types, one `.lightweight` stage on `SessionSchemaMigrationPlan`).
 

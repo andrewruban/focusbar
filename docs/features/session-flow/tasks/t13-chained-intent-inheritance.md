@@ -1,16 +1,16 @@
 ---
 id: T13
-title: "Chained-focus intent inheritance (in-memory, no persistence)"
+title: "Chained-focus intent inheritance (display + persisted record)"
 layer: "app"
 deps: []
 acs: ["AC-14", "AC-15"]
-files_hint: ["App/FocusBar/Session/SessionController.swift"]
+files_hint: ["App/FocusBar/Session/SessionController.swift", "App/FocusBar/Session/SessionPersistenceCoordinator.swift", "Packages/FocusCore/Sources/FocusCore/Ports/SessionStoring.swift"]
 owner: "Andrii R"
 estimate: "M"
 status: "todo"
 ---
 
-# T13 — Chained-focus intent inheritance (in-memory, no persistence)
+# T13 — Chained-focus intent inheritance (display + persisted record)
 
 ## Why
 

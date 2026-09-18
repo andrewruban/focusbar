@@ -44,6 +44,15 @@ completed focus — if you expect a different, more recent one, resolve (save or
 currently shown and reopen the popover. A focus you skipped won't come back; that's permanent by
 design. Breaks never get a note prompt — it's a focus-only concept.
 
+**Focuses from before you updated are never prompted for.** If you used FocusBar before this feature
+shipped, everything already in your history is excluded — without that cutoff your first popover
+after updating would queue one prompt per session you had ever run. This is the expected behavior,
+not a bug, and there is no way to note those older focuses.
+
+If you saved a note and it isn't there after relaunching, check whether the popover was showing a
+store-warning banner at the time: on a non-durable store the prompt still closes when you save or
+skip (so it can't wedge open), but nothing is written to disk.
+
 ## See also
 
 - [`docs/user-guide/notifications.md`](../user-guide/notifications.md) — the full feature guide.

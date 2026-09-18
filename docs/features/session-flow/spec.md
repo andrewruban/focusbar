@@ -367,12 +367,14 @@ per-segment properties, and the rhythm change is still stated as applying only f
   threads a real store. Default fix: return `false` from the guard, or make the coordinator's
   `enrichmentStore` non-optional at the composition boundary. — owner: Andrii R, due: before any
   future composition-root refactor touches `wirePersistence`'s `existingCoordinator` branch.
-- [ ] `SessionStoring.updateSessionTitle`'s **default no-op** in the port protocol is a fourth
-  "reports success on a write that didn't happen" door, alongside F9 and R2-F17: a conformer that
-  never implements the method returns without throwing, so `performTitleWrite` treats it as a
-  successful write *and* resets `consecutiveFailures` — the failure nothing counts that
-  `CLAUDE.md`'s coordinator-is-sole-owner rule exists to prevent (review round 4, R4-F14).
-  Currently unreachable in production — `SessionStore` implements it, and it is the only conformer
-  outside test doubles. Default fix: drop the default extension and conform the test doubles
-  explicitly. — owner: Andrii R, due: before any future conformer of `SessionStoring` is added
-  outside `FocusData`.
+- [x] ~~`SessionStoring.updateSessionTitle`'s **default no-op**~~ — **FIXED, and it was never the
+  latent risk it was filed as (review round 4, R4-F14 → R4-F3).** Filed as a fourth "reports success
+  on a write that didn't happen" door judged *unreachable in production* because `SessionStore`
+  implements the method. Writing the `FocusData` adapter test R3-F1 had asked for showed it was not
+  unreachable — **it was the live behaviour**. `SessionStore` is an `actor` declaring the method
+  sync `throws` while the requirement is `async throws`; the default extension won dispatch, so
+  every production title write went to `{}` and AC-14's chained intent never persisted at all. It
+  went unnoticed for four review rounds because every test of that path used `SpySessionStoring`,
+  which declares `async throws` and so ran real code while the shipping adapter ran none. The
+  default extension is removed, making any such mismatch a compile error; three doubles that never
+  really conformed were surfaced and fixed by that change alone.

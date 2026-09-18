@@ -79,7 +79,7 @@ All findings resolved with the user (Andrii R) via `AskUserQuestion`, 2026-09-19
 
 - **[R2-F16]** `NotePromptModel.refresh()`'s unbounded per-session actor round-trip — latent NFR concern, larger port-shape change. Still deferred, unchanged since round 2.
 - **[R2-F17]** `performEnrichmentWrite`'s nil-store guard returning success — currently unreachable in production. Still deferred, unchanged since round 2.
-- **[R4-F14 — new deferral]** `SessionStoring.updateSessionTitle`'s **default no-op** is a fourth "reports success on a write that didn't happen" door: a conformer that never implements it returns without throwing, so `performTitleWrite` treats it as success *and* resets `consecutiveFailures`. Unreachable in production today (`SessionStore` implements it) — the same status as R2-F17, which is recorded in §8 while this one was recorded nowhere. Default fix: drop the default extension and conform the test doubles explicitly. — owner: Andrii R, due: before any future conformer of `SessionStoring` is added outside `FocusData`.
+- **[R4-F14 — filed as a deferral, then FIXED during the fix pass]** `SessionStoring.updateSessionTitle`'s **default no-op**, judged here "unreachable in production today (`SessionStore` implements it)". **That judgement was wrong, and the fix pass proved it.** Writing R4-F3's `FocusData` adapter test showed the adapter was never called: `SessionStore` is an `actor` declaring the method sync `throws` against an `async throws` requirement, so the default extension won dispatch and every production title write went to `{}` — AC-14's chained intent has never persisted. Four rounds missed it because every test of that path used `SpySessionStoring`, which declares `async throws`, matching exactly, and so ran real code while the shipping adapter ran none. Fixed in batch 4: the default extension is removed, so the mismatch is now a compile error; removing it immediately surfaced three doubles that never really conformed. See the post-review addendum below.
 
 ## Verified clean / genuinely fixed (do not re-litigate in round 5)
 
@@ -109,3 +109,46 @@ All 14 findings resolved via `AskUserQuestion` (Andrii R, 2026-09-19) across two
 Re-review the changed surface afterward — **round 5**, filed as `review-<date>-round5.md`.
 
 Positive signal, stated plainly: this is the strongest fix pass of the four. The majority of round 3's findings are genuinely closed with tests that would fail on reversion, the three bugs round 3 found in round 2's commit were fixed *and* pinned, no new defect of the old shapes was introduced, and the artifact chain has now survived four full rounds intact. The pattern still to break is narrower than before but sharper: **R3-F3 was "fixed" by code whose own comment asserts a guarantee the call graph does not provide.** Round 3 proposed the check; round 4 makes it mandatory before the next fix commit is written — **for each fix, quote the exact assertion that fails without it, *and name the production call site that assertion runs through*.** A test that exercises a hand-ordered pair of model calls does not pin a wiring guarantee. Two further process notes: the deletion test is only trustworthy when *executed* (the one reviewer disagreement this round was settled by running it), and R4-F9 must land first, because a flaky gate silently converts every other "verified green" into a coin flip.
+
+---
+
+## Post-review addendum — what the fix pass changed about these findings
+
+Recorded here rather than silently, because two findings did not survive contact with the code as
+written.
+
+**R4-F14 was not a latent risk — it was an active, shipped defect.** See its entry above. The
+lesson generalises past this feature: *a spy that matches a protocol requirement more exactly than
+the production adapter does will run real code while the adapter runs none, and every test stays
+green.* Both the reviewer and this record judged the door unreachable by reading the conformer list;
+only executing the real adapter revealed otherwise. Where a port has a default implementation, "the
+real type implements it" is not evidence that the real implementation is the one being called.
+
+**R4-F11's resolved fix was impossible, and the impossibility is the finding.** The agreed action
+was to route `performTitleWrite` through `chainedThrowing`. Implemented, it deadlocked: the live
+call site executes *inside* the `Task` that IS `pendingWrite`, so `chainedThrowing` captures that
+same task as `previous` and awaits itself. Both chained-intent regression tests caught it
+immediately. The write therefore stays off-chain — not as an oversight but because it cannot chain —
+and `pendingWrite`'s enumerated list (which warns in its own text that it had been wrong twice
+running) now reads "Three things" and names it with the measured reason. The one real cost, a ⌘Q
+landing between the record write and the title write, is recorded on `performTitleWrite` itself.
+
+**R4-F1 was fixed toward the resolved goal, not the resolved mechanism.** The agreed option was a
+persisted `Date` cutoff, chosen on the premise that it makes the boundary read synchronous. That
+premise does not hold: `FocusSession` carries no timestamp and `SessionStoring.loadHistory()`
+returns `[FocusSession]`, so a `Date` cutoff cannot be *applied* without either changing the frozen
+port (spec §3) or adding a `SessionEnrichmentStoring` method with a default no-op across ~10 doubles
+— reintroducing exactly the R4-F14 shape. The goal behind the option, ordering by structure rather
+than scheduling luck, is met instead by a happens-before edge: `AppComposition.makeLaunchRestoreTask`
+establishes the boundary and calls `restore()` inside one `Task`.
+
+**R4-F5 and R4-F8's suggested mechanism does not exist in this host.** Both resolutions called for
+selecting or asserting via `accessibilityIdentifier`. Measured: a hosted `RecentTaskHistoryView`
+yields three `SwiftUIAppKitButton`s whose `accessibilityIdentifier()`, `toolTip` and `title` are all
+empty; `.help(_:)` does not bridge either; and a plain SwiftUI `Text` never appears as an
+`NSTextField` even in a real window (only the four editable rhythm fields do). R4-F8 is instead made
+sound by exercising *every* row, so no ordering permutation survives; R4-F5 by a content-sensitive
+height floor (one caption line measures 17.0 pt; the filler views that defeated the old bare `>` are
+~1 pt), with the residual stated in the test. The measurements are recorded in
+`ViewTreeSearch.swift` so the next round does not re-derive them.
+

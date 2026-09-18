@@ -131,9 +131,12 @@ final class NotificationManager: NSObject {
         _ = try? await center.requestAuthorization(options: [.alert])
     }
 
-    /// The coordinator's secondary-observer closure shape (T7). Unconditionally invalidates the
-    /// staleness token FIRST (AC-09: a tap that arrives after ANY later transition — a manual
-    /// start/cancel just as much as a new completion — must be a no-op), THEN, only for a
+    /// The coordinator's secondary-observer closure shape (T7). Invalidates the staleness token
+    /// FIRST (AC-09: a tap that arrives after ANY later transition — a manual start/cancel just as
+    /// much as a new completion — must be a no-op) — *unless a newer `observe` has already
+    /// superseded this one*, see `clearStaleTokenIfCurrent`. Corrected (review round 4, R4-F13):
+    /// this said "Unconditionally" until round 3's S2-F3 made the clear generation-guarded, leaving
+    /// the word standing three lines above the call that overturned it. THEN, only for a
     /// TIMER-driven transition, requests a fresh notification (AC-07's own carve-out:
     /// `finishOvertime`/`convertToBreak` are the Engineer's own action, `.command`-origin, and must
     /// never re-notify for the same focus).

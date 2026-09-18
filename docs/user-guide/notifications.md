@@ -66,6 +66,15 @@ unnoted focus's prompt, if any, is offered the next time you open the popover. A
 attached survives being reconciled again later (e.g. a sleep/wake cycle revisiting an
 already-recorded session) — it's never lost or silently overwritten.
 
+**If you already used FocusBar before this feature shipped:** focuses you completed before the
+update are never prompted for. Only focuses completed from the update onward are offered a note —
+otherwise your first popover after updating would queue one prompt per session in your whole
+history. There is no way to note a focus from before the update.
+
+If the store has fallen back to a non-durable mode (you'll see a warning banner saying writes won't
+survive quitting), the prompt still lets you save or skip so it isn't stuck on screen — but as the
+banner says, that note won't be there next launch.
+
 ## See also
 
 - [`docs/features/session-flow/spec.md`](../features/session-flow/spec.md) — the full acceptance

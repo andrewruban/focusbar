@@ -4,8 +4,18 @@ import FocusCore
 @testable import FocusBar
 
 /// T13 (AC-14/AC-15): a chained focus (via `startNext()` or auto-start) displays the immediately
-/// preceding MANUAL focus's intent, in-memory only — `displayedIntent` is never persisted and
-/// `FocusCore` is untouched (sad.md's "modifies zero FocusCore types").
+/// preceding MANUAL focus's intent.
+///
+/// Scope of THIS suite is the in-memory display half — `SessionController.displayedIntent` and
+/// `inheritedIntentToRecord`. The PERSISTED half lives in
+/// `SessionPersistenceCoordinatorChainedIntentTests` (app bundle) and
+/// `SessionStoreUpdateTitleTests` (FocusData).
+///
+/// Corrected (review round 4, R4-F13): this header claimed the intent "is never persisted and
+/// `FocusCore` is untouched", quoting a `sad.md` sentence that `sad.md` now explicitly retracts —
+/// R2-F3 added `SessionStoring.updateSessionTitle` and the chained intent IS written to the
+/// session's own row. Round 3's R3-F1 flagged this same header for claiming the opposite of the
+/// truth; the claim outlived the first correction.
 @MainActor
 @Suite struct SessionControllerIntentInheritanceTests {
 
