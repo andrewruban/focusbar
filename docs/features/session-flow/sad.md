@@ -168,6 +168,16 @@ pair co-located in `FocusData` (`ADR-0002`); **it modifies zero `FocusCore` type
 two existing `FocusData` files (the migration plan gaining a stage) and the composition root
 (wiring the new observers in).
 
+**Exception, noted explicitly (review round 2, R2-F2):** `NotePromptModel`'s upgrade-eligibility
+boundary (which historical sessions predate this feature's first popover-open, so an upgrader with
+existing history isn't flooded with one note prompt per popover-open) is tracked in
+`UserDefaults` (`NotePromptBoundaryStoring`, `App/FocusBar/Popover/NotePromptModel.swift`) — the
+FIRST use of `UserDefaults` anywhere in this codebase. `CLAUDE.md`'s "the coordinator is the only
+path to the store" rule governs durable SESSION/SETTINGS data, which this is not: it is one Bool +
+one optional session id, established exactly once and never revised, closer to a feature flag than
+session data. Recorded here rather than silently, since every other piece of app-layer state so far
+has lived behind `SessionPersistenceCoordinator`/SwiftData.
+
 **Internal decomposition (new/modified paths only):**
 
 ```

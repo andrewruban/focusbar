@@ -43,6 +43,23 @@ public protocol SessionStoring: Sendable {
 
     /// The currently pending notices.
     func pendingNotices() async throws -> Set<PendingNotice>
+
+    /// Updates ONLY the `title` of an already-recorded session, identified by `id` — never its
+    /// `planned`/`actual`/`overtime`, and never inserts a row (a `sessionID` with no existing row
+    /// is a silent no-op). Added for session-flow's chained-intent persistence (review round 2,
+    /// R2-F3): `FocusSession.title` is cleared by the engine for every chained/auto-started focus
+    /// (`Transitions.swift`'s `openFocus`, an intentional part of the frozen engine contract — a
+    /// chain carries no title across the API boundary), so the app layer records the Engineer's
+    /// inherited intent onto the already-written row AFTER `recordCompletedFocus` lands, through
+    /// this one narrow, additional call — never by constructing a `FocusSession` with a title the
+    /// engine did not actually emit (that would violate `FocusSession.title`'s own "immutable for
+    /// the session's life" doc, AC-19) and never by writing through `SessionEnrichmentStoring`
+    /// (`SessionEnrichmentStore`'s own doc states enrichment writes must never touch
+    /// `StoredFocusSession`, specifically so a later re-reconcile can never clobber an attached
+    /// note, AC-13 — the same boundary would apply to a title write). A default no-op extension
+    /// below keeps every existing conformer (test doubles across the suite) compiling unchanged;
+    /// only `SessionStore` (`FocusData`) gives it a real implementation.
+    func updateSessionTitle(_ title: String, for sessionID: UUID) async throws
 }
 
 public extension SessionStoring {
@@ -55,6 +72,9 @@ public extension SessionStoring {
     func recordCompletedFocus(_ session: FocusSession, advancingTo snapshot: Snapshot) async throws {
         try await recordCompletedFocus(session, advancingTo: snapshot, markingPending: nil)
     }
+
+    /// Default no-op — see `updateSessionTitle`'s own doc on the protocol for why this exists.
+    func updateSessionTitle(_ title: String, for sessionID: UUID) async throws {}
 }
 
 /// The notice kinds a `SessionPersistenceCoordinator` can queue (ADR-0005, spec AC-01/05/05b/10).

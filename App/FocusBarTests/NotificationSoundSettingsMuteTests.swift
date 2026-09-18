@@ -34,6 +34,19 @@ actor ThrowingMuteEnrichmentStoring: SessionEnrichmentStoring {
     func saveSoundMuted(_ muted: Bool) async throws { throw StubError() }
 }
 
+/// Always throws on `loadSoundMuted` — pins the chosen fail-open default (review round 2, R2-F14):
+/// before this test existed, nothing asserted what `refresh()` reports when the mute READ itself
+/// fails (as opposed to the write, which `ThrowingMuteEnrichmentStoring` above already covers).
+actor ThrowingMuteReadEnrichmentStoring: SessionEnrichmentStoring {
+    func attachNote(_ text: String?, to sessionID: UUID) async throws {}
+    func noteResolutionStatus(for sessionID: UUID) async throws -> Bool { false }
+    func recentTaskNames() async throws -> [String] { [] }
+    func recordTaskName(_ name: String) async throws {}
+    func removeTaskName(_ name: String) async throws {}
+    func loadSoundMuted() async throws -> Bool { throw StubError() }
+    func saveSoundMuted(_ muted: Bool) async throws {}
+}
+
 @MainActor
 final class FakeMuteNotificationCentering: UserNotificationCentering {
     var stubbedStatus: UNAuthorizationStatus = .authorized
@@ -121,6 +134,16 @@ final class FakeMuteNotificationCentering: UserNotificationCentering {
         #expect(model.soundMuted == false)
         #expect(coordinator.consecutiveEnrichmentWriteFailures == 1)
         #expect(coordinator.pendingNotice == .enrichmentWriteFailure)
+    }
+
+    @Test("a failed mute READ fails open — refresh() reports unmuted rather than throwing or crashing (review round 2, R2-F14)")
+    func failedMuteReadFailsOpen() async {
+        let enrichmentStore = ThrowingMuteReadEnrichmentStoring()
+        let model = NotificationSoundSettingsModel(enrichmentStore: enrichmentStore)
+
+        await model.refresh()
+
+        #expect(model.soundMuted == false, "a throwing read must not crash refresh(), and the chosen default is fail-open (unmuted) rather than silently muting the Engineer's completion sound")
     }
 
     @Test("no notification center supplied (a view built without it) never claims declined")

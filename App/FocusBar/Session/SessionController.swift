@@ -371,6 +371,18 @@ final class SessionController {
     /// inside that callback, alongside `session`, to call `SessionEnrichmentStoring.recordTaskName`.
     @ObservationIgnored private(set) var manualIntentToRecord: String?
 
+    /// The inherited intent to persist onto the JUST-COMPLETED chained session's own stored row, or
+    /// `nil` when nothing is owed — no session emitted, the completing focus was itself a MANUAL
+    /// start (that path is `manualIntentToRecord`'s territory, mutually exclusive with this one),
+    /// or nothing was ever inherited to begin with. Same "valid only for this synchronous callback"
+    /// lifetime as `manualIntentToRecord` above (review session-flow round 2, R2-F3: AC-14's
+    /// "carries the same intent forward" previously held only for `displayedIntent`'s on-screen
+    /// overlay — the persisted record had no title at all for a chained focus, since
+    /// `FocusCore.Transitions.openFocus` clears `FocusSession.title` on every chain by design).
+    /// `SessionPersistenceCoordinator` reads this to call `SessionStoring.updateSessionTitle` right
+    /// after the session's own `recordCompletedFocus` write lands.
+    @ObservationIgnored private(set) var inheritedIntentToRecord: String?
+
     /// Whether a segment is currently active — counting or paused. `.idle` has nothing latched to
     /// compare against (a commit there simply becomes tomorrow's starting point, no note owed);
     /// `.awaitingNext` has no CURRENT segment either (the prior one already completed).
@@ -573,7 +585,14 @@ final class SessionController {
             // calling `refresh()` (same pattern as `isOneShotOverrideSegment` above).
             if newCase == .focus { currentFocusIsManualStart = false }
         }
-        displayedIntent = (newCase == .focus || newCase == .overtime) ? inheritedIntent : nil
+        // review session-flow round 2, R2-F5: a paused FOCUS (never a paused break, which never had
+        // an intent to show) is still the same running segment (`isContinuationOfSameSegment` above
+        // already treats `.paused ↔ .focus` as one continuation) — the name must stay visible for
+        // "the session's duration" (AC-01), not vanish the instant the Engineer pauses and reappear
+        // on resume.
+        let isPausedFocus: Bool
+        if case .paused(let paused) = state, paused.segment == .focus { isPausedFocus = true } else { isPausedFocus = false }
+        displayedIntent = (newCase == .focus || newCase == .overtime || isPausedFocus) ? inheritedIntent : nil
         // AC-04/AC-14: only a MANUALLY-typed name, on a GENUINE completion, is eligible for
         // recent-task history — an inherited (chained) focus's completion must never bump its
         // recency, and a focus ended early (`endFocus()`'s partial record, `actual < planned`) must
@@ -582,6 +601,7 @@ final class SessionController {
         // recorded the typed name).
         let isGenuineCompletion = session.map { $0.actual >= $0.planned } ?? false
         manualIntentToRecord = (isGenuineCompletion && completingFocusWasManualStart) ? inheritedIntent : nil
+        inheritedIntentToRecord = (isGenuineCompletion && !completingFocusWasManualStart) ? inheritedIntent : nil
         syncTickLoop()
         onStateChange?(state, session, origin)
     }

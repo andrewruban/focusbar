@@ -634,6 +634,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// separate `private var`s assigned by four separate statements, and dropping the last two
     /// silently broke ⌘Q-during-a-settings-commit and the ⌘, command with the whole gate green.
     private var launchTail: AppComposition.LaunchTail?
+    /// Retained so the notifier stays alive for certain (review round 2, R2-F15). The only direct
+    /// chain of `NotificationManager` retention before this was `coordinator.observers`' captured
+    /// `notifier.observe` closure, which happens to keep the instance — and therefore the delegate
+    /// `UNUserNotificationCenter` holds only WEAKLY — alive. That chain is correct but implicit; a
+    /// later refactor of `coordinator.observers` to capture `[weak self]` would silently drop the
+    /// notifier and, with it, the installed delegate, reopening F3 with no compiler error. Holding
+    /// the actual returned value here removes the dependency on that implicit chain entirely.
+    private var notificationAndSound: AppComposition.NotificationAndSound?
 
     static func main() {
         let app = NSApplication.shared
@@ -702,7 +710,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // T14: registers NotificationManager + SoundPlayer as coordinator observers — synchronously,
         // before the restore task below (and therefore before any tick can possibly fire), so
         // neither can ever miss a live completion.
-        _ = AppComposition.wireNotificationAndSound(
+        self.notificationAndSound = AppComposition.wireNotificationAndSound(
             coordinator: coordinator, controller: controller, enrichmentStore: stores.enrichment
         )
         // The restore task itself is ALSO built and published synchronously here, before any

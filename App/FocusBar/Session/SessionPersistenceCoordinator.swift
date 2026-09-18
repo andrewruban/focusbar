@@ -67,8 +67,16 @@ final class SessionPersistenceCoordinator {
     private(set) var pendingSettingsNotice: PendingNotice?
 
     /// The order `pendingSettingsNotice` is picked in when more than one settings notice is
-    /// pending — a subsequence of `noticePriority` above, restricted to the three settings kinds.
-    private static let settingsNoticePriority: [PendingNotice] = [.settingsWriteFailure, .corruptedSettings, .settingsUnreadable]
+    /// pending — a subsequence of `noticePriority` above. `.enrichmentWriteFailure` joined this
+    /// list in review round 2 (R2-F10): two of its three producers — the mute toggle and the
+    /// recent-task removal control — are Settings-window-only surfaces (`NotificationSoundSectionView`,
+    /// `RecentTaskHistoryView`), so before this a failed write there showed a banner nowhere the
+    /// Engineer was actually looking — `pendingNotice` (the popover) is not visible while the
+    /// Settings window is open. Ranked last: unlike the three genuine settings kinds, an enrichment
+    /// failure is not itself a threat to the RHYTHM, so it should not outrank one that is.
+    private static let settingsNoticePriority: [PendingNotice] = [
+        .settingsWriteFailure, .corruptedSettings, .settingsUnreadable, .enrichmentWriteFailure,
+    ]
 
     /// The last state *case* observed — compared by case, never by payload, since
     /// `.focus(remaining:)` changes its associated value every tick with no case change owed.
@@ -534,7 +542,8 @@ final class SessionPersistenceCoordinator {
     }
 
     /// Consecutive failed enrichment writes — note-attach, sound-mute, recent-task-history removal
-    /// (review session-flow F7) — fully independent of `consecutiveFailures` and
+    /// (review session-flow F7), and, since round 2 (R2-F8), recording a manually-typed name into
+    /// that same history on a genuine completion — fully independent of `consecutiveFailures` and
     /// `consecutiveSettingsWriteFailures` above, for the same reason those two are independent of
     /// each other: a broken enrichment write must never mask, or be masked by, either. Reset to
     /// zero on any successful enrichment write.
@@ -575,6 +584,15 @@ final class SessionPersistenceCoordinator {
             try await operation()
             consecutiveEnrichmentWriteFailures = 0
             undurableNotices.remove(.enrichmentWriteFailure)
+            // R2-F11: mirrors `commitSettings`'s own re-check — without this, a successful retry
+            // after a prior failure left the stale `.enrichmentWriteFailure` banner on screen until
+            // the popover or Settings window happened to close and reopen, even though the write it
+            // was warning about had just succeeded. Checked against BOTH fields: a failed write can
+            // surface in either the popover (`pendingNotice`) or the Settings window
+            // (`pendingSettingsNotice`, since R2-F10), depending on which surface issued it.
+            if pendingNotice == .enrichmentWriteFailure || pendingSettingsNotice == .enrichmentWriteFailure {
+                await refreshPendingNotice()
+            }
             return true
         } catch {
             consecutiveEnrichmentWriteFailures += 1
@@ -617,6 +635,10 @@ final class SessionPersistenceCoordinator {
             // command queued right behind this one), and both the fan-out and the recent-task
             // recording must describe THIS transition, not whatever the controller reads later.
             let manualIntentToRecord = self.controller?.manualIntentToRecord
+            // R2-F3: captured alongside `manualIntentToRecord` above, for the identical reason —
+            // by the time the chained write below actually runs, `controller` may have moved
+            // further, and both must describe THIS transition.
+            let inheritedIntentToRecord = self.controller?.inheritedIntentToRecord
 
             let previous = self.pendingWrite
             self.pendingWrite = Task { @MainActor [weak self] in
@@ -628,8 +650,19 @@ final class SessionPersistenceCoordinator {
                 // `isApplyingControlledReconcile`, so a restore/wake completion never reaches here;
                 // AC-08).
                 for observer in self.observers { observer(state, session, origin) }
-                if let name = manualIntentToRecord, let enrichmentStore = self.enrichmentStore {
-                    try? await enrichmentStore.recordTaskName(name)
+                // R2-F8: routed through `performEnrichmentWrite` — the one enrichment write that
+                // used to bypass the failure counter F7 introduced for the other three.
+                if let name = manualIntentToRecord {
+                    _ = await self.performEnrichmentWrite { try await self.enrichmentStore?.recordTaskName(name) }
+                }
+                // R2-F3: the chained session's own stored row still has `title == nil` at this
+                // point (the engine clears it for every chain) — this is the one write that backs
+                // AC-14's "carries the same intent forward" onto the RECORD, not just the display.
+                // `session.id` is safe to force here: `inheritedIntentToRecord` is non-nil only when
+                // `refresh()` also computed a genuine completion, which is exactly when `session` is
+                // non-nil (both derive from the same `isGenuineCompletion` check).
+                if let name = inheritedIntentToRecord, let session {
+                    try? await self.store.updateSessionTitle(name, for: session.id)
                 }
             }
         }
@@ -737,6 +770,17 @@ final class SessionPersistenceCoordinator {
             let emitted = controller.reconcile(snapshot)
             isApplyingControlledReconcile = false
             lastCase = TimerStateCase(controller.state)
+            // review session-flow round 2, R2-F4: `reconcile()` above DID run `refresh()`
+            // internally, which correctly computed these for `emitted` — but `attach`'s own
+            // `onStateChange` closure never sees them, because it returns immediately while
+            // `isApplyingControlledReconcile` is `true` (AC-08's notification/sound suppression).
+            // That suppression is legitimate; silently also dropping the recent-task-history write
+            // and the chained-intent persistence is not — AC-08 says the session "is still recorded
+            // normally", with no carve-out for its name. Captured here, right after `reconcile`
+            // returns, for the same reason the live path captures them at command time: the
+            // upcoming `await` could let this state move again before the write below runs.
+            let manualIntentToRecordAcrossReconcile = controller.manualIntentToRecord
+            let inheritedIntentToRecordAcrossReconcile = controller.inheritedIntentToRecord
 
             // The version tag is not the only way a snapshot can be unrestorable. The engine's
             // validity gate also rejects a negative cycle tally or any negative duration
@@ -781,6 +825,16 @@ final class SessionPersistenceCoordinator {
                     }
                 }
                 consecutiveFailures = 0
+                // R2-F4: only once the session write above has actually landed — mirrors the live
+                // path's own ordering (write, then the two enrichment writes).
+                if let emitted {
+                    if let name = manualIntentToRecordAcrossReconcile {
+                        _ = await performEnrichmentWrite { try await self.enrichmentStore?.recordTaskName(name) }
+                    }
+                    if let name = inheritedIntentToRecordAcrossReconcile {
+                        try? await store.updateSessionTitle(name, for: emitted.id)
+                    }
+                }
             } catch {
                 await recordWriteFailure()
                 // The write that was carrying the notice never landed. The atomicity guarantee is
@@ -912,6 +966,11 @@ final class SessionPersistenceCoordinator {
             let emitted = controller.reconcile(snapshot)
             isApplyingControlledReconcile = false
             lastCase = TimerStateCase(controller.state)
+            // R2-F4, same reasoning as `restore()`'s identical capture above: `reconcile()` just
+            // computed these via its internal `refresh()`, but `attach`'s closure never sees them
+            // while `isApplyingControlledReconcile` is `true`.
+            let manualIntentToRecordAcrossReconcile = controller.manualIntentToRecord
+            let inheritedIntentToRecordAcrossReconcile = controller.inheritedIntentToRecord
 
             let advanced = controller.snapshot()
             lastAttemptedSnapshot = advanced
@@ -925,6 +984,14 @@ final class SessionPersistenceCoordinator {
                 }
             }
             consecutiveFailures = 0
+            if let emitted {
+                if let name = manualIntentToRecordAcrossReconcile {
+                    _ = await performEnrichmentWrite { try await self.enrichmentStore?.recordTaskName(name) }
+                }
+                if let name = inheritedIntentToRecordAcrossReconcile {
+                    try? await store.updateSessionTitle(name, for: emitted.id)
+                }
+            }
         } catch {
             // No AC covers a load failure specifically at wake (as opposed to launch); treated as
             // an ordinary write-path failure feeding the AC-10 counter.
@@ -1177,7 +1244,8 @@ final class SessionPersistenceCoordinator {
     }
 
     /// Offers `notice` as a candidate for both `pendingNotice` (global ranking) and, when it is one
-    /// of the three settings kinds, `pendingSettingsNotice` (settings-scoped ranking) — the call
+    /// of the settings kinds (`settingsNoticePriority`), `pendingSettingsNotice` (settings-scoped
+    /// ranking) — the call
     /// site every settings-notice-setting branch above shares, so the two fields stay in sync there
     /// (review round 5, NEW-1b). `queueNotice` below sets `pendingNotice` alone through a separate
     /// path — harmless today since it is only ever called with non-settings kinds (`.writeFailure`,

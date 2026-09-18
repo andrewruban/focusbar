@@ -207,4 +207,12 @@ struct NotificationManagerTests {
 
         #expect(fake.requestAuthorizationCallCount == 0)
     }
+
+    @Test("the willPresent presentation options let a notification show as a banner even while FocusBar itself is the frontmost app, and never carry .sound (AC-07/AC-09/AC-11, review round 2 R2-F1)")
+    func willPresentOptionsAllowBannerWithoutSound() {
+        let options = NotificationManager.presentationOptionsWhileAppIsActive
+
+        #expect(options == [.banner, .list], "without .banner/.list here, macOS suppresses the notification entirely whenever FocusBar itself is frontmost — e.g. the popover or Settings window has focus")
+        #expect(!options.contains(.sound), "AC-11: the app plays its own sound via SoundPlayer — a delivered notification must never carry a second, system-chosen one")
+    }
 }

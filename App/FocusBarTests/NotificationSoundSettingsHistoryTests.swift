@@ -20,6 +20,23 @@ actor FakeHistoryEnrichmentStoring: SessionEnrichmentStoring {
     func setStubbedNames(_ names: [String]) { stubbedNames = names }
 }
 
+private struct StubError: Error {}
+
+/// Always throws on `removeTaskName` — the coordinator-routing failure-counting regression test
+/// (review round 2, R2-F14): the previous version of this test used `FakeHistoryEnrichmentStoring`,
+/// whose successful `removeTaskName` made `consecutiveEnrichmentWriteFailures == 0` hold whether or
+/// not the coordinator was actually consulted at all — an implementation that bypassed the
+/// coordinator entirely was equally "passing".
+actor ThrowingHistoryEnrichmentStoring: SessionEnrichmentStoring {
+    func attachNote(_ text: String?, to sessionID: UUID) async throws {}
+    func noteResolutionStatus(for sessionID: UUID) async throws -> Bool { false }
+    func recentTaskNames() async throws -> [String] { [] }
+    func recordTaskName(_ name: String) async throws {}
+    func removeTaskName(_ name: String) async throws { throw StubError() }
+    func loadSoundMuted() async throws -> Bool { false }
+    func saveSoundMuted(_ muted: Bool) async throws {}
+}
+
 /// T11 (AC-05): recent-task history management — per-item removal.
 @MainActor
 @Suite struct NotificationSoundSettingsHistoryTests {
@@ -60,5 +77,17 @@ actor FakeHistoryEnrichmentStoring: SessionEnrichmentStoring {
 
         #expect(model.recentTaskNames == ["alpha"])
         #expect(coordinator.consecutiveEnrichmentWriteFailures == 0, "a successful write through the coordinator must not count as a failure")
+    }
+
+    @Test("removeTaskName routing is provable by a FAILING write, not just a passing one — a throwing store must be counted (review round 2, R2-F14)")
+    func removeTaskNameRoutingIsProvenByAFailingWrite() async {
+        let store = ThrowingHistoryEnrichmentStoring()
+        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), enrichmentStore: store)
+        let model = NotificationSoundSettingsModel(enrichmentStore: store, coordinator: coordinator)
+
+        await model.removeTaskName("beta")
+
+        #expect(coordinator.consecutiveEnrichmentWriteFailures == 1, "a removeTaskName write that throws must be counted — an implementation bypassing the coordinator entirely would leave this at 0")
+        #expect(coordinator.pendingNotice == .enrichmentWriteFailure)
     }
 }

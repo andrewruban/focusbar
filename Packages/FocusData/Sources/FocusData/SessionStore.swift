@@ -63,6 +63,19 @@ public actor SessionStore: SessionStoring {
         try context.save()
     }
 
+    /// See `SessionStoring.updateSessionTitle`'s own doc for why this exists (review round 2,
+    /// R2-F3) — a narrow, additional write against the ALREADY-recorded row, never an insert; a
+    /// `sessionID` with no matching row (the write raced ahead of, or never reached, this session's
+    /// own `recordCompletedFocus`) is a silent no-op, matching this port's other "nothing to do"
+    /// conventions (e.g. `removeTaskName` on a name with no row).
+    public func updateSessionTitle(_ title: String, for sessionID: UUID) throws {
+        let context = ModelContext(container)
+        let descriptor = FetchDescriptor<StoredFocusSession>(predicate: #Predicate { $0.id == sessionID })
+        guard let row = try context.fetch(descriptor).first else { return }
+        row.title = title
+        try context.save()
+    }
+
     public func loadHistory() throws -> HistoryLoadResult {
         let context = ModelContext(container)
         // Oldest-first (session-flow, AC-12: "the oldest unnoted focus" — the post-session note
@@ -85,15 +98,16 @@ public actor SessionStore: SessionStoring {
     }
 
     public func setNoticePending(_ notice: PendingNotice, _ isPending: Bool) throws {
-        // The four memory-only notices (settings-presets' T6/T7/T8; corrected count, review round
-        // 17 — this comment previously said "three") carry no column on this row and must never
-        // touch the store — `dismissNotice`'s blanket `store.setNoticePending(notice, false)` call
-        // passes whatever `pendingNotice` currently is, which CAN be one of these (a false comment
-        // here once claimed the opposite, review 2026-08-22, F15). Without this early return,
-        // dismissing one of them on a fresh install inserted a spurious notice-only row for a flag
-        // `apply(_:_:to:)` below then silently drops. `!notice.isDurable`, not a second independent
-        // enumeration of the same four cases (review round 17, stage-2) — `PendingNotice.isDurable`
-        // is now the one place this class is named.
+        // The memory-only notices (settings-presets' T6/T7/T8, plus session-flow's
+        // `.enrichmentWriteFailure`, review round 2 R2-F15 — the exact count lives at
+        // `PendingNotice.isDurable`'s own doc, not re-stated here, so this comment can't drift again)
+        // carry no column on this row and must never touch the store — `dismissNotice`'s blanket
+        // `store.setNoticePending(notice, false)` call passes whatever `pendingNotice` currently is,
+        // which CAN be one of these (a false comment here once claimed the opposite, review
+        // 2026-08-22, F15). Without this early return, dismissing one of them on a fresh install
+        // inserted a spurious notice-only row for a flag `apply(_:_:to:)` below then silently drops.
+        // `!notice.isDurable`, not a second independent enumeration of the memory-only set (review
+        // round 17, stage-2) — `PendingNotice.isDurable` is the one place this class is named.
         guard notice.isDurable else { return }
         let context = ModelContext(container)
         let row = try fetchSnapshotRow(in: context) ?? {

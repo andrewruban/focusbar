@@ -168,13 +168,7 @@ struct FocusPickerView: View {
                 .textFieldStyle(.roundedBorder)
 
             if !model.suggestions.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(model.suggestions, id: \.self) { suggestion in
-                        Button(suggestion) { model.selectSuggestion(suggestion) }
-                            .buttonStyle(.plain)
-                            .font(.caption)
-                    }
-                }
+                SuggestionListView(names: model.suggestions, onSelect: model.selectSuggestion)
             }
 
             HStack {
@@ -193,6 +187,29 @@ struct FocusPickerView: View {
         }
         .padding(12)
         .task { await model.loadRecentTaskNames(from: enrichmentStore) }
+    }
+}
+
+/// The AC-03 suggestion list, extracted from `FocusPickerView.body` so it is directly testable with
+/// a plain `[String]` — no async `.task` load, no opaque `@State private var model` to drive
+/// (review round 2, R2-F7: this is F1's render gap one layer down — `PopoverViewTests` proved the
+/// enrichment store reaches `FocusPickerView`, and `FocusPickerAutocompleteTests` proved
+/// `FocusPickerModel.suggestions` computes correctly, but nothing joined the two: this exact
+/// `if !model.suggestions.isEmpty { ... }` block, or the `.task` that loads the names, could be
+/// deleted with the whole gate green, silently returning autocomplete to "shows nothing when you
+/// type" in the real app).
+struct SuggestionListView: View {
+    let names: [String]
+    let onSelect: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(names, id: \.self) { suggestion in
+                Button(suggestion) { onSelect(suggestion) }
+                    .buttonStyle(.plain)
+                    .font(.caption)
+            }
+        }
     }
 }
 

@@ -1,4 +1,5 @@
 import Foundation
+import os
 import UserNotifications
 import FocusCore
 
@@ -49,17 +50,45 @@ final class NotificationManager: NSObject {
     /// staleness token (AC-09): a tap whose identifier doesn't match this is a no-op.
     private(set) var currentActionableNotificationID: String?
 
-    /// Bumped synchronously at the top of every `observe(_:_:_:)` call, before any `await` — the
-    /// async-ordering guard for `currentActionableNotificationID` (review session-flow F8). Two live
-    /// completions arriving close together each spawn an independent `Task`; both call
-    /// `handleLiveCompletion`, which awaits `center.currentAuthorizationStatus()` before assigning
-    /// the token, and those awaits can resume in EITHER order — without this guard, an OLDER
-    /// completion's delayed resume could overwrite the token with its own (now-superseded)
-    /// notification id, right after a NEWER completion had correctly set it, letting AC-09's stale
-    /// tap protection be defeated by exactly the kind of tap it exists to reject. Only the
-    /// invocation whose captured generation still matches this one, at the moment it is ready to
-    /// assign, is allowed to.
-    private var observationGeneration = 0
+    /// Bumped genuinely synchronously — a lock-protected counter, not `@MainActor`-isolated state —
+    /// at the very top of `observe(_:_:_:)` itself, before the `Task` it spawns even exists. The
+    /// async-ordering guard for `currentActionableNotificationID` (review session-flow F8, doc
+    /// corrected round 2 R2-F12): two live completions arriving close together each spawn an
+    /// independent `Task`; both call `handleLiveCompletion`, which awaits
+    /// `center.currentAuthorizationStatus()` before assigning the token, and those awaits can
+    /// resume in EITHER order — without this guard, an OLDER completion's delayed resume could
+    /// overwrite the token with its own (now-superseded) notification id, right after a NEWER
+    /// completion had correctly set it, letting AC-09's stale tap protection be defeated by exactly
+    /// the kind of tap it exists to reject. Only the invocation whose captured generation still
+    /// matches the counter's CURRENT value, at the moment it is ready to assign, is allowed to.
+    ///
+    /// `observe` is `nonisolated` (it is the closure `SessionPersistenceCoordinator` calls off the
+    /// main actor), so a `@MainActor`-isolated `var` bumped inside the spawned `Task`'s body — as an
+    /// earlier version of this fix did — is only synchronous with respect to OTHER main-actor work,
+    /// not with respect to `observe`'s own call site; its actual correctness rested on an unstated
+    /// assumption that those unstructured `Task`s begin executing in creation order. A lock-backed
+    /// counter bumped here removes that dependency entirely: the generation captured by the SECOND
+    /// call to `observe` is always numerically greater than the first's, decided before either
+    /// `Task` has had a chance to run at all.
+    private let observationGeneration = OSAllocatedUnfairLock(initialState: 0)
+
+    /// Atomically increments the counter and returns the NEW value — the generation this call to
+    /// `observe` captures and later compares against. `nonisolated`: `OSAllocatedUnfairLock` is
+    /// safe to call from any isolation domain, including `observe`'s own `nonisolated` context —
+    /// the whole point of this counter is that it does NOT need the main actor to be synchronous.
+    private nonisolated func nextObservationGeneration() -> Int {
+        observationGeneration.withLock { value in
+            value += 1
+            return value
+        }
+    }
+
+    /// The counter's current value, read under the same lock — used by `handleLiveCompletion` to
+    /// decide whether its captured generation is still the most recent one. `nonisolated` for the
+    /// same reason as `nextObservationGeneration()` above.
+    private nonisolated var currentObservationGeneration: Int {
+        observationGeneration.withLock { $0 }
+    }
 
     static let startNextActionIdentifier = "session-flow.startNext"
     static let finishOvertimeActionIdentifier = "session-flow.finishOvertime"
@@ -109,13 +138,12 @@ final class NotificationManager: NSObject {
     /// `finishOvertime`/`convertToBreak` are the Engineer's own action, `.command`-origin, and must
     /// never re-notify for the same focus).
     nonisolated func observe(_ state: TimerState, _ session: FocusSession?, _ origin: SessionController.StateChangeOrigin) {
+        // Bumped HERE, genuinely synchronously — before the `Task` below even exists, let alone
+        // runs — see `observationGeneration`'s own doc (F8/R2-F12) for why this must not depend on
+        // main-actor `Task` scheduling order.
+        let generation = nextObservationGeneration()
         Task { @MainActor [weak self] in
             guard let self else { return }
-            // Bumped FIRST, synchronously, before any `await` below — see the property's own doc
-            // (F8) for why: this is what lets a later completion's assignment win over an earlier
-            // one's delayed resume, however the two `await`s actually interleave.
-            self.observationGeneration += 1
-            let generation = self.observationGeneration
             self.currentActionableNotificationID = nil
             // AC-10: "requested only at a focus start" — a MANUAL start (`.command`-origin arrival
             // at `.focus`; a chained/auto-started one is `.timer`-origin and already covered by the
@@ -146,7 +174,7 @@ final class NotificationManager: NSObject {
         // `observe` already cleared this at the top of its own Task; only actionable requests
         // re-arm it, one per live notification (T5, AC-09) — and only if no NEWER completion has
         // started since this one's generation was captured (F8).
-        if isActionable, generation == nil || generation == observationGeneration {
+        if isActionable, generation == nil || generation == currentObservationGeneration {
             currentActionableNotificationID = request.identifier
         }
         try? await center.add(request)
@@ -228,4 +256,25 @@ extension NotificationManager: UNUserNotificationCenterDelegate {
             completionHandler()
         }
     }
+
+    /// Without this delegate method, macOS suppresses a notification's banner entirely whenever
+    /// FocusBar itself is the frontmost app (review session-flow round 2, R2-F1) — reachable any
+    /// time the popover's text fields or the Settings window have focus, which a completion firing
+    /// mid-edit easily hits.
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler(Self.presentationOptionsWhileAppIsActive)
+    }
+}
+
+extension NotificationManager {
+    /// `.banner` + `.list`, never `.sound` (AC-11/F11: the app plays its own sound via
+    /// `SoundPlayer`, independently of delivery — carrying `.sound` here would let a delivered
+    /// notification play a SECOND, system-chosen sound on top of it). A plain constant, not inlined
+    /// into `willPresent`, so a test can assert the actual value — `UNNotification` has no public
+    /// initializer, so the delegate method itself cannot be driven directly from a test.
+    nonisolated static let presentationOptionsWhileAppIsActive: UNNotificationPresentationOptions = [.banner, .list]
 }

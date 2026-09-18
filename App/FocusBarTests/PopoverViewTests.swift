@@ -150,6 +150,61 @@ struct PopoverViewDisplayedIntentTests {
     }
 }
 
+/// review round 2, R2-F6 — a rendered `NotePromptView` was reachable by no test: the whole
+/// `if let notePrompt, let session = notePrompt.pendingSession { NotePromptView(...) }` block in
+/// `PopoverView.body` could be deleted with the whole gate green, since every AC-12 test up to this
+/// point drove `NotePromptModel` directly, never the popover that actually shows it.
+@MainActor
+@Suite("PopoverView — note prompt (AC-12, review round 2 R2-F6)")
+struct PopoverViewNotePromptTests {
+
+    @Test("with a pending note prompt, the popover renders taller than with none — the prompt actually shows")
+    func notePromptRendersWhenPending() async {
+        let controller = SessionController(clock: TestClock())
+        let withoutPrompt = NSHostingView(rootView: PopoverView(controller: controller))
+        withoutPrompt.layout()
+        let baseline = withoutPrompt.fittingSize.height
+
+        let sessionStore = SpySessionStoring()
+        let session = FocusSession(id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero, title: "deep work")
+        await sessionStore.setStubbedHistory(HistoryLoadResult(sessions: [session], hadDamagedRecords: false))
+        let notePromptModel = NotePromptModel(
+            sessionStore: sessionStore, enrichmentStore: FakeNotePromptEnrichmentStoring(),
+            boundaryStore: FakeNotePromptBoundaryStoring()
+        )
+        await notePromptModel.refresh()
+
+        let withPrompt = NSHostingView(rootView: PopoverView(controller: controller, notePrompt: notePromptModel))
+        withPrompt.layout()
+        let withPromptHeight = withPrompt.fittingSize.height
+
+        #expect(withPromptHeight > baseline, "the note prompt must actually render when a session is pending, not just be reachable in code")
+    }
+
+    @Test("with no pending note prompt (nil pendingSession), the popover renders exactly as without one at all")
+    func noPendingPromptRendersNothingExtra() async {
+        let controller = SessionController(clock: TestClock())
+        let sessionStore = SpySessionStoring()
+        await sessionStore.setStubbedHistory(HistoryLoadResult(sessions: [], hadDamagedRecords: false))
+        let notePromptModel = NotePromptModel(
+            sessionStore: sessionStore, enrichmentStore: FakeNotePromptEnrichmentStoring(),
+            boundaryStore: FakeNotePromptBoundaryStoring()
+        )
+        await notePromptModel.refresh()
+        #expect(notePromptModel.pendingSession == nil, "sanity: nothing pending")
+
+        let withoutPrompt = NSHostingView(rootView: PopoverView(controller: controller))
+        withoutPrompt.layout()
+        let baseline = withoutPrompt.fittingSize.height
+
+        let withEmptyModel = NSHostingView(rootView: PopoverView(controller: controller, notePrompt: notePromptModel))
+        withEmptyModel.layout()
+        let heightWithEmptyModel = withEmptyModel.fittingSize.height
+
+        #expect(heightWithEmptyModel == baseline)
+    }
+}
+
 /// review round 3, H16 — AC-01b's Given ("no window currently visible") is exactly the state
 /// where a ⌘, key equivalent on `NSApp.mainMenu` is unreachable (FocusBar is not the active app),
 /// so the settings command needs an affordance INSIDE the popover too.

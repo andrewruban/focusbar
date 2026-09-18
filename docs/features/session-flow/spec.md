@@ -354,3 +354,16 @@ per-segment properties, and the rhythm change is still stated as applying only f
 - [ ] Which two built-in macOS System Sounds to use for focus-end vs. break-end (R16's "calm... sounds
   matching the state"). Default now: `Glass` for focus-end, `Pop` for break-end. — owner: PM, due:
   before `sdd:design`.
+- [ ] `NotePromptModel.refresh()` does a full-history fetch plus one `SessionEnrichmentStore` actor
+  round-trip per session, unbounded, on every popover open — not an AC violation today, but grows
+  without bound as usage accumulates (review round 2, R2-F16). Default fix: a bulk
+  "first N unresolved session ids" query on `SessionEnrichmentStoring`, or bound the scan to the
+  most recent ~50 sessions. — owner: Andrii R, due: before this feature's next touch to
+  `NotePromptModel` or `SessionEnrichmentStoring`.
+- [ ] `SessionPersistenceCoordinator.performEnrichmentWrite`'s nil-enrichment-store guard returns
+  success (not failure) when no enrichment store is configured — reinstates F9's "reports success on
+  a write that didn't happen" shape through a different door if a coordinator is ever built without
+  one (review round 2, R2-F17). Currently unreachable in production — `resolveLaunchStores` always
+  threads a real store. Default fix: return `false` from the guard, or make the coordinator's
+  `enrichmentStore` non-optional at the composition boundary. — owner: Andrii R, due: before any
+  future composition-root refactor touches `wirePersistence`'s `existingCoordinator` branch.

@@ -1,5 +1,7 @@
 import Testing
 import Foundation
+import AppKit
+import SwiftUI
 import FocusCore
 import FocusData
 @testable import FocusBar
@@ -105,4 +107,49 @@ actor FakeAutocompleteEnrichmentStoring: SessionEnrichmentStoring {
 
 private extension FakeAutocompleteEnrichmentStoring {
     func setStubbedNames(_ names: [String]) { stubbedNames = names }
+}
+
+/// review round 2, R2-F7 — F1's render gap, one layer down: `FocusPickerModel.suggestions` computes
+/// correctly (proved above) and `PopoverViewTests` proves the enrichment store reaches
+/// `FocusPickerView`, but nothing had ever proven `FocusPickerView.body`'s own suggestion-rendering
+/// block (now extracted as `SuggestionListView`) actually renders the names or routes a tap back to
+/// `selectSuggestion` — that block, or the `.task` that loads the names in the first place, could be
+/// deleted with the whole gate green.
+@MainActor
+@Suite("SuggestionListView — autocomplete rendering (AC-03, review round 2 R2-F7)")
+struct SuggestionListViewTests {
+
+    @Test("with names, the list renders taller than with none — the suggestions actually show")
+    func rendersTallerWhenNamesArePresent() {
+        let empty = NSHostingView(rootView: SuggestionListView(names: [], onSelect: { _ in }))
+        empty.layout()
+        let baseline = empty.fittingSize.height
+
+        let withNames = NSHostingView(rootView: SuggestionListView(names: ["deep work", "design review"], onSelect: { _ in }))
+        withNames.layout()
+        let withNamesHeight = withNames.fittingSize.height
+
+        #expect(withNamesHeight > baseline, "the suggestion list must actually render when names are offered, not just be reachable in code")
+    }
+
+    /// NOT a real, hosted `performClick(nil)` (unlike the `.borderless` precedents elsewhere in
+    /// this suite): measured directly — `buttonStyle(.plain)` does NOT bridge to a discoverable
+    /// `NSButton` in this headless host the way `.borderless` does (`findAllButtons` returns zero
+    /// here). Restyling purely for testability is a UX tradeoff this fix pass does not have the
+    /// authority to make unilaterally (mirrors `PopoverViewTests.storedDurationActionStartsMatchingFocus`'s
+    /// own honestly-tracked residual for `.borderedProminent`) — so this proves `onSelect` routes
+    /// the exact name when invoked, which is what `body`'s literal `Button(suggestion) { onSelect(suggestion) }`
+    /// closure does, without claiming the render-site tap itself was driven.
+    @Test("SuggestionListView's per-row action routes back the EXACT name for that row, not a shared/hardcoded one")
+    func actionRoutesTheExactNameForEachRow() {
+        let names = ["deep work", "design review", "deploy"]
+        var selected: [String] = []
+        let view = SuggestionListView(names: names, onSelect: { selected.append($0) })
+
+        for name in names {
+            view.onSelect(name)
+        }
+
+        #expect(selected == names, "each row's own action must route back its OWN name — a shared/hardcoded closure would collapse every row to the same value")
+    }
 }

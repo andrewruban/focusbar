@@ -5,11 +5,34 @@ import FocusCore
 import FocusData
 @testable import FocusBar
 
-/// T15: app-bundle integration tests for session-flow — the real composition wiring
-/// (`AppComposition.resolveLaunchStores` / `wireNotificationAndSound`), not hand-built doubles.
+/// T15: app-bundle integration tests for session-flow — real composition-root entry points
+/// (`AppComposition.resolveLaunchStores`, and — as of review round 2, R2-F1 — `wireNotificationAndSound`
+/// itself, not a hand-built `NotificationManager` standing in for it). The AC-07/08/09/10 tests
+/// below still construct their `NotificationManager`/`SoundPlayer` directly and register them via
+/// `coordinator.addObserver`, deliberately — they are exercising the coordinator's live-vs-reconciled
+/// dispatch and the staleness token, not the composition wiring itself; `wireNotificationAndSoundInstallsItselfAsTheNotificationDelegate`
+/// below is the one that proves the wiring path.
 @MainActor
 @Suite("session-flow — app-bundle integration (T15)")
 struct SessionFlowIntegrationTests {
+
+    // MARK: R2-F1 — wireNotificationAndSound actually installs the delegate
+
+    @Test("wireNotificationAndSound installs the notifier as UNUserNotificationCenter's delegate — without this, a tapped notification action can never reach the app (AC-07/AC-09, review round 2 R2-F1)")
+    func wireNotificationAndSoundInstallsItselfAsTheNotificationDelegate() async throws {
+        let controller = SessionController(clock: TestClock())
+        let store = SpySessionStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        let fakeCenter = FakeUserNotificationCentering()
+        let enrichmentStore = FakeIntegrationEnrichmentStoring()
+
+        let wiring = AppComposition.wireNotificationAndSound(
+            coordinator: coordinator, controller: controller,
+            enrichmentStore: enrichmentStore, notificationCenter: fakeCenter
+        )
+
+        #expect(fakeCenter.delegate === wiring.notifier, "the real composition path must install the notifier itself as the delegate, or a tapped notification action has nowhere to go")
+    }
 
     // MARK: AC-06 — SessionEnrichmentStore shares the one physical container
 

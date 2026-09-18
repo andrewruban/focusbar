@@ -1431,3 +1431,112 @@ struct SettingsViewRenderingTests {
     // §6's other still-`unmeasured` accessibility row (`tasks/tracker.md`'s known-incomplete list,
     // owner Andrii R) rather than claimed as automatically verified.
 }
+
+/// review round 2, R2-F6 — the whole "Notifications & Sound" section (`NotificationSoundSectionView`
+/// + `RecentTaskHistoryView`) was reachable by no test: `NotificationSoundSettingsModel`,
+/// `NotificationSoundSettingsMuteTests`, and `NotificationSoundSettingsHistoryTests` all drove the
+/// MODEL directly — `SettingsView`'s own `if let notificationSoundModel { ... }` block, and the
+/// `.task { await notificationSoundModel?.refresh() }` that loads it, could be deleted with the
+/// whole gate green, silently making AC-10's declined-permission guidance and AC-05's removal
+/// affordance both unreachable in the real Settings window.
+@MainActor
+@Suite("SettingsView — Notifications & Sound section (AC-05/AC-10/AC-11, review round 2 R2-F6)")
+struct SettingsViewNotificationSoundSectionTests {
+
+    private func makeStoredRhythm() -> AppSettings {
+        AppSettings(
+            focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
+            longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4,
+            overtimeEnabled: true, autoStartEnabled: false
+        )
+    }
+
+    @Test("with a notificationSoundModel supplied, the settings window renders taller than with none — the whole section actually shows")
+    func sectionRendersWhenModelSupplied() {
+        let stored = makeStoredRhythm()
+        let sessionController = SessionController(clock: TestClock())
+
+        let withoutSection = NSHostingView(rootView: SettingsView(
+            settingsController: SettingsController(loaded: stored), sessionController: sessionController,
+            storedRhythmAtLaunch: stored
+        ))
+        withoutSection.layout()
+        let baseline = withoutSection.fittingSize.height
+
+        let model = NotificationSoundSettingsModel(enrichmentStore: FakeMuteEnrichmentStoring())
+        let withSection = NSHostingView(rootView: SettingsView(
+            settingsController: SettingsController(loaded: stored), sessionController: sessionController,
+            storedRhythmAtLaunch: stored, notificationSoundModel: model
+        ))
+        withSection.layout()
+        let withSectionHeight = withSection.fittingSize.height
+
+        #expect(withSectionHeight > baseline, "the Notifications & Sound section must actually render when a model is supplied, not just be reachable in code")
+    }
+
+    @Test("with a declined notification permission, the guidance text renders (AC-10) — the window is taller than with an authorized one")
+    func declinedPermissionGuidanceRenders() async {
+        let stored = makeStoredRhythm()
+        let sessionController = SessionController(clock: TestClock())
+
+        let authorizedCenter = FakeMuteNotificationCentering()
+        authorizedCenter.stubbedStatus = .authorized
+        let authorizedModel = NotificationSoundSettingsModel(enrichmentStore: FakeMuteEnrichmentStoring(), notificationCenter: authorizedCenter)
+        await authorizedModel.refresh()
+        let authorizedView = NSHostingView(rootView: SettingsView(
+            settingsController: SettingsController(loaded: stored), sessionController: sessionController,
+            storedRhythmAtLaunch: stored, notificationSoundModel: authorizedModel
+        ))
+        authorizedView.layout()
+        let baseline = authorizedView.fittingSize.height
+
+        let deniedCenter = FakeMuteNotificationCentering()
+        deniedCenter.stubbedStatus = .denied
+        let deniedModel = NotificationSoundSettingsModel(enrichmentStore: FakeMuteEnrichmentStoring(), notificationCenter: deniedCenter)
+        await deniedModel.refresh()
+        let deniedView = NSHostingView(rootView: SettingsView(
+            settingsController: SettingsController(loaded: stored), sessionController: sessionController,
+            storedRhythmAtLaunch: stored, notificationSoundModel: deniedModel
+        ))
+        deniedView.layout()
+        let deniedHeight = deniedView.fittingSize.height
+
+        #expect(deniedHeight > baseline, "the declined-permission guidance text must actually render when notifications are off, not just be reachable in code")
+    }
+
+    @Test("tapping a recent task's real, hosted removal button removes exactly that entry (AC-05)")
+    func hostedRemovalButtonRemovesExactlyThatEntry() async throws {
+        let stored = makeStoredRhythm()
+        let sessionController = SessionController(clock: TestClock())
+        let store = FakeHistoryEnrichmentStoring()
+        await store.setStubbedNames(["alpha", "beta", "gamma"])
+        let model = NotificationSoundSettingsModel(enrichmentStore: store)
+        await model.refresh()
+
+        let settingsController = SettingsController(loaded: stored)
+        let windowController = SettingsWindowController(settingsController: settingsController) {
+            AnyView(SettingsView(
+                settingsController: settingsController, sessionController: sessionController,
+                storedRhythmAtLaunch: stored, notificationSoundModel: model
+            ))
+        }
+        defer { windowController.window?.close() }
+        windowController.show()
+        let contentView = try #require(windowController.window?.contentView)
+        contentView.layoutSubtreeIfNeeded()
+
+        let buttons = findAllButtons(in: contentView)
+        // The three `.borderless` "×" removal buttons render in `model.recentTaskNames`' order,
+        // after the two `.borderless` preset-picker buttons that always precede them in `body`.
+        // (`SettingsView` here has no preset — `SettingsController.activeRhythm` still renders the
+        // three preset buttons regardless.)
+        #expect(buttons.count >= 3, "sanity: at least the three removal buttons must be found")
+
+        let removalButtons = Array(buttons.suffix(3))
+        removalButtons[1].performClick(nil) // "beta" — the second name, at its own position
+
+        try await Task.sleep(for: .milliseconds(30)) // the button's own Task runs asynchronously
+        #expect(await store.removedNames == ["beta"])
+        #expect(model.recentTaskNames == ["alpha", "gamma"], "the button AT THIS POSITION must remove its OWN name — a swap would leave every other row's removal silently wrong")
+    }
+}

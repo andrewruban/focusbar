@@ -30,6 +30,21 @@ actor FakeSoundMuteStoring: SessionEnrichmentStoring {
     func saveSoundMuted(_ muted: Bool) async throws { stubbedMuted = muted }
 }
 
+private struct StubError: Error {}
+
+/// Always throws on `loadSoundMuted` — pins the mute-read failure path (review round 2, R2-F14):
+/// `FakeSoundMuteStoring` above never throws, so `playIfNotMuted`'s `(try? ... ) ?? false` fail-open
+/// default was asserted by nothing.
+actor ThrowingSoundMuteStoring: SessionEnrichmentStoring {
+    func attachNote(_ text: String?, to sessionID: UUID) async throws {}
+    func noteResolutionStatus(for sessionID: UUID) async throws -> Bool { false }
+    func recentTaskNames() async throws -> [String] { [] }
+    func recordTaskName(_ name: String) async throws {}
+    func removeTaskName(_ name: String) async throws {}
+    func loadSoundMuted() async throws -> Bool { throw StubError() }
+    func saveSoundMuted(_ muted: Bool) async throws {}
+}
+
 /// T6 (AC-11): the app-played completion sound, and its mute toggle.
 @MainActor
 @Suite("SoundPlayer")
@@ -99,6 +114,24 @@ struct SoundPlayerTests {
         try await Task.sleep(for: .milliseconds(20))
 
         #expect(player.playCount == 0)
+    }
+
+    @Test("OQ4's resolved system sound names are exactly \"Glass\" (focus-end) and \"Pop\" (break-end) — renaming either raw value must be caught, not just its enum case (review round 2, R2-F14)")
+    func systemSoundRawValuesMatchOQ4() {
+        #expect(SystemSound.focusEnd.rawValue == "Glass")
+        #expect(SystemSound.breakEnd.rawValue == "Pop")
+    }
+
+    @Test("a failed mute READ fails open — the sound still plays rather than throwing or crashing (review round 2, R2-F14)")
+    func failedMuteReadFailsOpenAndStillPlays() async throws {
+        let player = SpySystemSoundPlaying()
+        let enrichmentStore = ThrowingSoundMuteStoring()
+        let sut = SoundPlayer(player: player, enrichmentStore: enrichmentStore)
+
+        sut.observe(.overtime(elapsed: .zero), nil, .timer)
+        try await Task.sleep(for: .milliseconds(20))
+
+        #expect(player.playCount == 1, "a throwing mute-read must not silently suppress the sound — the chosen default is fail-open (play), not fail-silent")
     }
 
     @Test("a non-boundary state (.idle, .paused) plays nothing")

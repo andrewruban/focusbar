@@ -81,6 +81,15 @@ struct StorageBudgetTests {
         print("per-record (session + 200-char note): \(Int(perRecord)) bytes retained, \(Int(perRecordIncludingJournal)) bytes including journal")
 
         #expect(try await store.loadHistory().sessions.count == 1500)
+        // review round 2, R2-F14: without this, a silently no-op `attachNote` (the 1500 note writes
+        // landing nowhere) would make `perRecord` measure SMALLER, not larger — this test would
+        // then pass MORE easily on exactly the defect it exists to catch. Fetched through a fresh
+        // `ModelContext` over the same on-disk container, not through `SessionEnrichmentStoring`
+        // (which has no row-count accessor) — `StoredSessionNote` is `public`, so the test target
+        // can reach it directly.
+        let verificationContext = ModelContext(try makeStoreContainer(at: dir.appendingPathComponent("store.sqlite")))
+        let noteCount = try verificationContext.fetchCount(FetchDescriptor<StoredSessionNote>())
+        #expect(noteCount == 1500, "sanity: every attachNote call above must have actually landed a StoredSessionNote row — a silent no-op would make the measured per-record figure understate the real cost")
         #expect(perRecord <= 2048,
                 "spec §6 budgets ≤ 2 KB per completed session incl. its note at a 200-char title/note; measured \(Int(perRecord)) bytes")
     }
