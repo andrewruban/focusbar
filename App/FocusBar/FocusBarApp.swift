@@ -134,7 +134,16 @@ enum AppComposition {
         /// a test can inject a short bound to exercise the timeout path without a real 5s wait,
         /// mirroring `terminate`'s own injectable `restoreTimeout`/`flushTimeout`. Production keeps
         /// the same default `SettingsWindowController` already used.
-        settingsCommitTimeout: Duration = AppComposition.terminateRestoreTimeout
+        settingsCommitTimeout: Duration = AppComposition.terminateRestoreTimeout,
+        /// Review round 3, S2-F5: threaded through so a composition test can inject a fake instead
+        /// of touching the real `UserDefaults.standard` — without this, the FIRST composition test
+        /// to run on a given machine wrote `session-flow.notePromptBoundaryEstablished` into the
+        /// TEST HOST's own persistent defaults, where it survives across test runs (and processes)
+        /// and is read by every later test on that machine, non-hermetic global state in the gate.
+        /// Defaulted to `UserDefaults.standard` so every existing call site keeps compiling and
+        /// behaving unchanged, mirroring `notificationCenter`/`notificationAuthorizationCenter`'s own
+        /// injection pattern above.
+        notePromptBoundaryStore: any NotePromptBoundaryStoring = UserDefaults.standard
     ) async -> PersistenceWiring {
         let coordinator = existingCoordinator ?? makePersistence(
             controller: controller, store: store, settingsStore: settingsStore,
@@ -148,8 +157,17 @@ enum AppComposition {
         // compiling and behaving unchanged.
         let resolvedEnrichmentStore = enrichmentStore ?? NoOpSessionEnrichmentStoring()
         let notePrompt = NotePromptModel(
-            sessionStore: store, enrichmentStore: resolvedEnrichmentStore, coordinator: coordinator
+            sessionStore: store, enrichmentStore: resolvedEnrichmentStore, coordinator: coordinator,
+            boundaryStore: notePromptBoundaryStore
         )
+        // review round 3, R3-F3/S2-F9: established HERE, before `restore()`'s Task below is even
+        // created — not lazily inside `refresh()`, which production previously called for the
+        // first time only once the Engineer opens the popover, well after `restore()` may have
+        // already reconciled (and recorded) a focus that finished while the app was closed. Calling
+        // this first fixes the boundary against the PREVIOUS run's history, so a session `restore()`
+        // is about to add this run is never mistaken for one that predates the feature — see
+        // `NotePromptModel.establishBoundaryIfNeeded()`'s own doc for the full AC-08 scenario.
+        await notePrompt.establishBoundaryIfNeeded()
         let notificationSoundModel = NotificationSoundSettingsModel(
             enrichmentStore: resolvedEnrichmentStore, notificationCenter: notificationAuthorizationCenter,
             coordinator: coordinator

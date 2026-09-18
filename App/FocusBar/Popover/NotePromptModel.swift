@@ -67,7 +67,15 @@ final class NotePromptModel {
     /// Called when the popover opens (spec AC-12: "the next time the Engineer opens the popover").
     /// `sessionStore.loadHistory()` returns oldest-first (FocusData, T10) — the first entry with no
     /// resolution row is the one to offer, among the sessions `boundedEligibleSessions` allows.
+    ///
+    /// Also establishes the R2-F2 boundary if nothing has yet (idempotent safety net for a caller
+    /// that never invokes `establishBoundaryIfNeeded()` explicitly, e.g. a narrower unit test) — but
+    /// production (`FocusBarApp.wirePersistence`, review round 3, R3-F3/S2-F9) calls
+    /// `establishBoundaryIfNeeded()` explicitly, earlier, before `restore()`'s Task is even created,
+    /// so by the time THIS runs in the real app the boundary is already settled and this is a no-op.
+    /// See `establishBoundaryIfNeeded()`'s own doc for why that earlier call matters.
     func refresh() async {
+        await establishBoundaryIfNeeded()
         guard let history = try? await sessionStore.loadHistory() else {
             pendingSession = nil
             return
@@ -82,22 +90,31 @@ final class NotePromptModel {
         pendingSession = nil
     }
 
-    /// Establishes (once, ever) and applies the R2-F2 upgrade boundary. On the very FIRST call —
-    /// `boundaryEstablished` starts `false` on both a fresh install and an upgrade from a
-    /// pre-session-flow version, since neither has ever set it — the LAST (most recent) entry in
-    /// the oldest-first list becomes the cutoff: everything up to and including it predates this
-    /// feature's first popover-open and is permanently excluded, so an upgrader with N historical
-    /// sessions is never asked to clear N backlogged prompts one popover-open at a time (the
-    /// exact flood AC-12 exists to bound). A fresh install has no history yet, so `sessions.last`
-    /// is `nil` — the boundary is established as "none", and every session from day one stays
-    /// eligible, matching the feature's un-bounded behavior for a genuinely new user. Established
-    /// only ONCE: a later session completing after the boundary was set must not silently BECOME
-    /// the new boundary on some future call — `notePromptBoundaryEstablished` guards exactly that.
+    /// Establishes the R2-F2 upgrade boundary, once, ever — called from `FocusBarApp.wirePersistence`
+    /// at launch, BEFORE `restore()`'s Task is created (review round 3, R3-F3/S2-F9). Previously
+    /// this only ever happened lazily, inside `refresh()`, which production calls for the first time
+    /// from `MenuBarController.onWillShowPopover` — i.e. whenever the Engineer first opens the
+    /// popover, which can be well AFTER launch. Concretely, AC-08's own scenario (a focus reconciled
+    /// during `restore()`, after the app was asleep or closed) landed a NEW session into history
+    /// before the boundary had ever been set, and the old code then swallowed that very session INTO
+    /// the boundary itself the first time the popover opened — breaking AC-08's "still becomes
+    /// eligible for the post-session note prompt the next time the Engineer opens the popover" for
+    /// exactly the case AC-08 exists to describe. Calling this before `restore()`'s Task starts
+    /// establishes the cutoff against the history as it stood at the END of the PREVIOUS run, so a
+    /// session reconciled THIS run is never mistaken for one that predates the feature.
+    func establishBoundaryIfNeeded() async {
+        guard !boundaryStore.notePromptBoundaryEstablished else { return }
+        let sessions = (try? await sessionStore.loadHistory().sessions) ?? []
+        boundaryStore.notePromptBoundarySessionID = sessions.last?.id
+        boundaryStore.notePromptBoundaryEstablished = true
+    }
+
+    /// Applies the (by now already-established) R2-F2 boundary — see
+    /// `establishBoundaryIfNeeded()`'s own doc for why establishing it is a separate, earlier step.
+    /// A fresh install has no history yet, so `sessions.last` was `nil` when the boundary was
+    /// established — the cutoff is "none", and every session from day one stays eligible, matching
+    /// the feature's un-bounded behavior for a genuinely new user.
     private func boundedEligibleSessions(from sessions: [FocusSession]) -> [FocusSession] {
-        if !boundaryStore.notePromptBoundaryEstablished {
-            boundaryStore.notePromptBoundarySessionID = sessions.last?.id
-            boundaryStore.notePromptBoundaryEstablished = true
-        }
         guard let boundaryID = boundaryStore.notePromptBoundarySessionID else { return sessions }
         guard let boundaryIndex = sessions.firstIndex(where: { $0.id == boundaryID }) else {
             // The boundary session no longer appears in history at all (e.g. a future pruning

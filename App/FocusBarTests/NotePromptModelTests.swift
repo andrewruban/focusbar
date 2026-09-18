@@ -210,6 +210,35 @@ actor ThrowingNotePromptEnrichmentStoring: SessionEnrichmentStoring {
         #expect(boundaryStore.notePromptBoundarySessionID == nil, "a fresh install has nothing to exclude — the boundary is established as \"none\"")
     }
 
+    @Test("establishBoundaryIfNeeded() called BEFORE a new session lands must never swallow that new session into the boundary (review round 3, R3-F3/S2-F9)")
+    func boundaryEstablishedEarlyDoesNotSwallowASessionAddedAfterward() async throws {
+        let sessionStore = SpySessionStoring()
+        let preExisting = FocusSession(id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero, title: "before this run")
+        await sessionStore.setStubbedHistory(HistoryLoadResult(sessions: [preExisting], hadDamagedRecords: false))
+        let enrichmentStore = FakeNotePromptEnrichmentStoring()
+        let boundaryStore = FakeNotePromptBoundaryStoring(established: false)
+        let model = NotePromptModel(sessionStore: sessionStore, enrichmentStore: enrichmentStore, boundaryStore: boundaryStore)
+
+        // Models `FocusBarApp.wirePersistence`'s ordering: the boundary is established against
+        // whatever history exists BEFORE `restore()` (here: a reconciled focus landing in history)
+        // has a chance to add anything new.
+        await model.establishBoundaryIfNeeded()
+        #expect(boundaryStore.notePromptBoundarySessionID == preExisting.id, "sanity: the boundary is fixed at the pre-existing session")
+
+        // A focus reconciles DURING restore() (AC-08's own scenario) and lands in history — this
+        // must remain eligible, not get retroactively swallowed the way a lazily-established
+        // boundary (set on the FIRST refresh() call, which could run after this) used to.
+        let reconciledDuringRestore = FocusSession(id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero, title: "reconciled this run")
+        await sessionStore.setStubbedHistory(HistoryLoadResult(sessions: [preExisting, reconciledDuringRestore], hadDamagedRecords: false))
+
+        await model.refresh()
+
+        #expect(
+            model.pendingSession?.id == reconciledDuringRestore.id,
+            "a session that lands in history AFTER the boundary was established must stay eligible — AC-08's 'still becomes eligible for the post-session note prompt the next time the Engineer opens the popover'"
+        )
+    }
+
     @Test("with the NoOp enrichment store (no real store supplied), nothing is ever offered as pending — there is nothing to prompt for (review F10)")
     func noOpEnrichmentStoreNeverOffersAPrompt() async {
         let sessionStore = SpySessionStoring()

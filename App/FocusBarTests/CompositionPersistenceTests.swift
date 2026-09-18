@@ -97,7 +97,8 @@ struct CompositionPersistenceTests {
         let notificationCenter = NotificationCenter()
         let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
-            notificationCenter: notificationCenter
+            notificationCenter: notificationCenter,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
         await wiring.restored.value
 
@@ -183,7 +184,8 @@ struct CompositionPersistenceTests {
         let notificationCenter = NotificationCenter()
         let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
-            notificationCenter: notificationCenter
+            notificationCenter: notificationCenter,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         var replyCount = 0
@@ -241,7 +243,8 @@ struct CompositionPersistenceTests {
         let notificationCenter = NotificationCenter()
         let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
-            notificationCenter: notificationCenter
+            notificationCenter: notificationCenter,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         // Models a stuck read: suspended until this test cancels it below.
@@ -294,7 +297,8 @@ struct CompositionPersistenceTests {
         let notificationCenter = NotificationCenter()
         let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
-            notificationCenter: notificationCenter
+            notificationCenter: notificationCenter,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
         await wiring.restored.value
 
@@ -361,7 +365,8 @@ struct CompositionPersistenceTests {
 
         let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
-            notificationCenter: notificationCenter, coordinator: preBuilt
+            notificationCenter: notificationCenter, coordinator: preBuilt,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         #expect(
@@ -393,7 +398,8 @@ struct CompositionPersistenceTests {
         let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
             notificationCenter: notificationCenter, coordinator: preBuiltCoordinator,
-            restoreTask: preBuiltRestoreTask
+            restoreTask: preBuiltRestoreTask,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         #expect(
@@ -418,7 +424,8 @@ struct CompositionPersistenceTests {
         let notificationCenter = NotificationCenter()
         let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar, store: store, settingsStore: settingsStore,
-            storeIsDurable: true, notificationCenter: notificationCenter
+            storeIsDurable: true, notificationCenter: notificationCenter,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         let windowController = wiring.settingsWindowController
@@ -455,7 +462,8 @@ struct CompositionPersistenceTests {
         let notificationCenter = NotificationCenter()
         let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar, store: store, settingsStore: settingsStore,
-            storeIsDurable: true, notificationCenter: notificationCenter
+            storeIsDurable: true, notificationCenter: notificationCenter,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         let windowController = wiring.settingsWindowController
@@ -494,7 +502,8 @@ struct CompositionPersistenceTests {
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
         let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar, store: store, settingsStore: settingsStore,
-            storeIsDurable: true
+            storeIsDurable: true,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         let windowController = wiring.settingsWindowController
@@ -554,7 +563,8 @@ struct CompositionSettingsWiringTests {
         let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar,
             store: SessionStore(container: container), settingsStore: settingsStore,
-            storeIsDurable: true
+            storeIsDurable: true,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         #expect(wiring.settingsController.focusDuration == stored.focusDuration)
@@ -601,7 +611,8 @@ struct CompositionSettingsWiringTests {
         let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar,
             store: SessionStore(container: container), settingsStore: settingsStore,
-            storeIsDurable: true
+            storeIsDurable: true,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         #expect(
@@ -668,7 +679,8 @@ struct CompositionSettingsWiringTests {
         let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar,
             store: SessionStore(container: container), settingsStore: settingsStore,
-            storeIsDurable: true, coordinator: coordinator, restoreTask: preRestore
+            storeIsDurable: true, coordinator: coordinator, restoreTask: preRestore,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         let view = SettingsView(
@@ -694,7 +706,8 @@ struct CompositionSettingsWiringTests {
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
         let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar, store: store, settingsStore: settingsStore,
-            storeIsDurable: true, settingsCommitTimeout: .milliseconds(30)
+            storeIsDurable: true, settingsCommitTimeout: .milliseconds(30),
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         let windowController = wiring.settingsWindowController
@@ -723,7 +736,8 @@ struct CompositionSettingsWiringTests {
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
         let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar, store: store, settingsStore: settingsStore,
-            storeIsDurable: true, settingsCommitTimeout: .milliseconds(30)
+            storeIsDurable: true, settingsCommitTimeout: .milliseconds(30),
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         let windowController = wiring.settingsWindowController
@@ -756,7 +770,8 @@ struct CompositionSettingsWiringTests {
         let settingsStore = SettingsStore(container: container)
         let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar,
-            store: sessionStore, settingsStore: settingsStore, storeIsDurable: true
+            store: sessionStore, settingsStore: settingsStore, storeIsDurable: true,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         controller.start(focusDuration: wiring.settingsController.focusDuration, title: nil)
@@ -787,7 +802,8 @@ struct CompositionSettingsWiringTests {
         let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar,
             store: SessionStore(container: container), settingsStore: SettingsStore(container: container),
-            storeIsDurable: true
+            storeIsDurable: true,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
         let runningFocusDuration = wiring.settingsController.focusDuration
         controller.start(focusDuration: runningFocusDuration, title: nil)
@@ -815,7 +831,8 @@ struct CompositionSettingsWiringTests {
         let settingsStore = SettingsStore(container: container)
         let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar,
-            store: sessionStore, settingsStore: settingsStore, storeIsDurable: true
+            store: sessionStore, settingsStore: settingsStore, storeIsDurable: true,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         wiring.settingsController.selectPreset(.sprint)
@@ -844,7 +861,8 @@ struct CompositionSettingsWiringTests {
             let wiring = await AppComposition.wirePersistence(
                 controller: controller, menuBar: menuBar,
                 store: SessionStore(container: container), settingsStore: SettingsStore(container: container),
-                storeIsDurable: true
+                storeIsDurable: true,
+                notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
             )
             wiring.settingsController.selectPreset(.classic)
             await wiring.settingsController.commitOnClose()
@@ -857,7 +875,8 @@ struct CompositionSettingsWiringTests {
         let relaunched = await AppComposition.wirePersistence(
             controller: reopenedController, menuBar: reopenedMenuBar,
             store: SessionStore(container: reopenedContainer), settingsStore: SettingsStore(container: reopenedContainer),
-            storeIsDurable: true
+            storeIsDurable: true,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         #expect(relaunched.settingsController.focusDuration == RhythmPreset.classic.focusDuration)
@@ -870,7 +889,8 @@ struct CompositionSettingsWiringTests {
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
         let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar,
-            store: SessionStore(container: container), storeIsDurable: true
+            store: SessionStore(container: container), storeIsDurable: true,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         #expect(wiring.settingsController.focusDuration == RhythmPreset.deepWork.focusDuration)
@@ -883,7 +903,8 @@ struct CompositionSettingsWiringTests {
         let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar,
             store: SessionStore(container: container), settingsStore: SettingsStore(container: container),
-            storeIsDurable: true
+            storeIsDurable: true,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         // Structural half: the REAL composed popover (not one the test builds separately) must be
@@ -918,7 +939,8 @@ struct CompositionSettingsWiringTests {
         let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar,
             store: SessionStore(container: container), settingsStore: SettingsStore(container: container),
-            storeIsDurable: true
+            storeIsDurable: true,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         let contentView = try #require(menuBar.popoverContentView)
@@ -954,7 +976,8 @@ struct CompositionSettingsWiringTests {
         let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar,
             store: SessionStore(container: container), settingsStore: SettingsStore(container: container),
-            storeIsDurable: true
+            storeIsDurable: true,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         defer { wiring.settingsWindowController.window?.close() } // review round 9, R9-6
@@ -985,7 +1008,8 @@ struct CompositionSettingsWiringTests {
         let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar,
             store: SessionStore(container: container), settingsStore: SettingsStore(container: container),
-            storeIsDurable: true
+            storeIsDurable: true,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
         #expect(wiring.coordinator.pendingNotice == nil)
 
