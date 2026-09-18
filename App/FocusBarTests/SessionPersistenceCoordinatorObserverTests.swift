@@ -21,7 +21,10 @@ actor SpySessionEnrichmentStoring: SessionEnrichmentStoring {
         if shouldThrowOnRecordTaskName { throw Failure() }
         recordedNames.append(name)
     }
-    func removeTaskName(_ name: String) async throws {}
+    /// Recorded (review round 4, R4-F12) so a test can assert a non-durable-store write never
+    /// reaches the store at all, rather than reaching it and then being reported as failed.
+    private(set) var removedNames: [String] = []
+    func removeTaskName(_ name: String) async throws { removedNames.append(name) }
     func loadSoundMuted() async throws -> Bool { false }
     func saveSoundMuted(_ muted: Bool) async throws {}
 

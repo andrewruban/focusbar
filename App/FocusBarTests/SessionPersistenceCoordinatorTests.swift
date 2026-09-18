@@ -448,12 +448,36 @@ struct SessionPersistenceCoordinatorEnrichmentDurabilityTests {
         let coordinator = SessionPersistenceCoordinator(store: store, enrichmentStore: enrichmentStore)
         coordinator.markStoreNotDurable()
 
-        let succeeded = await coordinator.attachNote("done for today", to: UUID())
+        let outcome = await coordinator.attachNote("done for today", to: UUID())
 
-        #expect(succeeded == false, "a write the in-memory fallback silently accepted must not be reported as a genuine success — it will not survive quit (spec §7's zero-tolerance note-loss KPI)")
+        #expect(outcome.isSaved == false, "a write the in-memory fallback silently accepted must not be reported as a genuine success — it will not survive quit (spec §7's zero-tolerance note-loss KPI)")
+        #expect(
+            outcome == .storeNotDurable,
+            "the outcome must name the non-durable store specifically, not a generic failure — NotePromptModel resolves the prompt in memory for that case only (review round 4, R4-F2)"
+        )
         #expect(coordinator.consecutiveEnrichmentWriteFailures == 1)
         await coordinator.refreshPendingNotice()
         #expect(coordinator.pendingNotice == .enrichmentWriteFailure)
+    }
+
+    /// Review round 4, R4-F12: the durability gate now runs BEFORE the operation, so a write that
+    /// cannot be made durable never mutates the in-memory container either. Previously
+    /// `removeTaskName` genuinely removed the entry and THEN reported failure, so the Settings
+    /// list's follow-up refresh showed the name gone next to an "it didn't save" banner.
+    @Test("a write against a non-durable store is never attempted, so the in-memory container is not silently mutated")
+    func nonDurableWriteIsNotEvenAttempted() async throws {
+        let store = SpySessionStoring()
+        let enrichmentStore = SpySessionEnrichmentStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store, enrichmentStore: enrichmentStore)
+        coordinator.markStoreNotDurable()
+
+        let saved = await coordinator.removeTaskName("confidential project")
+
+        #expect(saved == false)
+        #expect(
+            await enrichmentStore.removedNames.isEmpty,
+            "the removal must not reach the store at all — running it first and then reporting failure left the entry visibly gone beside a failure banner"
+        )
     }
 }
 

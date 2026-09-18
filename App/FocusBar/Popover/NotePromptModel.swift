@@ -57,6 +57,13 @@ final class NotePromptModel {
     /// for the interleaving it exists to prevent (round 4, R4-F1). Not view-read.
     @ObservationIgnored private var boundaryEstablishment: Task<Void, Never>?
 
+    /// Sessions resolved in memory only, because the store was non-durable when the Engineer
+    /// submitted or skipped — see `attachNote`'s doc (round 4, R4-F2). Launch-scoped by design:
+    /// there is no durable store to record them in, and on the next launch the store is either
+    /// healthy (so the prompt legitimately returns for a note that never saved) or still broken
+    /// (so this fills up again). Not view-read.
+    @ObservationIgnored private var locallyResolved: Set<UUID> = []
+
     init(
         sessionStore: any SessionStoring, enrichmentStore: any SessionEnrichmentStoring,
         coordinator: SessionPersistenceCoordinator? = nil,
@@ -73,11 +80,12 @@ final class NotePromptModel {
     /// resolution row is the one to offer, among the sessions `boundedEligibleSessions` allows.
     ///
     /// Also establishes the R2-F2 boundary if nothing has yet (idempotent safety net for a caller
-    /// that never invokes `establishBoundaryIfNeeded()` explicitly, e.g. a narrower unit test) — but
-    /// production (`FocusBarApp.wirePersistence`, review round 3, R3-F3/S2-F9) calls
-    /// `establishBoundaryIfNeeded()` explicitly, earlier, before `restore()`'s Task is even created,
-    /// so by the time THIS runs in the real app the boundary is already settled and this is a no-op.
-    /// See `establishBoundaryIfNeeded()`'s own doc for why that earlier call matters.
+    /// that never invokes `establishBoundaryIfNeeded()` explicitly, e.g. a narrower unit test). In
+    /// production `AppComposition.makeLaunchRestoreTask` has already established it INSIDE the same
+    /// Task that then calls `restore()`, so by the time this runs the boundary is settled and this
+    /// is a no-op. Corrected (round 4, R4-F1): this used to cite `wirePersistence` as running
+    /// "before `restore()`'s Task is even created", which was false at the production call site.
+    /// See `establishBoundaryIfNeeded()`'s own doc.
     func refresh() async {
         await establishBoundaryIfNeeded()
         guard let history = try? await sessionStore.loadHistory() else {
@@ -85,6 +93,10 @@ final class NotePromptModel {
             return
         }
         for session in boundedEligibleSessions(from: history.sessions) {
+            // Locally-resolved sessions never come back this launch — see `locallyResolved`'s doc
+            // (round 4, R4-F2). Checked before the store round-trip: on a non-durable store the
+            // stored answer is exactly the "still unresolved" that would re-offer the prompt.
+            if locallyResolved.contains(session.id) { continue }
             let resolved = (try? await enrichmentStore.noteResolutionStatus(for: session.id)) ?? true
             if !resolved {
                 pendingSession = session
@@ -187,10 +199,32 @@ final class NotePromptModel {
         }
     }
 
+    /// `true` when the slot may be cleared — either the note genuinely saved, or the store is
+    /// non-durable and there is nothing to retry.
+    ///
+    /// The non-durable branch (review round 4, R4-F2) exists because round 3's S2-F2 fix, correct in
+    /// itself, made `attachNote` return failure for EVERY write once `markStoreNotDurable()` has
+    /// fired. `submit`/`skip` clear the slot only on success, so the prompt for the same session
+    /// re-rendered on every popover open with no way out, and each attempt incremented the failure
+    /// counter — AC-12's "skip it in one action… skipping is permanent for that session" became
+    /// unsatisfiable exactly when the Engineer could least afford a stuck modal.
+    ///
+    /// Resolving in memory is honest here: the `.enrichmentWriteFailure` banner is already on screen
+    /// telling the Engineer this launch's writes will not survive quit, so the prompt has no further
+    /// information to add by refusing to close. `locallyResolved` keeps it closed for the rest of
+    /// the launch — deliberately NOT persisted, since there is no durable store to persist it to.
     @discardableResult
     private func attachNote(_ text: String?, to sessionID: UUID) async -> Bool {
         if let coordinator {
-            return await coordinator.attachNote(text, to: sessionID)
+            switch await coordinator.attachNote(text, to: sessionID) {
+            case .saved:
+                return true
+            case .storeNotDurable:
+                locallyResolved.insert(sessionID)
+                return true
+            case .failed:
+                return false
+            }
         }
         do {
             try await enrichmentStore.attachNote(text, to: sessionID)

@@ -306,3 +306,97 @@ struct NotePromptBoundaryStoringUserDefaultsTests {
         #expect(defaults.notePromptBoundarySessionID == nil)
     }
 }
+
+/// Review round 4, R4-F2. Round 3's S2-F2 fix made `attachNote` report failure for EVERY write once
+/// the store is non-durable — correct in itself, but `submit`/`skip` clear the slot only on success,
+/// so the prompt for the same focus re-rendered on every popover open with no way out, each attempt
+/// bumping the failure counter. AC-12 promises the Engineer can "skip it in one action" and that
+/// "skipping is permanent for that session"; on a degraded store neither held.
+@MainActor
+@Suite("NotePromptModel — a non-durable store must not wedge the prompt open (AC-12, review round 4 R4-F2)")
+struct NotePromptModelNonDurableStoreTests {
+    private func makeWiring() async -> (NotePromptModel, SpySessionStoring, FocusSession) {
+        let session = FocusSession(
+            id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero,
+            title: "deep-work block"
+        )
+        let sessionStore = SpySessionStoring()
+        await sessionStore.setStubbedHistory(
+            HistoryLoadResult(sessions: [session], hadDamagedRecords: false)
+        )
+        let enrichmentStore = SpySessionEnrichmentStoring()
+        let coordinator = SessionPersistenceCoordinator(store: sessionStore, enrichmentStore: enrichmentStore)
+        coordinator.markStoreNotDurable()
+        let model = NotePromptModel(
+            sessionStore: sessionStore, enrichmentStore: enrichmentStore, coordinator: coordinator,
+            boundaryStore: FakeNotePromptBoundaryStoring()
+        )
+        return (model, sessionStore, session)
+    }
+
+    @Test("skipping on a non-durable store closes the prompt and never re-offers that focus this launch")
+    func skipOnNonDurableStoreIsPermanentForTheLaunch() async {
+        let (model, _, session) = await makeWiring()
+        await model.refresh()
+        #expect(model.pendingSession?.id == session.id, "sanity: the prompt is owed before we skip it")
+
+        await model.skip()
+
+        #expect(
+            model.pendingSession == nil,
+            "skip must close the prompt even when the store cannot persist the skip — otherwise AC-12's 'skippable in one action' is unsatisfiable on a degraded store"
+        )
+
+        // The store still reports the session unresolved (nothing durable was written), so only the
+        // in-memory resolution can keep it closed on the next popover open.
+        await model.refresh()
+        #expect(
+            model.pendingSession == nil,
+            "the skipped focus must not come back on the next popover open — it re-rendered forever before this fix, each attempt bumping the failure counter"
+        )
+    }
+
+    @Test("submitting a note on a non-durable store also closes the prompt rather than re-offering it")
+    func submitOnNonDurableStoreClosesThePrompt() async {
+        let (model, _, session) = await makeWiring()
+        await model.refresh()
+        #expect(model.pendingSession?.id == session.id, "sanity")
+
+        await model.submit("shipped the review fixes")
+
+        #expect(model.pendingSession == nil, "submit must close the prompt on a non-durable store")
+        await model.refresh()
+        #expect(model.pendingSession == nil, "and must not re-offer the same focus this launch")
+    }
+
+    /// The other half of the guard: a GENUINE write failure (durable store, throwing adapter) must
+    /// still keep the prompt open and retryable. Without this, "resolve locally on failure" would
+    /// silently discard notes on an ordinary transient error — the exact loss spec §7 sets a
+    /// zero-tolerance KPI against.
+    @Test("a genuine write failure against a DURABLE store still keeps the prompt open for a retry")
+    func genuineFailureOnDurableStoreKeepsThePromptOpen() async {
+        let session = FocusSession(
+            id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero, title: "x"
+        )
+        let sessionStore = SpySessionStoring()
+        await sessionStore.setStubbedHistory(
+            HistoryLoadResult(sessions: [session], hadDamagedRecords: false)
+        )
+        let enrichmentStore = ThrowingNotePromptEnrichmentStoring()
+        let coordinator = SessionPersistenceCoordinator(store: sessionStore, enrichmentStore: enrichmentStore)
+        let model = NotePromptModel(
+            sessionStore: sessionStore, enrichmentStore: enrichmentStore, coordinator: coordinator,
+            boundaryStore: FakeNotePromptBoundaryStoring()
+        )
+        await model.refresh()
+        #expect(model.pendingSession?.id == session.id, "sanity")
+
+        await model.skip()
+
+        #expect(
+            model.pendingSession?.id == session.id,
+            "a retryable failure must NOT be resolved in memory — only a non-durable store, where every retry is guaranteed to fail, may close the prompt"
+        )
+    }
+}
+
