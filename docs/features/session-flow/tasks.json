@@ -111,12 +111,12 @@
     },
     {
       "id": "T13",
-      "title": "Chained-focus intent inheritance (in-memory, no persistence)",
+      "title": "Chained-focus intent inheritance (display + persisted record)",
       "layer": "app",
       "deps": [],
       "acs": ["AC-14", "AC-15"],
-      "dod": "unit tests prove a chained focus (startNext or auto-start) displays the immediately-preceding manual focus's intent, unedited, unaffected by a mid-chain rhythm edit, and never bumps recent-task recency",
-      "files_hint": ["App/FocusBar/Session/SessionController.swift"]
+      "dod": "unit tests prove a chained focus (startNext or auto-start) displays the immediately-preceding manual focus's intent, unedited, unaffected by a mid-chain rhythm edit, never bumps recent-task recency, AND (review round 2 R2-F3) persists that same intent onto the chained session's own stored record via SessionStoring.updateSessionTitle, counted on the session write-failure counter (review round 3, R3-F8) — corrected from this task's original in-memory-only scope, which round 2 found left AC-14's record-level guarantee unmet",
+      "files_hint": ["App/FocusBar/Session/SessionController.swift", "App/FocusBar/Session/SessionPersistenceCoordinator.swift", "Packages/FocusCore/Sources/FocusCore/Ports/SessionStoring.swift"]
     },
     {
       "id": "T14",

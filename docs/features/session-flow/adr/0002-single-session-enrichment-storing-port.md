@@ -84,6 +84,21 @@ classification.
   additional preferences that the grouping stops reading as cohesive — no data migration is implied,
   only a protocol split.
 
+**Amendment (review round 2 R2-F3, documented round 3 R3-F9/S2-F7):** this ADR's rejection of Option
+3 governs note/history/mute, the three concerns this ADR was scoped to when written — it did not, and
+could not, anticipate AC-14's chained-intent persistence, a fourth concern that surfaced only once
+implementation traced what "carries the same intent forward" actually requires onto the RECORD (not
+merely the on-screen `displayedIntent` overlay). That single write — updating ONLY the `title` of an
+already-recorded `FocusSession` row, identified by id, never inserting — landed as a narrow,
+one-method extension of `SessionStoring` (`updateSessionTitle(_:for:)`, with a default no-op
+extension so no existing conformer breaks), **not** as a fourth method on
+`SessionEnrichmentStoring`. This is Option 3 for exactly one write, not a reversal of this ADR's
+Decision outcome for the three concerns it was actually deciding between: `title` is squarely within
+`SessionStoring`'s own vocabulary (a `FocusSession` field the port already round-trips via
+`recordCompletedFocus`), unlike note/history/mute, which are not sessions at all — the boundary
+argument in `SessionStoring.swift`'s own doc comment on `updateSessionTitle` spells this out. sad.md
+§5 is corrected to match.
+
 ## Links
 
 - Spec: [[../spec.md]]

@@ -164,9 +164,18 @@ Each tactical decision in later sections traces to one of these seeds.
 Unchanged three-layer style (ports/adapters, ADR-0002/0004 project-wide): `FocusCore` (frozen,
 no I/O) → `FocusData` (SwiftData adapters) → `App/FocusBar` (composition root + UI). This feature
 adds two new app-layer protocol-and-implementation pairs (`ADR-0003`) plus one new protocol+adapter
-pair co-located in `FocusData` (`ADR-0002`); **it modifies zero `FocusCore` types**, but does modify
-two existing `FocusData` files (the migration plan gaining a stage) and the composition root
-(wiring the new observers in).
+pair co-located in `FocusData` (`ADR-0002`); it also modifies two existing `FocusData` files (the
+migration plan gaining a stage) and the composition root (wiring the new observers in).
+
+**Correction (review round 3, R3-F9/S2-F7):** this section previously stated "it modifies zero
+`FocusCore` types" — true when written, no longer true as of the round-2 fix commit (`b96799c`),
+which added `SessionStoring.updateSessionTitle(_:for:)` — one new protocol method, with a default
+no-op extension, on the frozen `SessionStoring` port in `Packages/FocusCore`. This is a narrow,
+additive extension of an existing port, not a new `FocusCore` type and not a change to
+`TimerEngine`/`FocusSession`'s own contract — spec §3's "No engine API changes" still holds, and
+spec §8 OQ2 explicitly sanctions extending `SessionStoring` as the default resolution for
+chained-intent persistence. `ADR-0002`'s own Decision outcome is amended to record this narrow
+carve-out (see that ADR's Consequences section) rather than left contradicting the shipped code.
 
 **Exception, noted explicitly (review round 2, R2-F2):** `NotePromptModel`'s upgrade-eligibility
 boundary (which historical sessions predate this feature's first popover-open, so an upgrader with
