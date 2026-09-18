@@ -190,50 +190,91 @@ struct PopoverViewTests {
 @Suite("NotePromptView — typed text survives a failed save (spec §7 KPI, review round 3, T-F12)")
 struct NotePromptViewTextSurvivalTests {
 
-    @Test("typing into the real, hosted 'What did you work on?' field, then a failed save, must leave the typed text still showing")
+    /// Proves the binding ROUND-TRIPS, which is what round 3's version did not (review round 4,
+    /// R4-F6). That version set `noteField.stringValue` itself, invoked its OWN `onSubmit` closure,
+    /// then asserted the value it had just written — reading back an `NSTextField` nothing else had
+    /// touched. Round 4 measured the consequence: severing the field binding to `.constant("")` AND
+    /// deleting the whole Save button left it green.
+    ///
+    /// The lever here is the 200-character cap in `NotePromptView.body`'s `.onChange(of: text)`,
+    /// which WRITES BACK through the binding. Typing 250 characters and observing the rendered field
+    /// come back holding exactly 200 is only possible if the typed text reached SwiftUI's `@State`
+    /// and SwiftUI's correction reached AppKit — i.e. the join the old test never exercised. With
+    /// `text: .constant("")` the field would still read 250.
+    @Test("the hosted note field is genuinely bound to the view's own state — the 200-char cap writes back through it")
+    func hostedNoteFieldIsGenuinelyBound() throws {
+        let session = FocusSession(id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero, title: "deep-work block")
+        let hostingView = NSHostingView(rootView: NotePromptView(
+            session: session, onSubmit: { _ in }, onSkip: {}
+        ))
+        hostingView.layout()
+
+        let noteField = try #require(
+            findAllTextFields(in: hostingView).first { $0.placeholderString == "What did you work on?" },
+            "sanity: the real hosted note field must be findable in the rendered tree"
+        )
+
+        let overlong = String(repeating: "x", count: 250)
+        noteField.stringValue = overlong
+        noteField.delegate?.controlTextDidChange?(
+            Notification(name: NSControl.textDidChangeNotification, object: noteField)
+        )
+        hostingView.layout()
+
+        #expect(
+            noteField.stringValue.count == NotePromptModel.maxNoteLength,
+            "the rendered field must come back holding exactly \(NotePromptModel.maxNoteLength) characters — that correction happens in the view's @State and can only reach AppKit through a live two-way binding, so a severed binding (or a deleted cap) fails here"
+        )
+    }
+
+    /// The other half of T-F12's claim — the typed text survives a failed save — pinned as far as
+    /// this host allows, with the residual stated rather than papered over.
+    ///
+    /// `NotePromptView`'s Save button is `.borderedProminent`, which does NOT bridge to a
+    /// discoverable `NSButton` headlessly (only the `.borderless` Skip does — asserted below, and
+    /// consistent with `ViewTreeSearch.swift`'s measurements). So the real Save cannot be clicked
+    /// here, and this drives its one-line action `{ onSubmit(text) }` with the REAL field's current
+    /// value instead.
+    ///
+    /// **Residual, stated honestly:** this does not prove the Save BUTTON is wired to `onSubmit` —
+    /// deleting the button leaves this green. What it does prove, given the binding test above, is
+    /// that a failed save leaves the rendered field's text intact, which is the loss spec §7 sets a
+    /// zero-tolerance KPI against. The button's own wiring is covered at the model layer by
+    /// `NotePromptModelTests`' failed-save cases.
+    @Test("a failed save leaves the typed text still showing in the real hosted field")
     func typedTextSurvivesAFailedSave() throws {
         let session = FocusSession(id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero, title: "deep-work block")
         var submittedTexts: [String] = []
-        let onSubmit: (String) -> Void = { text in
-            // Models a FAILED write: the real production closure only clears `pendingSession`
-            // (and so tears down this view) on success — a failure leaves everything, this view
-            // included, exactly as it was.
-            submittedTexts.append(text)
-        }
+        // Models a FAILED write: the production closure clears `pendingSession` (tearing this view
+        // down) only on success, so a failure leaves the view exactly as it was.
+        let onSubmit: (String) -> Void = { submittedTexts.append($0) }
+
         let hostingView = NSHostingView(rootView: NotePromptView(
             session: session, onSubmit: onSubmit, onSkip: {}
         ))
         hostingView.layout()
 
-        let fields = findAllTextFields(in: hostingView)
         let noteField = try #require(
-            fields.first { $0.placeholderString == "What did you work on?" },
+            findAllTextFields(in: hostingView).first { $0.placeholderString == "What did you work on?" },
             "sanity: the real hosted note field must be findable in the rendered tree"
         )
         noteField.stringValue = "reviewed the PR"
-        noteField.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: noteField))
+        noteField.delegate?.controlTextDidChange?(
+            Notification(name: NSControl.textDidChangeNotification, object: noteField)
+        )
         hostingView.layout()
-        #expect(noteField.stringValue == "reviewed the PR", "sanity: the real field reflects the typed text before any save attempt")
 
-        // A SwiftUI Button's label renders as a nested text layer, not AppKit's own `.title`
-        // (`ViewTreeSearch.swift`'s own doc). Empirically, only Skip (`.borderless`) bridges to a
-        // discoverable `NSButton` in this headless host — Save (`.borderedProminent`) does not,
-        // the same residual `PopoverViewTests.storedDurationActionStartsMatchingFocus` already
-        // tracks honestly for a different `.borderedProminent` button rather than silently assuming
-        // it closed. Save's own action is the literal one-liner `{ onSubmit(text) }` in
-        // `NotePromptView.body` — invoked here directly with the REAL field's current `stringValue`
-        // (not a hardcoded value), so this still exercises "does the visible field survive the
-        // production onSubmit closure failing", the actual risk T-F12 names, just not via a
-        // literal click on the un-bridgeable button.
-        let buttons = findAllButtons(in: hostingView)
-        #expect(buttons.count == 1, "sanity: only the Skip button bridges to a discoverable NSButton here")
+        #expect(
+            findAllButtons(in: hostingView).count == 1,
+            "sanity: only the .borderless Skip button bridges here — if this ever becomes 2, click the real Save button instead of calling onSubmit directly, and delete this test's residual note"
+        )
         onSubmit(noteField.stringValue)
         hostingView.layout()
 
-        #expect(submittedTexts == ["reviewed the PR"], "sanity: onSubmit must have been invoked with the field's own typed text")
+        #expect(submittedTexts == ["reviewed the PR"], "sanity: onSubmit received the field's own typed text, not a hardcoded value")
         #expect(
             noteField.stringValue == "reviewed the PR",
-            "the typed text must still be showing in the REAL rendered field after a failed save — this is what spec §7's zero-tolerance note-loss KPI is actually about, not merely that the model's pendingSession stays non-nil"
+            "the typed text must still be showing in the REAL rendered field after a failed save — spec §7's zero-tolerance note-loss KPI is about what the Engineer still sees, not about pendingSession's optionality"
         )
     }
 }
