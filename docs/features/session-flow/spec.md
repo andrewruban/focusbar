@@ -367,3 +367,12 @@ per-segment properties, and the rhythm change is still stated as applying only f
   threads a real store. Default fix: return `false` from the guard, or make the coordinator's
   `enrichmentStore` non-optional at the composition boundary. — owner: Andrii R, due: before any
   future composition-root refactor touches `wirePersistence`'s `existingCoordinator` branch.
+- [ ] `SessionStoring.updateSessionTitle`'s **default no-op** in the port protocol is a fourth
+  "reports success on a write that didn't happen" door, alongside F9 and R2-F17: a conformer that
+  never implements the method returns without throwing, so `performTitleWrite` treats it as a
+  successful write *and* resets `consecutiveFailures` — the failure nothing counts that
+  `CLAUDE.md`'s coordinator-is-sole-owner rule exists to prevent (review round 4, R4-F14).
+  Currently unreachable in production — `SessionStore` implements it, and it is the only conformer
+  outside test doubles. Default fix: drop the default extension and conform the test doubles
+  explicitly. — owner: Andrii R, due: before any future conformer of `SessionStoring` is added
+  outside `FocusData`.

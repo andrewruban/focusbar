@@ -1501,27 +1501,53 @@ struct SettingsViewNotificationSoundSectionTests {
         deniedView.layout()
         let deniedHeight = deniedView.fittingSize.height
 
-        #expect(deniedHeight > baseline, "the declined-permission guidance text must actually render when notifications are off, not just be reachable in code")
-
-        // review round 3, T-F11: a height delta alone passes against ANY extra subview in the
-        // denied branch (an empty Divider() would satisfy it) — it does not prove which STRING
-        // actually rendered. `findAllTextFields` is proven (this suite's own rhythm-field tests) to
-        // reach a SwiftUI TextField's placeholder; whether a plain `Text(...)` view also bridges to
-        // a discoverable NSTextField in this headless host is unconfirmed for a genuinely NEW
-        // reason (rather than assumed) — checked here, degrading gracefully to the height-only
-        // signal above if it does not.
-        let deniedFields = findAllTextFields(in: deniedView)
-        if deniedFields.contains(where: { $0.stringValue == NotificationSoundSettingsModel.declinedPermissionGuidance }) {
-            let authorizedFields = findAllTextFields(in: authorizedView)
-            #expect(
-                !authorizedFields.contains(where: { $0.stringValue == NotificationSoundSettingsModel.declinedPermissionGuidance }),
-                "the guidance text must be absent when notifications are already authorized"
-            )
-        }
+        // review round 3, T-F11 / round 4, R4-F5. Round 3 asked this test to assert the guidance
+        // STRING renders, not merely that the view got taller. Round 3's fix put that check inside
+        // `if deniedFields.contains(where: …)` — a conditional on the very fact it had to assert —
+        // so deleting the guidance `Text` outright left the test green (round 4 measured exactly
+        // that, substituting three `Divider()`s).
+        //
+        // The string check is NOT achievable here, and that is now MEASURED rather than assumed.
+        // A plain SwiftUI `Text` does not bridge to a discoverable `NSTextField` at all: dumping
+        // every `NSTextField` in this form — hosted in a REAL `SettingsWindowController` window,
+        // not just an unhosted `NSHostingView` — yields exactly four, the editable rhythm fields
+        // ("25", "5", "15", "4"). No `Text` view appears, with or without a window. The same dump
+        // found SwiftUI's buttons carry no `title`, `toolTip` or `accessibilityIdentifier` either
+        // (see `ViewTreeSearch.swift`). So there is no headless seam for a static label's content.
+        //
+        // What IS available is the layout delta, and it is made content-sensitive rather than left
+        // as a bare `>`: one line of `.caption` text measures 17.0 pt in this form (measured), while
+        // the filler views that defeated the old assertion are ~1 pt (`Divider()`) or 0 pt (an empty
+        // `Text("")`). A 14 pt floor therefore rejects filler while leaving headroom for font-metric
+        // drift across OS versions. It proves a line of real text renders in the denied branch and
+        // nothing in the authorized one; it does NOT prove which string — that limit is the point
+        // of this comment, and is recorded rather than hedged around at runtime.
+        #expect(
+            deniedHeight - baseline >= 14,
+            "the denied branch must render a full line of guidance text (measured: 17.0 pt) — a Divider() or empty Text, which is what the old `>` accepted, is ~1 pt"
+        )
     }
 
-    @Test("tapping a recent task's real, hosted removal button removes exactly that entry (AC-05)")
-    func hostedRemovalButtonRemovesExactlyThatEntry() async throws {
+    /// Every row is exercised, not just one (review round 4, R4-F8). Round 3's T-F15 asked for
+    /// selection by `accessibilityIdentifier` instead of `buttons.suffix(3)[1]`; that was tried and
+    /// measured impossible in a headless host — see `ViewTreeSearch.swift` for the dump showing the
+    /// three buttons carry no AppKit-visible identity whatsoever.
+    ///
+    /// Exercising all three positions recovers what the identifier would have bought. The defect
+    /// positional selection risks is that the buttons and `model.recentTaskNames` disagree about
+    /// order; with one row clicked, any consistent permutation still passes. With EVERY row clicked
+    /// and each asserted to remove its OWN name, no permutation but the identity survives.
+    @Test(
+        "each recent task's real, hosted removal button removes exactly its OWN entry (AC-05)",
+        arguments: [
+            (index: 0, name: "alpha", remaining: ["beta", "gamma"]),
+            (index: 1, name: "beta", remaining: ["alpha", "gamma"]),
+            (index: 2, name: "gamma", remaining: ["alpha", "beta"]),
+        ]
+    )
+    func hostedRemovalButtonRemovesExactlyThatEntry(
+        index: Int, name: String, remaining: [String]
+    ) async throws {
         let stored = makeStoredRhythm()
         let sessionController = SessionController(clock: TestClock())
         let store = FakeHistoryEnrichmentStoring()
@@ -1552,11 +1578,23 @@ struct SettingsViewNotificationSoundSectionTests {
         // button in `body`.
         #expect(buttons.count == 9, "sanity: exactly 9 buttons must be found in this configuration")
 
+        // The three `.borderless` removal buttons render LAST, after every other button in `body`.
+        // Positional selection is forced here (no AppKit-visible per-row identity exists headlessly
+        // — see ViewTreeSearch.swift); the parameterization over all three rows is what makes it
+        // sound.
         let removalButtons = Array(buttons.suffix(3))
-        removalButtons[1].performClick(nil) // "beta" — the second name, at its own position
+        removalButtons[index].performClick(nil)
 
-        try await Task.sleep(for: .milliseconds(30)) // the button's own Task runs asynchronously
-        #expect(await store.removedNames == ["beta"])
-        #expect(model.recentTaskNames == ["alpha", "gamma"], "the button AT THIS POSITION must remove its OWN name — a swap would leave every other row's removal silently wrong")
+        // Bounded poll, not a fixed sleep — the button's action runs in its own Task (review round
+        // 4, R4-F9; this test was one of the two measured flaking).
+        let removed = await eventually { await store.removedNames == [name] }
+        #expect(
+            removed,
+            "the removal button at position \(index) must remove '\(name)' — its own row's name, not a neighbour's"
+        )
+        #expect(
+            model.recentTaskNames == remaining,
+            "removing '\(name)' must leave exactly \(remaining) — a row/button order swap would show up here as the wrong survivor"
+        )
     }
 }

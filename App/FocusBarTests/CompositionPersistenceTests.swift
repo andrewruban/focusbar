@@ -1022,9 +1022,12 @@ struct CompositionSettingsWiringTests {
 
         defer { wiring.settingsWindowController.window?.close() } // review round 9, R9-6
         wiring.settingsWindowController.show()
-        try await Task.sleep(for: .milliseconds(30))
+        // Bounded poll, not a fixed sleep: the refresh lands on a @MainActor hop this test does not
+        // own, and a 30 ms guess here was measured red in 2 of 4 clean-tree runs (review round 4,
+        // R4-F9). `eventually` returns as soon as the hop actually runs.
+        let refreshed = await eventually { wiring.coordinator.pendingNotice == .damagedHistory }
         #expect(
-            wiring.coordinator.pendingNotice == .damagedHistory,
+            refreshed,
             "show() must have refreshed the pending notice via the wired onWillShow hook, picking up what only the store knew"
         )
     }
