@@ -136,6 +136,21 @@ final class NotePromptModel {
     /// with a history that by then includes a just-reconciled session. The in-flight `Task` makes
     /// the second caller await the first's result instead of racing it, which is what "once, ever"
     /// always claimed.
+    ///
+    /// THE GUARD IS PER-INSTANCE, AND THAT IS LOAD-BEARING (round 5, R5-F1). `boundaryEstablishment`
+    /// serialises callers of THIS object only. Two `NotePromptModel`s over one `boundaryStore` share
+    /// nothing but `notePromptBoundaryEstablished`, and that flag is not written until after the
+    /// `await` below — so both pass the `guard` and both establish. Round 4 shipped exactly that:
+    /// `makeLaunchRestoreTask` built its own model and `wirePersistence` built a second one. It
+    /// landed on the same id only because the `SessionStore` actor happened to serve the second
+    /// `loadHistory()` before `restore()`'s write — the scheduling accident R4-F1 was raised to
+    /// remove, reintroduced by R4-F1's own fix. Measured at two establishment writes by
+    /// `LaunchRestoreBoundaryOrderingTests.concurrentLaunchEstablishmentsEstablishTheBoundaryOnce`.
+    ///
+    /// So: **production must establish the boundary through ONE model.**
+    /// `AppDelegate.applicationDidFinishLaunching` builds it and threads that instance into both
+    /// `makeLaunchRestoreTask` and `completeLaunchWiring`. If you add a third establishment path,
+    /// give it that same instance — do not build another model over the same store.
     func establishBoundaryIfNeeded() async {
         if let inFlight = boundaryEstablishment {
             await inFlight.value

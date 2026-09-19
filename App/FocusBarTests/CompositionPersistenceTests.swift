@@ -1307,9 +1307,104 @@ actor ReconcilingDuringRestoreSessionStoring: SessionStoring {
     func pendingNotices() async throws -> Set<PendingNotice> { [] }
 }
 
+/// Counts how many times the boundary is actually ESTABLISHED — i.e. how many times a caller got
+/// past the "once, ever" guard and wrote the cutoff.
+///
+/// Round 5 (R5-F1) needed this because the round-4 guard was a per-INSTANCE `Task`, while production
+/// establishes the boundary from two different `NotePromptModel`s. Asserting the resulting id alone
+/// cannot see that bug: both writers usually compute the same id, so the race is invisible until the
+/// day one of them reads history after `restore()` has written to it. Counting the writes makes the
+/// "once, ever" claim itself observable rather than its usual outcome.
+final class CountingNotePromptBoundaryStoring: NotePromptBoundaryStoring {
+    var notePromptBoundaryEstablished = false
+    private(set) var establishmentWrites = 0
+    private var storedSessionID: UUID?
+
+    var notePromptBoundarySessionID: UUID? {
+        get { storedSessionID }
+        set {
+            storedSessionID = newValue
+            establishmentWrites += 1
+        }
+    }
+}
+
+/// A session store whose `loadHistory()` genuinely suspends, so a second caller reaching the
+/// boundary guard DURING the first caller's history read is scheduled rather than hypothetical —
+/// the exact interleaving `applicationDidFinishLaunching` produces between `makeLaunchRestoreTask`'s
+/// Task and the sibling Task that reaches `wirePersistence`.
+actor SuspendingHistorySessionStoring: SessionStoring {
+    func updateSessionTitle(_ title: String, for sessionID: UUID) async throws {}
+
+    private let session: FocusSession
+    private(set) var historyReads = 0
+
+    init(session: FocusSession) { self.session = session }
+
+    func loadLiveSnapshot() async throws -> Snapshot? { nil }
+    func saveLiveSnapshot(_ snapshot: Snapshot, markingPending notice: PendingNotice?) async throws {}
+    func recordCompletedFocus(
+        _ session: FocusSession, advancingTo snapshot: Snapshot, markingPending notice: PendingNotice?
+    ) async throws {}
+    func loadHistory() async throws -> HistoryLoadResult {
+        historyReads += 1
+        // Three real suspension points: long enough that a concurrent caller on the main actor
+        // reaches the boundary guard before this read returns and sets the flag.
+        await Task.yield()
+        await Task.yield()
+        await Task.yield()
+        return HistoryLoadResult(sessions: [session], hadDamagedRecords: false)
+    }
+    func setNoticePending(_ notice: PendingNotice, _ isPending: Bool) async throws {}
+    func pendingNotices() async throws -> Set<PendingNotice> { [] }
+}
+
 @Suite("AppComposition.makeLaunchRestoreTask — note-prompt boundary ordering (AC-08/AC-12, review round 4 R4-F1)")
 @MainActor
 struct LaunchRestoreBoundaryOrderingTests {
+    /// Round 5, R5-F1. The round-4 fix made `establishBoundaryIfNeeded()` reentrancy-safe with a
+    /// per-instance in-flight `Task` — but production builds TWO `NotePromptModel`s over one
+    /// boundary store (`makeLaunchRestoreTask`'s own, and the one `wirePersistence` builds), so that
+    /// guard serialised nothing between them and both could pass. This drives the real production
+    /// pair concurrently over one store and asserts the boundary is established exactly once.
+    @Test("two concurrent production establishments over one boundary store establish it ONCE")
+    func concurrentLaunchEstablishmentsEstablishTheBoundaryOnce() async throws {
+        let existing = FocusSession(
+            id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero,
+            title: "finished before this run"
+        )
+        let store = SuspendingHistorySessionStoring(session: existing)
+        let boundaryStore = CountingNotePromptBoundaryStoring()
+        let controller = SessionController(clock: TestClock())
+        let menuBar = MenuBarController(controller: controller)
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        // Exactly what `applicationDidFinishLaunching` does: the restore task first, then the
+        // wiring that reaches `wirePersistence` — both over the same boundary store, with the
+        // launch restore's own model forwarded, as production forwards it.
+        let launchRestore = AppComposition.makeLaunchRestoreTask(
+            coordinator: coordinator, sessionStore: store, notePromptBoundaryStore: boundaryStore
+        )
+        let wiring = await AppComposition.wirePersistence(
+            controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
+            coordinator: coordinator, restoreTask: launchRestore.task,
+            notePromptBoundaryStore: boundaryStore,
+            notePrompt: launchRestore.notePrompt
+        )
+        await launchRestore.task.value
+        _ = wiring
+
+        #expect(
+            boundaryStore.establishmentWrites == 1,
+            "the boundary must be established ONCE, ever — \(boundaryStore.establishmentWrites) writes means two callers passed the guard, and the later one fixes the cutoff against a history that may already include a session reconciled by restore() (AC-08)"
+        )
+        #expect(
+            boundaryStore.notePromptBoundarySessionID == existing.id,
+            "the surviving boundary must still name the pre-restore session"
+        )
+    }
+
     /// The regression test round 4 (R4-F1) found missing. Round 3's own test called
     /// `establishBoundaryIfNeeded()` BY HAND and then swapped the stub history — its comment even
     /// conceded it "models" the wiring. That pins the model's arithmetic, not the wiring: deleting
@@ -1341,7 +1436,7 @@ struct LaunchRestoreBoundaryOrderingTests {
             coordinator: coordinator,
             sessionStore: store,
             notePromptBoundaryStore: boundaryStore
-        ).value
+        ).task.value
 
         #expect(
             boundaryStore.notePromptBoundaryEstablished,

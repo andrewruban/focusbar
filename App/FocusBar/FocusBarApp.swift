@@ -143,7 +143,12 @@ enum AppComposition {
         /// Defaulted to `UserDefaults.standard` so every existing call site keeps compiling and
         /// behaving unchanged, mirroring `notificationCenter`/`notificationAuthorizationCenter`'s own
         /// injection pattern above.
-        notePromptBoundaryStore: any NotePromptBoundaryStoring = UserDefaults.standard
+        notePromptBoundaryStore: any NotePromptBoundaryStoring = UserDefaults.standard,
+        /// The note-prompt model to use instead of building one (review round 5, R5-F1). Production
+        /// always supplies the instance `makeLaunchRestoreTask` established the boundary through, so
+        /// exactly one object owns the "once, ever" guard. `nil` — every pre-existing test call site
+        /// — builds one here as before.
+        notePrompt existingNotePrompt: NotePromptModel? = nil
     ) async -> PersistenceWiring {
         let coordinator = existingCoordinator ?? makePersistence(
             controller: controller, store: store, settingsStore: settingsStore,
@@ -156,15 +161,23 @@ enum AppComposition {
         // `wirePersistence` call site (dozens, across session-persistence/settings-presets) keeps
         // compiling and behaving unchanged.
         let resolvedEnrichmentStore = enrichmentStore ?? NoOpSessionEnrichmentStoring()
-        let notePrompt = NotePromptModel(
+        // Round 5 (R5-F1): production passes the SAME model `makeLaunchRestoreTask` established the
+        // boundary through. Building a second one here — which this did until round 5 — gave the two
+        // establishment paths nothing in common but the persisted flag, and that flag is not written
+        // until after an `await`. `establishBoundaryIfNeeded()`'s in-flight guard is per-INSTANCE, so
+        // two instances both passed it: measured at two establishment writes, not one
+        // (`LaunchRestoreBoundaryOrderingTests.concurrentLaunchEstablishmentsEstablishTheBoundaryOnce`).
+        // Sharing one instance is what makes that guard mean "once, ever" at the production call site
+        // rather than only within one object.
+        let notePrompt = existingNotePrompt ?? NotePromptModel(
             sessionStore: store, enrichmentStore: resolvedEnrichmentStore, coordinator: coordinator,
             boundaryStore: notePromptBoundaryStore
         )
         // An idempotent safety net, NOT the ordering guarantee (corrected, review round 4, R4-F1).
-        // In production `AppComposition.makeLaunchRestoreTask` has already established the boundary
-        // before `restore()` ran, so this call finds it settled and returns immediately. It still
-        // matters for the many test call sites that build wiring without a launch restore task at
-        // all — they have no earlier establishment, and `refresh()` would otherwise be the first.
+        // In production this is the same instance `makeLaunchRestoreTask` already drove, so it finds
+        // the boundary settled (or its establishment in flight, and awaits it) and adds nothing. It
+        // still matters for the many test call sites that build wiring without a launch restore task
+        // at all — they have no earlier establishment, and `refresh()` would otherwise be the first.
         //
         // Round 3 (R3-F3) claimed THIS call site was the guarantee, "before `restore()`'s Task is
         // even created". It was not: `applicationDidFinishLaunching` creates that task first. See
@@ -317,19 +330,42 @@ enum AppComposition {
         /// to `wirePersistence` but stopped one level short, and round 3's own batch 3 widened the
         /// leak by moving boundary establishment INTO `wirePersistence`. Measured, not inferred: the
         /// domain was deleted, `RestoreLatencyTests` run alone, and the keys came back.
-        notePromptBoundaryStore: any NotePromptBoundaryStoring = UserDefaults.standard
+        ///
+        /// NOT defaulted (review round 5, R5-F14). Round 4 left it `= UserDefaults.standard` so
+        /// existing call sites kept compiling, which meant reverting the fix — dropping the argument
+        /// at any call site — silently re-acquired the leak with the whole gate green. Production has
+        /// exactly one call site, so requiring it costs nothing and makes the leak a compile error.
+        notePromptBoundaryStore: any NotePromptBoundaryStoring,
+        /// The launch restore's own note-prompt model, forwarded to `wirePersistence` so the popover
+        /// uses the instance the boundary was established through (round 5, R5-F1). Taken as part of
+        /// `LaunchRestore` rather than loose, so it cannot be omitted or mismatched.
+        notePrompt existingNotePrompt: NotePromptModel? = nil
     ) async -> LaunchTail {
         let wiring = await wirePersistence(
             controller: controller, menuBar: menuBar, store: store, settingsStore: settingsStore,
             enrichmentStore: enrichmentStore,
             storeIsDurable: storeIsDurable, coordinator: coordinator, restoreTask: restoreTask,
-            notePromptBoundaryStore: notePromptBoundaryStore
+            notePromptBoundaryStore: notePromptBoundaryStore,
+            notePrompt: existingNotePrompt
         )
         let target = installAppMenu(windowController: wiring.settingsWindowController)
         return LaunchTail(
             lifecycleObserver: wiring.lifecycleObserver, settingsController: wiring.settingsController,
             settingsWindowController: wiring.settingsWindowController, settingsMenuTarget: target
         )
+    }
+
+    /// The launch restore task PLUS the note-prompt model whose boundary it established.
+    ///
+    /// They travel together (round 5, R5-F1) so a caller physically cannot end up with two models
+    /// over one boundary store: `completeLaunchWiring` takes this whole value, not a loose task, so
+    /// the model the popover later uses is necessarily the one the boundary was established through.
+    /// Round 4 returned the task alone and let each side build its own model — see
+    /// `NotePromptModel.establishBoundaryIfNeeded()`'s doc for what that cost.
+    @MainActor
+    struct LaunchRestore {
+        let task: Task<Void, Never>
+        let notePrompt: NotePromptModel
     }
 
     /// Builds the launch restore task with the note-prompt upgrade boundary established FIRST, in
@@ -345,31 +381,44 @@ enum AppComposition {
     /// green.
     ///
     /// Sequencing the two inside one Task makes the edge structural: `restore()` cannot begin until
-    /// `establishBoundaryIfNeeded()` has returned, whatever the scheduler does. And because
-    /// `applicationDidFinishLaunching` now does nothing but call this, a test driving THIS function
-    /// is driving the production path, not a re-creation of it.
+    /// `establishBoundaryIfNeeded()` has returned, whatever the scheduler does.
     ///
-    /// The boundary is established through a `NotePromptModel` built here rather than the one
-    /// `wirePersistence` later builds: both read and write the same injected `boundaryStore`, the
-    /// operation is idempotent ("once, ever"), and `wirePersistence`'s own call then finds it
-    /// already settled and returns immediately. Threading the eventual model back here would mean
-    /// awaiting `wirePersistence` — which is exactly the ordering this fix removes.
+    /// The boundary is established through the `NotePromptModel` the caller supplies — in production
+    /// the same instance `wirePersistence` then uses for the popover. Round 4 built a second model
+    /// here instead, reasoning that both read the same injected `boundaryStore` and the operation is
+    /// idempotent. That was wrong (round 5, R5-F1): the "once, ever" guard is the model's own
+    /// per-instance in-flight `Task`, so two models shared only the persisted flag — which is not
+    /// written until after an `await` — and both passed the guard. Measured at two establishment
+    /// writes by `LaunchRestoreBoundaryOrderingTests.concurrentLaunchEstablishmentsEstablishTheBoundaryOnce`.
+    /// Passing `nil` builds a private model, which is correct only when nothing else will establish
+    /// the boundary over the same store (a test driving this function alone).
+    ///
+    /// RESIDUAL, stated because it is the one hop no test reaches (round 5, R5-F13): a test driving
+    /// THIS function drives the ordering, but not the delegate's choice to call it.
+    /// `applicationDidFinishLaunching` also calls `makeMenuBar`, `resolveLaunchStores`,
+    /// `wireNotificationAndSound` and `completeLaunchWiring`, and is skipped wholesale under
+    /// `isRunningUnitTests` — so replacing the call below with a bare `Task { await
+    /// coordinator.restore() }` leaves the entire gate green. Same class as `resolveLaunchStores`'
+    /// own recorded residuals; recorded in `sad.md` §11.
     @MainActor
     static func makeLaunchRestoreTask(
         coordinator: SessionPersistenceCoordinator,
         sessionStore: any SessionStoring,
         enrichmentStore: (any SessionEnrichmentStoring)? = nil,
-        notePromptBoundaryStore: any NotePromptBoundaryStoring = UserDefaults.standard
-    ) -> Task<Void, Never> {
-        Task { @MainActor in
-            let boundaryModel = NotePromptModel(
-                sessionStore: sessionStore,
-                enrichmentStore: enrichmentStore ?? NoOpSessionEnrichmentStoring(),
-                boundaryStore: notePromptBoundaryStore
-            )
+        notePromptBoundaryStore: any NotePromptBoundaryStoring = UserDefaults.standard,
+        coordinatorForNotePrompt: SessionPersistenceCoordinator? = nil
+    ) -> LaunchRestore {
+        let boundaryModel = NotePromptModel(
+            sessionStore: sessionStore,
+            enrichmentStore: enrichmentStore ?? NoOpSessionEnrichmentStoring(),
+            coordinator: coordinatorForNotePrompt,
+            boundaryStore: notePromptBoundaryStore
+        )
+        let task = Task { @MainActor in
             await boundaryModel.establishBoundaryIfNeeded()
             await coordinator.restore()
         }
+        return LaunchRestore(task: task, notePrompt: boundaryModel)
     }
 
     /// How long `terminate` waits for the launch restore before proceeding to flush anyway.
@@ -794,11 +843,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // — a happens-before edge, not a call order across two sibling Tasks (review round 4,
         // R4-F1). See `makeLaunchRestoreTask`'s own doc for why the previous shape was a scheduling
         // accident that no test could observe.
-        let restoreTask = AppComposition.makeLaunchRestoreTask(
+        //
+        // `makeLaunchRestoreTask` returns the note-prompt model it established the boundary through,
+        // and that same value is handed to `completeLaunchWiring` below (review round 5, R5-F1).
+        // Round 4 let each side build its own model; the "once, ever" guard is per-instance, so both
+        // passed it and the boundary was established twice — landing on the same id only because the
+        // store happened to serve the second history read before `restore()`'s write.
+        let launchRestore = AppComposition.makeLaunchRestoreTask(
             coordinator: coordinator,
             sessionStore: stores.session,
-            enrichmentStore: stores.enrichment
+            enrichmentStore: stores.enrichment,
+            coordinatorForNotePrompt: coordinator
         )
+        let restoreTask = launchRestore.task
         self.launchRestoreTask = restoreTask
         Task { @MainActor in
             // `store:`/`settingsStore:`/`storeIsDurable:` below are dead at THIS call site (review
@@ -822,7 +879,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 enrichmentStore: stores.enrichment,
                 storeIsDurable: resolved.isDurable,
                 coordinator: coordinator,
-                restoreTask: restoreTask
+                restoreTask: restoreTask,
+                notePromptBoundaryStore: UserDefaults.standard,
+                notePrompt: launchRestore.notePrompt
             )
         }
     }
