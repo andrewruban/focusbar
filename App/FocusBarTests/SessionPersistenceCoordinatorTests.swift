@@ -21,6 +21,11 @@ actor SpySessionStoring: SessionStoring {
     private(set) var noticesOnWrites: [PendingNotice] = []
     /// Every store mutation in order, so a test can assert how MANY writes a path issued.
     private(set) var writeLog: [String] = []
+    /// Counts every write ATTEMPT, incremented before `shouldThrowOnWrite` is consulted — so a
+    /// FAILING write is still observable (review round 5, R5-F10). `writeLog` cannot serve that
+    /// purpose: it is appended only on the success path, so a test asserting "nothing followed the
+    /// failed write" has no way to prove the failed write itself ever ran.
+    private(set) var writeAttempts = 0
     var stubbedSnapshot: Snapshot?
     var stubbedHistory = HistoryLoadResult(sessions: [], hadDamagedRecords: false)
     var shouldThrowOnWrite = false
@@ -45,6 +50,7 @@ actor SpySessionStoring: SessionStoring {
 
     func saveLiveSnapshot(_ snapshot: Snapshot, markingPending notice: PendingNotice?) async throws {
         if writeDelay > .zero { try? await Task.sleep(for: writeDelay) }
+        writeAttempts += 1
         if shouldThrowOnWrite { throw Failure() }
         savedSnapshots.append(snapshot)
         if let notice { noticesOnWrites.append(notice) }
@@ -57,6 +63,7 @@ actor SpySessionStoring: SessionStoring {
         markingPending notice: PendingNotice?
     ) async throws {
         if writeDelay > .zero { try? await Task.sleep(for: writeDelay) }
+        writeAttempts += 1
         if shouldThrowOnWrite { throw Failure() }
         recordedSessions.append((session, snapshot))
         if let notice { noticesOnWrites.append(notice) }
@@ -422,10 +429,19 @@ struct SessionPersistenceCoordinatorChainedIntentTests {
         controller.tick()
         try await Task.sleep(for: .milliseconds(30))
 
+        let attemptsBefore = await store.writeAttempts
         await store.setShouldThrowOnWrite(true) // the chained focus's own recordCompletedFocus will now fail
         clock.advance(by: .seconds(1))
         controller.tick()
-        try await Task.sleep(for: .milliseconds(30))
+
+        // Positive barrier before a negative assertion (review round 5, R5-F10). A fixed sleep
+        // followed only by `updatedTitles.isEmpty` passes VACUOUSLY if the transition write's Task
+        // had not been scheduled yet — the title write is skipped simply because NOTHING has run.
+        // `writeLog` cannot serve as the barrier here — `SpySessionStoring` throws BEFORE appending
+        // to it — so the spy counts write ATTEMPTS separately. That proves the failing transition
+        // write actually executed, which is what makes the negative assertion below meaningful.
+        let failingWriteRan = await eventually { await store.writeAttempts > attemptsBefore }
+        #expect(failingWriteRan, "the chained focus's failing transition write must have RUN before the negative assertion below means anything")
 
         #expect(
             await store.updatedTitles.isEmpty,

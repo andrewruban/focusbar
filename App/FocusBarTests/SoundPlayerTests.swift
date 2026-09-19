@@ -93,15 +93,29 @@ struct SoundPlayerTests {
 
     @Test("muted silences the sound entirely")
     func mutedSilencesSound() async throws {
-        let player = SpySystemSoundPlaying()
-        let enrichmentStore = FakeSoundMuteStoring()
-        try await enrichmentStore.saveSoundMuted(true)
-        let sut = SoundPlayer(player: player, enrichmentStore: enrichmentStore)
+        let mutedPlayer = SpySystemSoundPlaying()
+        let mutedStore = FakeSoundMuteStoring()
+        try await mutedStore.saveSoundMuted(true)
+        let mutedSut = SoundPlayer(player: mutedPlayer, enrichmentStore: mutedStore)
 
-        sut.observe(.overtime(elapsed: .zero), nil, .timer)
-        try await Task.sleep(for: .milliseconds(20))
+        // Positive barrier for a negative assertion (review round 5, R5-F10). A fixed sleep followed
+        // only by `playCount == 0` passes VACUOUSLY if the observe Task had not been scheduled yet.
+        //
+        // The barrier is a SEPARATE, unmuted player driven with the same event at the same time —
+        // not this one unmuted afterwards. Mutating the mute state mid-flight is itself a race: the
+        // first attempt at this barrier flipped `saveSoundMuted(false)` while the muted observe's
+        // own async mute-read was still in flight, so it read `false` and the sound played twice.
+        // Two independent players share the scheduler but no state, so the control sounding proves
+        // the window was long enough without touching what the muted one observes.
+        let controlPlayer = SpySystemSoundPlaying()
+        let controlSut = SoundPlayer(player: controlPlayer, enrichmentStore: FakeSoundMuteStoring())
 
-        #expect(player.playCount == 0)
+        mutedSut.observe(.overtime(elapsed: .zero), nil, .timer)
+        controlSut.observe(.overtime(elapsed: .zero), nil, .timer)
+
+        let controlSounded = await eventually { controlPlayer.playCount == 1 }
+        #expect(controlSounded, "the unmuted control must have sounded — without it, the muted assertion below cannot distinguish 'silenced' from 'not yet run'. Saw \(controlPlayer.playCount)")
+        #expect(mutedPlayer.playCount == 0, "muting must silence the sound entirely, while the identical unmuted control sounded")
     }
 
     @Test("a .command-origin transition (finishOvertime/convertToBreak, the Engineer's own action) never re-sounds for the same focus")
@@ -111,9 +125,17 @@ struct SoundPlayerTests {
         let sut = SoundPlayer(player: player, enrichmentStore: enrichmentStore)
 
         sut.observe(.breakRunning(.shortBreak, remaining: .seconds(300)), nil, .command)
-        try await Task.sleep(for: .milliseconds(20))
 
-        #expect(player.playCount == 0)
+        // Positive barrier after a negative assertion (review round 5, R5-F10). A fixed sleep
+        // followed only by `playCount == 0` passes VACUOUSLY if the observe Task had not been
+        // scheduled yet. Following it with a boundary that MUST sound, and requiring the total to be
+        // exactly 1, proves both halves: the window was long enough for a sound to land, and the
+        // silenced event did not produce one. A regression that wrongly sounds shows up as 2.
+        sut.observe(.overtime(elapsed: .zero), nil, .timer)
+        let sounded = await eventually { player.playCount == 1 }
+
+        #expect(sounded, "exactly one sound must have played — the .timer one. 0 means the pipeline never ran; 2 means the .command transition sounded. Saw \(player.playCount)")
+        #expect(player.playedSounds == [.focusEnd], "only the .timer-origin boundary may sound")
     }
 
     @Test("OQ4's resolved system sound names are exactly \"Glass\" (focus-end) and \"Pop\" (break-end) — renaming either raw value must be caught, not just its enum case (review round 2, R2-F14)")
@@ -142,8 +164,16 @@ struct SoundPlayerTests {
 
         sut.observe(.idle, nil, .timer)
         sut.observe(.paused(Paused(segment: .focus, remaining: .seconds(10))), nil, .timer)
-        try await Task.sleep(for: .milliseconds(20))
 
-        #expect(player.playCount == 0)
+        // Positive barrier after a negative assertion (review round 5, R5-F10). A fixed sleep
+        // followed only by `playCount == 0` passes VACUOUSLY if the observe Task had not been
+        // scheduled yet. Following it with a boundary that MUST sound, and requiring the total to be
+        // exactly 1, proves both halves: the window was long enough for a sound to land, and the
+        // silenced event did not produce one. A regression that wrongly sounds shows up as 2.
+        sut.observe(.overtime(elapsed: .zero), nil, .timer)
+        let sounded = await eventually { player.playCount == 1 }
+
+        #expect(sounded, "exactly one sound must have played — the boundary one. 0 means the pipeline never ran; 2+ means a non-boundary state sounded. Saw \(player.playCount)")
+        #expect(player.playedSounds == [.focusEnd], "only the boundary state may sound")
     }
 }

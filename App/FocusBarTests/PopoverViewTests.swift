@@ -227,56 +227,23 @@ struct NotePromptViewTextSurvivalTests {
         )
     }
 
-    /// The other half of T-F12's claim — the typed text survives a failed save — pinned as far as
-    /// this host allows, with the residual stated rather than papered over.
-    ///
-    /// `NotePromptView`'s Save button is `.borderedProminent`, which does NOT bridge to a
-    /// discoverable `NSButton` headlessly (only the `.borderless` Skip does — asserted below, and
-    /// consistent with `ViewTreeSearch.swift`'s measurements). So the real Save cannot be clicked
-    /// here, and this drives its one-line action `{ onSubmit(text) }` with the REAL field's current
-    /// value instead.
-    ///
-    /// **Residual, stated honestly:** this does not prove the Save BUTTON is wired to `onSubmit` —
-    /// deleting the button leaves this green. What it does prove, given the binding test above, is
-    /// that a failed save leaves the rendered field's text intact, which is the loss spec §7 sets a
-    /// zero-tolerance KPI against. The button's own wiring is covered at the model layer by
-    /// `NotePromptModelTests`' failed-save cases.
-    @Test("a failed save leaves the typed text still showing in the real hosted field")
-    func typedTextSurvivesAFailedSave() throws {
-        let session = FocusSession(id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero, title: "deep-work block")
-        var submittedTexts: [String] = []
-        // Models a FAILED write: the production closure clears `pendingSession` (tearing this view
-        // down) only on success, so a failure leaves the view exactly as it was.
-        let onSubmit: (String) -> Void = { submittedTexts.append($0) }
-
-        let hostingView = NSHostingView(rootView: NotePromptView(
-            session: session, onSubmit: onSubmit, onSkip: {}
-        ))
-        hostingView.layout()
-
-        let noteField = try #require(
-            findAllTextFields(in: hostingView).first { $0.placeholderString == "What did you work on?" },
-            "sanity: the real hosted note field must be findable in the rendered tree"
-        )
-        noteField.stringValue = "reviewed the PR"
-        noteField.delegate?.controlTextDidChange?(
-            Notification(name: NSControl.textDidChangeNotification, object: noteField)
-        )
-        hostingView.layout()
-
-        #expect(
-            findAllButtons(in: hostingView).count == 1,
-            "sanity: only the .borderless Skip button bridges here — if this ever becomes 2, click the real Save button instead of calling onSubmit directly, and delete this test's residual note"
-        )
-        onSubmit(noteField.stringValue)
-        hostingView.layout()
-
-        #expect(submittedTexts == ["reviewed the PR"], "sanity: onSubmit received the field's own typed text, not a hardcoded value")
-        #expect(
-            noteField.stringValue == "reviewed the PR",
-            "the typed text must still be showing in the REAL rendered field after a failed save — spec §7's zero-tolerance note-loss KPI is about what the Engineer still sees, not about pendingSession's optionality"
-        )
-    }
+    // DELETED (review round 5, R5-F4): `typedTextSurvivesAFailedSave`.
+    //
+    // It supplied `onSubmit` itself, invoked `onSubmit(noteField.stringValue)` itself, then asserted
+    // `submittedTexts` — a value it had just written. Round 4 (R4-F6) identified that shape and its
+    // resolution was explicit: if the Save action cannot be clicked headlessly, DELETE the test and
+    // record the gap honestly rather than ship one that pins nothing. It was kept instead, and round
+    // 5 measured the consequence: deleting `NotePromptView`'s entire `Button("Save")` left the FULL
+    // app bundle green.
+    //
+    // Its one non-tautological assertion — that the rendered field still holds the typed text — is
+    // subsumed by `hostedNoteFieldIsGenuinelyBound` above, which severing the binding does turn red.
+    //
+    // The gap this leaves is real and is recorded in `sad.md` §11: the Save button's wiring to
+    // `onSubmit` is covered by NO test, because `.borderedProminent` does not bridge to a
+    // discoverable `NSButton` headlessly (only the `.borderless` Skip does). If a future SwiftUI
+    // release makes it discoverable, `findAllButtons(in:)` on this view will return 2 instead of 1 —
+    // at which point click the real Save button and close the debt.
 }
 
 /// review F2 (AC-01/AC-14): the running focus's typed-or-inherited intent must actually render in

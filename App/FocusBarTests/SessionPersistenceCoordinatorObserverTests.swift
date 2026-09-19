@@ -175,7 +175,13 @@ struct SessionPersistenceCoordinatorObserverTests {
 
         controller.start(focusDuration: .seconds(1500), title: "write the report")
         controller.cancel()
-        try await Task.sleep(for: .milliseconds(30))
+
+        // Positive barrier before a negative assertion (review round 5, R5-F10). A fixed sleep
+        // followed only by `isEmpty` passes VACUOUSLY if the coordinator's Task had not been
+        // scheduled yet — "nothing happened" and "nothing happened YET" are indistinguishable, so a
+        // real regression could ship green. Waiting for the transition write to land first proves
+        // the window was actually long enough for a history write to have occurred had one been owed.
+        _ = await eventually { await !store.writeLog.isEmpty }
 
         #expect(await enrichmentStore.recordedNames.isEmpty, "a cancelled focus must leave no trace in the history, regardless of what was typed into it")
     }
@@ -191,7 +197,10 @@ struct SessionPersistenceCoordinatorObserverTests {
 
         controller.start(focusDuration: .seconds(1500), title: "write the report")
         controller.endEarly() // emits a PARTIAL FocusSession (actual < planned) — not a completion
-        try await Task.sleep(for: .milliseconds(30))
+
+        // Positive barrier before a negative assertion (review round 5, R5-F10) — see
+        // `cancelledFocusLeavesNoTrace` for why a bare sleep + `isEmpty` can pass vacuously.
+        _ = await eventually { await !store.writeLog.isEmpty }
 
         #expect(await enrichmentStore.recordedNames.isEmpty, "ending early must leave no trace in the history, regardless of what was typed into it — before this fix, the partial record's non-nil session still recorded the name")
     }

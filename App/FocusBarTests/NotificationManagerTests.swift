@@ -170,9 +170,15 @@ struct NotificationManagerTests {
         let sut = NotificationManager(center: fake)
 
         sut.observe(.overtime(elapsed: .zero), nil, .command)
-        try await Task.sleep(for: .milliseconds(20))
 
-        #expect(fake.addedRequests.isEmpty)
+        // Positive barrier after a negative assertion (review round 5, R5-F10). A fixed sleep
+        // followed only by an emptiness check passes VACUOUSLY if the observe Task had not been
+        // scheduled yet. Following it with an event that MUST produce one, and requiring exactly
+        // one, proves the window was long enough AND that the ignored event produced nothing.
+        sut.observe(.breakRunning(.shortBreak, remaining: .seconds(300)), nil, .timer)
+        let delivered = await eventually { fake.addedRequests.count == 1 }
+
+        #expect(delivered, "exactly one request must have been added — the .timer one. 0 means the pipeline never ran (so the emptiness claim proves nothing); 2 means the .command transition delivered. Saw \(fake.addedRequests.count)")
     }
 
     @Test("observe(_:_:_:) requests delivery for a .timer-origin transition")
@@ -203,9 +209,15 @@ struct NotificationManagerTests {
         let sut = NotificationManager(center: fake)
 
         sut.observe(.focus(remaining: .seconds(1500)), nil, .timer)
-        try await Task.sleep(for: .milliseconds(20))
 
-        #expect(fake.requestAuthorizationCallCount == 0)
+        // Positive barrier after a negative assertion (review round 5, R5-F10). A fixed sleep
+        // followed only by an emptiness check passes VACUOUSLY if the observe Task had not been
+        // scheduled yet. Following it with an event that MUST produce one, and requiring exactly
+        // one, proves the window was long enough AND that the ignored event produced nothing.
+        sut.observe(.focus(remaining: .seconds(1500)), nil, .command)
+        let requested = await eventually { fake.requestAuthorizationCallCount == 1 }
+
+        #expect(requested, "exactly one permission request must have been made — the MANUAL one. 0 means the pipeline never ran; 2 means the chained arrival also requested. Saw \(fake.requestAuthorizationCallCount)")
     }
 
     @Test("the willPresent presentation options let a notification show as a banner even while FocusBar itself is the frontmost app, and never carry .sound (AC-07/AC-09/AC-11, review round 2 R2-F1)")

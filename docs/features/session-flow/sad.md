@@ -592,6 +592,30 @@ re-deferred):**
 - The single-slot, oldest-first note-prompt queue (spec AC-12) can lag behind reality if the Engineer
   goes several days without opening the popover — acceptable, since notes are explicitly low-friction
   and skippable, not a guaranteed capture mechanism.
+- **The note prompt's Save button is wired by no test** (review round 5, R5-F4). `NotePromptView`'s
+  Save is `.borderedProminent`, which does not bridge to a discoverable `NSButton` in a headless
+  `NSHostingView` — only the `.borderless` Skip does. Measured: deleting the entire `Button("Save")`
+  leaves the **full app bundle green**. Round 4 shipped a test over this gap that invoked its own
+  `onSubmit` and asserted the value it had just written; round 5 deleted it rather than keep a test
+  that cannot fail. What IS covered: the field's two-way binding
+  (`NotePromptViewTextSurvivalTests.hostedNoteFieldIsGenuinelyBound`) and every failed-save branch at
+  the model layer (`NotePromptModelTests`). Exit condition: if a SwiftUI release makes the button
+  discoverable, `findAllButtons(in:)` on that view returns 2 instead of 1 — click the real button and
+  close this. Owner: Andrii R.
+- **The launch delegate's choice of `makeLaunchRestoreTask` is unreachable by the app-bundle suite**
+  (review round 5, R5-F13). `AppDelegate.applicationDidFinishLaunching` is skipped wholesale under
+  `isRunningUnitTests`, so replacing its call with a bare `Task { await coordinator.restore() }`
+  leaves the gate green. The ordering *inside* `makeLaunchRestoreTask` is pinned
+  (`LaunchRestoreBoundaryOrderingTests`), and the rest of the delegate's tail is covered via
+  `completeLaunchWiring`; it is only the delegate's one-line choice that nothing observes. Same class
+  as the residuals `resolveLaunchStores` already records for itself. Owner: Andrii R.
+- **`declinedPermissionGuidanceRenders` has a 2 pt measurement window** (review round 5, R5-F3). The
+  guidance string cannot be asserted directly: measured twice over, a static SwiftUI `Text` is
+  invisible both to `NSTextField` discovery and to the AppKit accessibility tree (which exposes only
+  the four editable rhythm fields). The test therefore asserts a rendered-row height delta, with
+  reject at 15.0 pt (three `Divider()`s) and accept at 17.0 pt (one caption row). If a future OS
+  changes caption metrics enough to close that window, delete the test rather than re-tune it a third
+  time. Owner: Andrii R.
 
 ## 12. Glossary
 

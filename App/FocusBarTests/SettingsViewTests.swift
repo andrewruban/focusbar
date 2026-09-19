@@ -1443,6 +1443,7 @@ struct SettingsViewRenderingTests {
 @Suite("SettingsView — Notifications & Sound section (AC-05/AC-10/AC-11, review round 2 R2-F6)")
 struct SettingsViewNotificationSoundSectionTests {
 
+
     private func makeStoredRhythm() -> AppSettings {
         AppSettings(
             focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
@@ -1475,6 +1476,7 @@ struct SettingsViewNotificationSoundSectionTests {
     }
 
     @Test("with a declined notification permission, the guidance text renders (AC-10) — the window is taller than with an authorized one")
+
     func declinedPermissionGuidanceRenders() async {
         let stored = makeStoredRhythm()
         let sessionController = SessionController(clock: TestClock())
@@ -1515,16 +1517,46 @@ struct SettingsViewNotificationSoundSectionTests {
         // found SwiftUI's buttons carry no `title`, `toolTip` or `accessibilityIdentifier` either
         // (see `ViewTreeSearch.swift`). So there is no headless seam for a static label's content.
         //
-        // What IS available is the layout delta, and it is made content-sensitive rather than left
-        // as a bare `>`: one line of `.caption` text measures 17.0 pt in this form (measured), while
-        // the filler views that defeated the old assertion are ~1 pt (`Divider()`) or 0 pt (an empty
-        // `Text("")`). A 14 pt floor therefore rejects filler while leaving headroom for font-metric
-        // drift across OS versions. It proves a line of real text renders in the denied branch and
-        // nothing in the authorized one; it does NOT prove which string — that limit is the point
-        // of this comment, and is recorded rather than hedged around at runtime.
+        // What IS available is the layout delta. Round 4 made it a hardcoded `>= 14` floor and
+        // justified it with "the filler views that defeated the old assertion are ~1 pt
+        // (`Divider()`)". That arithmetic was WRONG, and round 5 (R5-F3) measured it: the enclosing
+        // `VStack(spacing: 4)` charges 4 pt per added row, so three `Divider()`s cost
+        // 3×1 + 4×3 ≈ 15 pt, not 3 pt — clearing a 14 pt floor. The exact substitution round 4 ran
+        // to demonstrate the bug still passed round 4's own fix.
+        //
+        // MEASURED THIS ROUND, so the next reader does not re-derive it (all from a real run):
+        //   - one caption line, measured standalone:                    13.0 pt
+        //   - the same line's contribution inside this form:            17.0 pt  (13 + 4 pt VStack spacing)
+        //   - three `Divider()`s substituted for it:                    15.0 pt  (3×1 + 3×4 spacing)
+        //   - the accessibility tree of the hosted denied form:         ["25", "5", "15", "4"]
+        //     i.e. ONLY the four editable rhythm fields. A static `Text` is invisible to AppKit
+        //     accessibility here just as it is to `NSTextField` discovery, so asserting the STRING
+        //     is not possible headlessly by either route. That is now measured twice over.
+        //
+        // Note what those numbers mean: three dividers (15.0) are TALLER than one caption line's own
+        // height (13.0). No threshold on the raw line height can separate them — the discriminator
+        // is the per-ROW spacing, not the text. So the floor is derived from the runtime-measured
+        // line PLUS one row's spacing (`+ 3` = 4 pt spacing less 1 pt rounding tolerance), which
+        // keeps the font-metric-drift resistance a hardcoded constant lacks while landing above 15.
+        //
+        // RESIDUAL, stated rather than hedged: the margin between reject (15.0) and accept (17.0) is
+        // 2 pt. This test proves a full row of real text renders in the denied branch and nothing in
+        // the authorized one; it does NOT prove WHICH string. If a future OS changes caption metrics
+        // enough to close that 2 pt window, this test should be deleted rather than re-tuned a third
+        // time — see `sad.md` §11, where the limit is recorded as a known debt.
+        let referenceLine = NSHostingView(
+            rootView: Text(NotificationSoundSettingsModel.declinedPermissionGuidance).font(.caption)
+        )
+        referenceLine.layout()
+        let oneLineOfGuidance = referenceLine.fittingSize.height
+
+        // `- 1` absorbs sub-point rounding between the standalone measurement and the same text laid
+        // out inside the form; it is NOT slack for filler. Measured margin: one caption line is
+        // 17.0 pt and the three-Divider substitution 15.0 pt, so the threshold lands at 16.0 and
+        // rejects it. Wrapping to two lines in a narrower form only increases the real delta.
         #expect(
-            deniedHeight - baseline >= 14,
-            "the denied branch must render a full line of guidance text (measured: 17.0 pt) — a Divider() or empty Text, which is what the old `>` accepted, is ~1 pt"
+            deniedHeight - baseline >= oneLineOfGuidance + 3,
+            "the denied branch must grow by a full rendered ROW of guidance text — measured this run: one caption line is \(oneLineOfGuidance) pt standalone, so the threshold is \(oneLineOfGuidance + 3) pt. Three Divider()s measure 15.0 pt and must NOT satisfy this; they DID satisfy round 4's hardcoded 14 pt floor"
         )
     }
 
@@ -1587,14 +1619,22 @@ struct SettingsViewNotificationSoundSectionTests {
 
         // Bounded poll, not a fixed sleep — the button's action runs in its own Task (review round
         // 4, R4-F9; this test was one of the two measured flaking).
-        let removed = await eventually { await store.removedNames == [name] }
+        //
+        // Poll on the SECOND assertion's own condition, not the first's (review round 5, R5-F9).
+        // Round 4 polled `store.removedNames`, which `FakeHistoryEnrichmentStoring.removeTaskName`
+        // appends BEFORE returning — while `model.recentTaskNames` is only assigned two further
+        // actor round-trips later, after `removeTaskName`'s own `await refresh()`. So the poll could
+        // satisfy itself while the state actually being asserted was still stale: a narrower version
+        // of the flake it was introduced to remove. `model.recentTaskNames` settling implies
+        // `removedNames` already did, so this waits for both.
+        let settled = await eventually { model.recentTaskNames == remaining }
         #expect(
-            removed,
-            "the removal button at position \(index) must remove '\(name)' — its own row's name, not a neighbour's"
+            settled,
+            "removing '\(name)' must leave exactly \(remaining) — a row/button order swap would show up here as the wrong survivor (last seen: \(model.recentTaskNames))"
         )
         #expect(
-            model.recentTaskNames == remaining,
-            "removing '\(name)' must leave exactly \(remaining) — a row/button order swap would show up here as the wrong survivor"
+            await store.removedNames == [name],
+            "the removal button at position \(index) must remove '\(name)' — its own row's name, not a neighbour's"
         )
     }
 }
