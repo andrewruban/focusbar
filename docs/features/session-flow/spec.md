@@ -299,7 +299,15 @@ per-segment properties, and the rhythm change is still stated as applying only f
 | Autocomplete suggestion latency | ≤ 50 ms p95 from keystroke to offered list | in-process benchmark |
 | Note-attach write | ≤ 50 ms p95 | in-process benchmark |
 | Live-completion notification delivery | fired within the existing ≤1 s tick cadence (N2) of the triggering completion | **unmeasured** (review round 3, T-F10) — every delivery test asserts only that a request was added to the notification center after an untimed `Task.sleep`, never a timed host-loop run against an injected `Clock` driving the actual tick boundary; the row's own "host-loop test with injected `Clock`" measurement was never built |
-| Per-session on-disk footprint with a 200-char note | ≤ 2 KB (existing `session-persistence` budget) | storage-budget test at the title/note length bound |
+| Per-session on-disk footprint with a 200-char note | ≤ 2 KB (existing `session-persistence` budget) — **retained `.sqlite` bytes**, see note below | storage-budget test at the title/note length bound; measured **811 B** |
+
+> **What "on-disk footprint" means here** (review round 5, R5-F11). The budget is the growth of the
+> retained `.sqlite` file per session record. It deliberately **excludes** the transient WAL/journal
+> files, which SQLite sizes by write-batch behaviour rather than by row content and checkpoints away.
+> This needs stating because `StorageBudgetTests.perRecordStorageGrowth` prints both figures, and
+> this feature's new `StoredSessionNote` row pushed the journal-inclusive number to **2,331 B** —
+> above the 2 KB line — while the retained figure the budget governs is **811 B**. Without this note
+> §6 reads as satisfied with an over-budget number printed beside it.
 
 ## 6.1 Security / privacy
 
@@ -376,5 +384,12 @@ per-segment properties, and the rhythm change is still stated as applying only f
   every production title write went to `{}` and AC-14's chained intent never persisted at all. It
   went unnoticed for four review rounds because every test of that path used `SpySessionStoring`,
   which declares `async throws` and so ran real code while the shipping adapter ran none. The
-  default extension is removed, making any such mismatch a compile error; three doubles that never
-  really conformed were surfaced and fixed by that change alone.
+  default extension is removed, making a missing implementation a compile error; three doubles that
+  never really conformed were surfaced and fixed by that change alone.
+  **Cause corrected (review round 5, R5-F2):** this entry, and the port's own doc, recorded the
+  cause as a *signature mismatch* — that an `actor`'s synchronous `throws` cannot witness an
+  `async throws` requirement. That is not true. With the default gone, `SessionStore`'s unchanged
+  synchronous `throws` witnesses the requirement, compiles, and is the live implementation executed
+  by `SessionStoreUpdateTitleTests`. The cause was the **existence of the default**, which won
+  witness selection over the actor-isolated member. The rule to carry forward is "no default on this
+  port", not "match `async throws` exactly".

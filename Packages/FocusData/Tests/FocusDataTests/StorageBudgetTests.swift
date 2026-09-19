@@ -98,8 +98,15 @@ struct StorageBudgetTests {
             storedNotes.allSatisfy { $0.noteText?.count == 200 },
             "every stored note must hold the full 200-character payload this measurement claims to include"
         )
+        // WHICH figure the budget governs (review round 5, R5-F11). `perRecord` is the retained
+        // `.sqlite` growth; `perRecordIncludingJournal` above adds the transient WAL/journal, which
+        // SQLite sizes by write-batch behaviour rather than row content and checkpoints away. Only
+        // the retained figure is budgeted, and spec §6 now says so in the row itself — worth pinning
+        // here too, because this feature's new `StoredSessionNote` row pushed the journal-inclusive
+        // number past 2 KB (≈2,331 B) while the budgeted one is ≈811 B. A reader seeing both printed
+        // must not have to guess which one the assertion below is about.
         #expect(perRecord <= 2048,
-                "spec §6 budgets ≤ 2 KB per completed session incl. its note at a 200-char title/note; measured \(Int(perRecord)) bytes")
+                "spec §6 budgets ≤ 2 KB of RETAINED .sqlite growth per completed session incl. its note at a 200-char title/note (the journal-inclusive figure is deliberately not budgeted — see spec §6); measured \(Int(perRecord)) bytes retained")
     }
 
     /// The existing benchmark timed a raw ModelContext, so it did not guard the port's real write

@@ -60,11 +60,21 @@ public protocol SessionStoring: Sendable {
     /// `StoredFocusSession`, specifically so a later re-reconcile can never clobber an attached
     /// note, AC-13 — the same boundary would apply to a title write).
     ///
-    /// **Every conformer must implement this explicitly, and the signature must match `async
-    /// throws` exactly** — see the note where the default used to live, below. A conformer that
-    /// merely *looks* like it implements this (an `actor` whose version is sync `throws`, say) does
-    /// not witness the requirement, and before round 4 that silently resolved to a no-op instead of
-    /// failing to compile.
+    /// **Every conformer must implement this explicitly, and this port must never carry a default
+    /// implementation of it** — see the note where the default used to live, below.
+    ///
+    /// Corrected (review round 5, R5-F2). This used to add "and the signature must match `async
+    /// throws` exactly… an `actor` whose version is sync `throws` does not witness the requirement".
+    /// That is **false**, and the shipping code disproves it: `FocusData`'s `SessionStore` is an
+    /// `actor` declaring this `throws` — synchronously — and it witnesses the requirement, compiles,
+    /// and is the live implementation (`SessionStoreUpdateTitleTests` executes it). Swift lets an
+    /// `async` requirement be witnessed by a synchronous member. The same is true of every other
+    /// member of that adapter and of `SettingsStore`.
+    ///
+    /// The real rule is the narrower one above: a protocol-extension default can win witness
+    /// selection over an actor-isolated synchronous member, so the danger is the *existence of a
+    /// default*, not the signature's shape. Stated precisely because the wrong version would send
+    /// the next conformer author "fixing" four adapters that are already correct.
     func updateSessionTitle(_ title: String, for sessionID: UUID) async throws
 }
 
@@ -85,9 +95,13 @@ public extension SessionStoring {
     // There WAS one, a silent `{}`. Round 4's stage-2 pass flagged it as a fourth
     // "reports success on a write that didn't happen" door and judged it unreachable in production
     // because `SessionStore` implements the method. **It was not unreachable — it was the live
-    // behaviour.** `SessionStore` is an `actor` and declared the method `throws` while this
-    // requirement is `async throws`; the default extension won dispatch, so every production title
-    // write went to `{}`. AC-14's "each chained focus carries the same intent forward" never
+    // behaviour.** The default extension won witness selection over `SessionStore`'s actor-isolated
+    // implementation, so every production title write went to `{}`.
+    //
+    // (Round 4 recorded the cause as a signature mismatch — that `SessionStore`'s synchronous
+    // `throws` could not witness an `async throws` requirement. Round 5 (R5-F2) showed that is not
+    // so: with the default gone, that exact signature witnesses the requirement and runs. The cause
+    // was the default's presence, full stop.) AC-14's "each chained focus carries the same intent forward" never
     // persisted at all, and nothing noticed for four review rounds because every test of that path
     // used `SpySessionStoring` — which happens to declare `async throws`, matching exactly, so the
     // spy ran real code while the shipping adapter ran none. Measured by instrumenting the adapter:

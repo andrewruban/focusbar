@@ -90,14 +90,22 @@ could not, anticipate AC-14's chained-intent persistence, a fourth concern that 
 implementation traced what "carries the same intent forward" actually requires onto the RECORD (not
 merely the on-screen `displayedIntent` overlay). That single write — updating ONLY the `title` of an
 already-recorded `FocusSession` row, identified by id, never inserting — landed as a narrow,
-one-method extension of `SessionStoring` (`updateSessionTitle(_:for:)`, with a default no-op
-extension so no existing conformer breaks), **not** as a fourth method on
+one-method extension of `SessionStoring` (`updateSessionTitle(_:for:)`), **not** as a fourth method on
 `SessionEnrichmentStoring`. This is Option 3 for exactly one write, not a reversal of this ADR's
 Decision outcome for the three concerns it was actually deciding between: `title` is squarely within
 `SessionStoring`'s own vocabulary (a `FocusSession` field the port already round-trips via
 `recordCompletedFocus`), unlike note/history/mute, which are not sessions at all — the boundary
 argument in `SessionStoring.swift`'s own doc comment on `updateSessionTitle` spells this out. sad.md
 §5 is corrected to match.
+
+**Amendment updated (review round 5, R5-F6):** this paragraph originally read "with a default no-op
+extension so no existing conformer breaks". That default was **deleted** in review round 4 (batch 4,
+R4-F14) and this text was not updated with it — leaving the ADR asserting the existence of the very
+thing whose removal was that round's most important fix. The default had won witness selection over
+`SessionStore`'s actor-isolated implementation, so every production title write resolved to `{}` and
+AC-14's chained intent never persisted for four review rounds. Every conformer now implements the
+method explicitly; omitting it is a compile error. See `SessionStoring.swift`'s own note where the
+default used to live.
 
 ## Links
 

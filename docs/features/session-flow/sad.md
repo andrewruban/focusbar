@@ -169,8 +169,13 @@ migration plan gaining a stage) and the composition root (wiring the new observe
 
 **Correction (review round 3, R3-F9/S2-F7):** this section previously stated "it modifies zero
 `FocusCore` types" — true when written, no longer true as of the round-2 fix commit (`b96799c`),
-which added `SessionStoring.updateSessionTitle(_:for:)` — one new protocol method, with a default
-no-op extension, on the frozen `SessionStoring` port in `Packages/FocusCore`. This is a narrow,
+which added `SessionStoring.updateSessionTitle(_:for:)` — one new protocol method on the frozen
+`SessionStoring` port in `Packages/FocusCore`. **Updated (review round 5, R5-F6):** that method
+shipped with a default no-op extension, and this sentence still described it after batch 4 of round
+4 deleted that default. The default is gone, deliberately and permanently — it had won witness
+selection over `SessionStore`'s own implementation, so every production title write went to `{}` and
+AC-14 never persisted (round 4, R4-F14). There is now no default, and a conformer that omits the
+method fails to compile. This is a narrow,
 additive extension of an existing port, not a new `FocusCore` type and not a change to
 `TimerEngine`/`FocusSession`'s own contract — spec §3's "No engine API changes" still holds, and
 spec §8 OQ2 explicitly sanctions extending `SessionStoring` as the default resolution for

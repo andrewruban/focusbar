@@ -343,8 +343,15 @@ final class SessionController {
     /// The intent shown for the currently running (or overtime) focus segment — `nil` outside a
     /// focus/overtime state (session-flow, AC-14). Purely a display overlay: `FocusCore` carries no
     /// title for a chained segment (`Transitions.swift` clears `TimerEngine.title` on every chain),
-    /// so this tracks `inheritedIntent` instead of the engine's own title, entirely in-memory
-    /// (sad.md "modifies zero `FocusCore` types"). View-read — not `@ObservationIgnored`.
+    /// so this tracks `inheritedIntent` instead of the engine's own title.
+    ///
+    /// **This property is the DISPLAY half only, and it is in-memory.** AC-14's record-level half —
+    /// persisting that same intent onto the chained session's own stored row — is
+    /// `SessionStoring.updateSessionTitle`, driven by `SessionPersistenceCoordinator`. Corrected
+    /// (review round 5, R5-F7): this used to cite sad.md's "modifies zero `FocusCore` types", a
+    /// sentence sad.md §5 now explicitly retracts — `SessionStoring` *was* narrowly extended by
+    /// exactly that method. Round 4 (R4-F13) fixed the test suite header carrying the same stale
+    /// quotation but stopped one file short of this one. View-read — not `@ObservationIgnored`.
     private(set) var displayedIntent: String?
 
     /// The intent of the current unbroken manual→chained run, or `nil` once the Engineer manually
