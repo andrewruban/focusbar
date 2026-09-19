@@ -71,9 +71,13 @@ update are never prompted for. Only focuses completed from the update onward are
 otherwise your first popover after updating would queue one prompt per session in your whole
 history. There is no way to note a focus from before the update.
 
-If the store has fallen back to a non-durable mode (you'll see a warning banner saying writes won't
-survive quitting), the prompt still lets you save or skip so it isn't stuck on screen — but as the
-banner says, that note won't be there next launch.
+If the store has fallen back to a non-durable mode, the popover shows a warning banner reading
+**"Your note, task name, or sound setting couldn't be saved."** The prompt still lets you save or
+skip, so it isn't stuck on screen — but the note is only held for as long as the app stays open, and
+it won't be there next launch.
+
+Note the banner tells you the write *failed*; it does not itself mention quitting. That is the
+signal to rely on: if you see it, treat anything you typed as unsaved.
 
 ## See also
 

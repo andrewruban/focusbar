@@ -140,6 +140,11 @@ final class NotificationManager: NSObject {
     /// TIMER-driven transition, requests a fresh notification (AC-07's own carve-out:
     /// `finishOvertime`/`convertToBreak` are the Engineer's own action, `.command`-origin, and must
     /// never re-notify for the same focus).
+    ///
+    /// If a NEWER completion supersedes this one before its `Task` reaches `handleLiveCompletion`,
+    /// the notification is still delivered but is downgraded to informational — see that method
+    /// (review round 5, R5-F12). It is not suppressed: the Engineer still gets told the segment
+    /// ended; it simply carries no button that would be guaranteed to no-op.
     nonisolated func observe(_ state: TimerState, _ session: FocusSession?, _ origin: SessionController.StateChangeOrigin) {
         // Bumped HERE, genuinely synchronously — before the `Task` below even exists, let alone
         // runs — see `observationGeneration`'s own doc (F8/R2-F12) for why this must not depend on
@@ -193,14 +198,41 @@ final class NotificationManager: NSObject {
         // status, so a permission granted later (via System Settings, outside the app) resumes
         // delivery on the very next completion with no app-side reset.
         guard await center.currentAuthorizationStatus() == .authorized else { return }
-        guard let (request, isActionable) = Self.makeRequest(for: resultingState) else { return }
+        guard var (request, isActionable) = Self.makeRequest(for: resultingState) else { return }
+        let isCurrentGeneration = generation == nil || generation == currentObservationGeneration
+
+        // A superseded generation delivers INFORMATIONAL copy, not dead buttons (review round 5,
+        // R5-F12 — round 4 carried this as an undecided note).
+        //
+        // The staleness token below is only armed for the current generation, so an action button on
+        // a superseded notification is guaranteed to be rejected by `handleTappedAction`. Shipping a
+        // button that cannot do anything is worse than saying plainly that the moment has passed, and
+        // it is the same situation AC-07b already has an answer for: when there is nothing left for
+        // the Engineer to start, the notification is informational. This makes the two agree.
+        if isActionable, !isCurrentGeneration {
+            request = Self.informationalRequest(like: request)
+            isActionable = false
+        }
+
         // `observe` already cleared this at the top of its own Task; only actionable requests
         // re-arm it, one per live notification (T5, AC-09) — and only if no NEWER completion has
         // started since this one's generation was captured (F8).
-        if isActionable, generation == nil || generation == currentObservationGeneration {
+        if isActionable, isCurrentGeneration {
             currentActionableNotificationID = request.identifier
         }
         try? await center.add(request)
+    }
+
+    /// The same notification, stripped of its action category (review round 5, R5-F12). Keeps the
+    /// title/body — the Engineer still wants to know the segment ended — and swaps only the category,
+    /// so no button is offered that `handleTappedAction` would reject. Reuses the request identifier
+    /// so nothing downstream has to care which branch built it.
+    private static func informationalRequest(like request: UNNotificationRequest) -> UNNotificationRequest {
+        let content = UNMutableNotificationContent()
+        content.title = request.content.title
+        content.body = request.content.body
+        content.categoryIdentifier = informationalCategory
+        return UNNotificationRequest(identifier: request.identifier, content: content, trigger: nil)
     }
 
     /// `nil` for a state that is not itself a notifiable boundary (`.idle`, `.paused` — a

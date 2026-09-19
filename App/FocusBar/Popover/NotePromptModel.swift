@@ -224,10 +224,20 @@ final class NotePromptModel {
     /// counter — AC-12's "skip it in one action… skipping is permanent for that session" became
     /// unsatisfiable exactly when the Engineer could least afford a stuck modal.
     ///
-    /// Resolving in memory is honest here: the `.enrichmentWriteFailure` banner is already on screen
-    /// telling the Engineer this launch's writes will not survive quit, so the prompt has no further
-    /// information to add by refusing to close. `locallyResolved` keeps it closed for the rest of
-    /// the launch — deliberately NOT persisted, since there is no durable store to persist it to.
+    /// Resolving in memory is honest here because the `.enrichmentWriteFailure` banner is already on
+    /// screen, reading **"Your note, task name, or sound setting couldn't be saved."** The Engineer
+    /// has therefore been told the write failed, and a prompt that refuses to close adds no
+    /// information to that — it only removes the one action AC-12 guarantees.
+    ///
+    /// Corrected (review round 5, R5-F8): this used to justify the branch by saying the banner tells
+    /// the Engineer "this launch's writes will not survive quit". No banner says that. The copy
+    /// above is the whole of it, and `.enrichmentWriteFailure` is deliberately not reworded to add a
+    /// quit warning, because the same notice also covers an ordinary transient write failure against
+    /// a perfectly durable store, where such a warning would be false. The honest claim — the write
+    /// failed — is the one the banner actually makes, and it is enough to justify closing the slot.
+    ///
+    /// `locallyResolved` keeps it closed for the rest of the launch — deliberately NOT persisted,
+    /// since there is no durable store to persist it to.
     @discardableResult
     private func attachNote(_ text: String?, to sessionID: UUID) async -> Bool {
         if let coordinator {

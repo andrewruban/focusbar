@@ -227,4 +227,37 @@ struct NotificationManagerStalenessTests {
 
         #expect(controller.state == .idle, "an informational notification was never actionable — tapping it must never issue a command")
     }
+
+    /// Review round 5, R5-F12. Round 4 recorded this as a carried note — "a superseded-generation
+    /// `observe` still delivers an actionable notification whose action is guaranteed to no-op …
+    /// decide explicitly and record the choice" — and the decision was never made.
+    ///
+    /// It is made here: a superseded generation delivers INFORMATIONAL copy with no action buttons.
+    /// Delivering buttons that `handleTappedAction` is guaranteed to reject is a worse outcome than
+    /// AC-07b's own already-chained case, which this now matches — there, too, there is nothing left
+    /// for the Engineer to start, and the notification says so rather than offering a dead control.
+    @Test("a completion whose generation has been superseded delivers an INFORMATIONAL notification, never buttons guaranteed to no-op (AC-07/AC-09)")
+    func supersededGenerationDeliversInformationalOnly() async throws {
+        let fake = FakeUserNotificationCentering()
+        fake.stubbedAuthorizationStatus = .authorized
+        let sut = NotificationManager(center: fake)
+
+        // Bump the generation so the one passed below is no longer current.
+        sut.observe(.overtime(elapsed: .zero), nil, .timer)
+        let firstDelivered = await eventually { fake.addedRequests.count == 1 }
+        #expect(firstDelivered, "sanity: the live completion must deliver before its generation can be superseded")
+        #expect(
+            fake.addedRequests[0].content.categoryIdentifier == "session-flow.overtime",
+            "sanity: the CURRENT generation's overtime completion must still carry its action buttons — otherwise this test would pass for the wrong reason"
+        )
+
+        await sut.handleLiveCompletion(resultingState: .overtime(elapsed: .zero), generation: 0)
+
+        let stale = try #require(fake.addedRequests.last, "the superseded completion must still be delivered — it is informational, not suppressed")
+        #expect(fake.addedRequests.count == 2)
+        #expect(
+            stale.content.categoryIdentifier == "session-flow.informational",
+            "a superseded generation must deliver informational copy with no actions; it delivered '\(stale.content.categoryIdentifier)', whose buttons handleTappedAction is guaranteed to reject"
+        )
+    }
 }
