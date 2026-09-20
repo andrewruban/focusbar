@@ -40,6 +40,9 @@ sends you a notification with the action the popover would offer right then — 
 **Start Next**, **Finish**, or **Convert to Break**. Tapping it does exactly what tapping the
 matching popover button would. If auto-start has already begun the next segment by the time the
 notification arrives, it's informational only — there's nothing left to start, so no button shows.
+The same happens if you've already moved on some other way (started or cancelled something else)
+by the time the notification is ready to send — it still tells you the previous one finished, just
+without buttons that would no longer do anything.
 
 A notification tied to a session that's no longer current — because you started or cancelled
 something else in the meantime — is a no-op if tapped; it simply clears.
@@ -72,9 +75,9 @@ otherwise your first popover after updating would queue one prompt per session i
 history. There is no way to note a focus from before the update.
 
 If the store has fallen back to a non-durable mode, the popover shows a warning banner reading
-**"Your note, task name, or sound setting couldn't be saved."** The prompt still lets you save or
-skip, so it isn't stuck on screen — but the note is only held for as long as the app stays open, and
-it won't be there next launch.
+**"Your note, task name, or sound setting couldn't be saved."** Saving or skipping still closes the
+prompt so it isn't stuck on screen — but the note is discarded immediately either way. Nothing is
+stored, not even for this launch.
 
 Note the banner tells you the write *failed*; it does not itself mention quitting. That is the
 signal to rely on: if you see it, treat anything you typed as unsaved.

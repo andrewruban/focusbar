@@ -832,9 +832,17 @@ final class SessionPersistenceCoordinator {
     /// re-derive which of three sibling writes is special.
     ///
     /// The live path keeps its ordering without the chain: it runs after `performTransitionWrite`
-    /// has completed inside the same chained task, and is gated on that write having landed. The one
-    /// residual is a ⌘Q landing between the live record write and this follow-up, which
-    /// `flushBeforeExit` will not await — narrow, and AC-14's display half is unaffected.
+    /// has completed inside the same chained task, and is gated on that write having landed.
+    ///
+    /// NOT a residual (review round 6, R6-F9, correcting this paragraph a fourth time): an earlier
+    /// version of this sentence claimed a ⌘Q landing between the live record write and this
+    /// follow-up was uncovered because `flushBeforeExit` "will not await" it. That is false —
+    /// verify by grep, per `pendingWrite`'s own instruction: this call executes INSIDE the closure
+    /// `attach(to:)` assigns to `self.pendingWrite` (`pendingWrite`'s own bullet 3 says exactly
+    /// this), and `flushBeforeExit()` → `drainPendingOperations()` → `drainPendingWrite()` does
+    /// `await tail.value` on that whole task — which cannot return until this call has completed
+    /// too. The live title write IS drained at exit; what it is not is a separate chain LINK,
+    /// which is a different claim.
     private func performTitleWrite(_ name: String, for sessionID: UUID) async {
         do {
             try await store.updateSessionTitle(name, for: sessionID)

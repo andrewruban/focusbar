@@ -348,6 +348,16 @@ sequenceDiagram
     Controller-->>Engineer: popover/menu bar reflect the new state
 ```
 
+**Corrected (review round 6, R6-F12):** "request delivery (actions matching the resulting state)"
+above is the CURRENT-generation case only. Round 5 (R5-F12) added a second informational path this
+diagram did not yet describe: if the observation generation this completion was issued for has
+already been superseded by the time delivery is prepared — `NotificationManager.handleLiveCompletion`
+sees `!isCurrentGeneration` — the request is downgraded to informational, no action buttons, the same
+shape Flow J below describes for the auto-start-already-chained case. Delivering buttons
+`handleTappedAction` is guaranteed to reject (Flow 2's own no-op) was judged a worse outcome than
+simply saying so. Both informational triggers converge on the same `makeRequest`/`informationalRequest`
+copy; this note exists so a reader of this flow finds the second one, rather than only Flow J.
+
 ### Flow 2 (US-03): stale notification action is a no-op (AC-09)
 
 ```mermaid
