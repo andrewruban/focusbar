@@ -1343,7 +1343,6 @@ actor SuspendingHistorySessionStoring: SessionStoring {
     func updateSessionTitle(_ title: String, for sessionID: UUID) async throws {}
 
     private let session: FocusSession
-    private(set) var historyReads = 0
 
     init(session: FocusSession) { self.session = session }
 
@@ -1353,9 +1352,13 @@ actor SuspendingHistorySessionStoring: SessionStoring {
         _ session: FocusSession, advancingTo snapshot: Snapshot, markingPending notice: PendingNotice?
     ) async throws {}
     func loadHistory() async throws -> HistoryLoadResult {
-        historyReads += 1
         // Three real suspension points: long enough that a concurrent caller on the main actor
-        // reaches the boundary guard before this read returns and sets the flag.
+        // reaches the boundary guard before this read returns and sets the flag. Not instrumented
+        // with a read counter (review round 6, R6-F15 removed one that was never asserted): both
+        // the boundary establishment AND `restore()`'s own `checkHistoryForDamage()` (on this
+        // fresh-install path) call `loadHistory()`, so a raw count cannot distinguish "the guard was
+        // raced around" from "the ordinary second read `restore()` always makes" — `establishmentWrites`
+        // below is the count that actually discriminates the defect this test pins.
         await Task.yield()
         await Task.yield()
         await Task.yield()
@@ -1386,9 +1389,14 @@ struct LaunchRestoreBoundaryOrderingTests {
         let coordinator = SessionPersistenceCoordinator(store: store)
         coordinator.attach(to: controller)
 
-        // Exactly what `applicationDidFinishLaunching` does: the restore task first, then the
-        // wiring that reaches `wirePersistence` — both over the same boundary store, with the
-        // launch restore's own model forwarded, as production forwards it.
+        // The order production's two Tasks are enqueued in (review round 6, R6-F15, correcting this
+        // comment): the restore task first, then the wiring that reaches `wirePersistence` — both
+        // over the same boundary store, with the launch restore's own model forwarded, as production
+        // forwards it. NOT "exactly what `applicationDidFinishLaunching` does", though: this test
+        // `await`s `wirePersistence` directly from its own synchronous body, so it reaches
+        // `establishBoundaryIfNeeded()` BEFORE `launchRestore.task` has ever been scheduled — the
+        // mirror image of production, where the restore Task is enqueued first. Both orders converge
+        // on one write (asserted below), so the assertion still holds; the claim of identity did not.
         let launchRestore = AppComposition.makeLaunchRestoreTask(
             coordinator: coordinator, sessionStore: store, notePromptBoundaryStore: boundaryStore
         )

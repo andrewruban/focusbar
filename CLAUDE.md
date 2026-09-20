@@ -106,3 +106,15 @@ are actually cleared.
 - **A comment explains *why*, and survives.** The dense doc comments in
   `SessionPersistenceCoordinator` are deliberate: they record which failure forced each shape so the
   next person inherits the reasoning. Match that density when touching that file; do not strip them.
+- **A fix commit re-reads every comment inside the symbol it touches, and greps for every other file
+  quoting the same claim — then the artifact sweep runs after the last code change, never before it.**
+  Learned expensively on `session-flow`: for three review rounds running, the fix for one round's
+  "comment asserts something the code disproves" finding introduced a fresh instance of the same
+  class — round 5's fix for a false ⌘Q-safety comment left a second false sentence three lines below
+  it; round 6's fix for a non-existent banner-copy claim added a new false claim about note storage to
+  the very paragraph it corrected. Both happened because the fix touched the code or the one sentence
+  a reviewer had cited, without re-reading the rest of the symbol's doc or checking who else quotes it
+  — and because a batch of doc corrections landed *before* a later batch changed the code those docs
+  described, not after. When a fix rewrites a doc claim, hold it to the same standard as code: state
+  only what an executable assertion or a named call site can back, and prefer making a wrong value a
+  compile error (a non-defaulted parameter, e.g.) over describing why it would be bad if wrong.

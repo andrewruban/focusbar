@@ -298,7 +298,7 @@ per-segment properties, and the rhythm change is still stated as applying only f
 | Recent-task history write (record + evict/dedup) | ≤ 50 ms p95 | in-process benchmark, matching `SettingsStore`/`SessionStore`'s existing ≤50 ms budget convention |
 | Autocomplete suggestion latency | ≤ 50 ms p95 from keystroke to offered list | in-process benchmark |
 | Note-attach write | ≤ 50 ms p95 | in-process benchmark |
-| Live-completion notification delivery | fired within the existing ≤1 s tick cadence (N2) of the triggering completion | **unmeasured** (review round 3, T-F10) — every delivery test asserts only that a request was added to the notification center after an untimed `Task.sleep`, never a timed host-loop run against an injected `Clock` driving the actual tick boundary; the row's own "host-loop test with injected `Clock`" measurement was never built |
+| Live-completion notification delivery | fired within the existing ≤1 s tick cadence (N2) of the triggering completion | **unmeasured** (review round 3, T-F10; wording corrected round 6, R6-F14) — every delivery test asserts only that a request was added to the notification center after an untimed wait (a fixed `Task.sleep`, or — since round 5 — a bounded poll), never a timed host-loop run against an injected `Clock` driving the actual tick boundary; the row's own "host-loop test with injected `Clock`" measurement was never built |
 | Per-session on-disk footprint with a 200-char note | ≤ 2 KB (existing `session-persistence` budget) — **retained `.sqlite` bytes**, see note below | storage-budget test at the title/note length bound; measured **811 B** |
 
 > **What "on-disk footprint" means here** (review round 5, R5-F11). The budget is the growth of the

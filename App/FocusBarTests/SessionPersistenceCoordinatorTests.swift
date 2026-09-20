@@ -533,6 +533,14 @@ struct SessionPersistenceCoordinatorEnrichmentDurabilityTests {
         #expect(coordinator.consecutiveEnrichmentWriteFailures == 1)
         await coordinator.refreshPendingNotice()
         #expect(coordinator.pendingNotice == .enrichmentWriteFailure)
+        // Pinned (review round 6, R6-F13) — mirrors .settingsWriteFailure's own copy assertion
+        // above. Two doc comments quote this string verbatim (docs/user-guide/notifications.md,
+        // NotePromptModel.attachNote), and neither was pinned by any test: rewording it left both
+        // stale with the gate green, which is exactly what happened to R5-F8's fix.
+        #expect(
+            NoticeBannerView.text(for: .enrichmentWriteFailure) == "Your note, task name, or sound setting couldn't be saved.",
+            "the surfaced copy must match what the user guide and NotePromptModel.attachNote's doc both quote verbatim"
+        )
     }
 
     /// Review round 4, R4-F12: the durability gate now runs BEFORE the operation, so a write that
