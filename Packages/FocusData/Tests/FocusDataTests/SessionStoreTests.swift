@@ -120,6 +120,50 @@ struct SessionStoreTests {
         #expect(result.hadDamagedRecords == false)
     }
 
+    // MARK: AC-12 — oldest-first ordering (review round 6, R6-F1)
+
+    /// `loadHistory()`'s `SortDescriptor(\.completedAt, order: .forward)` is the ONLY thing that
+    /// makes AC-12's "the oldest unnoted focus first" true — `NotePromptModel` trusts the array
+    /// order it gets back with no re-sort of its own, and `establishBoundaryIfNeeded()` takes
+    /// `sessions.last?.id` as its upgrade cutoff. Before this test, every ordering assertion in the
+    /// repo ran against `SpySessionStoring`, a stub that returns whatever array it is handed — so
+    /// flipping this store's `.forward` to `.reverse` shipped green through all three test targets
+    /// (FocusCore, FocusData, the app bundle). Under a reversed order,
+    /// `establishBoundaryIfNeeded()` would name the OLDEST session as the cutoff and
+    /// `boundedEligibleSessions` would return an empty tail — the note prompt would never offer
+    /// anything again. Inserted directly via `ModelContext`, matching `damagedHistoryRowIsolated`
+    /// above, because `recordCompletedFocus` stamps `completedAt: Date()` itself and offers no way
+    /// to control it from a caller.
+    @Test("loadHistory returns sessions oldest-first by completedAt")
+    func loadHistoryReturnsOldestFirst() async throws {
+        let container = try makeTestStoreContainer()
+        let context = ModelContext(container)
+
+        let oldest = UUID()
+        let middle = UUID()
+        let newest = UUID()
+        // Inserted out of chronological order, so an accidental insertion-order read would fail too.
+        context.insert(StoredFocusSession(
+            id: newest, plannedSeconds: 1500, actualSeconds: 1500, overtimeSeconds: 0,
+            title: "newest", completedAt: Date(timeIntervalSince1970: 1_700_000_200)
+        ))
+        context.insert(StoredFocusSession(
+            id: oldest, plannedSeconds: 1500, actualSeconds: 1500, overtimeSeconds: 0,
+            title: "oldest", completedAt: Date(timeIntervalSince1970: 1_700_000_000)
+        ))
+        context.insert(StoredFocusSession(
+            id: middle, plannedSeconds: 1500, actualSeconds: 1500, overtimeSeconds: 0,
+            title: "middle", completedAt: Date(timeIntervalSince1970: 1_700_000_100)
+        ))
+        try context.save()
+
+        let store = SessionStore(container: container)
+        let result = try await store.loadHistory()
+
+        #expect(result.sessions.map(\.id) == [oldest, middle, newest],
+                "AC-12 needs the oldest unnoted focus FIRST — reversing this order silently empties the note prompt forever")
+    }
+
     // MARK: Pending notices
 
     @Test("notice flags round-trip independently on the singleton row")

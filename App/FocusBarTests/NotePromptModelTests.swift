@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import SwiftData
 import FocusCore
 import FocusData
 @testable import FocusBar
@@ -80,6 +81,37 @@ actor ThrowingNotePromptEnrichmentStoring: SessionEnrichmentStoring {
         await model.refresh()
 
         #expect(model.pendingSession?.id == older.id)
+    }
+
+    /// The test above proves `NotePromptModel` picks `sessions.first` correctly; it does NOT prove
+    /// the array it receives is actually oldest-first, because `SpySessionStoring` returns exactly
+    /// the array it is handed. This drives the model over a REAL `FocusData.SessionStore` instead —
+    /// the adapter `loadHistoryReturnsOldestFirst` (`Packages/FocusData/Tests/FocusDataTests/SessionStoreTests.swift`)
+    /// pins at its own layer — so the two rows meet and reverting either one is caught by something
+    /// (review round 6, R6-F1).
+    @Test("over a real on-disk SessionStore, refresh() offers the oldest unnoted focus first (AC-12)")
+    func realSessionStoreOffersTheOldestUnnotedFirst() async throws {
+        let container = try makeTestContainer()
+        let context = ModelContext(container)
+        let older = UUID()
+        let newer = UUID()
+        // Inserted newest-first, so an accidental insertion-order read would fail too.
+        context.insert(StoredFocusSession(
+            id: newer, plannedSeconds: 1500, actualSeconds: 1500, overtimeSeconds: 0,
+            title: "newer", completedAt: Date(timeIntervalSince1970: 1_700_000_100)
+        ))
+        context.insert(StoredFocusSession(
+            id: older, plannedSeconds: 1500, actualSeconds: 1500, overtimeSeconds: 0,
+            title: "older", completedAt: Date(timeIntervalSince1970: 1_700_000_000)
+        ))
+        try context.save()
+
+        let sessionStore = SessionStore(container: container)
+        let enrichmentStore = FakeNotePromptEnrichmentStoring()
+        let model = NotePromptModel(sessionStore: sessionStore, enrichmentStore: enrichmentStore, boundaryStore: FakeNotePromptBoundaryStoring())
+        await model.refresh()
+
+        #expect(model.pendingSession?.id == older)
     }
 
     @Test("submitting a note resolves it permanently and clears the slot WITHOUT revealing the next-oldest unnoted focus in the same popover session (AC-12: 'the following time the popover opens')")
