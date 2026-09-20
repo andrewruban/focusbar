@@ -171,14 +171,23 @@ struct NotificationManagerTests {
 
         sut.observe(.overtime(elapsed: .zero), nil, .command)
 
-        // Positive barrier after a negative assertion (review round 5, R5-F10). A fixed sleep
-        // followed only by an emptiness check passes VACUOUSLY if the observe Task had not been
-        // scheduled yet. Following it with an event that MUST produce one, and requiring exactly
-        // one, proves the window was long enough AND that the ignored event produced nothing.
+        // Positive barrier after a negative assertion (review round 5, R5-F10; strengthened round 6,
+        // R6-F8). A count-based barrier is a sampling race: `fake.addedRequests.count == 1` is
+        // satisfied the instant the count REACHES 1, including on its way to 2 — if the `.command`
+        // event above delivers (the regression this guards against), the poll can catch the window
+        // between the two `Task`s landing and pass on the very defect it names. Asserting the
+        // category IDENTIFIER instead of a count is immune to that: a `.command`-origin delivery
+        // would leave `.addedRequests` holding `["session-flow.overtime", "session-flow.informational"]`
+        // (or the reverse, depending on scheduling) — never a list of exactly one element equal to
+        // the `.timer` category alone.
         sut.observe(.breakRunning(.shortBreak, remaining: .seconds(300)), nil, .timer)
-        let delivered = await eventually { fake.addedRequests.count == 1 }
+        let delivered = await eventually { fake.addedRequests.count >= 1 }
+        #expect(delivered, "at least one request must have been added — the .timer one. 0 means the pipeline never ran, so the identity check below proves nothing. Saw \(fake.addedRequests.count)")
 
-        #expect(delivered, "exactly one request must have been added — the .timer one. 0 means the pipeline never ran (so the emptiness claim proves nothing); 2 means the .command transition delivered. Saw \(fake.addedRequests.count)")
+        #expect(
+            fake.addedRequests.map(\.content.categoryIdentifier) == ["session-flow.informational"],
+            "exactly one request, for the .timer breakRunning transition alone — a second entry (in either order) means the .command-origin overtime transition also delivered"
+        )
     }
 
     @Test("observe(_:_:_:) requests delivery for a .timer-origin transition")
@@ -210,14 +219,30 @@ struct NotificationManagerTests {
 
         sut.observe(.focus(remaining: .seconds(1500)), nil, .timer)
 
-        // Positive barrier after a negative assertion (review round 5, R5-F10). A fixed sleep
-        // followed only by an emptiness check passes VACUOUSLY if the observe Task had not been
-        // scheduled yet. Following it with an event that MUST produce one, and requiring exactly
-        // one, proves the window was long enough AND that the ignored event produced nothing.
-        sut.observe(.focus(remaining: .seconds(1500)), nil, .command)
-        let requested = await eventually { fake.requestAuthorizationCallCount == 1 }
+        // Positive barrier after a negative assertion (review round 5, R5-F10; corrected round 6,
+        // R6-F5 — round 5's version was UNFAILABLE). `requestPermissionIfNeeded()` is a one-shot
+        // gated by `hasRequestedPermission`, set before its first `await`. Driving both the chained
+        // (.timer) and manual (.command) arrivals against the SAME `sut` means whichever runs first
+        // consumes the one-shot: if the regression this test guards against fires (the chained
+        // arrival wrongly requests), the flag is now set, so the manual arrival's own LEGITIMATE
+        // request is the one suppressed — `requestAuthorizationCallCount` still lands on exactly 1
+        // either way, and the assertion's own failure message ("2 means the chained arrival also
+        // requested") describes a value the one-shot makes structurally unreachable. Proven by
+        // execution: reverting the `origin == .command` guard this test exists to pin left the
+        // original version green.
+        //
+        // The barrier is instead a SEPARATE `NotificationManager` over its own fake, driven by the
+        // manual arrival — mirrors `SoundPlayerTests.mutedSilencesSound`'s control player, for the
+        // identical reason: two independent instances share the scheduler but no one-shot state, so
+        // the control requesting proves the window was long enough without the chained sut's own
+        // assertion being able to hide behind it.
+        let controlFake = FakeUserNotificationCentering()
+        let controlSut = NotificationManager(center: controlFake)
+        controlSut.observe(.focus(remaining: .seconds(1500)), nil, .command)
 
-        #expect(requested, "exactly one permission request must have been made — the MANUAL one. 0 means the pipeline never ran; 2 means the chained arrival also requested. Saw \(fake.requestAuthorizationCallCount)")
+        let controlRequested = await eventually { controlFake.requestAuthorizationCallCount == 1 }
+        #expect(controlRequested, "the control's own manual arrival must have requested permission — without it, the chained sut's assertion below cannot distinguish 'suppressed' from 'not yet run'. Saw \(controlFake.requestAuthorizationCallCount)")
+        #expect(fake.requestAuthorizationCallCount == 0, "the chained (.timer-origin) arrival must never request permission — that is the manual start's job alone")
     }
 
     @Test("the willPresent presentation options let a notification show as a banner even while FocusBar itself is the frontmost app, and never carry .sound (AC-07/AC-09/AC-11, review round 2 R2-F1)")
