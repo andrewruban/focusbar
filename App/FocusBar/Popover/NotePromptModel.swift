@@ -148,9 +148,13 @@ final class NotePromptModel {
     /// `LaunchRestoreBoundaryOrderingTests.concurrentLaunchEstablishmentsEstablishTheBoundaryOnce`.
     ///
     /// So: **production must establish the boundary through ONE model.**
-    /// `AppDelegate.applicationDidFinishLaunching` builds it and threads that instance into both
-    /// `makeLaunchRestoreTask` and `completeLaunchWiring`. If you add a third establishment path,
-    /// give it that same instance — do not build another model over the same store.
+    /// `AppComposition.makeLaunchRestoreTask` is the sole constructor (review round 6, R6-F2,
+    /// correcting this paragraph): it builds the model and returns it as `LaunchRestore.notePrompt`.
+    /// `AppDelegate.applicationDidFinishLaunching` then threads that SAME instance into
+    /// `completeLaunchWiring`, which now takes the whole `LaunchRestore` value rather than a loose,
+    /// defaulted `notePrompt:` — so there is no argument to omit that would silently rebuild a
+    /// second model. If you add a third establishment path, give it that same instance — do not
+    /// build another model over the same store.
     func establishBoundaryIfNeeded() async {
         if let inFlight = boundaryEstablishment {
             await inFlight.value

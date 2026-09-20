@@ -1162,15 +1162,21 @@ struct CompositionSettingsWiringTests {
 
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
         let launch = try #require(AppComposition.resolveLaunchStores(controller: controller, url: url))
-        let restoreTask = Task { @MainActor in await launch.coordinator.restore() }
+        let boundaryStore = FakeNotePromptBoundaryStoring()
+        // completeLaunchWiring now takes the whole LaunchRestore (review round 6, R6-F2) — there is
+        // no loose restoreTask:/notePrompt: pair a caller could build separately or omit.
+        let launchRestore = AppComposition.makeLaunchRestoreTask(
+            coordinator: launch.coordinator, sessionStore: launch.stores.session,
+            enrichmentStore: launch.stores.enrichment, notePromptBoundaryStore: boundaryStore
+        )
 
         let tail = await AppComposition.completeLaunchWiring(
             controller: controller, menuBar: menuBar, store: launch.stores.session,
             settingsStore: launch.stores.settings, storeIsDurable: launch.resolved.isDurable,
-            coordinator: launch.coordinator, restoreTask: restoreTask,
+            coordinator: launch.coordinator, launchRestore: launchRestore,
             // review round 4, R4-F10: without this, this test wrote the boundary keys into the
             // SHIPPED app's own `com.focusbar.app` defaults, which the real app then read.
-            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
+            notePromptBoundaryStore: boundaryStore
         )
         defer { tail.settingsWindowController.window?.close() }
 
@@ -1450,6 +1456,39 @@ struct LaunchRestoreBoundaryOrderingTests {
             boundaryStore.notePromptBoundarySessionID != reconciled.id,
             "the focus reconciled during restore must NOT be inside the boundary — AC-08 requires it stay eligible for the note prompt"
         )
+    }
+
+    /// `makeLaunchRestoreTask` used to take a SECOND, optional `coordinatorForNotePrompt` parameter
+    /// alongside its own non-optional `coordinator:` — every call site (production included) passed
+    /// the same value to both, but both test call sites above omit the optional one, so production's
+    /// shape (a note-prompt model that actually routes writes through the coordinator, counting
+    /// failures for AC-10) ran in no test at all. Now that the note-prompt model is built from the
+    /// one `coordinator:` parameter directly (review round 6, R6-F4), this drives a write through
+    /// `makeLaunchRestoreTask(...).notePrompt` and proves it reaches the coordinator, not a
+    /// coordinator-less model that would silently swallow the failure.
+    @Test("makeLaunchRestoreTask's note-prompt model routes writes through the SAME coordinator, counting a failure (AC-10, review round 6 R6-F4)")
+    func noteModelFromMakeLaunchRestoreTaskRoutesThroughTheCoordinator() async throws {
+        let session = FocusSession(
+            id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero, title: "x"
+        )
+        let sessionStore = SpySessionStoring()
+        await sessionStore.setStubbedHistory(HistoryLoadResult(sessions: [session], hadDamagedRecords: false))
+        let enrichmentStore = ThrowingNotePromptEnrichmentStoring()
+        let coordinator = SessionPersistenceCoordinator(store: sessionStore, enrichmentStore: enrichmentStore)
+
+        let launchRestore = AppComposition.makeLaunchRestoreTask(
+            coordinator: coordinator, sessionStore: sessionStore, enrichmentStore: enrichmentStore,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
+        )
+        await launchRestore.task.value
+        await launchRestore.notePrompt.refresh()
+        await launchRestore.notePrompt.submit("wrote the report")
+
+        #expect(
+            coordinator.consecutiveEnrichmentWriteFailures == 1,
+            "a note-attach write that throws must be counted by the coordinator — a nil-coordinator model would silently swallow it with the gate green"
+        )
+        #expect(coordinator.pendingNotice == .enrichmentWriteFailure)
     }
 }
 
