@@ -385,6 +385,65 @@ struct SessionPersistenceCoordinatorChainedIntentTests {
         )
     }
 
+    /// `restore()`'s own `inheritedIntentToRecordAcrossReconcile` branch is DEAD in production
+    /// (its own doc: a genuine relaunch always gets a brand-new `SessionController`, so
+    /// `controller.inheritedIntentToRecord` is unconditionally `nil` there) — the reconcile path
+    /// where a chained intent is actually live is wake, where the process (and `controller`) never
+    /// goes away. Both `restore()`'s and `performWakeRealignment()`'s copies of the
+    /// `chainedThrowing { performTitleWrite(...) }` block were, until now, executed by NO test —
+    /// `chainedFocusPersistsInheritedIntentOntoItsOwnRecord` above drives the LIVE call site only
+    /// (review round 6, R6-F6). This drives the chained focus's completion through
+    /// `coordinator.realignAfterWake()` instead of `controller.tick()`, so the write comes from the
+    /// reconcile branch `66a414a` wrapped in `chainedThrowing` per R5-F5 — reverting that wrap, or
+    /// deleting the branch outright, must turn this red.
+    @Test("a chained focus completed during a WAKE reconcile still persists its inherited intent onto its own record (AC-14, review round 6 R6-F6)")
+    func chainedFocusCompletedAtWakePersistsInheritedIntentOntoItsOwnRecord() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        controller.applyCommittedSettings(makeCommitted(autoStartEnabled: true), isLaunchSeed: true)
+        let store = SpySessionStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+        await coordinator.restore() // fresh install: sets hasCompletedRestore, required by realignAfterWake
+
+        controller.start(focusDuration: .seconds(1), title: "write the report")
+        clock.advance(by: .seconds(1))
+        controller.tick() // focus completes; auto-start chains straight into the break
+        try await Task.sleep(for: .milliseconds(30))
+        clock.advance(by: .seconds(1))
+        controller.tick() // break completes; auto-start chains into the next (chained) focus
+        try await Task.sleep(for: .milliseconds(30))
+
+        guard case .focus = controller.state else {
+            Issue.record("expected the chained focus to be running, got \(controller.state)")
+            return
+        }
+        // `inheritedIntentToRecord` is valid only for the synchronous callback of the transition
+        // that completes a chained focus (its own doc) — it is nil right now, and only becomes
+        // "write the report" once wake's `reconcile()` below discovers the chained focus itself
+        // completed. `inheritedIntent` (the carried-forward value feeding it) is private, so there
+        // is nothing else to assert here before wake runs.
+
+        // The lid closes right after the chained focus starts — the disk holds exactly that state.
+        await store.setStubbedSnapshot(controller.snapshot())
+        // ...and reopens once the chained focus's own duration has fully elapsed, so wake's
+        // reconcile (not a `tick()`) is what completes it — the process, and `controller`, never
+        // went away, unlike a relaunch.
+        clock.advance(by: .seconds(1))
+        await coordinator.realignAfterWake()
+
+        let recorded = await store.recordedSessions
+        #expect(recorded.count == 2, "the manual focus and the wake-completed chained focus each record their own session — a break emits no FocusSession")
+        let chainedSession = recorded[1].0
+        #expect(chainedSession.title == nil, "sanity: the engine itself clears the chained session's own title")
+
+        let updatedTitles = await store.updatedTitles
+        #expect(
+            updatedTitles.contains { $0.0 == "write the report" && $0.1 == chainedSession.id },
+            "AC-14 must hold on the wake reconcile path too, not only the live one — a chained focus discovered complete at wake still needs its inherited intent persisted onto its own record"
+        )
+    }
+
     @Test("a failed title-persist write is counted on the session failure counter, not silently swallowed (review round 3, R3-F8/S2-F1)")
     func failedTitlePersistIsCounted() async throws {
         let clock = TestClock()

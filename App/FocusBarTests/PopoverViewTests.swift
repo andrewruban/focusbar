@@ -244,6 +244,29 @@ struct NotePromptViewTextSurvivalTests {
     // discoverable `NSButton` headlessly (only the `.borderless` Skip does). If a future SwiftUI
     // release makes it discoverable, `findAllButtons(in:)` on this view will return 2 instead of 1 —
     // at which point click the real Save button and close the debt.
+
+    /// The other half of AC-12's "type up to 200 characters OR skip it in one action" — round 6,
+    /// R6-F7 (§11's debt named only Save; Skip and `PopoverView`'s own `onSubmit`/`onSkip` closures
+    /// were pinned by nothing, so deleting Skip, or swapping the two closures at the `PopoverView`
+    /// call site, shipped green). Drives a REAL `performClick(nil)` on the hosted button, the same
+    /// technique `SettingsViewTests` uses, not a bare closure invocation. Also arms the debt's own
+    /// exit condition: `findAllButtons` returning exactly 1 here is what makes Save's absence
+    /// legible rather than a silent miscount.
+    @Test("the hosted Skip button is genuinely wired to onSkip — a real performClick, not a closure invoked by the test itself")
+    func hostedSkipButtonInvokesOnSkip() throws {
+        let session = FocusSession(id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero, title: "deep-work block")
+        var skipped = false
+        let hostingView = NSHostingView(rootView: NotePromptView(
+            session: session, onSubmit: { _ in }, onSkip: { skipped = true }
+        ))
+        hostingView.layout()
+
+        let buttons = findAllButtons(in: hostingView)
+        #expect(buttons.count == 1, "sanity, and the debt's own exit condition (sad.md §11): only Skip bridges to a discoverable NSButton — 2 here means Save started bridging too and the debt can be closed")
+        buttons[0].performClick(nil)
+
+        #expect(skipped, "the rendered Skip button must actually invoke the onSkip closure it was given, not merely exist")
+    }
 }
 
 /// review F2 (AC-01/AC-14): the running focus's typed-or-inherited intent must actually render in
@@ -341,6 +364,49 @@ struct PopoverViewNotePromptTests {
         let heightWithEmptyModel = withEmptyModel.fittingSize.height
 
         #expect(heightWithEmptyModel == baseline)
+    }
+
+    /// `PopoverView.body`'s `NotePromptView(session:onSubmit:onSkip:)` call was pinned by nothing
+    /// (review round 6, R6-F7): no test constructed `PopoverView` itself with a pending prompt and
+    /// drove a REAL click through it — only `NotePromptModel.skip()` directly, or `NotePromptView`'s
+    /// own `onSkip` as a bare closure (`hostedSkipButtonInvokesOnSkip` above). Deleting the whole
+    /// `if let notePrompt, let session = notePrompt.pendingSession { NotePromptView(...) }` block,
+    /// or wiring `onSkip` to a no-op, both left the gate green until this. (`onSkip`'s own type,
+    /// `() -> Void`, has no access to the typed note text, so this cannot additionally distinguish
+    /// `skip()` from a same-call-site `submit("")` — those two are genuinely behaviourally identical
+    /// for an untyped note; NOT claiming otherwise here, unlike an earlier draft of this test.)
+    @Test("clicking the popover's real hosted Skip button reaches the note-prompt model and clears the pending slot (AC-12, review round 6 R6-F7)")
+    func hostedSkipButtonThroughPopoverViewReachesTheModel() async throws {
+        let controller = SessionController(clock: TestClock())
+        let sessionStore = SpySessionStoring()
+        let session = FocusSession(id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero, title: "deep work")
+        await sessionStore.setStubbedHistory(HistoryLoadResult(sessions: [session], hadDamagedRecords: false))
+        let enrichmentStore = FakeNotePromptEnrichmentStoring()
+        let notePromptModel = NotePromptModel(
+            sessionStore: sessionStore, enrichmentStore: enrichmentStore,
+            boundaryStore: FakeNotePromptBoundaryStoring()
+        )
+        await notePromptModel.refresh()
+        #expect(notePromptModel.pendingSession?.id == session.id, "sanity")
+
+        let hostingView = NSHostingView(rootView: PopoverView(controller: controller, notePrompt: notePromptModel))
+        hostingView.layout()
+
+        let noteButtons = findAllButtons(in: hostingView).filter { $0.title.isEmpty }
+        // NotePromptView's own suite already pins that exactly one button (Skip) bridges from
+        // WITHIN that view; PopoverView's tree adds its own chrome around it, so this locates the
+        // one whose title is empty (SwiftUI Buttons never set AppKit's `.title`, per
+        // findAllButtons's own doc) among however many PopoverView itself renders here — a pending
+        // note prompt is the only content on screen for this controller (idle, no settings/history
+        // chrome), so it must be exactly one.
+        #expect(noteButtons.count == 1, "sanity: exactly the note prompt's Skip button should be findable")
+        noteButtons[0].performClick(nil)
+
+        await eventually { notePromptModel.pendingSession == nil }
+        #expect(notePromptModel.pendingSession == nil, "clicking the rendered Skip button must reach the model and clear the pending slot — a deleted or no-op wiring would leave this stuck")
+
+        let attached = await enrichmentStore.attachedNotes
+        #expect(attached.first?.1 == nil, "sanity: a skip (as opposed to a submit) resolves with no note text")
     }
 }
 

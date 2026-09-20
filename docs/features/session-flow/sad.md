@@ -597,16 +597,28 @@ re-deferred):**
 - The single-slot, oldest-first note-prompt queue (spec AC-12) can lag behind reality if the Engineer
   goes several days without opening the popover — acceptable, since notes are explicitly low-friction
   and skippable, not a guaranteed capture mechanism.
-- **The note prompt's Save button is wired by no test** (review round 5, R5-F4). `NotePromptView`'s
-  Save is `.borderedProminent`, which does not bridge to a discoverable `NSButton` in a headless
-  `NSHostingView` — only the `.borderless` Skip does. Measured: deleting the entire `Button("Save")`
-  leaves the **full app bundle green**. Round 4 shipped a test over this gap that invoked its own
-  `onSubmit` and asserted the value it had just written; round 5 deleted it rather than keep a test
-  that cannot fail. What IS covered: the field's two-way binding
+- **The note prompt's Save button is wired by no test; Skip's own headless coverage was added round 6**
+  (review round 5, R5-F4; round 6, R6-F7). `NotePromptView`'s Save is `.borderedProminent`, which does
+  not bridge to a discoverable `NSButton` in a headless `NSHostingView` — only the `.borderless` Skip
+  does. Measured: deleting the entire `Button("Save")` leaves the **full app bundle green**. Round 4
+  shipped a test over this gap that invoked its own `onSubmit` and asserted the value it had just
+  written; round 5 deleted it rather than keep a test that cannot fail. Round 5 also left Skip and
+  `PopoverView`'s own `onSubmit`/`onSkip` closures pinned by nothing — deleting Skip, or swapping the
+  closures at the `PopoverView` call site, shipped green (R6-F7). Round 6 closed the Skip half: a real
+  `performClick(nil)` on the hosted button proves `NotePromptView`'s own wiring
+  (`NotePromptViewTextSurvivalTests.hostedSkipButtonInvokesOnSkip`), and a second test constructs
+  `PopoverView` itself with a pending prompt and clicks the button IT renders
+  (`PopoverViewNotePromptTests.hostedSkipButtonThroughPopoverViewReachesTheModel`) — both
+  mutation-verified: severing `onSkip`'s wiring turns both red. That second test cannot additionally
+  prove the closures were not swapped with `submit`'s: `onSkip`'s own type, `() -> Void`, has no access
+  to the typed note text, so a swap that routes Skip's click into `submit("")` is behaviourally
+  identical to `skip()` for an untyped note — a genuine equivalence at this call site, not a test gap.
+  What remains uncovered is Save alone: the field's two-way binding
   (`NotePromptViewTextSurvivalTests.hostedNoteFieldIsGenuinelyBound`) and every failed-save branch at
-  the model layer (`NotePromptModelTests`). Exit condition: if a SwiftUI release makes the button
-  discoverable, `findAllButtons(in:)` on that view returns 2 instead of 1 — click the real button and
-  close this. Owner: Andrii R.
+  the model layer (`NotePromptModelTests`) are covered, but no test clicks a real Save button because
+  none is headlessly discoverable. Exit condition: if a SwiftUI release makes the button discoverable,
+  `findAllButtons(in:)` on that view returns 2 instead of 1 — click the real button and close this.
+  Owner: Andrii R.
 - **The launch delegate's choice of `makeLaunchRestoreTask` is unreachable by the app-bundle suite**
   (review round 5, R5-F13). `AppDelegate.applicationDidFinishLaunching` is skipped wholesale under
   `isRunningUnitTests`, so replacing its call with a bare `Task { await coordinator.restore() }`
