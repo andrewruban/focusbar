@@ -285,7 +285,11 @@ struct NotePromptViewTextSurvivalTests {
 
         let buttons = findAllButtons(in: hostingView)
         #expect(buttons.count == 1, "sanity, and the debt's own exit condition (sad.md §11): only Skip bridges to a discoverable NSButton — 2 here means Save started bridging too and the debt can be closed")
-        buttons[0].performClick(nil)
+        // `#require`, not `buttons[0]` (review round 7, R7-F8): with Skip deleted, indexing an empty
+        // array after the non-fatal `#expect` above crashed the test HOST — executed, the launch's
+        // summary read "0 tests … passed" and every other result from that launch was lost.
+        let skip = try #require(buttons.first)
+        skip.performClick(nil)
 
         #expect(skipped, "the rendered Skip button must actually invoke the onSkip closure it was given, not merely exist")
     }
@@ -414,15 +418,18 @@ struct PopoverViewNotePromptTests {
         let hostingView = NSHostingView(rootView: PopoverView(controller: controller, notePrompt: notePromptModel))
         hostingView.layout()
 
-        let noteButtons = findAllButtons(in: hostingView).filter { $0.title.isEmpty }
-        // NotePromptView's own suite already pins that exactly one button (Skip) bridges from
-        // WITHIN that view; PopoverView's tree adds its own chrome around it, so this locates the
-        // one whose title is empty (SwiftUI Buttons never set AppKit's `.title`, per
-        // findAllButtons's own doc) among however many PopoverView itself renders here — a pending
-        // note prompt is the only content on screen for this controller (idle, no settings/history
-        // chrome), so it must be exactly one.
-        #expect(noteButtons.count == 1, "sanity: exactly the note prompt's Skip button should be findable")
-        noteButtons[0].performClick(nil)
+        // Corrected (review round 7, R7-F7): this used to filter on `$0.title.isEmpty` — a no-op,
+        // since `findAllButtons`' own doc says no SwiftUI button sets AppKit's `.title` — and claim
+        // the note prompt was "the only content on screen". It is not: the controller is idle, so
+        // `PopoverView.body` renders `focusPicker` below the prompt too. What holds, and is
+        // asserted, is that exactly one button in this whole tree bridges to a discoverable
+        // `NSButton`: the picker's buttons do not, for the same bridging limit `sad.md` §11 records
+        // for Save. If that ever changes, this count moves and the test says so.
+        let noteButtons = findAllButtons(in: hostingView)
+        #expect(noteButtons.count == 1, "sanity: exactly one discoverable button in this tree — the note prompt's Skip. More means another control started bridging and this test can no longer tell which one it clicks")
+        // `#require`, not `[0]` — see `hostedSkipButtonInvokesOnSkip` (R7-F8).
+        let skip = try #require(noteButtons.first)
+        skip.performClick(nil)
 
         await eventually { notePromptModel.pendingSession == nil }
         #expect(notePromptModel.pendingSession == nil, "clicking the rendered Skip button must reach the model and clear the pending slot — a deleted or no-op wiring would leave this stuck")

@@ -376,7 +376,8 @@ struct SessionStoreTests {
 
 /// Review round 4, R4-F3. `SessionStore.updateSessionTitle` is the real adapter behind AC-14's
 /// persisted chained intent, and it was executed by NO test: every existing exercise of that path
-/// used `SpySessionStoring` in the app bundle, and the port carries a default no-op extension, so
+/// used `SpySessionStoring` in the app bundle, and the port then carried a default no-op extension
+/// (removed in this same round, R4-F3 — it is gone from `public extension SessionStoring`), so
 /// replacing this adapter's body with `{}` left the entire gate green. Round 3's R3-F1 asked for
 /// exactly these three behaviours and only its app-layer half was written.
 @Suite("SessionStore.updateSessionTitle (AC-14, review round 4 R4-F3)")

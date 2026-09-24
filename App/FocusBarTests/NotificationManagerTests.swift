@@ -251,6 +251,13 @@ struct NotificationManagerTests {
         // identical reason: two independent instances share the scheduler but no one-shot state, so
         // the control requesting proves the window was long enough without the chained sut's own
         // assertion being able to hide behind it.
+        //
+        // PREMISE (stated in review round 7, R7-F8 — round 6 wrote "proves" without it): the
+        // control's request proves the sut's Task has already run only because both are main-actor
+        // Tasks created in this order from the same context at the same priority, which the main
+        // executor starts FIFO, and a regressed sut would take the same path to the request the
+        // control does. `NotificationManager`'s `observationGeneration` doc declines to rely on that
+        // start order for production correctness; this test relies on it deliberately, and says so.
         let controlFake = FakeUserNotificationCentering()
         let controlSut = NotificationManager(center: controlFake)
         controlSut.observe(.focus(remaining: .seconds(1500)), nil, .command)

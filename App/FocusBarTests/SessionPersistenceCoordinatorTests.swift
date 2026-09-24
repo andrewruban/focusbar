@@ -641,8 +641,11 @@ struct SessionPersistenceCoordinatorEnrichmentDurabilityTests {
         #expect(coordinator.consecutiveEnrichmentWriteFailures == 1)
         await coordinator.refreshPendingNotice()
         #expect(coordinator.pendingNotice == .enrichmentWriteFailure)
-        // Pinned (review round 6, R6-F13) — mirrors .settingsWriteFailure's own copy assertion
-        // above. Two doc comments quote this string verbatim (docs/user-guide/notifications.md,
+        // Pinned verbatim (review round 6, R6-F13). Corrected round 7 (R7-F7): this used to say it
+        // "mirrors .settingsWriteFailure's own copy assertion above" — there is none above, and the
+        // nearest one, `NoticeBannerViewTests.writeFailureCopyNamesSessionAndDiffersFromSettingsFailure`,
+        // checks what the settings copy SAYS, not its exact text. Verbatim is deliberate here:
+        // two doc comments quote this string verbatim (docs/user-guide/notifications.md,
         // NotePromptModel.attachNote), and neither was pinned by any test: rewording it left both
         // stale with the gate green, which is exactly what happened to R5-F8's fix.
         #expect(

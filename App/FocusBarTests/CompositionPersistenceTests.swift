@@ -1350,9 +1350,12 @@ final class CountingNotePromptBoundaryStoring: NotePromptBoundaryStoring {
 }
 
 /// A session store whose `loadHistory()` genuinely suspends, so a second caller reaching the
-/// boundary guard DURING the first caller's history read is scheduled rather than hypothetical —
-/// the exact interleaving `applicationDidFinishLaunching` produces between `makeLaunchRestoreTask`'s
-/// Task and the sibling Task that reaches `wirePersistence`.
+/// boundary guard DURING the first caller's history read is scheduled rather than hypothetical.
+/// Not "the exact interleaving `applicationDidFinishLaunching` produces" (corrected, review round 7,
+/// R7-F7 — R6-F15 corrected the using test's comment and left this one): the test using it reaches
+/// the guard through `completeLaunchWiring` BEFORE `makeLaunchRestoreTask`'s Task is scheduled, the
+/// mirror image of production's order. See
+/// `LaunchRestoreBoundaryOrderingTests.concurrentLaunchEstablishmentsEstablishTheBoundaryOnce`.
 actor SuspendingHistorySessionStoring: SessionStoring {
     func updateSessionTitle(_ title: String, for sessionID: UUID) async throws {}
 

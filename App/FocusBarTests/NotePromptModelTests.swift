@@ -89,9 +89,22 @@ actor ThrowingNotePromptEnrichmentStoring: SessionEnrichmentStoring {
     /// the adapter `loadHistoryReturnsOldestFirst` (`Packages/FocusData/Tests/FocusDataTests/SessionStoreTests.swift`)
     /// pins at its own layer — so the two rows meet and reverting either one is caught by something
     /// (review round 6, R6-F1).
+    ///
+    /// Genuinely on-disk, and on the SHIPPED schema, since review round 7 (R7-F8): round 6's version
+    /// was named "on-disk" but built `makeTestContainer()` — `isStoredInMemoryOnly: true`, and
+    /// `SchemaV2` where production opens `SchemaV3`. It now opens the store through
+    /// `AppComposition.makeStoreContainer(url:)`, the same constructor the app launches with, at a
+    /// scratch file URL. (The ordering itself discriminated either way — reversing the adapter's
+    /// sort turned the old version red too; this corrects the claim, not a coverage hole.)
     @Test("over a real on-disk SessionStore, refresh() offers the oldest unnoted focus first (AC-12)")
     func realSessionStoreOffersTheOldestUnnotedFirst() async throws {
-        let container = try makeTestContainer()
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("focusbar-noteprompt-ordering-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let resolved = try AppComposition.makeStoreContainer(url: dir.appendingPathComponent("store.sqlite"))
+        try #require(resolved.isDurable, "sanity: a writable scratch URL must open on disk, not fall back to memory — otherwise this is not the test its name says")
+        let container = resolved.container
         let context = ModelContext(container)
         let older = UUID()
         let newer = UUID()
