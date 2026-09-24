@@ -89,6 +89,28 @@ struct PopoverViewTests {
         #expect(controller.state == .focus(remaining: .seconds(3000)))
     }
 
+    /// AC-01's title, through the popover's own `onStart` closure (review round 7, R7-F3). That
+    /// closure is the only UI route from the picker to `controller.start`, and the one test that went
+    /// through it (above) passes `nil` as the title — so changing the closure to
+    /// `controller.start(focusDuration: duration, title: nil)` left the whole app bundle green
+    /// (mutation B01, executed), silently dropping the focus's name, and with it the recent-task
+    /// record (AC-04) and chained-intent inheritance (AC-14). The picker's own `@State` model is not
+    /// reachable from a test, so this drives the closure the picker calls with the title the
+    /// picker would pass.
+    @Test("the popover's start action carries the typed title through to the running focus (AC-01, R7-F3)")
+    func popoverStartActionCarriesTheTitle() {
+        let controller = SessionController(clock: TestClock())
+        let popover = PopoverView(controller: controller)
+
+        popover.focusPicker.onStart(.seconds(1500), "write the report")
+
+        #expect(controller.state == .focus(remaining: .seconds(1500)), "sanity: the start itself happened")
+        #expect(
+            controller.displayedIntent == "write the report",
+            "the title typed into the picker must reach the running focus — nil here means PopoverView's onStart dropped it on the way to controller.start"
+        )
+    }
+
     @Test("with no rhythm ever seeded, the stored-duration action is absent rather than showing a bogus value")
     func noSeedMeansNoStoredDurationAction() {
         let controller = SessionController(clock: TestClock())

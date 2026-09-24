@@ -100,6 +100,61 @@ struct NotificationManagerStalenessTests {
         }
     }
 
+    /// The two overtime actions' dispatch (review round 7, R7-F4). Until round 7 only
+    /// `startNextActionIdentifier` was ever passed to `handleTappedAction` in any test; swapping the
+    /// Finish and Convert-to-Break cases' commands left the whole app bundle green (mutations B07 /
+    /// B07d, executed). AC-07: "tapping an action issues the same command the equivalent popover
+    /// button would". With auto-start off the two commands land in DIFFERENT states, which is what
+    /// lets each test tell its own command from the other one.
+    private func overtimeWithActionableNotification() async throws -> (SessionController, NotificationManager, String) {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        controller.applyCommittedSettings(
+            AppSettings(
+                focusDuration: .seconds(1), shortBreakDuration: .seconds(300), longBreakDuration: .seconds(900),
+                focusesBeforeLongBreak: 4, overtimeEnabled: true, autoStartEnabled: false
+            ),
+            isLaunchSeed: true
+        )
+        controller.start(focusDuration: .seconds(1), title: nil)
+        clock.advance(by: .seconds(1))
+        controller.tick()
+        guard case .overtime = controller.state else {
+            Issue.record("sanity: overtimeEnabled must carry the finished focus into .overtime, got \(controller.state)")
+            throw CancellationError()
+        }
+
+        let sut = NotificationManager(center: FakeUserNotificationCentering())
+        sut.controller = controller
+        await sut.handleLiveCompletion(resultingState: controller.state)
+        let notificationID = try #require(sut.currentActionableNotificationID, "sanity: an overtime notification must be actionable")
+        return (controller, sut, notificationID)
+    }
+
+    @Test("tapping Finish on an overtime notification issues finishOvertime() — with auto-start off, the next segment awaits (AC-07, R7-F4)")
+    func tappingFinishIssuesFinishOvertime() async throws {
+        let (controller, sut, notificationID) = try await overtimeWithActionableNotification()
+
+        sut.handleTappedAction(notificationID: notificationID, actionIdentifier: NotificationManager.finishOvertimeActionIdentifier)
+
+        #expect(
+            controller.state == .awaitingNext(next: .shortBreak),
+            "Finish must issue finishOvertime() — with auto-start off that awaits the next segment; a running break means the tap issued convertToBreak() instead"
+        )
+    }
+
+    @Test("tapping Convert to Break on an overtime notification issues convertToBreak() — the break starts running (AC-07, R7-F4)")
+    func tappingConvertToBreakIssuesConvertToBreak() async throws {
+        let (controller, sut, notificationID) = try await overtimeWithActionableNotification()
+
+        sut.handleTappedAction(notificationID: notificationID, actionIdentifier: NotificationManager.convertToBreakActionIdentifier)
+
+        guard case .breakRunning(.shortBreak, _) = controller.state else {
+            Issue.record("Convert to Break must issue convertToBreak(), landing in a running short break; got \(controller.state) — .awaitingNext means the tap issued finishOvertime() instead")
+            return
+        }
+    }
+
     @Test("tapping a STALE notification (superseded by a later transition of any origin) is a no-op — no command issued (AC-09)")
     func tappingStaleNotificationIsANoOp() async throws {
         let clock = TestClock()
