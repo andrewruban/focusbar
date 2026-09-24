@@ -128,7 +128,14 @@ C4Context
 ## 4. Solution strategy
 
 **Target surface:** `desktop-app` only — this feature adds UI, persistence, and system-integration
-entirely inside the existing FocusBar app; it introduces no new public contract or library surface.
+entirely inside the existing FocusBar app; it introduces no new external interface (no process or
+consumer outside this repo talks to it). **Corrected (review round 7, R7-F7):** this sentence used to
+read "no new public contract or library surface", the same over-broad claim R6-F11 corrected in
+`contracts/api-sync-report.md` and rounds 3/5 corrected in §5 and ADR-0002. `FocusCore` is a library
+package, and this feature does extend its public surface — a new `SessionStoring` requirement,
+`updateSessionTitle(_:for:)`, and a new public `PendingNotice` case, `.enrichmentWriteFailure`. §5's
+Correction is canonical for both. (`_audit/data-model-2026-09-17.md` quotes the old wording; it is a
+dated audit record and is left as written.)
 The app's underlying native SwiftUI+AppKit choice is inherited from the project's foundational
 architecture (`docs/adr/0002`, `docs/adr/0004`) and is not reconsidered here — no legitimate
 alternative exists for this feature to weigh, so no new UI-architecture ADR is spawned for it.
@@ -355,8 +362,13 @@ already been superseded by the time delivery is prepared — `NotificationManage
 sees `!isCurrentGeneration` — the request is downgraded to informational, no action buttons, the same
 shape Flow J below describes for the auto-start-already-chained case. Delivering buttons
 `handleTappedAction` is guaranteed to reject (Flow 2's own no-op) was judged a worse outcome than
-simply saying so. Both informational triggers converge on the same `makeRequest`/`informationalRequest`
-copy; this note exists so a reader of this flow finds the second one, rather than only Flow J.
+simply saying so. Both informational triggers share the informational CATEGORY (no action
+buttons), not the copy: `informationalRequest(like:)` keeps the superseded actionable request's own
+title and body and swaps only its category, while Flow J's text comes from `makeRequest`'s
+`.focus`/`.breakRunning` branches. So a superseded notification can read, say, "Ready for a break."
+with no button under it. (Corrected, review round 7, R7-F7 — this sentence said the two "converge on
+the same … copy".) This note exists so a reader of this flow finds the second path, rather than only
+Flow J.
 
 ### Flow 2 (US-03): stale notification action is a no-op (AC-09)
 
@@ -633,9 +645,27 @@ re-deferred):**
   (review round 5, R5-F13). `AppDelegate.applicationDidFinishLaunching` is skipped wholesale under
   `isRunningUnitTests`, so replacing its call with a bare `Task { await coordinator.restore() }`
   leaves the gate green. The ordering *inside* `makeLaunchRestoreTask` is pinned
-  (`LaunchRestoreBoundaryOrderingTests`), and the rest of the delegate's tail is covered via
-  `completeLaunchWiring`; it is only the delegate's one-line choice that nothing observes. Same class
-  as the residuals `resolveLaunchStores` already records for itself. Owner: Andrii R.
+  (`LaunchRestoreBoundaryOrderingTests`). The delegate's tail is `completeLaunchWiring`, which two
+  tests call directly (`completeLaunchWiringMenuTargetOpensTheSameWindowController`,
+  `concurrentLaunchEstablishmentsEstablishTheBoundaryOnce`), and since review round 7 (R7-F1/R7-F2)
+  every argument the delegate passes on that path — to `makeLaunchRestoreTask`,
+  `completeLaunchWiring`, `wirePersistence`, `makePersistence` — is required, so dropping one is a
+  compile error rather than a silent fallback. What remains unobservable is the delegate's choice of
+  WHICH function to call, not what it passes. Corrected: round 6's version said the rest of the tail
+  was "covered via `completeLaunchWiring`" while `wirePersistence`, one hop below, still took
+  defaulted `notePrompt:`/`restoreTask:`/`coordinator:` optionals that a one-argument deletion
+  silently replaced (mutation-proven, round 7). Same class as the residuals `resolveLaunchStores`
+  already records for itself. Owner: Andrii R.
+- **`PopoverView`'s persistence-side properties are optional, and the two production content swaps
+  are their only production supplier** (found during the R7-F2 fix, not yet fixed). `persistence`,
+  `notePrompt`, `enrichmentStore` and `onOpenSettings` are optional by design — `makeMenuBar` builds a
+  persistence-unaware popover first, and ~30 tests build partial ones — so omitting `notePrompt:` or
+  `enrichmentStore:` from a `setPopoverContent(PopoverView(...))` call inside `wirePersistence`
+  compiles, and would silently drop the note prompt or autocomplete. The same silent-revert class
+  R7-F1/R7-F2 closed one level up; not closed here because doing it means redesigning `PopoverView`'s
+  initialiser (e.g. a separate persistence-aware initialiser with every input required), which is
+  outside what round 7 approved. Exit condition: the two `wirePersistence` swaps go through an
+  initialiser where omitting either argument is a compile error. Owner: Andrii R.
 - **`declinedPermissionGuidanceRenders` has a 2 pt measurement window** (review round 5, R5-F3). The
   guidance string cannot be asserted directly: measured twice over, a static SwiftUI `Text` is
   invisible both to `NSTextField` discovery and to the AppKit accessibility tree (which exposes only

@@ -16,7 +16,9 @@ conflating the (true) `TimerEngine` claim above with the whole `Packages/FocusCo
 It is false at that broader scope: this feature adds `SessionStoring.updateSessionTitle(_:for:)` —
 a new requirement on `FocusCore`'s public `SessionStoring` protocol — and a new public
 `PendingNotice` case, `.enrichmentWriteFailure` (`git show e9f07ab7` has 8 cases; the shipped port
-has 9). Both are narrow, internal-to-the-app-target extensions of an existing port, not the kind of
+has 9). Both are narrow, in-repo-only extensions of an existing port — every conformer and consumer
+lives in this repo, though both are `public` API of the `FocusCore` package, not of the app target
+(corrected, review round 7, R7-F7: this read "internal-to-the-app-target") — not the kind of
 external interface this report's skip decision is about — `sad.md` §5's Correction is canonical for
 the extension itself. Rounds 3 and 5 corrected the same over-broad claim in `sad.md` §5 and
 ADR-0002; this is the fourth site the claim survived at, because it is the one artifact actually

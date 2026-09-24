@@ -111,10 +111,10 @@ are actually cleared.
   Learned expensively on `session-flow`: for three review rounds running, the fix for one round's
   "comment asserts something the code disproves" finding introduced a fresh instance of the same
   class — round 5's fix for a false ⌘Q-safety comment left a second false sentence three lines below
-  it; round 6's fix for a non-existent banner-copy claim added a new false claim about note storage to
-  the very paragraph it corrected. Both happened because the fix touched the code or the one sentence
-  a reviewer had cited, without re-reading the rest of the symbol's doc or checking who else quotes it
-  — and because a batch of doc corrections landed *before* a later batch changed the code those docs
-  described, not after. When a fix rewrites a doc claim, hold it to the same standard as code: state
+  it; round 5's fix for a non-existent banner-copy claim added a new false claim about note storage
+  to the very paragraph it corrected (both found in round 6: R6-F9, R6-F10). Both happened because
+  the fix touched the code or the one sentence a reviewer had cited, without re-reading the rest of
+  the symbol's doc or checking who else quotes it — and because a batch of doc corrections landed
+  *before* a later batch changed the code those docs described, not after. When a fix rewrites a doc claim, hold it to the same standard as code: state
   only what an executable assertion or a named call site can back, and prefer making a wrong value a
   compile error (a non-defaulted parameter, e.g.) over describing why it would be bad if wrong.

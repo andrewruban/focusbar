@@ -368,13 +368,21 @@ per-segment properties, and the rhythm change is still stated as applying only f
   "first N unresolved session ids" query on `SessionEnrichmentStoring`, or bound the scan to the
   most recent ~50 sessions. — owner: Andrii R, due: before this feature's next touch to
   `NotePromptModel` or `SessionEnrichmentStoring`.
-- [ ] `SessionPersistenceCoordinator.performEnrichmentWrite`'s nil-enrichment-store guard returns
-  success (not failure) when no enrichment store is configured — reinstates F9's "reports success on
-  a write that didn't happen" shape through a different door if a coordinator is ever built without
-  one (review round 2, R2-F17). Currently unreachable in production — `resolveLaunchStores` always
-  threads a real store. Default fix: return `false` from the guard, or make the coordinator's
-  `enrichmentStore` non-optional at the composition boundary. — owner: Andrii R, due: before any
-  future composition-root refactor touches `wirePersistence`'s `existingCoordinator` branch.
+- [x] ~~`SessionPersistenceCoordinator.performEnrichmentWrite`'s nil-enrichment-store guard returns
+  success when no enrichment store is configured~~ — **closed at the composition boundary (review
+  round 7, R7-F2), by this entry's own second default fix.** Filed round 2 as unreachable because
+  `resolveLaunchStores` "always threads a real store". Round 7 showed that premise rested on a
+  defaulted `enrichmentStore: … = nil` on `makePersistence`: deleting the one argument compiled, and
+  the gate stayed green because no test read enrichment behaviour through that coordinator — the same
+  "unreachable" judgement R4-F14 → R4-F3 below records turning out to be live. `makePersistence` now
+  takes `enrichmentStore` as a required, non-optional parameter (dropping it is `missing argument for
+  parameter 'enrichmentStore' in call`), and
+  `SessionFlowIntegrationTests.enrichmentStoreSharesOnePhysicalContainer` writes through
+  `resolveLaunchStores`' coordinator and reads the value back from disk (RED when that coordinator is
+  built over any other store). **Residual, stated:** `SessionPersistenceCoordinator.init` itself keeps
+  `enrichmentStore` optional — ~140 session-persistence test constructions rely on it — so the guard
+  is still reachable by constructing a coordinator directly. No production code does; only
+  `makePersistence` constructs one. — owner: Andrii R.
 - [x] ~~`SessionStoring.updateSessionTitle`'s **default no-op**~~ — **FIXED, and it was never the
   latent risk it was filed as (review round 4, R4-F14 → R4-F3).** Filed as a fourth "reports success
   on a write that didn't happen" door judged *unreachable in production* because `SessionStore`

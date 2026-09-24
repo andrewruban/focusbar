@@ -74,13 +74,17 @@ update are never prompted for. Only focuses completed from the update onward are
 otherwise your first popover after updating would queue one prompt per session in your whole
 history. There is no way to note a focus from before the update.
 
-If the store has fallen back to a non-durable mode, the popover shows a warning banner reading
-**"Your note, task name, or sound setting couldn't be saved."** Saving or skipping still closes the
-prompt so it isn't stuck on screen — but the note is discarded immediately either way. Nothing is
-stored, not even for this launch.
+If the store has fallen back to a non-durable mode, the popover warns you — but which warning you
+see first depends on what has happened since launch. At first the banner says your history couldn't
+be opened. As soon as FocusBar tries to save a note, a task name or a sound setting in that state,
+it switches to **"Your note, task name, or sound setting couldn't be saved."** Starting a focus with
+a task name is one such save, so if you did, that is the banner you will already see when the note
+prompt appears; if you didn't, you will see it right after you press Save or Skip. Saving or
+skipping still closes the prompt so it isn't stuck on screen — but the note is discarded immediately
+either way. Nothing is stored, not even for this launch.
 
-Note the banner tells you the write *failed*; it does not itself mention quitting. That is the
-signal to rely on: if you see it, treat anything you typed as unsaved.
+Neither banner mentions quitting. Treat either one as the signal: while you see it, anything you
+type is not being saved.
 
 ## See also
 

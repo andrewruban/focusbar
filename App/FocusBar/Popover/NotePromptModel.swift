@@ -238,10 +238,19 @@ final class NotePromptModel {
     /// counter — AC-12's "skip it in one action… skipping is permanent for that session" became
     /// unsatisfiable exactly when the Engineer could least afford a stuck modal.
     ///
-    /// Resolving in memory is honest here because the `.enrichmentWriteFailure` banner is already on
-    /// screen, reading **"Your note, task name, or sound setting couldn't be saved."** The Engineer
-    /// has therefore been told the write failed, and a prompt that refuses to close adds no
-    /// information to that — it only removes the one action AC-12 guarantees.
+    /// Resolving in memory is honest here because this very attempt raised the
+    /// `.enrichmentWriteFailure` banner, reading **"Your note, task name, or sound setting couldn't
+    /// be saved."**: `performEnrichmentWrite`'s durability guard calls
+    /// `offerNoticeCandidate(.enrichmentWriteFailure)` before returning `.storeNotDurable`, and that
+    /// notice outranks `.historyUnavailable` in `noticePriority`. The Engineer is therefore told the
+    /// write failed, and a prompt that refuses to close adds no information to that — it only
+    /// removes the one action AC-12 guarantees.
+    ///
+    /// Corrected (review round 7, R7-F7): this used to say the banner was "already on screen" when
+    /// the prompt was answered. Not necessarily: `markStoreNotDurable()` queues only
+    /// `.historyUnavailable`, so until some enrichment write is attempted — a titled focus start's
+    /// `.taskNameRecord` write is one — the banner showing is the history one. The enrichment
+    /// banner is raised by the attempt, not before it.
     ///
     /// Corrected (review round 5, R5-F8): this used to justify the branch by saying the banner tells
     /// the Engineer "this launch's writes will not survive quit". No banner says that. The copy
