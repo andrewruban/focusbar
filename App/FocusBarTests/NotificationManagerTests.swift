@@ -164,8 +164,20 @@ struct NotificationManagerTests {
         #expect(awaitingBreak?.actions.map(\.identifier) == [NotificationManager.startNextActionIdentifier])
     }
 
-    @Test("observe(_:_:_:) ignores a .command-origin transition (finishOvertime/convertToBreak are the Engineer's own action, not a segment boundary — AC-07's own carve-out)")
-    func observeIgnoresCommandOrigin() async throws {
+    /// Parameterised over the states the Engineer's commands actually PRODUCE (review round 8,
+    /// R8-F4): this used to drive `.overtime` only — a state neither Finish nor Convert to Break
+    /// lands in — so letting `.command` events in `.breakRunning` or `.awaitingNext` through passed
+    /// the full bundle (mutations M11c, M11d). `SessionFlowIntegrationTests.overtimeActionsDoNotNotifyAgain`
+    /// drives the two actions themselves through the real controller.
+    @Test(
+        "observe(_:_:_:) ignores a .command-origin transition (finishOvertime/convertToBreak are the Engineer's own action, not a segment boundary — AC-07's own carve-out)",
+        arguments: [
+            TimerState.overtime(elapsed: .zero),
+            .breakRunning(.shortBreak, remaining: .seconds(300)), // convertToBreak, startNext
+            .awaitingNext(next: .shortBreak),                    // finishOvertime, auto-start off
+        ]
+    )
+    func observeIgnoresCommandOrigin(state: TimerState) async throws {
         let fake = FakeUserNotificationCentering()
         let sut = NotificationManager(center: fake)
 
@@ -191,11 +203,11 @@ struct NotificationManagerTests {
         // for PRODUCTION correctness; a test may rely on it only where it says so. A regression that
         // also inserted its own delay on the `.command` path alone would outrun this barrier — as it
         // would any barrier-based negative assertion.
-        sut.observe(.overtime(elapsed: .zero), nil, .command)
+        sut.observe(state, nil, .command)
 
         let controlFake = FakeUserNotificationCentering()
         let controlSut = NotificationManager(center: controlFake)
-        controlSut.observe(.overtime(elapsed: .zero), nil, .timer)
+        controlSut.observe(state, nil, .timer)
 
         let controlDelivered = await eventually { controlFake.addedRequests.count == 1 }
         #expect(controlDelivered, "the control's .timer-origin event must have delivered — without it, the assertion below cannot distinguish 'ignored' from 'not yet run'. Saw \(controlFake.addedRequests.count)")

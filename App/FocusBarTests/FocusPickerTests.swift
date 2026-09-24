@@ -60,7 +60,7 @@ import FocusData
         let model = FocusPickerModel()
         model.customMinutes = "0"
         var started: Duration?
-        model.commit { started = $0 }
+        model.commit { duration, _ in started = duration }
         #expect(started == nil)
         #expect(model.errorMessage == FocusDurationValidator.errorMessage)
     }
@@ -70,7 +70,7 @@ import FocusData
         let model = FocusPickerModel()
         model.customMinutes = "0.1"
         var started: [Duration] = []
-        model.commit { started.append($0) }
+        model.commit { duration, _ in started.append(duration) }
         #expect(started == [.seconds(6)])
         #expect(model.errorMessage == nil)
     }
@@ -87,8 +87,47 @@ import FocusData
         let model = FocusPickerModel()
         model.errorMessage = FocusDurationValidator.errorMessage   // left over from a prior invalid custom entry
         var started: [Duration] = []
-        model.startQuickPick(.seconds(1500)) { started.append($0) }
+        model.startQuickPick(.seconds(1500)) { duration, _ in started.append(duration) }
         #expect(started == [.seconds(1500)])
         #expect(model.errorMessage == nil)
+    }
+
+    // AC-01's title is supplied by the MODEL, not by the view (review round 8, R8-F3). Each of
+    // `FocusPickerView.body`'s three start buttons used to call `onStart($0, model.titleOrNil)`
+    // itself; replacing any of them with `nil` passed the full bundle (mutations C-P1, C-P1b,
+    // executed round 8), because those buttons do not bridge to a clickable `NSButton` headlessly
+    // and every popover-level test injected its own title. The buttons now forward `onStart` whole,
+    // and these pin that the model fills the title in.
+
+    @Test("a valid custom-minutes commit hands the trimmed typed title to onStart (AC-01, R8-F3)")
+    func commitHandsTheTitleToOnStart() {
+        let model = FocusPickerModel()
+        model.customMinutes = "25"
+        model.title = "  write the report  "
+        var started: [(Duration, String?)] = []
+        model.commit { started.append(($0, $1)) }
+        #expect(started.count == 1)
+        #expect(started.first?.0 == .seconds(1500))
+        #expect(started.first?.1 == "write the report")
+    }
+
+    @Test("a quick-pick start hands the trimmed typed title to onStart (AC-01, R8-F3)")
+    func quickPickHandsTheTitleToOnStart() {
+        let model = FocusPickerModel()
+        model.title = "write the report"
+        var started: [(Duration, String?)] = []
+        model.startQuickPick(.seconds(900)) { started.append(($0, $1)) }
+        #expect(started.count == 1)
+        #expect(started.first?.0 == .seconds(900))
+        #expect(started.first?.1 == "write the report")
+    }
+
+    @Test("with no typed title, the start carries nil rather than an empty string (AC-01, R8-F3)")
+    func untitledStartCarriesNil() {
+        let model = FocusPickerModel()
+        model.title = "   "
+        var titles: [String?] = []
+        model.startQuickPick(.seconds(900)) { titles.append($1) }
+        #expect(titles == [nil])
     }
 }

@@ -108,6 +108,66 @@ struct SessionFlowIntegrationTests {
         #expect(soundSpy.playCount == 1)
     }
 
+    /// AC-07: "does not trigger a second notification for the same focus" — for the two actions
+    /// the overtime notification offers, through the real controller and coordinator (review round
+    /// 8, R8-F4). `NotificationManagerTests.observeIgnoresCommandOrigin` sent a `.command` event in
+    /// `.overtime`, a state neither Finish nor Convert to Break produces: Convert lands in
+    /// `.breakRunning`, Finish in `.awaitingNext`. Letting `.command` events in either of THOSE
+    /// states through `observe` — with no delay at all — passed the full bundle (mutations M11c,
+    /// M11d, executed round 8).
+    ///
+    /// Barrier: after the command, the break runs out on a `tick()` — a `.timer` boundary that
+    /// must notify. Its delivery proves the command's observer Task already ran, on the premise
+    /// `observeIgnoresCommandOrigin` states (main-actor Tasks from one context start FIFO, and the
+    /// fake never suspends); a leaked delivery would therefore already be in the list.
+    @Test(
+        "Finish / Convert to Break after an overtime notification deliver no notification of their own — only the next timer boundary does (AC-07, review round 8 R8-F4)",
+        arguments: ["finishOvertime", "convertToBreak"]
+    )
+    func overtimeActionsDoNotNotifyAgain(action: String) async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        controller.applyCommittedSettings(
+            AppSettings(
+                focusDuration: .seconds(1), shortBreakDuration: .seconds(1), longBreakDuration: .seconds(1),
+                focusesBeforeLongBreak: 4, overtimeEnabled: true, autoStartEnabled: false
+            ),
+            isLaunchSeed: true
+        )
+        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring())
+        let fakeCenter = FakeUserNotificationCentering()
+        let notifier = NotificationManager(center: fakeCenter)
+        notifier.controller = controller
+        coordinator.addObserver(notifier.observe)
+        coordinator.attach(to: controller)
+
+        controller.start(focusDuration: .seconds(1), title: "deep work")
+        clock.advance(by: .seconds(1))
+        controller.tick() // live: the focus crosses into overtime
+        let overtimeNotified = await eventually { fakeCenter.addedRequests.count == 1 }
+        try #require(overtimeNotified, "sanity: the live overtime crossing must notify")
+
+        if action == "finishOvertime" {
+            controller.finishOvertime() // → .awaitingNext(next: .shortBreak), auto-start off
+            controller.startNext()      // → .breakRunning — also the Engineer's own command
+        } else {
+            controller.convertToBreak() // → .breakRunning
+        }
+        guard case .breakRunning = controller.state else {
+            Issue.record("sanity: \(action) must leave a break running, got \(controller.state)")
+            return
+        }
+        clock.advance(by: .seconds(1))
+        controller.tick() // live: the break runs out → .awaitingNext(next: .focus), notifies
+
+        let barrierDelivered = await eventually { fakeCenter.addedRequests.count >= 2 }
+        #expect(barrierDelivered, "the break's own timer boundary must notify — without it the assertion below cannot tell 'ignored' from 'not yet run'")
+        #expect(
+            fakeCenter.addedRequests.map(\.content.categoryIdentifier) == ["session-flow.overtime", "session-flow.awaitingFocus"],
+            "\(action) is the Engineer's own action on the overtime notification — it must add no notification of its own. Delivered: \(fakeCenter.addedRequests.map(\.content.categoryIdentifier))"
+        )
+    }
+
     @Test("a RECONCILED completion (restore, app was closed) fires NEITHER the notifier NOR the sound player, though the session is still recorded (AC-08)")
     func reconciledCompletionFiresNeitherNotifierNorSound() async throws {
         let clock = TestClock(now: Date(timeIntervalSince1970: 1_700_010_000))

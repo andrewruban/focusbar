@@ -95,11 +95,17 @@ final class FocusPickerModel {
         recentTaskNames = (try? await store.recentTaskNames()) ?? []
     }
 
-    func commit(onStart: (Duration) -> Void) {
+    /// Both start paths hand `onStart` the duration AND `titleOrNil` themselves (review round 8,
+    /// R8-F3). `FocusPickerView.body`'s three buttons used to supply the title in their own
+    /// closures, where replacing it with `nil` passed the full bundle — those buttons do not bridge
+    /// to a clickable `NSButton` headlessly, so no test could press them. Supplied here, the title
+    /// is pinned by `FocusPickerTests.commitHandsTheTitleToOnStart` /
+    /// `quickPickHandsTheTitleToOnStart`, and the buttons forward `onStart` with no title to drop.
+    func commit(onStart: (Duration, String?) -> Void) {
         switch FocusDurationValidator.validate(customMinutes) {
         case .valid(let duration):
             errorMessage = nil
-            onStart(duration)
+            onStart(duration, titleOrNil)
         case .invalid(let message):
             errorMessage = message
         }
@@ -107,10 +113,10 @@ final class FocusPickerModel {
 
     /// A quick-pick starts a known-good preset immediately (no validation — a preset is always
     /// positive), but must still clear any stale AC-03 message left by a prior invalid custom entry
-    /// so the running-focus popover never shows a lingering error.
-    func startQuickPick(_ duration: Duration, onStart: (Duration) -> Void) {
+    /// so the running-focus popover never shows a lingering error. Supplies the title like `commit`.
+    func startQuickPick(_ duration: Duration, onStart: (Duration, String?) -> Void) {
         errorMessage = nil
-        onStart(duration)
+        onStart(duration, titleOrNil)
     }
 }
 
@@ -150,7 +156,7 @@ struct FocusPickerView: View {
 
             if let storedFocusDuration {
                 Button("Start (\(RhythmDurationValidator.minutesText(storedFocusDuration))m)") {
-                    model.startQuickPick(storedFocusDuration) { onStart($0, model.titleOrNil) }
+                    model.startQuickPick(storedFocusDuration, onStart: onStart)
                 }
                 .buttonStyle(.borderedProminent)
             }
@@ -158,7 +164,7 @@ struct FocusPickerView: View {
             HStack {
                 ForEach(quickPicks, id: \.self) { minutes in
                     Button("\(minutes)m") {
-                        model.startQuickPick(.seconds(Double(minutes) * 60)) { onStart($0, model.titleOrNil) }
+                        model.startQuickPick(.seconds(Double(minutes) * 60), onStart: onStart)
                     }
                     .buttonStyle(.bordered)
                 }
@@ -175,7 +181,7 @@ struct FocusPickerView: View {
                 TextField("Custom minutes", text: $model.customMinutes)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 110)
-                Button("Start") { model.commit { onStart($0, model.titleOrNil) } }
+                Button("Start") { model.commit(onStart: onStart) }
                     .buttonStyle(.borderedProminent)
             }
 

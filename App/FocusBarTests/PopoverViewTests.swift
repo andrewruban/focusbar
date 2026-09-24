@@ -67,12 +67,13 @@ struct PopoverViewTests {
 
         // Drives `onStart` DIRECTLY (corrected, review round 16, stage-2 — "re-drives the exact
         // call" overclaimed this): the button's actual action is
-        // `model.startQuickPick(storedFocusDuration) { onStart($0, model.titleOrNil) }`
-        // (`FocusPickerView.swift`), not a bare `onStart` call — `startQuickPick` also clears any
-        // stale AC-03 error left from a prior invalid custom-minutes entry, and the real closure
-        // supplies `model.titleOrNil`, not a hardcoded `nil`. Neither is exercised here: dropping
-        // `startQuickPick` from the button (so a stale "a positive focus length is required"
-        // message keeps showing over a newly-started focus) leaves this test green. NOT a real,
+        // `model.startQuickPick(storedFocusDuration, onStart: onStart)` (`FocusPickerView.swift`),
+        // not a bare `onStart` call — `startQuickPick` also clears any stale AC-03 error left from a
+        // prior invalid custom-minutes entry, and supplies `model.titleOrNil` itself (since review
+        // round 8, R8-F3; pinned by `FocusPickerTests.quickPickHandsTheTitleToOnStart`). Neither is
+        // exercised here: dropping `startQuickPick` from the button (so a stale "a positive focus
+        // length is required" message keeps showing over a newly-started focus) leaves this test
+        // green. NOT a real,
         // hosted `performClick(nil)` on the render site itself either (round 15, stage-1: the
         // prior claim here — "a SwiftUI button tap cannot be simulated headlessly" — is false as a
         // general statement; round 14's own work proved `.borderless` buttons DO bridge to a

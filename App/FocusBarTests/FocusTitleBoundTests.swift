@@ -49,8 +49,9 @@ struct FocusTitleBoundTests {
         model.title = String(repeating: "w", count: 400)
         model.customMinutes = "25"
 
+        // The title `commit` itself hands over (R8-F3), not one this test reads back from the model.
         var seen: String??
-        model.commit { _ in seen = model.titleOrNil }
+        model.commit { _, title in seen = title }
 
         #expect(seen??.count == 200)
     }
