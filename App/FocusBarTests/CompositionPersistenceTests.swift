@@ -96,7 +96,7 @@ struct CompositionPersistenceTests {
         // otherwise fire this test's coordinator too (review 2026-08-05 round 4, F51).
         let notificationCenter = NotificationCenter()
         let wiring = await AppComposition.wirePersistenceForTesting(
-            controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
+            controller: controller, menuBar: menuBar, store: store, enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
             notificationCenter: notificationCenter,
             notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
@@ -135,10 +135,13 @@ struct CompositionPersistenceTests {
                 "the pre-open hook must refresh the notice the launch restore queued")
 
         // 4. The hosted content is the notice-aware PopoverView. Measured by render height with the
-        //    notice now pending: the plain PopoverView has no banner branch at all, so it cannot
-        //    grow. This is what fails if the swap at wirePersistence is deleted.
+        //    notice now pending, against a baseline that differs from the hosted content ONLY in
+        //    having no coordinator: it carries the same "Settings…" row the final swap adds.
+        //    Corrected (review round 8, R8-F2): the baseline used to be `PopoverView(controller:)`
+        //    alone, which the Settings row makes shorter than the hosted content whether or not the
+        //    banner renders — so dropping the final swap's `persistence:` (mutation B5) stayed green.
         let hosted = try #require(menuBar.popoverContentHeight)
-        let plain = NSHostingView(rootView: PopoverView(controller: controller))
+        let plain = NSHostingView(rootView: PopoverView(controller: controller, onOpenSettings: {}))
         plain.layout()
         #expect(hosted > plain.fittingSize.height,
                 "the popover must have been swapped for the persistence-aware one that renders the banner")
@@ -183,7 +186,7 @@ struct CompositionPersistenceTests {
         // wiring must not be reachable from any other suite's post.
         let notificationCenter = NotificationCenter()
         let wiring = await AppComposition.wirePersistenceForTesting(
-            controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
+            controller: controller, menuBar: menuBar, store: store, enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
             notificationCenter: notificationCenter,
             notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
@@ -242,7 +245,7 @@ struct CompositionPersistenceTests {
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
         let notificationCenter = NotificationCenter()
         let wiring = await AppComposition.wirePersistenceForTesting(
-            controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
+            controller: controller, menuBar: menuBar, store: store, enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
             notificationCenter: notificationCenter,
             notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
@@ -296,7 +299,7 @@ struct CompositionPersistenceTests {
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
         let notificationCenter = NotificationCenter()
         let wiring = await AppComposition.wirePersistenceForTesting(
-            controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
+            controller: controller, menuBar: menuBar, store: store, enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
             notificationCenter: notificationCenter,
             notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
@@ -442,7 +445,7 @@ struct CompositionPersistenceTests {
         let notificationCenter = NotificationCenter()
         let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar, store: store, settingsStore: settingsStore,
-            storeIsDurable: true, notificationCenter: notificationCenter,
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true, notificationCenter: notificationCenter,
             notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
@@ -480,7 +483,7 @@ struct CompositionPersistenceTests {
         let notificationCenter = NotificationCenter()
         let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar, store: store, settingsStore: settingsStore,
-            storeIsDurable: true, notificationCenter: notificationCenter,
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true, notificationCenter: notificationCenter,
             notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
@@ -520,7 +523,7 @@ struct CompositionPersistenceTests {
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
         let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar, store: store, settingsStore: settingsStore,
-            storeIsDurable: true,
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
             notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
@@ -581,7 +584,7 @@ struct CompositionSettingsWiringTests {
         let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar,
             store: SessionStore(container: container), settingsStore: settingsStore,
-            storeIsDurable: true,
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
             notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
@@ -629,7 +632,7 @@ struct CompositionSettingsWiringTests {
         let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar,
             store: SessionStore(container: container), settingsStore: settingsStore,
-            storeIsDurable: true,
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
             notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
@@ -697,7 +700,7 @@ struct CompositionSettingsWiringTests {
         let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar,
             store: SessionStore(container: container), settingsStore: settingsStore,
-            storeIsDurable: true, coordinator: coordinator, restoreTask: preRestore,
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true, coordinator: coordinator, restoreTask: preRestore,
             notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
@@ -724,7 +727,7 @@ struct CompositionSettingsWiringTests {
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
         let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar, store: store, settingsStore: settingsStore,
-            storeIsDurable: true, settingsCommitTimeout: .milliseconds(30),
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true, settingsCommitTimeout: .milliseconds(30),
             notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
@@ -754,7 +757,7 @@ struct CompositionSettingsWiringTests {
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
         let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar, store: store, settingsStore: settingsStore,
-            storeIsDurable: true, settingsCommitTimeout: .milliseconds(30),
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true, settingsCommitTimeout: .milliseconds(30),
             notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
@@ -788,7 +791,7 @@ struct CompositionSettingsWiringTests {
         let settingsStore = SettingsStore(container: container)
         let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar,
-            store: sessionStore, settingsStore: settingsStore, storeIsDurable: true,
+            store: sessionStore, settingsStore: settingsStore, enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
             notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
@@ -820,7 +823,7 @@ struct CompositionSettingsWiringTests {
         let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar,
             store: SessionStore(container: container), settingsStore: SettingsStore(container: container),
-            storeIsDurable: true,
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
             notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
         let runningFocusDuration = wiring.settingsController.focusDuration
@@ -849,7 +852,7 @@ struct CompositionSettingsWiringTests {
         let settingsStore = SettingsStore(container: container)
         let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar,
-            store: sessionStore, settingsStore: settingsStore, storeIsDurable: true,
+            store: sessionStore, settingsStore: settingsStore, enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
             notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
@@ -879,7 +882,7 @@ struct CompositionSettingsWiringTests {
             let wiring = await AppComposition.wirePersistenceForTesting(
                 controller: controller, menuBar: menuBar,
                 store: SessionStore(container: container), settingsStore: SettingsStore(container: container),
-                storeIsDurable: true,
+                enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
                 notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
             )
             wiring.settingsController.selectPreset(.classic)
@@ -893,7 +896,7 @@ struct CompositionSettingsWiringTests {
         let relaunched = await AppComposition.wirePersistenceForTesting(
             controller: reopenedController, menuBar: reopenedMenuBar,
             store: SessionStore(container: reopenedContainer), settingsStore: SettingsStore(container: reopenedContainer),
-            storeIsDurable: true,
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
             notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
@@ -907,7 +910,7 @@ struct CompositionSettingsWiringTests {
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
         let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar,
-            store: SessionStore(container: container), storeIsDurable: true,
+            store: SessionStore(container: container), enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
             notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
@@ -921,7 +924,7 @@ struct CompositionSettingsWiringTests {
         let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar,
             store: SessionStore(container: container), settingsStore: SettingsStore(container: container),
-            storeIsDurable: true,
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
             notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
@@ -957,7 +960,7 @@ struct CompositionSettingsWiringTests {
         let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar,
             store: SessionStore(container: container), settingsStore: SettingsStore(container: container),
-            storeIsDurable: true,
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
             notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
@@ -994,7 +997,7 @@ struct CompositionSettingsWiringTests {
         let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar,
             store: SessionStore(container: container), settingsStore: SettingsStore(container: container),
-            storeIsDurable: true,
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
             notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
@@ -1026,7 +1029,7 @@ struct CompositionSettingsWiringTests {
         let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar,
             store: SessionStore(container: container), settingsStore: SettingsStore(container: container),
-            storeIsDurable: true,
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
             notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
         #expect(wiring.coordinator.pendingNotice == nil)
@@ -1525,3 +1528,163 @@ struct LaunchRestoreBoundaryOrderingTests {
     }
 }
 
+
+/// What `wirePersistence` hands the two SwiftUI surfaces it installs, observed on those surfaces —
+/// over a REAL on-disk enrichment store, because `NoOpSessionEnrichmentStoring` answers "resolved"
+/// for every session and holds no history, so a test over it cannot tell a wired note prompt or
+/// autocomplete from a missing one (review round 8, R8-F1/R8-F2).
+///
+/// Round 7 made every argument on the composition FUNCTIONS required, but the view initialisers
+/// those functions call still defaulted their inputs: dropping `notePrompt:`, `enrichmentStore:` or
+/// `persistence:` from the final `PopoverView` swap, or `notificationSoundModel:` / `persistence:`
+/// from the settings window's `SettingsView`, each compiled with the full bundle green (mutations
+/// B3b, B4, B5, B8, B9, executed round 8) — the note prompt, autocomplete, the popover's notice
+/// banner, the Notifications & Sound section, or the settings banner silently gone. The
+/// initialisers now make each of those a compile error; these tests pin what the production
+/// wiring actually renders, which the compiler cannot.
+@MainActor
+@Suite("Composition — the enrichment-aware surfaces wirePersistence installs (AC-03/AC-05/AC-10/AC-11/AC-12, review round 8 R8-F1/R8-F2)", .timeLimit(.minutes(1)))
+struct CompositionEnrichmentSurfaceTests {
+
+    private struct Launch {
+        let controller: SessionController
+        let menuBar: MenuBarController
+        let wiring: AppComposition.PersistenceWiring
+    }
+
+    /// One on-disk store, both adapters and the coordinator built the way
+    /// `resolveLaunchStores` builds them, then the production `wirePersistence` over them.
+    private func launch(
+        in dir: URL, seed: (SessionStore, SessionEnrichmentStore) async throws -> Void
+    ) async throws -> Launch {
+        let resolved = try AppComposition.makeStoreContainer(url: dir.appendingPathComponent("store.sqlite"))
+        #expect(resolved.isDurable, "sanity: the on-disk store must have opened, not the in-memory fallback")
+        let stores = AppComposition.makeStores(from: resolved)
+        try await seed(stores.session, stores.enrichment)
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
+        let wiring = await AppComposition.wirePersistenceForTesting(
+            controller: controller, menuBar: menuBar,
+            store: stores.session, settingsStore: stores.settings, enrichmentStore: stores.enrichment,
+            storeIsDurable: resolved.isDurable,
+            // Private, for the same reason `wirePersistenceInstallsTheWholeLaunchWiring` gives (F51).
+            notificationCenter: NotificationCenter(),
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
+        )
+        await wiring.restored.value
+        return Launch(controller: controller, menuBar: menuBar, wiring: wiring)
+    }
+
+    private func makeTempDir() throws -> URL {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("focusbar-surfaces-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    @Test("an unnoted completed focus is offered in the popover wirePersistence installs once it opens (AC-12, R8-F2)")
+    func wiredPopoverOffersTheNotePrompt() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let app = try await launch(in: dir) { sessionStore, _ in
+            try await sessionStore.recordCompletedFocus(
+                makeFocusSession(title: "deep work"), advancingTo: makeSnapshot(state: .idle)
+            )
+        }
+
+        let closed = try #require(app.menuBar.popoverContentHeight)
+        let hook = try #require(app.menuBar.onWillShowPopover, "sanity: the pre-open hook must be wired")
+        hook()
+
+        // Polled: the hook's refresh reaches the store on its own main-actor hop.
+        let offered = await eventually { (app.menuBar.popoverContentHeight ?? 0) > closed }
+        #expect(app.wiring.coordinator.pendingNotice == nil, "sanity: no notice banner is pending, so any growth is the note prompt")
+        #expect(
+            offered,
+            "the popover wirePersistence installs must render the note prompt for an unnoted session — it grows only if the swap handed it the model makeLaunchRestoreTask built over the real enrichment store"
+        )
+    }
+
+    @Test("typing a prefix of a recorded task name into the wired popover's real field renders suggestions (AC-03, R8-F2)")
+    func wiredPopoverOffersAutocompleteFromTheRealStore() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let app = try await launch(in: dir) { _, enrichmentStore in
+            try await enrichmentStore.recordTaskName("deep-work block")
+        }
+
+        let contentView = try #require(app.menuBar.popoverContentView)
+        // Hosted in a real window, as `popoverRenderedSettingsButtonOpensTheRealWindow` explains.
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 300, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = contentView
+        contentView.layoutSubtreeIfNeeded()
+        let baseline = contentView.fittingSize.height
+
+        let taskField = try #require(
+            findAllTextFields(in: contentView).first { $0.placeholderString == "Task (optional)" },
+            "sanity: the idle popover must render the real 'Task (optional)' field"
+        )
+        taskField.stringValue = "deep"
+        taskField.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: taskField))
+
+        // Polled: the picker's `.task` loads the names from the store on its own hop, and the typed
+        // prefix only produces suggestions once that load has landed.
+        let suggested = await eventually {
+            contentView.layoutSubtreeIfNeeded()
+            return contentView.fittingSize.height > baseline
+        }
+        #expect(
+            suggested,
+            "the wired popover's picker must read the REAL enrichment store — with the swap's enrichmentStore missing it falls back to NoOpSessionEnrichmentStoring and offers nothing"
+        )
+    }
+
+    @Test("the settings window wirePersistence builds renders the Notifications & Sound section (AC-05/AC-10/AC-11, R8-F1)")
+    func wiredSettingsWindowRendersTheNotificationSoundSection() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let app = try await launch(in: dir) { _, _ in }
+        let rhythm = try #require(app.controller.lastAppliedSettings, "sanity: launch seeds the applied rhythm")
+
+        let withoutSection = NSHostingView(rootView: SettingsView(
+            model: SettingsFormModel(controller: app.wiring.settingsController),
+            sessionController: app.controller, storedRhythmAtLaunch: rhythm,
+            persistence: app.wiring.coordinator, notificationSoundModel: nil
+        ))
+        withoutSection.layout()
+
+        defer { app.wiring.settingsWindowController.window?.close() }
+        app.wiring.settingsWindowController.show()
+        let content = try #require(app.wiring.settingsWindowController.window?.contentViewController?.view)
+        content.layoutSubtreeIfNeeded()
+
+        #expect(
+            content.fittingSize.height > withoutSection.fittingSize.height,
+            "the settings window wirePersistence builds must render NotificationSoundSectionView and RecentTaskHistoryView — they exist only when its SettingsView is handed the notificationSoundModel"
+        )
+    }
+
+    @Test("a settings notice raised while the wired settings window is open renders its banner there (AC-10, R8-F1)")
+    func wiredSettingsWindowRendersTheSettingsNotice() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let app = try await launch(in: dir) { _, _ in }
+
+        defer { app.wiring.settingsWindowController.window?.close() }
+        app.wiring.settingsWindowController.show()
+        let content = try #require(app.wiring.settingsWindowController.window?.contentViewController?.view)
+        content.layoutSubtreeIfNeeded()
+        let quiet = content.fittingSize.height
+
+        app.wiring.coordinator.noteSettingsCommitTimedOut()
+        #expect(app.wiring.coordinator.pendingSettingsNotice == .settingsWriteFailure, "sanity: the coordinator raised the settings notice")
+
+        let shown = await eventually {
+            content.layoutSubtreeIfNeeded()
+            return content.fittingSize.height > quiet
+        }
+        #expect(
+            shown,
+            "the settings window wirePersistence builds must render the coordinator's settings notice — its SettingsView shows a banner only when handed the coordinator as `persistence`"
+        )
+    }
+}

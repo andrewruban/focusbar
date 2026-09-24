@@ -133,10 +133,12 @@ struct SettingsView: View {
     let storedRhythmAtLaunch: AppSettings
     /// Renders the pending notice inline (review round 3, H15) — AC-10's "tells the Engineer
     /// plainly" needs to fire at the moment a settings write fails, not whenever the popover next
-    /// happens to open. `nil` by default so tests that don't exercise the write path need no stub.
+    /// happens to open. Optional because `wirePersistence` captures its coordinator weakly; required
+    /// (not defaulted) on the production `init(model:...)` — see that initializer's doc (R8-F1).
     let persistence: SessionPersistenceCoordinator?
-    /// The "Notifications & Sound" section's seam (T11/T12) — `nil` by default so every existing
-    /// `SettingsView` call site keeps compiling unchanged; the composition root (T14) supplies one.
+    /// The "Notifications & Sound" section's seam (T11/T12): `NotificationSoundSectionView` and
+    /// `RecentTaskHistoryView` render only when this is non-`nil`. Required on the production
+    /// `init(model:...)`; the test convenience initializer still defaults it to `nil`.
     var notificationSoundModel: NotificationSoundSettingsModel?
 
     /// Convenience wrapper that builds a FRESH `SettingsFormModel` internally (review round 3, H9)
@@ -165,10 +167,17 @@ struct SettingsView: View {
     /// `show()` and resync stale field text/errors left from a prior visit. It is also what lets a
     /// test inject an already-erred model so the inline-error `Text` in `durationField` can be
     /// proven to actually render — the same seam, used both ways.
+    ///
+    /// `persistence` and `notificationSoundModel` have NO defaults here (review round 8, R8-F1). Both
+    /// did, and `wirePersistence`'s window-content closure is their only production supplier, so
+    /// dropping either argument there compiled with the full bundle green (mutations B8, B9, executed
+    /// round 8): the settings notice banner (AC-10), or the whole Notifications & Sound section —
+    /// declined-permission guidance (AC-10), the mute toggle (AC-11), history removal (AC-05) —
+    /// silently gone. A test that wants neither passes `nil` for each, visibly, at its call site.
     init(
         model: SettingsFormModel, sessionController: SessionController,
-        storedRhythmAtLaunch: AppSettings, persistence: SessionPersistenceCoordinator? = nil,
-        notificationSoundModel: NotificationSoundSettingsModel? = nil
+        storedRhythmAtLaunch: AppSettings, persistence: SessionPersistenceCoordinator?,
+        notificationSoundModel: NotificationSoundSettingsModel?
     ) {
         _model = State(initialValue: model)
         self.sessionController = sessionController

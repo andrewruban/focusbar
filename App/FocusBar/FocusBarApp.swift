@@ -161,8 +161,14 @@ enum AppComposition {
         // `LaunchRestoreBoundaryOrderingTests.concurrentLaunchEstablishmentsEstablishTheBoundaryOnce`).
         let notePrompt = launchRestore.notePrompt
         // An idempotent safety net, NOT the ordering guarantee (corrected, review round 4, R4-F1).
-        // `notePrompt` is the instance `launchRestore.task` drives, so this finds the boundary
-        // settled, or its establishment in flight and awaits it — it adds no second write.
+        // When `makeLaunchRestoreTask` built `launchRestore` — production's only path — `notePrompt`
+        // is the instance `launchRestore.task` drives, so whichever of the two calls runs first
+        // performs the one establishment and the other finds it settled or in flight and awaits it:
+        // no second write. Narrowed (review round 8, R8-F2): this used to say it always "finds the
+        // boundary settled, or its establishment in flight" — not so when it runs first
+        // (`concurrentLaunchEstablishmentsEstablishTheBoundaryOnce`'s order), nor for a
+        // `LaunchRestore` assembled around a caller's own task (`wirePersistenceForTesting`'s
+        // `restoreTask:` branch), where this call is the establishment.
         //
         // Round 3 (R3-F3) claimed THIS call site was the guarantee, "before `restore()`'s Task is
         // even created". It was not: `applicationDidFinishLaunching` creates that task first. See
@@ -175,9 +181,10 @@ enum AppComposition {
 
         // Swap in the notice-aware popover content now that the coordinator exists (makeMenuBar
         // built the plain, persistence-unaware content first — it has no coordinator to give it).
-        menuBar.setPopoverContent(PopoverView(
+        // `persistenceAware`, not the memberwise initializer, at both swaps: see its doc (R8-F2).
+        menuBar.setPopoverContent(PopoverView.persistenceAware(
             controller: controller, persistence: coordinator, notePrompt: notePrompt,
-            enrichmentStore: enrichmentStore
+            enrichmentStore: enrichmentStore, onOpenSettings: nil
         ))
         menuBar.onWillShowPopover = { [weak coordinator] in
             guard let coordinator else { return }
@@ -260,7 +267,7 @@ enum AppComposition {
         // wired until now — AC-01b's Given is "no window currently visible", the exact state where
         // a ⌘, key equivalent on `NSApp.mainMenu` is unreachable (FocusBar is not the active app).
         let openSettingsAction: () -> Void = { [weak settingsWindowController] in settingsWindowController?.show() }
-        menuBar.setPopoverContent(PopoverView(
+        menuBar.setPopoverContent(PopoverView.persistenceAware(
             controller: controller, persistence: coordinator, notePrompt: notePrompt,
             enrichmentStore: enrichmentStore, onOpenSettings: openSettingsAction
         ))

@@ -17,11 +17,23 @@ extension AppComposition {
     /// with the whole gate green. `wirePersistence` now takes the coordinator and `LaunchRestore`
     /// whole and has no such branch.
     ///
-    /// What this still guarantees: the pieces it builds come from the SAME production constructors
-    /// the delegate uses — `makePersistence` for the coordinator, `makeLaunchRestoreTask` for the
-    /// launch restore (boundary established, then `restore()`, in one Task) — and then it calls the
-    /// production `wirePersistence`. A test through this helper runs production's shape; it just
-    /// does not have to assemble it by hand.
+    /// What this still guarantees: it ends in the production `wirePersistence`, and when the caller
+    /// passes neither `coordinator:` nor `restoreTask:`, the pieces it builds come from the SAME
+    /// production constructors the delegate uses — `makePersistence` for the coordinator,
+    /// `makeLaunchRestoreTask` for the launch restore (boundary established, then `restore()`, in one
+    /// Task). Two departures from production, stated because each has hidden a defect before:
+    /// - with `restoreTask:`, the note-prompt model is built here directly, NOT by
+    ///   `makeLaunchRestoreTask`, so the task the caller passed does not drive that model's boundary
+    ///   establishment — `wirePersistence`'s own `establishBoundaryIfNeeded()` call is then the first
+    ///   to run it;
+    /// - `settingsStore` defaults to `nil`, where production always passes one.
+    ///
+    /// `enrichmentStore` has NO default (review round 8, R8-F2). It defaulted to
+    /// `NoOpSessionEnrichmentStoring()`, and every one of the 24 call sites omitted it, so every
+    /// composition test ran a note-prompt model that answers "resolved" for every session and a
+    /// popover with no history — the surfaces round 8 found silently droppable could not show up in
+    /// any of them. A test that has no use for enrichment now says so at its call site;
+    /// `CompositionEnrichmentSurfaceTests` passes a real one.
     ///
     /// `notePromptBoundaryStore` stays required, for the same reason it is required on
     /// `makeLaunchRestoreTask` (R6-F3): a test that omitted it would write into the shipped app's own
@@ -32,7 +44,7 @@ extension AppComposition {
         menuBar: MenuBarController,
         store: any SessionStoring,
         settingsStore: (any SettingsStoring)? = nil,
-        enrichmentStore: any SessionEnrichmentStoring = NoOpSessionEnrichmentStoring(),
+        enrichmentStore: any SessionEnrichmentStoring,
         storeIsDurable: Bool,
         notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
         notificationAuthorizationCenter: any UserNotificationCentering = UNUserNotificationCenter.current(),
@@ -47,8 +59,9 @@ extension AppComposition {
         )
         let launchRestore: LaunchRestore
         if let existingRestoreTask {
-            // A test that pre-built its own restore task (G5, R10-4) still gets a model built the
-            // way `makeLaunchRestoreTask` builds one — only the task is the caller's.
+            // A test that pre-built its own restore task (G5, R10-4) gets a model over the same
+            // inputs `makeLaunchRestoreTask` would use — but that task does not establish its
+            // boundary; see this helper's doc.
             launchRestore = LaunchRestore(
                 task: existingRestoreTask,
                 notePrompt: NotePromptModel(

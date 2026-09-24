@@ -161,6 +161,32 @@ struct PopoverViewTests {
         #expect(popover.focusPicker.enrichmentStore is NoOpSessionEnrichmentStoring)
     }
 
+    /// `persistenceAware` makes omitting an input at `wirePersistence`'s two swaps a compile error
+    /// (review round 8, R8-F2), but its own body is one memberwise call — the one place an input
+    /// could still be dropped silently. This pins that each one arrives.
+    @Test("PopoverView.persistenceAware forwards every input it requires onto the view (review round 8, R8-F2)")
+    func persistenceAwareForwardsEveryInput() async throws {
+        let controller = SessionController(clock: TestClock())
+        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring())
+        let notePrompt = NotePromptModel.forTesting(
+            sessionStore: SpySessionStoring(), enrichmentStore: FakeNotePromptEnrichmentStoring(),
+            boundaryStore: FakeNotePromptBoundaryStoring()
+        )
+        var opened = 0
+
+        let popover = PopoverView.persistenceAware(
+            controller: controller, persistence: coordinator, notePrompt: notePrompt,
+            enrichmentStore: StubEnrichmentStoring(), onOpenSettings: { opened += 1 }
+        )
+
+        #expect(popover.persistence === coordinator)
+        #expect(popover.notePrompt === notePrompt)
+        #expect(popover.focusPicker.enrichmentStore is StubEnrichmentStoring)
+        let onOpenSettings = try #require(popover.onOpenSettings)
+        onOpenSettings()
+        #expect(opened == 1)
+    }
+
     /// review round 2, R2-F7 — closed the render gap for `SuggestionListView` in isolation
     /// (`SuggestionListViewTests.rendersTallerWhenNamesArePresent`) and for `FocusPickerModel.suggestions`
     /// computing correctly (`FocusPickerAutocompleteTests`), but nothing joined the two THROUGH the

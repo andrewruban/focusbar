@@ -892,7 +892,7 @@ struct SettingsViewRenderingTests {
         let settingsController = makeSettingsController(loaded: stored)
         let model = SettingsFormModel(controller: settingsController)
         let windowController = SettingsWindowController(settingsController: settingsController) {
-            AnyView(SettingsView(model: model, sessionController: sessionController, storedRhythmAtLaunch: stored))
+            AnyView(SettingsView(model: model, sessionController: sessionController, storedRhythmAtLaunch: stored, persistence: nil, notificationSoundModel: nil))
         }
         defer { windowController.window?.close() }
         windowController.show()
@@ -1163,7 +1163,8 @@ struct SettingsViewRenderingTests {
         validModel.commitFocusText()
         #expect(validModel.focusError == nil)
         let hostingValid = NSHostingView(rootView: SettingsView(
-            model: validModel, sessionController: sessionController, storedRhythmAtLaunch: stored
+            model: validModel, sessionController: sessionController, storedRhythmAtLaunch: stored,
+            persistence: nil, notificationSoundModel: nil
         ))
         hostingValid.layout()
         let validHeight = hostingValid.fittingSize.height
@@ -1173,7 +1174,8 @@ struct SettingsViewRenderingTests {
         invalidModel.commitFocusText()
         #expect(invalidModel.focusError != nil, "the model itself must have refused the value")
         let hostingInvalid = NSHostingView(rootView: SettingsView(
-            model: invalidModel, sessionController: sessionController, storedRhythmAtLaunch: stored
+            model: invalidModel, sessionController: sessionController, storedRhythmAtLaunch: stored,
+            persistence: nil, notificationSoundModel: nil
         ))
         hostingInvalid.layout()
         let invalidHeight = hostingInvalid.fittingSize.height
@@ -1191,7 +1193,8 @@ struct SettingsViewRenderingTests {
 
         let validModel = SettingsFormModel(controller: makeSettingsController(loaded: stored))
         let hostingValid = NSHostingView(rootView: SettingsView(
-            model: validModel, sessionController: sessionController, storedRhythmAtLaunch: stored
+            model: validModel, sessionController: sessionController, storedRhythmAtLaunch: stored,
+            persistence: nil, notificationSoundModel: nil
         ))
         hostingValid.layout()
         let validHeight = hostingValid.fittingSize.height
@@ -1201,7 +1204,8 @@ struct SettingsViewRenderingTests {
         invalidModel.commitThresholdText()
         #expect(invalidModel.thresholdError != nil, "the model itself must have refused the value")
         let hostingInvalid = NSHostingView(rootView: SettingsView(
-            model: invalidModel, sessionController: sessionController, storedRhythmAtLaunch: stored
+            model: invalidModel, sessionController: sessionController, storedRhythmAtLaunch: stored,
+            persistence: nil, notificationSoundModel: nil
         ))
         hostingInvalid.layout()
         let invalidHeight = hostingInvalid.fittingSize.height
@@ -1242,7 +1246,8 @@ struct SettingsViewRenderingTests {
 
         let validModel = SettingsFormModel(controller: makeSettingsController(loaded: stored))
         let hostingValid = NSHostingView(rootView: SettingsView(
-            model: validModel, sessionController: sessionController, storedRhythmAtLaunch: stored
+            model: validModel, sessionController: sessionController, storedRhythmAtLaunch: stored,
+            persistence: nil, notificationSoundModel: nil
         ))
         hostingValid.layout()
         let validHeight = hostingValid.fittingSize.height
@@ -1260,7 +1265,8 @@ struct SettingsViewRenderingTests {
             "this field's OWN error property must carry its OWN plain-language message — silently swallowing it (round 16's own undetected mutation) would leave this nil"
         )
         let hostingInvalid = NSHostingView(rootView: SettingsView(
-            model: invalidModel, sessionController: sessionController, storedRhythmAtLaunch: stored
+            model: invalidModel, sessionController: sessionController, storedRhythmAtLaunch: stored,
+            persistence: nil, notificationSoundModel: nil
         ))
         hostingInvalid.layout()
         let invalidHeight = hostingInvalid.fittingSize.height

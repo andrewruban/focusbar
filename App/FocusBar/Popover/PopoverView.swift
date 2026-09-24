@@ -8,12 +8,16 @@ import FocusData
 /// session-persistence (T12): when a `persistence` coordinator is supplied, renders its
 /// `pendingNotice` if set — refreshed by `MenuBarController.onWillShowPopover` just before each
 /// popover open, per spec AC-01/05/05b/10's "the next popover open".
+///
+/// The persistence-side inputs below are optional, and the memberwise initializer defaults them to
+/// `nil`: `makeMenuBar` builds a persistence-unaware popover before any coordinator exists, and
+/// tests build partial ones. The composition root does NOT use that initializer — it builds through
+/// `persistenceAware(...)`, where each input is required (review round 8, R8-F2).
 struct PopoverView: View {
 
     let controller: SessionController
     var persistence: SessionPersistenceCoordinator?
-    /// The post-session note prompt seam (T10, Flow G) — `nil` by default so every existing
-    /// `PopoverView` call site keeps compiling unchanged; the composition root (T14) supplies one.
+    /// The post-session note prompt seam (T10, Flow G).
     var notePrompt: NotePromptModel?
     /// Recent-task history source, forwarded to `focusPicker` (T9) — `nil` uses `FocusPickerView`'s
     /// own no-op default.
@@ -21,7 +25,7 @@ struct PopoverView: View {
     /// Opens the settings window (review round 3, H16). Before this, the only entry point was a
     /// ⌘, key equivalent on `NSApp.mainMenu` — but AC-01b's own Given is "no window currently
     /// visible", the exact state where FocusBar is not the active app and ⌘, routes to whatever
-    /// IS frontmost instead. `nil` by default so tests that don't exercise settings need no stub.
+    /// IS frontmost instead.
     var onOpenSettings: (() -> Void)?
 
     var body: some View {
@@ -69,6 +73,36 @@ struct PopoverView: View {
             storedFocusDuration: controller.lastAppliedSettings?.focusDuration,
             onStart: { duration, title in controller.start(focusDuration: duration, title: title) },
             enrichmentStore: enrichmentStore ?? NoOpSessionEnrichmentStoring()
+        )
+    }
+}
+
+extension PopoverView {
+    /// The popover `AppComposition.wirePersistence` installs — the only production path that gives
+    /// `PopoverView` a coordinator, a note-prompt model and a real enrichment store.
+    ///
+    /// Every input is required and none is optional except `onOpenSettings`, which `wirePersistence`'s
+    /// first swap passes as an explicit `nil` because no settings window exists yet (review round 8,
+    /// R8-F2). Round 7 made each argument on the composition functions required; the popover swaps
+    /// those functions made still went through the memberwise initializer, whose optionals default to
+    /// `nil`, so dropping `notePrompt:`, `enrichmentStore:` or `persistence:` from the final swap
+    /// compiled and passed the full bundle (mutations B4, B3b, B5, executed round 8): no note prompt
+    /// (AC-12), no autocomplete (AC-03), no notice banner (AC-10). Round 7's fix author recorded this
+    /// in `sad.md` §11 as a deferral instead of raising it. Here each omission is a compile error.
+    ///
+    /// Declared in an extension so the memberwise initializer survives for `makeMenuBar` and tests.
+    /// This body is the one remaining memberwise call on the production path;
+    /// `PopoverViewTests.persistenceAwareForwardsEveryInput` pins that each input reaches the view.
+    static func persistenceAware(
+        controller: SessionController,
+        persistence: SessionPersistenceCoordinator,
+        notePrompt: NotePromptModel,
+        enrichmentStore: any SessionEnrichmentStoring,
+        onOpenSettings: (() -> Void)?
+    ) -> PopoverView {
+        PopoverView(
+            controller: controller, persistence: persistence, notePrompt: notePrompt,
+            enrichmentStore: enrichmentStore, onOpenSettings: onOpenSettings
         )
     }
 }
