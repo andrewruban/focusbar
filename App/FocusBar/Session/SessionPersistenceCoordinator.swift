@@ -156,10 +156,11 @@ final class SessionPersistenceCoordinator {
     ///   so `chainedThrowing` would capture that same task as `previous` and await itself. Measured,
     ///   not theorised — wrapping the function body deadlocked both chained-intent regression tests.
     ///   Round 4 then generalised that impossibility to all three call sites, which was wrong: the
-    ///   `restore()` and `performWakeRealignment()` calls sit outside their own `chainedThrowing`
-    ///   block, which awaits `task.value` before returning, so `pendingWrite` holds a completed task
-    ///   there and linking on is free. Both now chain at the call site. See `performTitleWrite`'s
-    ///   own doc.
+    ///   `performWakeRealignment()` call sits outside its own `chainedThrowing` block, which awaits
+    ///   `task.value` before returning, so `pendingWrite` holds a completed task there and linking
+    ///   on is free; it chains at the call site. (`restore()` had a third call site, chained the
+    ///   same way, until review round 7 deleted it as unreachable — R7-F6.) See
+    ///   `performTitleWrite`'s own doc.
     ///
     /// SCOPE OF THIS LIST (round 5, R5-F16): it enumerates writes to **`store`** — the
     /// `SessionStoring` port — and nothing else. It is not a list of every durable write this
@@ -806,8 +807,9 @@ final class SessionPersistenceCoordinator {
     /// same `StoredFocusSession` row, and a title write immediately after a healthy record write is
     /// the same class of failure AC-10 already tracks.
     ///
-    /// **The LIVE call site must write off-chain; the two reconcile call sites chain** (review round
-    /// 4 R4-F11, corrected round 5 R5-F5).
+    /// **The LIVE call site must write off-chain; the wake call site chains** (review round 4
+    /// R4-F11, corrected round 5 R5-F5; `restore()`'s third call site deleted as unreachable, round
+    /// 7 R7-F6 — see the comment where it stood).
     ///
     /// Round 4 proposed wrapping this function's body in `chainedThrowing`; that was implemented and
     /// **measured to deadlock**, and round 4 then generalised the impossibility to all three call
@@ -817,19 +819,19 @@ final class SessionPersistenceCoordinator {
     /// `let previous = pendingWrite` captures the very task currently executing and
     /// `await previous?.value` waits on itself.
     ///
-    /// The `restore()` and `performWakeRealignment()` call sites are *outside* the `chainedThrowing`
-    /// block that precedes them, and `chainedThrowing` awaits `task.value` before returning — so
-    /// there `pendingWrite` holds an already-completed task and linking on is free. They are wrapped
-    /// at the call site, which is why this function itself does not chain.
+    /// The `performWakeRealignment()` call site is *outside* the `chainedThrowing` block that
+    /// precedes it, and `chainedThrowing` awaits `task.value` before returning — so there
+    /// `pendingWrite` holds an already-completed task and linking on is free. It is wrapped at the
+    /// call site, which is why this function itself does not chain.
     ///
-    /// WHAT CHAINING THE RECONCILE SITES BUYS — and what it does not. It does NOT close a ⌘Q
-    /// durability gap: `performWakeRealignment` already runs inside the `pendingWake` chain, which
-    /// `drainPendingOperations()` awaits alongside `pendingWrite`, and `restore()`'s write is
-    /// covered by `handleShouldTerminate` awaiting `launchRestoreTask`. Round 5 initially recorded
-    /// such a gap; verifying the exit paths showed both were already awaited. What it does buy is
-    /// ordering against a CONCURRENT transition write — an Engineer starting a focus while a wake
-    /// realignment is mid-flight — and one uniform rule, so the next reader does not have to
-    /// re-derive which of three sibling writes is special.
+    /// WHAT CHAINING THE WAKE SITE BUYS — and what it does not. It does NOT close a ⌘Q durability
+    /// gap: `performWakeRealignment` already runs inside the `pendingWake` chain, which
+    /// `drainPendingOperations()` awaits alongside `pendingWrite`. Round 5 initially recorded such a
+    /// gap; verifying the exit paths showed it was already awaited. What it does buy is ordering
+    /// against a CONCURRENT transition write — a command the Engineer issues while the wake's title
+    /// write is in flight queues behind it — pinned by
+    /// `SessionPersistenceCoordinatorTests.wakeTitleWriteQueuesACommandWriteBehindItOnTheChain`
+    /// (review round 7, R7-F6; round 5 stated this benefit and nothing asserted it).
     ///
     /// The live path keeps its ordering without the chain: it runs after `performTransitionWrite`
     /// has completed inside the same chained task, and is gated on that write having landed.
@@ -961,7 +963,12 @@ final class SessionPersistenceCoordinator {
             // read, and the chained row's own `title` is nil by design), unlike wake, where the
             // process never went away.
             let manualIntentToRecordAcrossReconcile = controller.manualIntentToRecord ?? emitted?.title
-            let inheritedIntentToRecordAcrossReconcile = controller.inheritedIntentToRecord
+            // No `inheritedIntentToRecord` capture here, and no title write below (removed, review
+            // round 7, R7-F6). For the reason the paragraph above gives, `controller` is brand new on
+            // this path, so `inheritedIntentToRecord` is always `nil` — the branch that wrote it
+            // could never run in production, no test reached it, and deleting it left the gate green
+            // (mutation M14, executed). The live chained intent is persisted on the two paths where
+            // it exists: `attach`'s closure and `performWakeRealignment()`.
 
             // The version tag is not the only way a snapshot can be unrestorable. The engine's
             // validity gate also rejects a negative cycle tally or any negative duration
@@ -1008,18 +1015,8 @@ final class SessionPersistenceCoordinator {
                 consecutiveFailures = 0
                 // R2-F4: only once the session write above has actually landed — mirrors the live
                 // path's own ordering (write, then the two enrichment writes).
-                if let emitted {
-                    if let name = manualIntentToRecordAcrossReconcile {
-                        _ = await performEnrichmentWrite(.taskNameRecord) { try await self.enrichmentStore?.recordTaskName(name) }
-                    }
-                    if let name = inheritedIntentToRecordAcrossReconcile {
-                        // On the chain (round 5, R5-F5): here `chainedThrowing` above has already
-                        // returned, so `pendingWrite` holds a completed task and linking on cannot
-                        // self-await — unlike the live call site. See `performTitleWrite`'s doc.
-                        try? await chainedThrowing {
-                            await self.performTitleWrite(name, for: emitted.id)
-                        }
-                    }
+                if emitted != nil, let name = manualIntentToRecordAcrossReconcile {
+                    _ = await performEnrichmentWrite(.taskNameRecord) { try await self.enrichmentStore?.recordTaskName(name) }
                 }
             } catch {
                 await recordWriteFailure()
@@ -1152,9 +1149,10 @@ final class SessionPersistenceCoordinator {
             let emitted = controller.reconcile(snapshot)
             isApplyingControlledReconcile = false
             lastCase = TimerStateCase(controller.state)
-            // R2-F4, same reasoning as `restore()`'s identical capture above: `reconcile()` just
+            // R2-F4, same reasoning as `restore()`'s manual-intent capture above: `reconcile()` just
             // computed these via its internal `refresh()`, but `attach`'s closure never sees them
-            // while `isApplyingControlledReconcile` is `true`.
+            // while `isApplyingControlledReconcile` is `true`. Unlike `restore()`, the inherited
+            // intent is live here — the process, and `controller`, never went away.
             let manualIntentToRecordAcrossReconcile = controller.manualIntentToRecord ?? emitted?.title
             let inheritedIntentToRecordAcrossReconcile = controller.inheritedIntentToRecord
 
@@ -1175,7 +1173,12 @@ final class SessionPersistenceCoordinator {
                     _ = await performEnrichmentWrite(.taskNameRecord) { try await self.enrichmentStore?.recordTaskName(name) }
                 }
                 if let name = inheritedIntentToRecordAcrossReconcile {
-                    // On the chain, same reasoning as `restore()`'s (round 5, R5-F5).
+                    // On the chain (round 5, R5-F5): `chainedThrowing` above has already returned,
+                    // so `pendingWrite` holds a completed task and linking on cannot self-await —
+                    // unlike the live call site. What the link buys here is ORDER, not exit
+                    // durability (`flushBeforeExit()` drains `pendingWake`, which wraps this whole
+                    // call): a command write the Engineer issues meanwhile queues behind this one.
+                    // Pinned by `wakeTitleWriteQueuesACommandWriteBehindItOnTheChain` (R7-F6).
                     try? await chainedThrowing {
                         await self.performTitleWrite(name, for: emitted.id)
                     }

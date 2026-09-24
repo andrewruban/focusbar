@@ -124,18 +124,26 @@ struct SoundPlayerTests {
         let enrichmentStore = FakeSoundMuteStoring()
         let sut = SoundPlayer(player: player, enrichmentStore: enrichmentStore)
 
+        // Control-instance barrier (review round 7, R7-F5). Round 5's version drove a `.timer`
+        // event through THIS sut as the barrier and asserted `playedSounds == [.focusEnd]` — but
+        // `completionSound(for:)` maps BOTH that `.overtime` and the `.command` `.breakRunning` to
+        // `.focusEnd`, so the check was a count, satisfied the instant it reached 1 on its way to 2
+        // (executed: with the `.command` sound delayed 20 ms the regression stayed green). Round 6's
+        // sweep for this shape named this test as the deterministic contrast and missed it.
+        //
+        // Now the sut gets only the `.command` event and a separate player —
+        // `mutedSilencesSound`'s pattern — takes a `.timer` event as the barrier. Same premise as
+        // `NotificationManagerTests.observeIgnoresCommandOrigin` states: both are main-actor Tasks
+        // created in this order and started FIFO, over the same pipeline.
         sut.observe(.breakRunning(.shortBreak, remaining: .seconds(300)), nil, .command)
 
-        // Positive barrier after a negative assertion (review round 5, R5-F10). A fixed sleep
-        // followed only by `playCount == 0` passes VACUOUSLY if the observe Task had not been
-        // scheduled yet. Following it with a boundary that MUST sound, and requiring the total to be
-        // exactly 1, proves both halves: the window was long enough for a sound to land, and the
-        // silenced event did not produce one. A regression that wrongly sounds shows up as 2.
-        sut.observe(.overtime(elapsed: .zero), nil, .timer)
-        let sounded = await eventually { player.playCount == 1 }
+        let controlPlayer = SpySystemSoundPlaying()
+        let controlSut = SoundPlayer(player: controlPlayer, enrichmentStore: FakeSoundMuteStoring())
+        controlSut.observe(.breakRunning(.shortBreak, remaining: .seconds(300)), nil, .timer)
 
-        #expect(sounded, "exactly one sound must have played — the .timer one. 0 means the pipeline never ran; 2 means the .command transition sounded. Saw \(player.playCount)")
-        #expect(player.playedSounds == [.focusEnd], "only the .timer-origin boundary may sound")
+        let controlSounded = await eventually { controlPlayer.playCount == 1 }
+        #expect(controlSounded, "the control's .timer-origin event must have sounded — without it, the assertion below cannot distinguish 'silent' from 'not yet run'. Saw \(controlPlayer.playCount)")
+        #expect(player.playCount == 0, "a .command-origin transition must never sound — the identical .timer event on the control did. Played: \(player.playedSounds)")
     }
 
     @Test("OQ4's resolved system sound names are exactly \"Glass\" (focus-end) and \"Pop\" (break-end) — renaming either raw value must be caught, not just its enum case (review round 2, R2-F14)")

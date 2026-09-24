@@ -11,9 +11,10 @@ import FocusData
 actor SpySessionStoring: SessionStoring {
     private(set) var savedSnapshots: [Snapshot] = []
     private(set) var recordedSessions: [(FocusSession, Snapshot)] = []
-    /// Review round 3, R3-F1/T-F3: overrides the port's default no-op so a test can prove
-    /// `updateSessionTitle` was actually called, and with what — the default no-op meant every
-    /// existing spy silently absorbed the call with nothing to observe.
+    /// Review round 3, R3-F1/T-F3: records every `updateSessionTitle` call so a test can prove it
+    /// was actually made, and with what. When this was added the port carried a default no-op that
+    /// every other spy silently absorbed the call into; R4-F3 removed that default, so every
+    /// conformer now implements the method itself.
     private(set) var updatedTitles: [(String, UUID)] = []
     private(set) var noticeChanges: [(PendingNotice, Bool)] = []
     /// Notices that rode along *inside* a write call (ADR-0005's one-transaction contract), as
@@ -91,9 +92,40 @@ actor SpySessionStoring: SessionStoring {
 
     var shouldThrowOnUpdateTitle = false
 
+    /// A hold on title writes, with a begin-handshake (review round 7, R7-F6) — so a test can act
+    /// while a title write is genuinely in flight rather than guessing when it started. Mirrors
+    /// `DelayedSessionStoring.waitUntilWriteBegins`' one-shot handshake; the hold itself is what
+    /// lets a test prove a later write QUEUED behind this one rather than overtaking it.
+    private var holdsTitleWrites = false
+    private var titleWriteHasBegun = false
+    private var titleWriteBegunWaiters: [CheckedContinuation<Void, Never>] = []
+    private var heldTitleWrite: CheckedContinuation<Void, Never>?
+    private var titleWriteReleasedEarly = false
+
+    func holdTitleWritesUntilReleased() { holdsTitleWrites = true }
+
+    func waitUntilTitleWriteBegins() async {
+        if titleWriteHasBegun { return }
+        await withCheckedContinuation { titleWriteBegunWaiters.append($0) }
+    }
+
+    func releaseTitleWrite() {
+        holdsTitleWrites = false
+        guard let held = heldTitleWrite else { titleWriteReleasedEarly = true; return }
+        heldTitleWrite = nil
+        held.resume()
+    }
+
     func updateSessionTitle(_ title: String, for sessionID: UUID) async throws {
+        titleWriteHasBegun = true
+        for waiter in titleWriteBegunWaiters { waiter.resume() }
+        titleWriteBegunWaiters.removeAll()
+        if holdsTitleWrites, !titleWriteReleasedEarly {
+            await withCheckedContinuation { heldTitleWrite = $0 }
+        }
         if shouldThrowOnUpdateTitle { throw Failure() }
         updatedTitles.append((title, sessionID))
+        writeLog.append("updateSessionTitle")
     }
 
     func setStubbedSnapshot(_ snapshot: Snapshot?) { stubbedSnapshot = snapshot }
@@ -394,8 +426,11 @@ struct SessionPersistenceCoordinatorChainedIntentTests {
     /// `chainedFocusPersistsInheritedIntentOntoItsOwnRecord` above drives the LIVE call site only
     /// (review round 6, R6-F6). This drives the chained focus's completion through
     /// `coordinator.realignAfterWake()` instead of `controller.tick()`, so the write comes from the
-    /// reconcile branch `66a414a` wrapped in `chainedThrowing` per R5-F5 — reverting that wrap, or
-    /// deleting the branch outright, must turn this red.
+    /// reconcile branch `66a414a` wrapped in `chainedThrowing` per R5-F5. Deleting that branch turns
+    /// this red. Unwrapping the `chainedThrowing` does NOT (corrected, review round 7, R7-F6 — round
+    /// 6 claimed it did): the bare write still finishes before `realignAfterWake()` returns. The
+    /// chain link is pinned separately, by
+    /// `wakeTitleWriteQueuesACommandWriteBehindItOnTheChain` below.
     @Test("a chained focus completed during a WAKE reconcile still persists its inherited intent onto its own record (AC-14, review round 6 R6-F6)")
     func chainedFocusCompletedAtWakePersistsInheritedIntentOntoItsOwnRecord() async throws {
         let clock = TestClock()
@@ -441,6 +476,79 @@ struct SessionPersistenceCoordinatorChainedIntentTests {
         #expect(
             updatedTitles.contains { $0.0 == "write the report" && $0.1 == chainedSession.id },
             "AC-14 must hold on the wake reconcile path too, not only the live one — a chained focus discovered complete at wake still needs its inherited intent persisted onto its own record"
+        )
+    }
+
+    /// What `chainedThrowing` around wake's title write actually buys (review round 7, R7-F6). Not
+    /// exit durability: `flushBeforeExit()` drains `pendingWake`, and the whole realignment —
+    /// title write included — runs inside it, so a bare write is drained at ⌘Q either way. What the
+    /// chain changes is ORDER: while the title write is on `pendingWrite`, a write the Engineer's
+    /// next command owes links on BEHIND it (`attach`'s closure chains onto `pendingWrite`), instead
+    /// of racing it against the store. Round 6's resolution asked for exactly this assertion; it was
+    /// not added, and unwrapping the chain stayed green (mutation M12, executed).
+    ///
+    /// The title write is held open by the spy's handshake, so "in flight" is a fact, not a guess.
+    /// The bounded poll for the Start Next write while the title write is held is the only timed wait,
+    /// and it can only make the test WEAKER if too short — on the healthy path that write cannot
+    /// run before release at all, so the poll simply times out.
+    @Test("a command issued while wake's title write is in flight writes AFTER it — the title write is a link on the write chain (AC-14, review round 7 R7-F6)")
+    func wakeTitleWriteQueuesACommandWriteBehindItOnTheChain() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        controller.applyCommittedSettings(makeCommitted(autoStartEnabled: true), isLaunchSeed: true)
+        let store = SpySessionStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+        await coordinator.restore()
+
+        // Same path as `chainedFocusCompletedAtWakePersistsInheritedIntentOntoItsOwnRecord` above:
+        // manual focus → break → chained focus, lid closes, wake completes the chained focus.
+        controller.start(focusDuration: .seconds(1), title: "write the report")
+        clock.advance(by: .seconds(1))
+        controller.tick()
+        try await Task.sleep(for: .milliseconds(30))
+        clock.advance(by: .seconds(1))
+        controller.tick()
+        try await Task.sleep(for: .milliseconds(30))
+        guard case .focus = controller.state else {
+            Issue.record("expected the chained focus to be running, got \(controller.state)")
+            return
+        }
+        await store.setStubbedSnapshot(controller.snapshot())
+        clock.advance(by: .seconds(1))
+
+        await store.holdTitleWritesUntilReleased()
+        let wake = Task { await coordinator.realignAfterWake() }
+        await store.waitUntilTitleWriteBegins()
+        let logBeforeCommand = await store.writeLog.count
+
+        // Wake's reconcile leaves the completed chained focus awaiting its break (reconcile does not
+        // auto-chain); the Engineer taps Start Next while the title write is still held.
+        guard case .awaitingNext = controller.state else {
+            Issue.record("sanity: wake's reconcile must leave the next segment awaiting, got \(controller.state)")
+            await store.releaseTitleWrite()
+            return
+        }
+        controller.startNext()
+
+        let commandWroteWhileTitleHeld = await eventually(timeout: .milliseconds(200)) {
+            await store.writeLog.count > logBeforeCommand
+        }
+        let logWhileTitleHeld = await store.writeLog
+        #expect(
+            !commandWroteWhileTitleHeld,
+            "the Start Next write must wait for the in-flight title write — writing while it is held means the title write is not on the chain the command write links onto. Log: \(logWhileTitleHeld)"
+        )
+
+        await store.releaseTitleWrite()
+        await wake.value
+        let commandWrote = await eventually { await store.writeLog.count >= logBeforeCommand + 2 }
+        #expect(commandWrote, "sanity: both the title write and the Start Next write must eventually land")
+
+        let tail = Array(await store.writeLog.dropFirst(logBeforeCommand))
+        #expect(
+            tail == ["updateSessionTitle", "saveLiveSnapshot(notice: nil)"],
+            "the title write must land first and the Start Next snapshot write after it — the order the transitions happened in, which is what the write chain exists to guarantee (F17)"
         )
     }
 

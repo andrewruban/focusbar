@@ -169,24 +169,39 @@ struct NotificationManagerTests {
         let fake = FakeUserNotificationCentering()
         let sut = NotificationManager(center: fake)
 
+        // Control-instance barrier (review round 7, R7-F5 — replacing round 6's R6-F8 fix, which did
+        // not close the race it was filed on). Round 6 drove both events through THIS sut and
+        // asserted the category list equalled `["session-flow.informational"]`, claiming a leaked
+        // `.command` delivery would show up as a second, `session-flow.overtime` entry. It could
+        // not: both `observe` calls take their generation synchronously, before either Task runs,
+        // so the leaked overtime event is the SUPERSEDED generation and R5-F12 downgrades it to
+        // informational too — the regression produced `[informational, informational]` (executed),
+        // and the "identity" check reduced to a count, sampled after `eventually { count >= 1 }`.
+        //
+        // Now the sut receives ONLY the `.command` event, and a SEPARATE manager over its own fake —
+        // `observeDoesNotRequestPermissionOnChainedFocusStart`'s pattern (R6-F5) — takes the same
+        // event through the `.timer` path as the barrier. No generation is shared, so nothing can
+        // downgrade or mask the sut's delivery, and the assertion is emptiness, not a count.
+        //
+        // THE PREMISE, stated because the barrier rests on it (R7-F8): the control's delivery proves
+        // the sut's Task already ran only because both are main-actor Tasks created in this order from
+        // the same context at the same priority, which the main executor starts FIFO, and both run
+        // the same pipeline (`handleLiveCompletion`'s two awaits against a fake that never suspends).
+        // `NotificationManager`'s own `observationGeneration` doc declines to rely on start order
+        // for PRODUCTION correctness; a test may rely on it only where it says so. A regression that
+        // also inserted its own delay on the `.command` path alone would outrun this barrier — as it
+        // would any barrier-based negative assertion.
         sut.observe(.overtime(elapsed: .zero), nil, .command)
 
-        // Positive barrier after a negative assertion (review round 5, R5-F10; strengthened round 6,
-        // R6-F8). A count-based barrier is a sampling race: `fake.addedRequests.count == 1` is
-        // satisfied the instant the count REACHES 1, including on its way to 2 — if the `.command`
-        // event above delivers (the regression this guards against), the poll can catch the window
-        // between the two `Task`s landing and pass on the very defect it names. Asserting the
-        // category IDENTIFIER instead of a count is immune to that: a `.command`-origin delivery
-        // would leave `.addedRequests` holding `["session-flow.overtime", "session-flow.informational"]`
-        // (or the reverse, depending on scheduling) — never a list of exactly one element equal to
-        // the `.timer` category alone.
-        sut.observe(.breakRunning(.shortBreak, remaining: .seconds(300)), nil, .timer)
-        let delivered = await eventually { fake.addedRequests.count >= 1 }
-        #expect(delivered, "at least one request must have been added — the .timer one. 0 means the pipeline never ran, so the identity check below proves nothing. Saw \(fake.addedRequests.count)")
+        let controlFake = FakeUserNotificationCentering()
+        let controlSut = NotificationManager(center: controlFake)
+        controlSut.observe(.overtime(elapsed: .zero), nil, .timer)
 
+        let controlDelivered = await eventually { controlFake.addedRequests.count == 1 }
+        #expect(controlDelivered, "the control's .timer-origin event must have delivered — without it, the assertion below cannot distinguish 'ignored' from 'not yet run'. Saw \(controlFake.addedRequests.count)")
         #expect(
-            fake.addedRequests.map(\.content.categoryIdentifier) == ["session-flow.informational"],
-            "exactly one request, for the .timer breakRunning transition alone — a second entry (in either order) means the .command-origin overtime transition also delivered"
+            fake.addedRequests.isEmpty,
+            "a .command-origin transition must deliver nothing — the identical .timer event on the control delivered, so this one was ignored, not late. Delivered: \(fake.addedRequests.map(\.content.categoryIdentifier))"
         )
     }
 
