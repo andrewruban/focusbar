@@ -62,7 +62,7 @@ actor ThrowingNotePromptEnrichmentStoring: SessionEnrichmentStoring {
         let enrichmentStore = FakeNotePromptEnrichmentStoring()
         try? await enrichmentStore.attachNote("already noted", to: session.id)
 
-        let model = NotePromptModel(sessionStore: sessionStore, enrichmentStore: enrichmentStore, boundaryStore: FakeNotePromptBoundaryStoring())
+        let model = NotePromptModel.forTesting(sessionStore: sessionStore, enrichmentStore: enrichmentStore, boundaryStore: FakeNotePromptBoundaryStoring())
         await model.refresh()
 
         #expect(model.pendingSession == nil)
@@ -77,7 +77,7 @@ actor ThrowingNotePromptEnrichmentStoring: SessionEnrichmentStoring {
         await sessionStore.setStubbedHistory(HistoryLoadResult(sessions: [older, newer], hadDamagedRecords: false))
         let enrichmentStore = FakeNotePromptEnrichmentStoring()
 
-        let model = NotePromptModel(sessionStore: sessionStore, enrichmentStore: enrichmentStore, boundaryStore: FakeNotePromptBoundaryStoring())
+        let model = NotePromptModel.forTesting(sessionStore: sessionStore, enrichmentStore: enrichmentStore, boundaryStore: FakeNotePromptBoundaryStoring())
         await model.refresh()
 
         #expect(model.pendingSession?.id == older.id)
@@ -108,7 +108,7 @@ actor ThrowingNotePromptEnrichmentStoring: SessionEnrichmentStoring {
 
         let sessionStore = SessionStore(container: container)
         let enrichmentStore = FakeNotePromptEnrichmentStoring()
-        let model = NotePromptModel(sessionStore: sessionStore, enrichmentStore: enrichmentStore, boundaryStore: FakeNotePromptBoundaryStoring())
+        let model = NotePromptModel.forTesting(sessionStore: sessionStore, enrichmentStore: enrichmentStore, boundaryStore: FakeNotePromptBoundaryStoring())
         await model.refresh()
 
         #expect(model.pendingSession?.id == older)
@@ -122,7 +122,7 @@ actor ThrowingNotePromptEnrichmentStoring: SessionEnrichmentStoring {
         await sessionStore.setStubbedHistory(HistoryLoadResult(sessions: [older, newer], hadDamagedRecords: false))
         let enrichmentStore = FakeNotePromptEnrichmentStoring()
 
-        let model = NotePromptModel(sessionStore: sessionStore, enrichmentStore: enrichmentStore, boundaryStore: FakeNotePromptBoundaryStoring())
+        let model = NotePromptModel.forTesting(sessionStore: sessionStore, enrichmentStore: enrichmentStore, boundaryStore: FakeNotePromptBoundaryStoring())
         await model.refresh()
         await model.submit("wrote the report")
 
@@ -141,7 +141,7 @@ actor ThrowingNotePromptEnrichmentStoring: SessionEnrichmentStoring {
         await sessionStore.setStubbedHistory(HistoryLoadResult(sessions: [session], hadDamagedRecords: false))
         let enrichmentStore = FakeNotePromptEnrichmentStoring()
 
-        let model = NotePromptModel(sessionStore: sessionStore, enrichmentStore: enrichmentStore, boundaryStore: FakeNotePromptBoundaryStoring())
+        let model = NotePromptModel.forTesting(sessionStore: sessionStore, enrichmentStore: enrichmentStore, boundaryStore: FakeNotePromptBoundaryStoring())
         await model.refresh()
         await model.skip()
 
@@ -150,7 +150,7 @@ actor ThrowingNotePromptEnrichmentStoring: SessionEnrichmentStoring {
         #expect(try await enrichmentStore.noteResolutionStatus(for: session.id) == true, "a skip is permanent — the prompt must never return for this session")
     }
 
-    @Test("submit routes the write through the coordinator when one is supplied, and a failed write is counted (review F7)")
+    @Test("submit routes the write through the coordinator, and a failed write is counted (review F7)")
     func submitRoutesThroughTheCoordinatorAndCountsAFailure() async {
         let sessionStore = SpySessionStoring()
         let session = FocusSession(id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero, title: nil)
@@ -204,7 +204,7 @@ actor ThrowingNotePromptEnrichmentStoring: SessionEnrichmentStoring {
         let enrichmentStore = FakeNotePromptEnrichmentStoring()
         let boundaryStore = FakeNotePromptBoundaryStoring(established: false)
 
-        let model = NotePromptModel(sessionStore: sessionStore, enrichmentStore: enrichmentStore, boundaryStore: boundaryStore)
+        let model = NotePromptModel.forTesting(sessionStore: sessionStore, enrichmentStore: enrichmentStore, boundaryStore: boundaryStore)
         await model.refresh()
 
         #expect(model.pendingSession == nil, "the pre-existing session must be excluded on the very first refresh after upgrade")
@@ -223,7 +223,7 @@ actor ThrowingNotePromptEnrichmentStoring: SessionEnrichmentStoring {
         // the upgrade, once a new session has since completed.
         let boundaryStore = FakeNotePromptBoundaryStoring(established: true, boundarySessionID: preExisting.id)
 
-        let model = NotePromptModel(sessionStore: sessionStore, enrichmentStore: enrichmentStore, boundaryStore: boundaryStore)
+        let model = NotePromptModel.forTesting(sessionStore: sessionStore, enrichmentStore: enrichmentStore, boundaryStore: boundaryStore)
         await model.refresh()
 
         #expect(model.pendingSession?.id == afterUpgrade.id, "a session completed after the boundary must still be offered normally")
@@ -235,7 +235,7 @@ actor ThrowingNotePromptEnrichmentStoring: SessionEnrichmentStoring {
         await sessionStore.setStubbedHistory(HistoryLoadResult(sessions: [], hadDamagedRecords: false))
         let boundaryStore = FakeNotePromptBoundaryStoring(established: false)
 
-        let model = NotePromptModel(sessionStore: sessionStore, enrichmentStore: FakeNotePromptEnrichmentStoring(), boundaryStore: boundaryStore)
+        let model = NotePromptModel.forTesting(sessionStore: sessionStore, enrichmentStore: FakeNotePromptEnrichmentStoring(), boundaryStore: boundaryStore)
         await model.refresh()
 
         #expect(boundaryStore.notePromptBoundaryEstablished)
@@ -249,7 +249,7 @@ actor ThrowingNotePromptEnrichmentStoring: SessionEnrichmentStoring {
         await sessionStore.setStubbedHistory(HistoryLoadResult(sessions: [preExisting], hadDamagedRecords: false))
         let enrichmentStore = FakeNotePromptEnrichmentStoring()
         let boundaryStore = FakeNotePromptBoundaryStoring(established: false)
-        let model = NotePromptModel(sessionStore: sessionStore, enrichmentStore: enrichmentStore, boundaryStore: boundaryStore)
+        let model = NotePromptModel.forTesting(sessionStore: sessionStore, enrichmentStore: enrichmentStore, boundaryStore: boundaryStore)
 
         // Models `FocusBarApp.wirePersistence`'s ordering: the boundary is established against
         // whatever history exists BEFORE `restore()` (here: a reconciled focus landing in history)
@@ -277,7 +277,7 @@ actor ThrowingNotePromptEnrichmentStoring: SessionEnrichmentStoring {
         let session = FocusSession(id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero, title: nil)
         await sessionStore.setStubbedHistory(HistoryLoadResult(sessions: [session], hadDamagedRecords: false))
 
-        let model = NotePromptModel(sessionStore: sessionStore, enrichmentStore: NoOpSessionEnrichmentStoring(), boundaryStore: FakeNotePromptBoundaryStoring())
+        let model = NotePromptModel.forTesting(sessionStore: sessionStore, enrichmentStore: NoOpSessionEnrichmentStoring(), boundaryStore: FakeNotePromptBoundaryStoring())
         await model.refresh()
 
         #expect(model.pendingSession == nil, "a NoOp store can never store a note, so nothing should ever be offered as pending")
@@ -290,7 +290,7 @@ actor ThrowingNotePromptEnrichmentStoring: SessionEnrichmentStoring {
         await sessionStore.setStubbedHistory(HistoryLoadResult(sessions: [session], hadDamagedRecords: false))
         let enrichmentStore = FakeNotePromptEnrichmentStoring()
 
-        let model = NotePromptModel(sessionStore: sessionStore, enrichmentStore: enrichmentStore, boundaryStore: FakeNotePromptBoundaryStoring())
+        let model = NotePromptModel.forTesting(sessionStore: sessionStore, enrichmentStore: enrichmentStore, boundaryStore: FakeNotePromptBoundaryStoring())
         await model.refresh()
         await model.submit(String(repeating: "x", count: 250))
 

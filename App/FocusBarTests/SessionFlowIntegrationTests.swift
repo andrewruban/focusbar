@@ -45,7 +45,7 @@ struct SessionFlowIntegrationTests {
         let url = dir.appendingPathComponent("store.sqlite")
 
         let (controller, _) = AppComposition.makeMenuBar(clock: TestClock())
-        guard let (_, stores, _) = AppComposition.resolveLaunchStores(controller: controller, url: url) else {
+        guard let (_, stores, coordinator) = AppComposition.resolveLaunchStores(controller: controller, url: url) else {
             Issue.record("resolveLaunchStores must succeed against a writable scratch URL")
             return
         }
@@ -54,6 +54,12 @@ struct SessionFlowIntegrationTests {
             makeSnapshot(state: .focus(remaining: .seconds(1500)), capturedAt: Date()), markingPending: nil
         )
         try await stores.enrichment.recordTaskName("deep work")
+        // Through the COORDINATOR `resolveLaunchStores` returned, not the store directly (review
+        // round 7, R7-F2): dropping `enrichmentStore:` from its `makePersistence` call left every
+        // enrichment write reporting `.saved` while writing nothing (spec §8, R2-F17), and no test
+        // read enrichment behaviour through this coordinator. `makePersistence` now requires the
+        // argument; this pins that the one it receives is THIS launch's store.
+        let muteSaved = await coordinator.saveSoundMuted(true)
 
         // Reopen the SAME url from scratch, through wholly independent store instances — proving
         // the write landed in the one physical file `resolveLaunchStores` resolved, not a second,
@@ -64,9 +70,15 @@ struct SessionFlowIntegrationTests {
 
         let liveSnapshot = try await rereadSession.loadLiveSnapshot()
         let names = try await rereadEnrichment.recentTaskNames()
+        let rereadMuted = try await rereadEnrichment.loadSoundMuted()
 
         #expect(liveSnapshot != nil, "the session write must be visible through the one physical container")
         #expect(names == ["deep work"], "the enrichment write must be visible through the SAME physical container the session store used")
+        #expect(muteSaved, "sanity: a durable launch's coordinator reports the mute write saved")
+        #expect(
+            rereadMuted,
+            "a write through the launch coordinator must land in the launch's own enrichment store — false here means the coordinator was built over no store (or another one) and reported .saved for a write that never happened (R2-F17)"
+        )
     }
 
     // MARK: AC-07 vs AC-08 — live completion notifies, a reconciled one never does

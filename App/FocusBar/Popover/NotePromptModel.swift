@@ -41,11 +41,14 @@ final class NotePromptModel {
     private let sessionStore: any SessionStoring
     private let enrichmentStore: any SessionEnrichmentStoring
     /// Routes note-attach writes through the coordinator (review session-flow F7) so a failed write
-    /// is counted — CLAUDE.md: the coordinator is the only path to the store. `nil` only in a model
-    /// built directly for a narrower unit test (every existing call site keeps compiling unchanged,
-    /// the same optional-with-nil-default pattern this coordinator's own `settingsStore`/
-    /// `enrichmentStore` already use); `wirePersistence` (T14) always supplies a real one.
-    private let coordinator: SessionPersistenceCoordinator?
+    /// is counted — CLAUDE.md: the coordinator is the only path to the store.
+    ///
+    /// Required, not optional (review round 7, R7-F2). It used to be `SessionPersistenceCoordinator?
+    /// = nil`, with `attachNote` falling back to writing `enrichmentStore` directly when absent — a
+    /// second path to the store that no failure counter saw, one omitted argument away from
+    /// production. A unit test with no interest in the coordinator builds one over its own fake
+    /// `enrichmentStore`; the write still reaches that fake, now through the coordinator.
+    private let coordinator: SessionPersistenceCoordinator
     /// R2-F2's upgrade boundary — see `NotePromptBoundaryStoring`'s own doc.
     private let boundaryStore: any NotePromptBoundaryStoring
 
@@ -64,10 +67,14 @@ final class NotePromptModel {
     /// (so this fills up again). Not view-read.
     @ObservationIgnored private var locallyResolved: Set<UUID> = []
 
+    /// No parameter is defaulted (review round 7, R7-F2). `boundaryStore` defaulted to
+    /// `UserDefaults.standard`; every call site in the repo already passed it, so — R6-F3's own
+    /// reasoning, applied here — the default bought nothing but the chance that a new test writes
+    /// its boundary keys into the shipped app's `com.focusbar.app` domain (the R4-F10 leak).
     init(
         sessionStore: any SessionStoring, enrichmentStore: any SessionEnrichmentStoring,
-        coordinator: SessionPersistenceCoordinator? = nil,
-        boundaryStore: any NotePromptBoundaryStoring = UserDefaults.standard
+        coordinator: SessionPersistenceCoordinator,
+        boundaryStore: any NotePromptBoundaryStoring
     ) {
         self.sessionStore = sessionStore
         self.enrichmentStore = enrichmentStore
@@ -148,13 +155,16 @@ final class NotePromptModel {
     /// `LaunchRestoreBoundaryOrderingTests.concurrentLaunchEstablishmentsEstablishTheBoundaryOnce`.
     ///
     /// So: **production must establish the boundary through ONE model.**
-    /// `AppComposition.makeLaunchRestoreTask` is the sole constructor (review round 6, R6-F2,
-    /// correcting this paragraph): it builds the model and returns it as `LaunchRestore.notePrompt`.
-    /// `AppDelegate.applicationDidFinishLaunching` then threads that SAME instance into
-    /// `completeLaunchWiring`, which now takes the whole `LaunchRestore` value rather than a loose,
-    /// defaulted `notePrompt:` — so there is no argument to omit that would silently rebuild a
-    /// second model. If you add a third establishment path, give it that same instance — do not
-    /// build another model over the same store.
+    /// `AppComposition.makeLaunchRestoreTask` is the only production construction: it builds the
+    /// model and returns it as `LaunchRestore.notePrompt`. `applicationDidFinishLaunching` passes
+    /// that value to `completeLaunchWiring`, which passes it to `wirePersistence`; both take
+    /// `launchRestore` as a REQUIRED parameter, and `wirePersistence` has no model construction of
+    /// its own. Omitting it at either hop is a compile error (`missing argument for parameter
+    /// 'launchRestore' in call` — executed, review round 7, R7-F1). Round 6 wrote this paragraph
+    /// claiming as much while `wirePersistence` still took a defaulted `notePrompt:` and rebuilt a
+    /// model whenever it was omitted — a one-argument deletion round 7 proved compiled with the gate
+    /// green. If you add a third establishment path, give it that same instance — do not build
+    /// another model over the same store.
     func establishBoundaryIfNeeded() async {
         if let inFlight = boundaryEstablishment {
             await inFlight.value
@@ -244,21 +254,13 @@ final class NotePromptModel {
     /// since there is no durable store to persist it to.
     @discardableResult
     private func attachNote(_ text: String?, to sessionID: UUID) async -> Bool {
-        if let coordinator {
-            switch await coordinator.attachNote(text, to: sessionID) {
-            case .saved:
-                return true
-            case .storeNotDurable:
-                locallyResolved.insert(sessionID)
-                return true
-            case .failed:
-                return false
-            }
-        }
-        do {
-            try await enrichmentStore.attachNote(text, to: sessionID)
+        switch await coordinator.attachNote(text, to: sessionID) {
+        case .saved:
             return true
-        } catch {
+        case .storeNotDurable:
+            locallyResolved.insert(sessionID)
+            return true
+        case .failed:
             return false
         }
     }

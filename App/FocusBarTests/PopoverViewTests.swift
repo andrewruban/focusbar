@@ -330,7 +330,7 @@ struct PopoverViewNotePromptTests {
         let sessionStore = SpySessionStoring()
         let session = FocusSession(id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero, title: "deep work")
         await sessionStore.setStubbedHistory(HistoryLoadResult(sessions: [session], hadDamagedRecords: false))
-        let notePromptModel = NotePromptModel(
+        let notePromptModel = NotePromptModel.forTesting(
             sessionStore: sessionStore, enrichmentStore: FakeNotePromptEnrichmentStoring(),
             boundaryStore: FakeNotePromptBoundaryStoring()
         )
@@ -348,7 +348,7 @@ struct PopoverViewNotePromptTests {
         let controller = SessionController(clock: TestClock())
         let sessionStore = SpySessionStoring()
         await sessionStore.setStubbedHistory(HistoryLoadResult(sessions: [], hadDamagedRecords: false))
-        let notePromptModel = NotePromptModel(
+        let notePromptModel = NotePromptModel.forTesting(
             sessionStore: sessionStore, enrichmentStore: FakeNotePromptEnrichmentStoring(),
             boundaryStore: FakeNotePromptBoundaryStoring()
         )
@@ -382,7 +382,7 @@ struct PopoverViewNotePromptTests {
         let session = FocusSession(id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero, title: "deep work")
         await sessionStore.setStubbedHistory(HistoryLoadResult(sessions: [session], hadDamagedRecords: false))
         let enrichmentStore = FakeNotePromptEnrichmentStoring()
-        let notePromptModel = NotePromptModel(
+        let notePromptModel = NotePromptModel.forTesting(
             sessionStore: sessionStore, enrichmentStore: enrichmentStore,
             boundaryStore: FakeNotePromptBoundaryStoring()
         )

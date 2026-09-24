@@ -89,7 +89,7 @@ struct RestoreLatencyTests {
         let resolved = try AppComposition.makeStoreContainer(url: url)
         #expect(resolved.isDurable, "the seeded on-disk container must open durably, not fall back to in-memory")
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
-        let wiring = await AppComposition.wirePersistence(
+        let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar,
             store: SessionStore(container: resolved.container),
             settingsStore: SettingsStore(container: resolved.container),
@@ -186,7 +186,7 @@ struct RestoreLatencyTests {
                 accepted degraded mode.
                 """)
             let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
-            let wiring = await AppComposition.wirePersistence(
+            let wiring = await AppComposition.wirePersistenceForTesting(
                 controller: controller, menuBar: menuBar,
                 store: SessionStore(container: resolved.container), storeIsDurable: false,
                 notePromptBoundaryStore: FakeNotePromptBoundaryStoring() // review round 4, R4-F10

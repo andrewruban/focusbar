@@ -67,7 +67,7 @@ actor ThrowingHistoryEnrichmentStoring: SessionEnrichmentStoring {
     func refreshLoadsHistory() async {
         let store = FakeHistoryEnrichmentStoring()
         await store.setStubbedNames(["alpha", "beta", "gamma"])
-        let model = NotificationSoundSettingsModel(enrichmentStore: store)
+        let model = NotificationSoundSettingsModel.forTesting(enrichmentStore: store)
 
         await model.refresh()
 
@@ -78,7 +78,7 @@ actor ThrowingHistoryEnrichmentStoring: SessionEnrichmentStoring {
     func removingOneEntryLeavesTheRestUntouched() async {
         let store = FakeHistoryEnrichmentStoring()
         await store.setStubbedNames(["alpha", "beta", "gamma"])
-        let model = NotificationSoundSettingsModel(enrichmentStore: store)
+        let model = NotificationSoundSettingsModel.forTesting(enrichmentStore: store)
         await model.refresh()
 
         await model.removeTaskName("beta")
@@ -87,12 +87,12 @@ actor ThrowingHistoryEnrichmentStoring: SessionEnrichmentStoring {
         #expect(await store.removedNames == ["beta"])
     }
 
-    @Test("removeTaskName routes through the coordinator when one is supplied (review F7)")
+    @Test("removeTaskName routes through the coordinator (review F7)")
     func removeTaskNameRoutesThroughTheCoordinator() async {
         let store = FakeHistoryEnrichmentStoring()
         await store.setStubbedNames(["alpha", "beta"])
         let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), enrichmentStore: store)
-        let model = NotificationSoundSettingsModel(enrichmentStore: store, coordinator: coordinator)
+        let model = NotificationSoundSettingsModel(enrichmentStore: store, notificationCenter: FakeMuteNotificationCentering(), coordinator: coordinator)
         await model.refresh()
 
         await model.removeTaskName("beta")
@@ -105,7 +105,7 @@ actor ThrowingHistoryEnrichmentStoring: SessionEnrichmentStoring {
     func removeTaskNameRoutingIsProvenByAFailingWrite() async {
         let store = ThrowingHistoryEnrichmentStoring()
         let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), enrichmentStore: store)
-        let model = NotificationSoundSettingsModel(enrichmentStore: store, coordinator: coordinator)
+        let model = NotificationSoundSettingsModel(enrichmentStore: store, notificationCenter: FakeMuteNotificationCentering(), coordinator: coordinator)
 
         await model.removeTaskName("beta")
 
@@ -118,7 +118,7 @@ actor ThrowingHistoryEnrichmentStoring: SessionEnrichmentStoring {
         let store = ThrowingHistoryEnrichmentStoring()
         await store.setStubbedNames(["alpha", "beta", "gamma"])
         let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), enrichmentStore: store)
-        let model = NotificationSoundSettingsModel(enrichmentStore: store, coordinator: coordinator)
+        let model = NotificationSoundSettingsModel(enrichmentStore: store, notificationCenter: FakeMuteNotificationCentering(), coordinator: coordinator)
         await model.refresh()
 
         await model.removeTaskName("beta")

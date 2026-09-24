@@ -65,7 +65,7 @@ final class FakeMuteNotificationCentering: UserNotificationCentering {
     func refreshLoadsMuteState() async {
         let enrichmentStore = FakeMuteEnrichmentStoring()
         await enrichmentStore.setStubbedMuted(true)
-        let model = NotificationSoundSettingsModel(enrichmentStore: enrichmentStore)
+        let model = NotificationSoundSettingsModel.forTesting(enrichmentStore: enrichmentStore)
 
         await model.refresh()
 
@@ -75,7 +75,7 @@ final class FakeMuteNotificationCentering: UserNotificationCentering {
     @Test("setSoundMuted round-trips through SessionEnrichmentStoring")
     func setSoundMutedRoundTrips() async {
         let enrichmentStore = FakeMuteEnrichmentStoring()
-        let model = NotificationSoundSettingsModel(enrichmentStore: enrichmentStore)
+        let model = NotificationSoundSettingsModel.forTesting(enrichmentStore: enrichmentStore)
         await model.refresh()
         #expect(model.soundMuted == false)
 
@@ -93,7 +93,7 @@ final class FakeMuteNotificationCentering: UserNotificationCentering {
         let enrichmentStore = FakeMuteEnrichmentStoring()
         let center = FakeMuteNotificationCentering()
         center.stubbedStatus = .authorized
-        let model = NotificationSoundSettingsModel(enrichmentStore: enrichmentStore, notificationCenter: center)
+        let model = NotificationSoundSettingsModel.forTesting(enrichmentStore: enrichmentStore, notificationCenter: center)
 
         await model.refresh()
 
@@ -105,7 +105,7 @@ final class FakeMuteNotificationCentering: UserNotificationCentering {
         let enrichmentStore = FakeMuteEnrichmentStoring()
         let center = FakeMuteNotificationCentering()
         center.stubbedStatus = .denied
-        let model = NotificationSoundSettingsModel(enrichmentStore: enrichmentStore, notificationCenter: center)
+        let model = NotificationSoundSettingsModel.forTesting(enrichmentStore: enrichmentStore, notificationCenter: center)
 
         await model.refresh()
 
@@ -116,18 +116,18 @@ final class FakeMuteNotificationCentering: UserNotificationCentering {
     @Test("a failed write leaves the displayed mute state UNCHANGED — never falsely confirms a mute that didn't land (review F9)")
     func failedWriteLeavesDisplayedStateUnchanged() async {
         let enrichmentStore = ThrowingMuteEnrichmentStoring()
-        let model = NotificationSoundSettingsModel(enrichmentStore: enrichmentStore)
+        let model = NotificationSoundSettingsModel.forTesting(enrichmentStore: enrichmentStore)
 
         await model.setSoundMuted(true)
 
         #expect(model.soundMuted == false, "a throwing write must not be reported as having landed")
     }
 
-    @Test("setSoundMuted routes through the coordinator when one is supplied, and a failed write is counted (review F7)")
+    @Test("setSoundMuted routes through the coordinator, and a failed write is counted (review F7)")
     func setSoundMutedRoutesThroughTheCoordinatorAndCountsAFailure() async {
         let enrichmentStore = ThrowingMuteEnrichmentStoring()
         let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), enrichmentStore: enrichmentStore)
-        let model = NotificationSoundSettingsModel(enrichmentStore: enrichmentStore, coordinator: coordinator)
+        let model = NotificationSoundSettingsModel(enrichmentStore: enrichmentStore, notificationCenter: FakeMuteNotificationCentering(), coordinator: coordinator)
 
         await model.setSoundMuted(true)
 
@@ -139,20 +139,16 @@ final class FakeMuteNotificationCentering: UserNotificationCentering {
     @Test("a failed mute READ fails open — refresh() reports unmuted rather than throwing or crashing (review round 2, R2-F14)")
     func failedMuteReadFailsOpen() async {
         let enrichmentStore = ThrowingMuteReadEnrichmentStoring()
-        let model = NotificationSoundSettingsModel(enrichmentStore: enrichmentStore)
+        let model = NotificationSoundSettingsModel.forTesting(enrichmentStore: enrichmentStore)
 
         await model.refresh()
 
         #expect(model.soundMuted == false, "a throwing read must not crash refresh(), and the chosen default is fail-open (unmuted) rather than silently muting the Engineer's completion sound")
     }
 
-    @Test("no notification center supplied (a view built without it) never claims declined")
-    func noNotificationCenterNeverClaimsDeclined() async {
-        let enrichmentStore = FakeMuteEnrichmentStoring()
-        let model = NotificationSoundSettingsModel(enrichmentStore: enrichmentStore)
-
-        await model.refresh()
-
-        #expect(model.isNotificationPermissionDeclined == false)
-    }
+    // `noNotificationCenterNeverClaimsDeclined` was deleted in review round 7 (R7-F2): it pinned the
+    // `nil`-center branch of `refresh()`, and `notificationCenter` is no longer optional — the one
+    // production construction always passed one, so that branch existed only to be switched onto by
+    // an omitted argument. `authorizedReportsNoDeclinedNotice` above covers "authorized never claims
+    // declined" against a real center.
 }

@@ -1464,7 +1464,7 @@ struct SettingsViewNotificationSoundSectionTests {
         withoutSection.layout()
         let baseline = withoutSection.fittingSize.height
 
-        let model = NotificationSoundSettingsModel(enrichmentStore: FakeMuteEnrichmentStoring())
+        let model = NotificationSoundSettingsModel.forTesting(enrichmentStore: FakeMuteEnrichmentStoring())
         let withSection = NSHostingView(rootView: SettingsView(
             settingsController: SettingsController(loaded: stored), sessionController: sessionController,
             storedRhythmAtLaunch: stored, notificationSoundModel: model
@@ -1483,7 +1483,7 @@ struct SettingsViewNotificationSoundSectionTests {
 
         let authorizedCenter = FakeMuteNotificationCentering()
         authorizedCenter.stubbedStatus = .authorized
-        let authorizedModel = NotificationSoundSettingsModel(enrichmentStore: FakeMuteEnrichmentStoring(), notificationCenter: authorizedCenter)
+        let authorizedModel = NotificationSoundSettingsModel.forTesting(enrichmentStore: FakeMuteEnrichmentStoring(), notificationCenter: authorizedCenter)
         await authorizedModel.refresh()
         let authorizedView = NSHostingView(rootView: SettingsView(
             settingsController: SettingsController(loaded: stored), sessionController: sessionController,
@@ -1494,7 +1494,7 @@ struct SettingsViewNotificationSoundSectionTests {
 
         let deniedCenter = FakeMuteNotificationCentering()
         deniedCenter.stubbedStatus = .denied
-        let deniedModel = NotificationSoundSettingsModel(enrichmentStore: FakeMuteEnrichmentStoring(), notificationCenter: deniedCenter)
+        let deniedModel = NotificationSoundSettingsModel.forTesting(enrichmentStore: FakeMuteEnrichmentStoring(), notificationCenter: deniedCenter)
         await deniedModel.refresh()
         let deniedView = NSHostingView(rootView: SettingsView(
             settingsController: SettingsController(loaded: stored), sessionController: sessionController,
@@ -1584,7 +1584,7 @@ struct SettingsViewNotificationSoundSectionTests {
         let sessionController = SessionController(clock: TestClock())
         let store = FakeHistoryEnrichmentStoring()
         await store.setStubbedNames(["alpha", "beta", "gamma"])
-        let model = NotificationSoundSettingsModel(enrichmentStore: store)
+        let model = NotificationSoundSettingsModel.forTesting(enrichmentStore: store)
         await model.refresh()
 
         let settingsController = SettingsController(loaded: stored)
