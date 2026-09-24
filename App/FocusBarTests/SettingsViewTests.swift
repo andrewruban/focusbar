@@ -982,7 +982,8 @@ struct SettingsViewRenderingTests {
         // renders first (`presetPicker` before the `Toggle`s). `suffix(2)`, not a hardcoded
         // `[3]`/`[4]` (review round 15, test-adequacy): survives a reorder of unrelated content
         // elsewhere in the form, since nothing button-shaped renders after the two `Toggle`s.
-        #expect(buttons.count == 5, "sanity: the three preset buttons AND the two toggle checkboxes must all be found")
+        // `#require` before the force-unwraps below (review round 8, R8-F8 — R7-F8's class).
+        try #require(buttons.count == 5, "sanity: the three preset buttons AND the two toggle checkboxes must all be found")
         let toggleCheckboxes = buttons.suffix(2)
         let overtimeCheckbox = toggleCheckboxes.first!
         let autoStartCheckbox = toggleCheckboxes.last!

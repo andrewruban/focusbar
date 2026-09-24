@@ -300,7 +300,8 @@ struct NotificationManagerStalenessTests {
         // Bump the generation so the one passed below is no longer current.
         sut.observe(.overtime(elapsed: .zero), nil, .timer)
         let firstDelivered = await eventually { fake.addedRequests.count == 1 }
-        #expect(firstDelivered, "sanity: the live completion must deliver before its generation can be superseded")
+        // `#require` before `addedRequests[0]` (review round 8, R8-F8 — R7-F8's class).
+        try #require(firstDelivered, "sanity: the live completion must deliver before its generation can be superseded")
         #expect(
             fake.addedRequests[0].content.categoryIdentifier == "session-flow.overtime",
             "sanity: the CURRENT generation's overtime completion must still carry its action buttons — otherwise this test would pass for the wrong reason"

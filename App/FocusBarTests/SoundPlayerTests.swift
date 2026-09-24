@@ -33,6 +33,26 @@ actor FakeSoundMuteStoring: SessionEnrichmentStoring {
 private struct StubError: Error {}
 
 /// Always throws on `loadSoundMuted` — pins the mute-read failure path (review round 2, R2-F14):
+/// A mute store isolated to the MAIN actor (review round 8, R8-F7) — so
+/// `SoundPlayer.playIfNotMuted`'s `await loadSoundMuted()`, issued from a main-actor Task, never
+/// hops to another executor. `FakeSoundMuteStoring` is an `actor`: two players over two instances
+/// each hop to a different actor and back, and nothing orders those returns, so a control-instance
+/// barrier built on it did not hold its own stated premise. This mirrors
+/// `FakeUserNotificationCentering`, which is `@MainActor` for the same reason.
+@MainActor
+final class MainActorSoundMuteStoring: SessionEnrichmentStoring {
+    private let muted: Bool
+    init(muted: Bool = false) { self.muted = muted }
+
+    func attachNote(_ text: String?, to sessionID: UUID) async throws {}
+    func noteResolutionStatus(for sessionID: UUID) async throws -> Bool { false }
+    func recentTaskNames() async throws -> [String] { [] }
+    func recordTaskName(_ name: String) async throws {}
+    func removeTaskName(_ name: String) async throws {}
+    func loadSoundMuted() async throws -> Bool { muted }
+    func saveSoundMuted(_ muted: Bool) async throws {}
+}
+
 /// `FakeSoundMuteStoring` above never throws, so `playIfNotMuted`'s `(try? ... ) ?? false` fail-open
 /// default was asserted by nothing.
 actor ThrowingSoundMuteStoring: SessionEnrichmentStoring {
@@ -94,9 +114,7 @@ struct SoundPlayerTests {
     @Test("muted silences the sound entirely")
     func mutedSilencesSound() async throws {
         let mutedPlayer = SpySystemSoundPlaying()
-        let mutedStore = FakeSoundMuteStoring()
-        try await mutedStore.saveSoundMuted(true)
-        let mutedSut = SoundPlayer(player: mutedPlayer, enrichmentStore: mutedStore)
+        let mutedSut = SoundPlayer(player: mutedPlayer, enrichmentStore: MainActorSoundMuteStoring(muted: true))
 
         // Positive barrier for a negative assertion (review round 5, R5-F10). A fixed sleep followed
         // only by `playCount == 0` passes VACUOUSLY if the observe Task had not been scheduled yet.
@@ -105,10 +123,13 @@ struct SoundPlayerTests {
         // not this one unmuted afterwards. Mutating the mute state mid-flight is itself a race: the
         // first attempt at this barrier flipped `saveSoundMuted(false)` while the muted observe's
         // own async mute-read was still in flight, so it read `false` and the sound played twice.
-        // Two independent players share the scheduler but no state, so the control sounding proves
-        // the window was long enough without touching what the muted one observes.
+        // Two independent players share no state, and the control sounding proves the muted one's
+        // Task already ran, because both are main-actor Tasks started FIFO over a pipeline that
+        // never leaves the main actor — both stores are `MainActorSoundMuteStoring`. Corrected
+        // (review round 8, R8-F7): each used to get its own `FakeSoundMuteStoring`, an `actor`, and
+        // two Tasks hopping to two different actors can return in either order.
         let controlPlayer = SpySystemSoundPlaying()
-        let controlSut = SoundPlayer(player: controlPlayer, enrichmentStore: FakeSoundMuteStoring())
+        let controlSut = SoundPlayer(player: controlPlayer, enrichmentStore: MainActorSoundMuteStoring())
 
         mutedSut.observe(.overtime(elapsed: .zero), nil, .timer)
         controlSut.observe(.overtime(elapsed: .zero), nil, .timer)
@@ -121,8 +142,7 @@ struct SoundPlayerTests {
     @Test("a .command-origin transition (finishOvertime/convertToBreak, the Engineer's own action) never re-sounds for the same focus")
     func commandOriginNeverSounds() async throws {
         let player = SpySystemSoundPlaying()
-        let enrichmentStore = FakeSoundMuteStoring()
-        let sut = SoundPlayer(player: player, enrichmentStore: enrichmentStore)
+        let sut = SoundPlayer(player: player, enrichmentStore: MainActorSoundMuteStoring())
 
         // Control-instance barrier (review round 7, R7-F5). Round 5's version drove a `.timer`
         // event through THIS sut as the barrier and asserted `playedSounds == [.focusEnd]` — but
@@ -134,11 +154,16 @@ struct SoundPlayerTests {
         // Now the sut gets only the `.command` event and a separate player —
         // `mutedSilencesSound`'s pattern — takes a `.timer` event as the barrier. Same premise as
         // `NotificationManagerTests.observeIgnoresCommandOrigin` states: both are main-actor Tasks
-        // created in this order and started FIFO, over the same pipeline.
+        // created in this order and started FIFO, over a pipeline that never leaves the main actor.
+        // That last part holds only because both players use `MainActorSoundMuteStoring` (review
+        // round 8, R8-F7): round 7 gave each its own `FakeSoundMuteStoring`, an `actor`, so each
+        // Task hopped to a different actor inside `playIfNotMuted` and could return in either order.
+        // As with any barrier-based negative assertion, a regression that inserted its own delay on
+        // the `.command` path alone would still outrun it.
         sut.observe(.breakRunning(.shortBreak, remaining: .seconds(300)), nil, .command)
 
         let controlPlayer = SpySystemSoundPlaying()
-        let controlSut = SoundPlayer(player: controlPlayer, enrichmentStore: FakeSoundMuteStoring())
+        let controlSut = SoundPlayer(player: controlPlayer, enrichmentStore: MainActorSoundMuteStoring())
         controlSut.observe(.breakRunning(.shortBreak, remaining: .seconds(300)), nil, .timer)
 
         let controlSounded = await eventually { controlPlayer.playCount == 1 }

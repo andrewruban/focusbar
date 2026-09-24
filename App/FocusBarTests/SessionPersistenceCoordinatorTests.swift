@@ -407,7 +407,9 @@ struct SessionPersistenceCoordinatorChainedIntentTests {
         try await Task.sleep(for: .milliseconds(30))
 
         let recorded = await store.recordedSessions
-        #expect(recorded.count == 2, "the manual focus and the chained focus each record their own session")
+        // `#require`, not `#expect`, before `recorded[1]` (review round 8, R8-F8 — R7-F8's class):
+        // a non-fatal check followed by indexing crashes the test host on failure and loses the run.
+        try #require(recorded.count == 2, "the manual focus and the chained focus each record their own session")
         let chainedSession = recorded[1].0
         #expect(chainedSession.title == nil, "sanity: the engine itself clears the chained session's own title (Transitions.swift)")
 
@@ -469,7 +471,7 @@ struct SessionPersistenceCoordinatorChainedIntentTests {
         await coordinator.realignAfterWake()
 
         let recorded = await store.recordedSessions
-        #expect(recorded.count == 2, "the manual focus and the wake-completed chained focus each record their own session — a break emits no FocusSession")
+        try #require(recorded.count == 2, "the manual focus and the wake-completed chained focus each record their own session — a break emits no FocusSession") // R8-F8
         let chainedSession = recorded[1].0
         #expect(chainedSession.title == nil, "sanity: the engine itself clears the chained session's own title")
 
