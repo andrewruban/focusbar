@@ -92,22 +92,21 @@ actor SpySessionStoring: SessionStoring {
 
     var shouldThrowOnUpdateTitle = false
 
-    /// A hold on title writes, with a begin-handshake (review round 7, R7-F6) — so a test can act
-    /// while a title write is genuinely in flight rather than guessing when it started. Mirrors
-    /// `DelayedSessionStoring.waitUntilWriteBegins`' one-shot handshake; the hold itself is what
-    /// lets a test prove a later write QUEUED behind this one rather than overtaking it.
+    /// A hold on title writes, with a begin flag (review round 7, R7-F6) — so a test can act while a
+    /// title write is genuinely in flight rather than guessing when it started. The hold itself is
+    /// what lets a test prove a later write QUEUED behind this one rather than overtaking it.
+    ///
+    /// The begin signal is a flag a test POLLS with a bound (`eventually`), not a continuation it
+    /// awaits (review round 8, R8-F5). Round 7 shipped an unbounded `waitUntilTitleWriteBegins()`
+    /// continuation: with the wake title-write branch deleted (mutation M13) no title write ever
+    /// began, the await never returned, `make test` ran 753 s until killed, and the restarted host's
+    /// summary hid the failure. A regression in the code under test must fail the test, not stall it.
     private var holdsTitleWrites = false
-    private var titleWriteHasBegun = false
-    private var titleWriteBegunWaiters: [CheckedContinuation<Void, Never>] = []
+    private(set) var titleWriteHasBegun = false
     private var heldTitleWrite: CheckedContinuation<Void, Never>?
     private var titleWriteReleasedEarly = false
 
     func holdTitleWritesUntilReleased() { holdsTitleWrites = true }
-
-    func waitUntilTitleWriteBegins() async {
-        if titleWriteHasBegun { return }
-        await withCheckedContinuation { titleWriteBegunWaiters.append($0) }
-    }
 
     func releaseTitleWrite() {
         holdsTitleWrites = false
@@ -118,8 +117,6 @@ actor SpySessionStoring: SessionStoring {
 
     func updateSessionTitle(_ title: String, for sessionID: UUID) async throws {
         titleWriteHasBegun = true
-        for waiter in titleWriteBegunWaiters { waiter.resume() }
-        titleWriteBegunWaiters.removeAll()
         if holdsTitleWrites, !titleWriteReleasedEarly {
             await withCheckedContinuation { heldTitleWrite = $0 }
         }
@@ -366,8 +363,12 @@ extension Duration {
 /// with nothing to observe, so the whole fix was deletable with the gate green.
 /// `SessionControllerIntentInheritanceTests` only ever asserted `displayedIntent` (the on-screen
 /// overlay); these tests assert the outcome AC-14 actually promises — the record itself.
+///
+/// `.timeLimit` (review round 8, R8-F5) because `wakeTitleWriteQueuesACommandWriteBehindItOnTheChain`
+/// holds a store write open on a continuation; its begin wait is bounded, but the release path is
+/// the test's own, and a hang in a suite with no limit stalls the whole gate instead of failing it.
 @MainActor
-@Suite("SessionPersistenceCoordinator — chained-intent persistence onto the record (review round 2 R2-F3, round 3 R3-F1/S2-F1)")
+@Suite("SessionPersistenceCoordinator — chained-intent persistence onto the record (review round 2 R2-F3, round 3 R3-F1/S2-F1)", .timeLimit(.minutes(1)))
 struct SessionPersistenceCoordinatorChainedIntentTests {
 
     private func makeCommitted(autoStartEnabled: Bool) -> AppSettings {
@@ -487,10 +488,12 @@ struct SessionPersistenceCoordinatorChainedIntentTests {
     /// of racing it against the store. Round 6's resolution asked for exactly this assertion; it was
     /// not added, and unwrapping the chain stayed green (mutation M12, executed).
     ///
-    /// The title write is held open by the spy's handshake, so "in flight" is a fact, not a guess.
-    /// The bounded poll for the Start Next write while the title write is held is the only timed wait,
-    /// and it can only make the test WEAKER if too short — on the healthy path that write cannot
-    /// run before release at all, so the poll simply times out.
+    /// The title write is held open by the spy, and the test acts only after the spy's begin flag is
+    /// set, so "in flight" is a fact, not a guess. Two waits are timed. The wait for that flag fails
+    /// the test on timeout (R8-F5: it used to be an unbounded await that hung the gate). The poll
+    /// for the Start Next write while the title write is held can only make the test WEAKER if too
+    /// short — on the healthy path that write cannot run before release at all, so the poll simply
+    /// times out.
     @Test("a command issued while wake's title write is in flight writes AFTER it — the title write is a link on the write chain (AC-14, review round 7 R7-F6)")
     func wakeTitleWriteQueuesACommandWriteBehindItOnTheChain() async throws {
         let clock = TestClock()
@@ -519,7 +522,14 @@ struct SessionPersistenceCoordinatorChainedIntentTests {
 
         await store.holdTitleWritesUntilReleased()
         let wake = Task { await coordinator.realignAfterWake() }
-        await store.waitUntilTitleWriteBegins()
+        // Bounded (review round 8, R8-F5): with no title write at all — the M13 regression — this
+        // must fail here, not park forever. Releasing first keeps a late-starting write from
+        // leaving `wake` suspended on the hold after the test has returned.
+        guard await eventually({ await store.titleWriteHasBegun }) else {
+            await store.releaseTitleWrite()
+            Issue.record("wake's realignment never began the chained focus's title write — the reconcile branch that persists the inherited intent did not run (AC-14)")
+            return
+        }
         let logBeforeCommand = await store.writeLog.count
 
         // Wake's reconcile leaves the completed chained focus awaiting its break (reconcile does not
