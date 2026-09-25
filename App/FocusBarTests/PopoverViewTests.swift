@@ -352,6 +352,45 @@ struct PopoverViewDisplayedIntentTests {
 
         #expect(withIntentHeight > baseline, "the paused focus's intent must still render on screen, not just survive at the SessionController.displayedIntent level")
     }
+
+    /// The pixels of a running focus's popover, drawn in an offscreen window at a fixed size.
+    private func renderedPixels(intent: String, size: NSSize) throws -> Data {
+        let controller = SessionController(clock: TestClock())
+        controller.start(focusDuration: .seconds(1500), title: intent)
+        let view = NSHostingView(rootView: PopoverView(controller: controller))
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .aqua)
+        window.contentView = view
+        view.frame = NSRect(origin: .zero, size: size)
+        view.layoutSubtreeIfNeeded()
+        let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds), "sanity: the hosting view can cache its display")
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let bytes = try #require(rep.bitmapData, "sanity: the cached display has pixel data")
+        return Data(bytes: bytes, count: rep.bytesPerRow * rep.pixelsHigh)
+    }
+
+    /// The intent's TEXT, not just its line (review round 11, R11-F2). The two tests above compare
+    /// heights, and an empty `.headline` `Text` keeps its line height, so rendering
+    /// `Text("")` in place of the intent in `ControlsView.body` (mutation CV-noIntentText) passed the
+    /// full bundle — a blank line where the name should be. Two different names of equal length, at
+    /// one fixed size, must draw different pixels; two renders of the same name must draw identical
+    /// ones, or the difference would prove nothing.
+    @Test("a running focus's intent draws its own text — different names draw different pixels, the same name the same (AC-01, review round 11 R11-F2)")
+    func displayedIntentDrawsItsText() throws {
+        let sizing = SessionController(clock: TestClock())
+        sizing.start(focusDuration: .seconds(1500), title: "deep-work block")
+        let sizingView = NSHostingView(rootView: PopoverView(controller: sizing))
+        sizingView.layout()
+        let size = sizingView.fittingSize
+
+        let first = try renderedPixels(intent: "deep-work block", size: size)
+        let again = try renderedPixels(intent: "deep-work block", size: size)
+        let other = try renderedPixels(intent: "write the specs", size: size)
+
+        try #require(first == again, "sanity: the same popover must render identically twice — otherwise a difference below proves nothing")
+        try #require(first.contains { $0 != first.first }, "sanity: the popover must render something, not a uniform bitmap")
+        #expect(first != other, "two different intents must draw different pixels — identical output means the intent's text is not drawn")
+    }
 }
 
 /// review round 2, R2-F6 — a rendered `NotePromptView` was reachable by no test: the whole
