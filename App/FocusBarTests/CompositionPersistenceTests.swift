@@ -37,9 +37,11 @@ private actor CancellableLatch {
 /// T11 — proves the composition-root wiring end to end: a real (non-mock) SessionStore, a real
 /// coordinator, restore before the UI renders, and the existing Observation-driven title sync
 /// (MenuBarController.observeState) picking up the restored state with no extra glue.
-/// `.timeLimit` because several cases below await a continuation `AppComposition.terminate`'s
-/// reply closure resumes; if that seam ever regresses to never replying, the case must time out
-/// and fail rather than hang the gate (mirrors `SessionPersistenceLifecycleRaceTests.swift`, F44).
+/// Several cases below await `AppComposition.terminate`'s reply. Each wait is bounded by
+/// `awaitCallback` (review round 10, R10-F5), so a seam that regresses to never replying fails that
+/// one case in seconds with the run's summary intact. `.timeLimit` stays as the backstop only: a
+/// tripped limit restarts the test host, which drops every not-yet-run test from the summary
+/// (mirrors `SessionPersistenceLifecycleRaceTests.swift`, F44).
 @MainActor
 @Suite("Composition — persistence wiring", .timeLimit(.minutes(1)))
 struct CompositionPersistenceTests {
@@ -198,9 +200,10 @@ struct CompositionPersistenceTests {
 
         // `terminate` itself returns synchronously (captured into `outcome` before the first
         // suspension below); the reply fires later, asynchronously — the reply closure resumes
-        // this continuation directly the moment it runs, so the test waits for the actual event
-        // rather than guessing at its timing with a sleep (F58).
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+        // the bounded wait (`awaitCallback`) directly the moment it runs, so the test waits for the
+        // actual event rather than guessing at its timing with a sleep (F58) — and a reply that never
+        // comes fails here in seconds rather than tripping the suite limit (R10-F5).
+        let replied = await awaitCallback { resume in
             outcome = AppComposition.terminate(coordinator: wiring.coordinator, awaiting: wiring.restored) { success in
                 replyCount += 1
                 repliedWith = success
@@ -209,9 +212,10 @@ struct CompositionPersistenceTests {
                 // `.focus`; with guard 1 removed it would be `.idle`, the engine's untouched
                 // construction-time default.
                 stateAtReply = controller.state
-                continuation.resume()
+                resume()
             }
         }
+        try #require(replied, "the terminate reply never arrived (bounded wait, review round 10, R10-F5)")
 
         #expect(outcome == .terminateLater)
         #expect(replyCount == 1, "reply must fire exactly once")
@@ -262,14 +266,15 @@ struct CompositionPersistenceTests {
 
         var replyCount = 0
         var outcome: NSApplication.TerminateReply?
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+        let replied = await awaitCallback { resume in
             outcome = AppComposition.terminate(
                 coordinator: wiring.coordinator, awaiting: stuckRestore, restoreTimeout: .milliseconds(30)
             ) { _ in
                 replyCount += 1
-                continuation.resume()
+                resume()
             }
         }
+        try #require(replied, "the terminate reply never arrived (bounded wait, review round 10, R10-F5)")
 
         #expect(outcome == .terminateLater)
         #expect(replyCount == 1, "a stuck restore must not make quitting impossible")
@@ -312,15 +317,16 @@ struct CompositionPersistenceTests {
 
         var replyCount = 0
         var outcome: NSApplication.TerminateReply?
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+        let replied = await awaitCallback { resume in
             outcome = AppComposition.terminate(
                 coordinator: wiring.coordinator, awaiting: nil,
                 restoreTimeout: .milliseconds(30), flushTimeout: .milliseconds(30)
             ) { _ in
                 replyCount += 1
-                continuation.resume()
+                resume()
             }
         }
+        try #require(replied, "the terminate reply never arrived (bounded wait, review round 10, R10-F5)")
 
         #expect(outcome == .terminateLater)
         #expect(replyCount == 1, "a stuck exit-flush write must not make quitting impossible")
@@ -452,20 +458,21 @@ struct CompositionPersistenceTests {
         let windowController = wiring.settingsWindowController
         defer { windowController.window?.close() } // review round 9, R9-6: every show()-calling case must tear its window down
         windowController.show() // realize the window so windowShouldClose has something to close
-        _ = windowController.windowShouldClose(windowController.window!)
+        _ = windowController.windowShouldClose(try #require(windowController.window))
         let closeCommit = windowController.pendingCloseCommit
         #expect(closeCommit != nil, "the close must have produced a retained handle to await")
 
         var replyCount = 0
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+        let replied = await awaitCallback { resume in
             _ = AppComposition.terminate(
                 coordinator: wiring.coordinator, awaiting: wiring.restored,
                 awaitingSettingsCommit: closeCommit
             ) { _ in
                 replyCount += 1
-                continuation.resume()
+                resume()
             }
         }
+        try #require(replied, "the terminate reply never arrived (bounded wait, review round 10, R10-F5)")
 
         #expect(replyCount == 1)
         let saved = await settingsStore.savedSettings
@@ -490,20 +497,21 @@ struct CompositionPersistenceTests {
         let windowController = wiring.settingsWindowController
         defer { windowController.window?.close() } // review round 9, R9-6
         windowController.show()
-        _ = windowController.windowShouldClose(windowController.window!)
+        _ = windowController.windowShouldClose(try #require(windowController.window))
         #expect(windowController.pendingCloseCommit != nil, "sanity: the close produced a handle for handleShouldTerminate to find")
 
         var replyCount = 0
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+        let replied = await awaitCallback { resume in
             _ = AppComposition.handleShouldTerminate(
                 coordinator: wiring.coordinator,
                 launchRestoreTask: wiring.restored,
                 settingsWindowController: windowController
             ) { _ in
                 replyCount += 1
-                continuation.resume()
+                resume()
             }
         }
+        try #require(replied, "the terminate reply never arrived (bounded wait, review round 10, R10-F5)")
 
         #expect(replyCount == 1)
         let saved = await settingsStore.savedSettings
@@ -534,8 +542,8 @@ struct CompositionPersistenceTests {
         // A repeated ⌘W while the first commit is still mid-flight (the write has a 100ms delay,
         // nothing here waits for it) — `isCommittingClose` must refuse the second attempt outright
         // rather than spawning a second overlapping `commitOnClose()` task.
-        _ = windowController.windowShouldClose(windowController.window!)
-        _ = windowController.windowShouldClose(windowController.window!)
+        _ = windowController.windowShouldClose(try #require(windowController.window))
+        _ = windowController.windowShouldClose(try #require(windowController.window))
 
         try await Task.sleep(for: .milliseconds(200)) // let the one genuine write land
         let saved = await settingsStore.savedSettings
@@ -734,7 +742,7 @@ struct CompositionSettingsWiringTests {
         let windowController = wiring.settingsWindowController
         defer { windowController.window?.close() } // review round 9, R9-6 — the timeout path never closes the window itself
         windowController.show()
-        _ = windowController.windowShouldClose(windowController.window!)
+        _ = windowController.windowShouldClose(try #require(windowController.window))
         try await Task.sleep(for: .milliseconds(100)) // past the 30ms injected timeout
 
         #expect(
@@ -764,7 +772,7 @@ struct CompositionSettingsWiringTests {
         let windowController = wiring.settingsWindowController
         defer { windowController.window?.close() } // review round 9, R9-6
         windowController.show()
-        _ = windowController.windowShouldClose(windowController.window!)
+        _ = windowController.windowShouldClose(try #require(windowController.window))
         try await Task.sleep(for: .milliseconds(100)) // past the 30ms timeout the fast write already beat
 
         #expect(
@@ -1212,7 +1220,7 @@ struct CompositionSettingsWiringTests {
     }
 
     @Test("the Cmd+, app menu opens the singleton settings window")
-    func settingsMenuCommandOpensTheWindow() {
+    func settingsMenuCommandOpensTheWindow() throws {
         let settingsController = SettingsController(loaded: AppSettings(
             focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
             longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4,
@@ -1235,13 +1243,13 @@ struct CompositionSettingsWiringTests {
             "AC-01b's only named settings entry point must read as a settings command (review round 9, R9-9 — this string was placeholder-reducible with the gate green)"
         )
 
-        _ = target.perform(settingsItem!.action!, with: nil)
+        _ = target.perform(try #require(settingsItem?.action), with: nil)
         #expect(opened)
         #expect(windowController.hasWindow)
     }
 
     @Test("the ⌘, menu item's OWN target/action actually routes to the settings target — not proven merely by calling target.perform directly (review round 5, NEW-1a)")
-    func settingsMenuItemRoutesThroughItsOwnTargetAssignment() {
+    func settingsMenuItemRoutesThroughItsOwnTargetAssignment() throws {
         let settingsController = SettingsController(loaded: AppSettings(
             focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
             longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4,
@@ -1251,7 +1259,7 @@ struct CompositionSettingsWiringTests {
         defer { windowController.window?.close() } // review round 9, R9-6
         let target = SettingsMenuTarget { windowController.show() }
         let menu = AppComposition.makeAppMenu(target: target)
-        let settingsItem = try! #require(menu.items.first?.submenu?.items.first { $0.keyEquivalent == "," })
+        let settingsItem = try #require(menu.items.first?.submenu?.items.first { $0.keyEquivalent == "," })
 
         // Deleting `settingsItem.target = target` in `makeAppMenu` leaves `settingsItem.target`
         // `nil` — this is the assertion that actually catches that, unlike calling
@@ -1266,7 +1274,7 @@ struct CompositionSettingsWiringTests {
     }
 
     @Test("installAppMenu — the seam applicationDidFinishLaunching calls — actually assigns NSApp.mainMenu, not only builds a menu nobody installs (AC-01b, review round 8, R8-4a)")
-    func installAppMenuAssignsNSAppMainMenu() {
+    func installAppMenuAssignsNSAppMainMenu() throws {
         let originalMainMenu = NSApp.mainMenu
         defer { NSApp.mainMenu = originalMainMenu }
 
@@ -1281,7 +1289,7 @@ struct CompositionSettingsWiringTests {
 
         let target = AppComposition.installAppMenu(windowController: windowController)
 
-        let settingsItem = try! #require(NSApp.mainMenu?.items.first?.submenu?.items.first { $0.keyEquivalent == "," })
+        let settingsItem = try #require(NSApp.mainMenu?.items.first?.submenu?.items.first { $0.keyEquivalent == "," })
         #expect(settingsItem.target === target, "the installed menu must carry the same target this call returned")
         _ = settingsItem.target?.perform(settingsItem.action, with: settingsItem)
         #expect(windowController.hasWindow, "invoking the item actually installed on NSApp.mainMenu must route to the real window controller")

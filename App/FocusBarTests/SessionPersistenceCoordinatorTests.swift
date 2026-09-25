@@ -961,7 +961,7 @@ struct SessionPersistenceCoordinatorSettingsWriteTests {
             "a write into a non-durable store must re-warn about the RHYTHM specifically, not reuse .historyUnavailable's copy — that message names the history store's own open failure, a different cause, and reusing it here re-commits the exact misattribution AC-10 exists to prevent (review round 2, G4)"
         )
         #expect(
-            NoticeBannerView.text(for: coordinator.pendingNotice!) == "Your rhythm couldn't be saved.",
+            NoticeBannerView.text(for: try #require(coordinator.pendingNotice)) == "Your rhythm couldn't be saved.",
             "the surfaced copy itself must say the RHYTHM wasn't saved, not that history is unavailable"
         )
     }

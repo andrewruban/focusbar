@@ -71,7 +71,7 @@ struct SettingsRestoreMatrixTests {
         // method with an argument passed explicitly, bypassing the seeding step T14 performs.
         controller.applyCommittedSettings(loadedRhythm, isLaunchSeed: true)
 
-        let diffs = controller.restoredValuesDiffering(fromStoredRhythm: controller.lastAppliedSettings!)
+        let diffs = controller.restoredValuesDiffering(fromStoredRhythm: try #require(controller.lastAppliedSettings))
         #expect(diffs.isEmpty, "\(testCase.label): an unchanged rhythm must report no differences")
         withExtendedLifetime(controller) {}
     }
@@ -93,7 +93,7 @@ struct SettingsRestoreMatrixTests {
         // see `restoreWithUnchangedRhythm` above for why this must not be skipped.
         controller.applyCommittedSettings(loadedRhythm, isLaunchSeed: true)
 
-        let diffs = controller.restoredValuesDiffering(fromStoredRhythm: controller.lastAppliedSettings!)
+        let diffs = controller.restoredValuesDiffering(fromStoredRhythm: try #require(controller.lastAppliedSettings))
         switch testCase.state {
         case .idle, .awaitingNext:
             // Neither has a CURRENT segment to compare (idle: nothing ever latched;

@@ -624,18 +624,20 @@ struct SessionPersistenceLifecycleRaceTests {
         // has, by the time this test resumes, already captured write #1 as its tail and is
         // suspended awaiting it — precisely the window this test needs to act inside.
         var flushing: Task<Void, Never>!
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            // Cleared from INSIDE the closure, not only after the `await` below (round 10, F125):
-            // since F100 the hook fires once per drain ITERATION, so a flush that loops would fire
-            // it again — and a second `resume()` on the same continuation is a fatal
-            // continuation-misuse trap, i.e. a crashed suite instead of a reported failure. Nilling
-            // it here makes the one-shot resumer safe against a repeat fire by construction.
+        // Bounded (review round 10, R10-F5): a drain that never begins fails this case in seconds
+        // rather than tripping the suite limit and dropping the rest of the run from the summary.
+        let drainBegan = await awaitCallback { resume in
+            // Cleared from INSIDE the closure (round 10 of session-persistence, F125): since F100
+            // the hook fires once per drain ITERATION, so a flush that loops would fire it again.
+            // `awaitCallback`'s `resume` is one-shot, so a repeat fire cannot trap; clearing the
+            // hook here also keeps later iterations from calling into this test at all.
             coordinator.onDrainBegan = { [weak coordinator] in
                 coordinator?.onDrainBegan = nil
-                continuation.resume()
+                resume()
             }
             flushing = Task { @MainActor in await coordinator.flushBeforeExit() }
         }
+        try #require(drainBegan, "the exit flush's drain never began")
         coordinator.onDrainBegan = nil
 
         // End the focus early NOW — chaining write #2 (the completion record, and the ONLY other
@@ -711,18 +713,20 @@ struct SessionPersistenceLifecycleRaceTests {
         // Same handshake as F81's fix above: by the time this resumes, flush has already read
         // `pendingWake` (nil — no wake exists yet) and committed to awaiting the transition write.
         var flushing: Task<Void, Never>!
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            // Cleared from INSIDE the closure, not only after the `await` below (round 10, F125):
-            // since F100 the hook fires once per drain ITERATION, so a flush that loops would fire
-            // it again — and a second `resume()` on the same continuation is a fatal
-            // continuation-misuse trap, i.e. a crashed suite instead of a reported failure. Nilling
-            // it here makes the one-shot resumer safe against a repeat fire by construction.
+        // Bounded (review round 10, R10-F5): a drain that never begins fails this case in seconds
+        // rather than tripping the suite limit and dropping the rest of the run from the summary.
+        let drainBegan = await awaitCallback { resume in
+            // Cleared from INSIDE the closure (round 10 of session-persistence, F125): since F100
+            // the hook fires once per drain ITERATION, so a flush that loops would fire it again.
+            // `awaitCallback`'s `resume` is one-shot, so a repeat fire cannot trap; clearing the
+            // hook here also keeps later iterations from calling into this test at all.
             coordinator.onDrainBegan = { [weak coordinator] in
                 coordinator?.onDrainBegan = nil
-                continuation.resume()
+                resume()
             }
             flushing = Task { @MainActor in await coordinator.flushBeforeExit() }
         }
+        try #require(drainBegan, "the exit flush's drain never began")
         coordinator.onDrainBegan = nil
 
         // The wake fires NOW — strictly after flush's one-and-only (pre-fix) read of `pendingWake`.
