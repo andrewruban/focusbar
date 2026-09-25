@@ -7,14 +7,17 @@ import FocusData
 
 /// T15: app-bundle integration tests for session-flow — real composition-root entry points
 /// (`AppComposition.resolveLaunchStores`, and — as of review round 2, R2-F1 — `wireNotificationAndSound`
-/// itself, not a hand-built `NotificationManager` standing in for it). The AC-07/08/09/10 tests
-/// below still construct their `NotificationManager`/`SoundPlayer` directly and register them via
+/// itself, not a hand-built `NotificationManager` standing in for it). Most AC-07/08/09/10 tests
+/// below construct their `NotificationManager`/`SoundPlayer` directly and register them via
 /// `coordinator.addObserver`, deliberately — they are exercising the coordinator's live-vs-reconciled
 /// dispatch and the staleness token, not the composition wiring itself. The wiring path is proven
-/// by the first two tests: `wireNotificationAndSoundInstallsItselfAsTheNotificationDelegate` pins the
-/// delegate, and `wireNotificationAndSoundWiresBothObserversTheControllerAndTheMuteStore` pins
-/// everything else the function connects (review round 9, R9-F1 — the delegate test alone was
-/// once described as proving the whole path, while four one-line deletions in it passed).
+/// by the tests that call `wireNotificationAndSound`: `wireNotificationAndSoundInstallsItselfAsTheNotificationDelegate`
+/// pins the delegate, and `wireNotificationAndSoundWiresBothObserversTheControllerAndTheMuteStore`
+/// pins the observers, the controller and the mute store (review round 9, R9-F1 — the delegate
+/// test alone was once described as proving the whole path, while four one-line deletions in it
+/// passed). Two more go through it because what they pin is wiring too (review round 11): the tap
+/// for each action through the installed delegate (`delegateEntryTapIssuesItsOwnCommand(tap:)`, R11-F3)
+/// and the notifier's `transitionFanOut` (`staleTapDuringAnInFlightWriteIsANoOp`, R11-F5).
 @MainActor
 @Suite("session-flow — app-bundle integration (T15)")
 struct SessionFlowIntegrationTests {

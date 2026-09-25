@@ -350,8 +350,8 @@ sequenceDiagram
     Notifier->>NotifCenter: request delivery (actions matching the resulting state)
     NotifCenter->>Engineer: displays the notification
     Engineer->>NotifCenter: taps an action
-    NotifCenter->>Notifier: delegate callback (action + originating session id)
-    Notifier->>Controller: issue the matching command
+    NotifCenter->>Notifier: delegate callback (action + the notification's id)
+    Notifier->>Controller: issue the matching command (if still current — Flow 2)
     Controller-->>Engineer: popover/menu bar reflect the new state
 ```
 
@@ -382,14 +382,28 @@ sequenceDiagram
     Note over NotifCenter: A notification issued for session A is still showing
     Engineer->>Controller: Meanwhile starts/cancels manually — the engine is now on session B
     Engineer->>NotifCenter: Taps the action on session A's (now stale) notification
-    NotifCenter->>Notifier: Delegate callback (action, session A's id)
-    Notifier->>Controller: Compare session A's id against the current session
-    alt current session ≠ A (stale)
+    NotifCenter->>Notifier: Delegate callback (action, A's notification id)
+    Notifier->>Notifier: Is A's id the current staleness token, with no transition still in flight?
+    alt a later transition superseded A (stale)
         Notifier->>Notifier: No-op — dismiss the notification only, no command issued
-    else current session = A (still valid)
+    else A is still the current notification (valid)
         Notifier->>Controller: Issue the matching command
     end
 ```
+
+What the check compares (review round 11, R11-F5). Not a session id: `NotificationManager` keeps one
+staleness token, the id of the one notification currently allowed to issue a command. It arms the
+token when it delivers an actionable notification for the current transition. It clears the token
+when it observes any later transition, of any origin (`observe` → `run(_:generation:)` →
+`clearStaleTokenIfCurrent`). The token alone was not enough. The coordinator fans a transition out
+only after its store write lands, and `observe` clears only once its `Task` runs. In either gap
+`controller.state` had already moved on while A's id still matched, and the tap dispatched against
+session B. So `handleTappedAction` also treats the tap as stale in two cases:
+`transitionFanOut.hasTransitionAwaitingFanOut` (the coordinator's owed-vs-fanned-out write
+counters), or an `observe` whose `Task` has not started. Both gaps end in a clear, so this changes
+when a tap becomes a no-op, not which taps count. Pinned by
+`SessionFlowIntegrationTests.staleTapDuringAnInFlightWriteIsANoOp` (held writes, tapped through the
+installed delegate) and `NotificationManagerStalenessTests.tapBeforeTheObservationsClearHasRunIsANoOp`.
 
 ### Flow J (US-03): auto-start already chained by notification time (AC-07b)
 
@@ -694,20 +708,27 @@ re-deferred):**
   `popoverRenderedSettingsButtonOpensTheRealWindow`'s `buttons.count == 1` then fails and says so —
   click each start button and assert the started duration and `controller.displayedIntent`.
   Owner: Andrii R.
-- **The `didReceive` delegate callback's reading of the response is run by no test** (review round
-  10, R10-F1 — accepted debt, decided by Andrii R in the round-10 review, 2026-09-25; recorded in
-  `_review/review-2026-09-25-round10.md`). `UNNotificationResponse` has no usable public
-  initializer, so `NotificationManager.userNotificationCenter(_:didReceive:withCompletionHandler:)`
-  cannot be driven from a test. Everything after the read is: the delegate forwards
-  `response.notification.request.identifier` and `response.actionIdentifier` to
-  `receiveTappedAction(notificationID:actionIdentifier:completion:)`, which hops to the main actor,
-  dispatches through `handleTappedAction`, and calls the completion handler — entered through the
-  delegate `wireNotificationAndSound` installs by
-  `SessionFlowIntegrationTests.wireNotificationAndSoundWiresBothObserversTheControllerAndTheMuteStore`.
-  What remains: swapping the two identifiers, or dropping the forward, inside the delegate method
-  itself would leave every notification button dead with the gate green. Exit condition: if a
-  UserNotifications release gives `UNNotificationResponse` a usable initializer, drive the delegate
-  method directly and close this. Owner: Andrii R.
+- **The two notification-center delegate methods' bodies run in no test** (review round 10, R10-F1
+  — accepted debt, decided by Andrii R in the round-10 review, 2026-09-25; recorded in
+  `_review/review-2026-09-25-round10.md`; wording corrected in round 11, R11-F6, which found the
+  earlier text listing the forward as covered). `UNNotificationResponse` and `UNNotification` have
+  no usable public initializer, so neither
+  `NotificationManager.userNotificationCenter(_:didReceive:withCompletionHandler:)` nor
+  `userNotificationCenter(_:willPresent:withCompletionHandler:)` can be driven from a test.
+  **`didReceive`:** its one statement — reading `response.notification.request.identifier` and
+  `response.actionIdentifier` and forwarding them to
+  `receiveTappedAction(notificationID:actionIdentifier:completion:)` — is untested; deleting that
+  call, or swapping its two arguments, would leave every notification button dead with the gate
+  green (mutations TAP-delegateNoForward, TAP-delegateSwap, round 11). Tests cover
+  `receiveTappedAction` onward — the main-actor hop, `handleTappedAction`'s dispatch, the completion
+  handler — entered through `fakeCenter.delegate as? NotificationManager`, the delegate
+  `wireNotificationAndSound` installs, by `SessionFlowIntegrationTests.delegateEntryTapIssuesItsOwnCommand(tap:)`
+  and `wireNotificationAndSoundWiresBothObserversTheControllerAndTheMuteStore`.
+  **`willPresent`:** its one statement passes `presentationOptionsWhileAppIsActive` to the
+  completion handler; the constant is asserted (`willPresentOptionsAllowBannerWithoutSound`), the
+  forward is not (WP-willPresentEmpty, round 11). Exit condition: if a UserNotifications release
+  gives either type a usable initializer, drive the delegate methods directly and close this.
+  Owner: Andrii R.
 - **`declinedPermissionGuidanceRenders` has a 2 pt measurement window** (review round 5, R5-F3). The
   guidance string cannot be asserted directly: measured twice over, a static SwiftUI `Text` is
   invisible both to `NSTextField` discovery and to the AppKit accessibility tree (which exposes only

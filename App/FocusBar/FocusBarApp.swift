@@ -80,6 +80,8 @@ enum AppComposition {
     /// assignment, or building the player over a NoOp store instead of `enrichmentStore` each
     /// passed the full bundle while shipping an app that never notified, never sounded, ignored
     /// every tapped action, or ignored mute. The production caller passes `NSSoundPlayer()`.
+    /// `notifier.transitionFanOut` (review round 11, R11-F5) is pinned by
+    /// `SessionFlowIntegrationTests.staleTapDuringAnInFlightWriteIsANoOp`.
     @MainActor
     static func wireNotificationAndSound(
         coordinator: SessionPersistenceCoordinator,

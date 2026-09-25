@@ -187,8 +187,9 @@ struct SoundPlayerTests {
         #expect(player.playCount == 0, "a .command-origin transition must never sound — the identical .timer event on the control did. Played: \(player.playedSounds)")
     }
 
-    /// The `.command` carve-out, asserted with no barrier (review round 9, R9-F7): `observe` decides
-    /// through this pure function and hands its `Task` only the resulting sound.
+    /// The `.command` carve-out, asserted with no barrier (review round 9, R9-F7): `observe`'s
+    /// `guard` on this pure function returns before any `Task` exists for a `.command` event
+    /// (wording corrected in review round 11, R11-F7).
     @Test(
         "soundToPlay is nil for every .command-origin transition, and the state's completion sound for a .timer one (AC-11, review round 9 R9-F7)",
         arguments: [

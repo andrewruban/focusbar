@@ -373,11 +373,14 @@ final class NotificationManager: NSObject {
     /// Split out of the delegate method (review round 10, R10-F1) because `UNNotificationResponse`
     /// has no usable public initializer, so the delegate method itself cannot be driven from a
     /// test — before this, the hop and the completion call ran in no test at all, and deleting the
-    /// dispatch left every notification button dead with the gate green.
-    /// `SessionFlowIntegrationTests.wireNotificationAndSoundWiresBothObserversTheControllerAndTheMuteStore`
-    /// enters here through the delegate `wireNotificationAndSound` installs. What remains untested
-    /// is the delegate's own reading of `response.notification.request.identifier` and
-    /// `response.actionIdentifier` — recorded as debt in `sad.md` §11.
+    /// dispatch left every notification button dead with the gate green. Tests cover this method
+    /// onward, entered through `fakeCenter.delegate as? NotificationManager` — the delegate
+    /// `wireNotificationAndSound` installs — by
+    /// `SessionFlowIntegrationTests.delegateEntryTapIssuesItsOwnCommand(tap:)` (each action) and
+    /// `wireNotificationAndSoundWiresBothObserversTheControllerAndTheMuteStore`. What runs in no
+    /// test is the delegate method's one statement: reading `response.notification.request.identifier`
+    /// and `response.actionIdentifier` and forwarding them here. Deleting that call, or swapping its
+    /// two arguments, is uncaught — recorded as debt in `sad.md` §11 (review round 11, R11-F6).
     nonisolated func receiveTappedAction(
         notificationID: String,
         actionIdentifier: String,
@@ -406,7 +409,8 @@ extension NotificationManager: UNUserNotificationCenterDelegate {
     /// Without this delegate method, macOS suppresses a notification's banner entirely whenever
     /// FocusBar itself is the frontmost app (review session-flow round 2, R2-F1) — reachable any
     /// time the popover's text fields or the Settings window have focus, which a completion firing
-    /// mid-edit easily hits.
+    /// mid-edit easily hits. Like `didReceive`'s, this body runs in no test (`UNNotification` has
+    /// no public initializer): only the constant it passes is asserted — the same `sad.md` §11 entry.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification,
