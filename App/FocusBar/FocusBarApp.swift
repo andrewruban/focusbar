@@ -73,12 +73,20 @@ enum AppComposition {
         let sound: SoundPlayer
     }
 
+    /// `soundPlayer` is required, not built here (review round 9, R9-F1), so a test can observe the
+    /// player this function wires — `SessionFlowIntegrationTests.wireNotificationAndSoundWiresBothObserversTheControllerAndTheMuteStore`
+    /// drives a live boundary through it. Before that test, the only caller in the test target
+    /// asserted the delegate alone, and deleting either `addObserver` line, the `controller`
+    /// assignment, or building the player over a NoOp store instead of `enrichmentStore` each
+    /// passed the full bundle while shipping an app that never notified, never sounded, ignored
+    /// every tapped action, or ignored mute. The production caller passes `NSSoundPlayer()`.
     @MainActor
     static func wireNotificationAndSound(
         coordinator: SessionPersistenceCoordinator,
         controller: SessionController,
         enrichmentStore: any SessionEnrichmentStoring,
-        notificationCenter: any UserNotificationCentering = UNUserNotificationCenter.current()
+        notificationCenter: any UserNotificationCentering = UNUserNotificationCenter.current(),
+        soundPlayer: any SystemSoundPlaying
     ) -> NotificationAndSound {
         let notifier = NotificationManager(center: notificationCenter)
         notifier.controller = controller
@@ -86,7 +94,7 @@ enum AppComposition {
         // conformance was never installed anywhere — a tapped notification action could never reach
         // the app in production, however correct `handleTappedAction` itself was.
         notificationCenter.setDelegate(notifier)
-        let sound = SoundPlayer(player: NSSoundPlayer(), enrichmentStore: enrichmentStore)
+        let sound = SoundPlayer(player: soundPlayer, enrichmentStore: enrichmentStore)
         coordinator.addObserver(notifier.observe)
         coordinator.addObserver(sound.observe)
         return NotificationAndSound(notifier: notifier, sound: sound)
@@ -854,7 +862,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // before the restore task below (and therefore before any tick can possibly fire), so
         // neither can ever miss a live completion.
         self.notificationAndSound = AppComposition.wireNotificationAndSound(
-            coordinator: coordinator, controller: controller, enrichmentStore: stores.enrichment
+            coordinator: coordinator, controller: controller, enrichmentStore: stores.enrichment,
+            soundPlayer: NSSoundPlayer()
         )
         // The restore task itself is ALSO built and published synchronously here, before any
         // `await` — not only inside `wirePersistence` once it eventually returns (review round 2,

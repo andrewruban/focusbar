@@ -10,8 +10,11 @@ import FocusData
 /// itself, not a hand-built `NotificationManager` standing in for it). The AC-07/08/09/10 tests
 /// below still construct their `NotificationManager`/`SoundPlayer` directly and register them via
 /// `coordinator.addObserver`, deliberately — they are exercising the coordinator's live-vs-reconciled
-/// dispatch and the staleness token, not the composition wiring itself; `wireNotificationAndSoundInstallsItselfAsTheNotificationDelegate`
-/// below is the one that proves the wiring path.
+/// dispatch and the staleness token, not the composition wiring itself. The wiring path is proven
+/// by the first two tests: `wireNotificationAndSoundInstallsItselfAsTheNotificationDelegate` pins the
+/// delegate, and `wireNotificationAndSoundWiresBothObserversTheControllerAndTheMuteStore` pins
+/// everything else the function connects (review round 9, R9-F1 — the delegate test alone was
+/// once described as proving the whole path, while four one-line deletions in it passed).
 @MainActor
 @Suite("session-flow — app-bundle integration (T15)")
 struct SessionFlowIntegrationTests {
@@ -28,10 +31,96 @@ struct SessionFlowIntegrationTests {
 
         let wiring = AppComposition.wireNotificationAndSound(
             coordinator: coordinator, controller: controller,
-            enrichmentStore: enrichmentStore, notificationCenter: fakeCenter
+            enrichmentStore: enrichmentStore, notificationCenter: fakeCenter,
+            soundPlayer: SpySystemSoundPlaying()
         )
 
         #expect(fakeCenter.delegate === wiring.notifier, "the real composition path must install the notifier itself as the delegate, or a tapped notification action has nowhere to go")
+    }
+
+    // MARK: R9-F1 — what else wireNotificationAndSound connects
+
+    /// Everything `wireNotificationAndSound` connects besides the delegate, observed through the
+    /// function itself (review round 9, R9-F1). Every other AC-07/AC-11 test builds its own notifier
+    /// and player, so each of these one-line deletions in the function passed the full bundle
+    /// (executed round 9): the notifier's `addObserver` (mutation WS-notif — the app never
+    /// notifies), the player's (WS-sound — never sounds), `notifier.controller = controller`
+    /// (NC-ctl — every tapped action a no-op), and the player built over a NoOp store instead of
+    /// `enrichmentStore` (SND-noop — mute ignored).
+    ///
+    /// Barrier for the muted boundary: the unmuted boundary after it must play. Both players' Tasks
+    /// are main-actor Tasks started from the coordinator's one fan-out context, and
+    /// `MainActorSoundMuteStoring` never suspends off the main actor, so they run in order — the
+    /// unmuted play landing proves the muted boundary's Task already ran (the premise
+    /// `SoundPlayerTests.commandOriginNeverSounds` states).
+    @Test("wireNotificationAndSound registers the notifier and the player, hands the notifier the controller, and builds the player over the given mute store (AC-07/AC-11, review round 9 R9-F1)")
+    func wireNotificationAndSoundWiresBothObserversTheControllerAndTheMuteStore() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        controller.applyCommittedSettings(
+            AppSettings(
+                focusDuration: .seconds(1), shortBreakDuration: .seconds(1), longBreakDuration: .seconds(1),
+                focusesBeforeLongBreak: 4, overtimeEnabled: true, autoStartEnabled: false
+            ),
+            isLaunchSeed: true
+        )
+        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring())
+        let fakeCenter = FakeUserNotificationCentering()
+        let soundSpy = SpySystemSoundPlaying()
+        let muteStore = MainActorSoundMuteStoring()
+        let wiring = AppComposition.wireNotificationAndSound(
+            coordinator: coordinator, controller: controller,
+            enrichmentStore: muteStore, notificationCenter: fakeCenter, soundPlayer: soundSpy
+        )
+        coordinator.attach(to: controller)
+
+        // 1. A live overtime crossing reaches BOTH observers.
+        controller.start(focusDuration: .seconds(1), title: "deep work")
+        clock.advance(by: .seconds(1))
+        controller.tick()
+        let notified = await eventually { fakeCenter.addedRequests.count == 1 }
+        #expect(notified, "the notifier wireNotificationAndSound builds must be registered with the coordinator — a live overtime crossing delivered nothing")
+        let sounded = await eventually { soundSpy.playCount == 1 }
+        #expect(sounded, "the player wireNotificationAndSound builds must be registered with the coordinator — a live overtime crossing played nothing")
+
+        // 2. A tapped action reaches the controller.
+        let overtimeID = try #require(wiring.notifier.currentActionableNotificationID, "sanity: the overtime notification is actionable")
+        wiring.notifier.handleTappedAction(
+            notificationID: overtimeID, actionIdentifier: NotificationManager.finishOvertimeActionIdentifier
+        )
+        guard case .awaitingNext = controller.state else {
+            Issue.record("a tapped Finish must reach the controller wireNotificationAndSound was given — the state is still \(controller.state)")
+            return
+        }
+
+        // 3. Muted, the break's own timer boundary is silent...
+        muteStore.muted = true
+        controller.startNext() // → .breakRunning (a command: no sound either way)
+        clock.advance(by: .seconds(1))
+        controller.tick()      // → .awaitingNext(next: .focus), a live boundary
+        // The player reads mute when its Task RUNS, not when the boundary fires, so mute must stay
+        // on until that Task has run. The fan-out happens after the coordinator's store write, at a
+        // time the test does not control; its notification landing shows it happened, and the
+        // player's Task was enqueued in that same fan-out right behind the notifier's — so one
+        // main-actor Task enqueued now runs after it.
+        let breakEndNotified = await eventually { fakeCenter.addedRequests.count == 2 }
+        try #require(breakEndNotified, "sanity: the break's own timer boundary must notify")
+        await Task { @MainActor in }.value
+        // 4. ...and unmuted, the next one plays — the barrier for step 3.
+        muteStore.muted = false
+        controller.startNext() // → .focus (a command)
+        clock.advance(by: .seconds(1))
+        controller.tick()      // → .overtime, a live boundary
+        // The barrier is THIS boundary's own fan-out (its notification, then one drained Task), not
+        // a play count: with mute ignored, the muted boundary's play alone reaches a count of 2
+        // before this one lands — a count barrier passed mutation SND-noop.
+        let overtimeNotified = await eventually { fakeCenter.addedRequests.count == 3 }
+        try #require(overtimeNotified, "sanity: the second overtime crossing must notify")
+        await Task { @MainActor in }.value
+        #expect(
+            soundSpy.playedSounds == [.focusEnd, .focusEnd],
+            "the player wireNotificationAndSound builds must read the mute store it was given — silent on the muted break end (.breakEnd), playing on both overtime crossings (plays: \(soundSpy.playedSounds))"
+        )
     }
 
     // MARK: AC-06 — SessionEnrichmentStore shares the one physical container

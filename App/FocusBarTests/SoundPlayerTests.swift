@@ -32,16 +32,18 @@ actor FakeSoundMuteStoring: SessionEnrichmentStoring {
 
 private struct StubError: Error {}
 
-/// Always throws on `loadSoundMuted` — pins the mute-read failure path (review round 2, R2-F14):
 /// A mute store isolated to the MAIN actor (review round 8, R8-F7) — so
 /// `SoundPlayer.playIfNotMuted`'s `await loadSoundMuted()`, issued from a main-actor Task, never
 /// hops to another executor. `FakeSoundMuteStoring` is an `actor`: two players over two instances
 /// each hop to a different actor and back, and nothing orders those returns, so a control-instance
 /// barrier built on it did not hold its own stated premise. This mirrors
 /// `FakeUserNotificationCentering`, which is `@MainActor` for the same reason.
+///
+/// `muted` is settable (review round 9, R9-F1) so one player can be driven through a muted boundary
+/// and then an unmuted one, the unmuted play serving as the barrier for the muted one.
 @MainActor
 final class MainActorSoundMuteStoring: SessionEnrichmentStoring {
-    private let muted: Bool
+    var muted: Bool
     init(muted: Bool = false) { self.muted = muted }
 
     func attachNote(_ text: String?, to sessionID: UUID) async throws {}
@@ -53,6 +55,7 @@ final class MainActorSoundMuteStoring: SessionEnrichmentStoring {
     func saveSoundMuted(_ muted: Bool) async throws {}
 }
 
+/// Always throws on `loadSoundMuted` — pins the mute-read failure path (review round 2, R2-F14):
 /// `FakeSoundMuteStoring` above never throws, so `playIfNotMuted`'s `(try? ... ) ?? false` fail-open
 /// default was asserted by nothing.
 actor ThrowingSoundMuteStoring: SessionEnrichmentStoring {
