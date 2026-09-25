@@ -570,15 +570,25 @@ struct SessionFlowIntegrationTests {
             )
         }
         try #require(completed, "the delegate must call the OS's completion handler for a stale tap too")
-        // The window, proven entered (review round 12, R12-F4): the check above runs before any
-        // chained write starts, so it holds at any delay. Only this shows the tap was handled while
-        // B's writes were still in flight — on a host stalled past the delay, the cancel's fan-out
-        // would have cleared A's token first and the expectation below would pass vacuously.
-        try #require(coordinator.hasTransitionAwaitingFanOut, "the tap must have landed inside the write window, or this test proves nothing")
+        // Some write still in flight (review round 12, R12-F4): the precondition above runs before any
+        // chained write starts, so it holds at any delay; this shows the tap was handled before the
+        // LAST of B's three held writes fanned out. It does not show the tap beat the FIRST — the
+        // untouched-token expectation below does (review round 13, R13-T2).
+        try #require(coordinator.hasTransitionAwaitingFanOut, "the tap must have landed while some of B's writes were still in flight")
 
         #expect(
             controller.state == .awaitingNext(next: .shortBreak),
             "A's stale Start Break must not start B's break while B's writes are in flight — got \(controller.state)"
+        )
+        // Which guard rejected the tap (review round 13, R13-T2). The cancel's fan-out clears A's token
+        // after the first held write, while `hasTransitionAwaitingFanOut` stays true until the last, so
+        // a tap stalled between the two passes the check above and is rejected by the id check instead.
+        // A rejected tap never clears the token and only a fan-out does, so an untouched token shows no
+        // fan-out ran before the tap — the fan-out gate, not an already-cleared token, rejected it.
+        // After the state expectation, so a deleted gate still reports the behavioural failure first.
+        #expect(
+            wiring.notifier.currentActionableNotificationID == staleID,
+            "A's token must be untouched: nil means the tap was accepted, or it was handled after the cancel's fan-out cleared the token and the id check rejected it — then this test proved nothing about the in-flight gate"
         )
         await coordinator.drainPendingOperations()
     }
@@ -619,6 +629,13 @@ struct SessionFlowIntegrationTests {
         let delivered = await eventually { !fakeCenter.addedRequests.isEmpty }
         try #require(delivered, "sanity: A's completion is delivered once its write lands")
         try #require(coordinator.hasTransitionAwaitingFanOut, "sanity: B's writes are still queued when A's notification is delivered")
+        // Which clause downgraded A (review round 13, R13-S2). Something pending is not enough: had A's
+        // `observe` `Task` stalled past `startNext`'s fan-out, the generation check would downgrade A
+        // and the fan-out clause would go untested. `SpySessionStoring` counts a write after its delay
+        // and before its fan-out, so two attempts — A's start and A's completion — show `startNext`'s
+        // write had not finished, so no later `observe` had bumped the generation when A was delivered.
+        let attemptsAtDelivery = await store.writeAttempts
+        try #require(attemptsAtDelivery == 2, "A must be delivered before any later write finishes, or the generation check, not the fan-out clause, did the downgrade — write attempts: \(attemptsAtDelivery)")
         return (controller, coordinator, fakeCenter, wiring)
     }
 
