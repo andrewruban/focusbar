@@ -313,10 +313,10 @@ final class NotificationManager: NSObject {
         return (request, isActionable)
     }
 
-    /// The one real entry point for a tapped notification action (wired from
-    /// `UNUserNotificationCenterDelegate` below) — kept separate and directly callable so a test
-    /// can exercise the staleness/dispatch logic without constructing a real
-    /// `UNNotificationResponse` (no usable public initializer). AC-09: a tap whose notification id
+    /// The staleness check and dispatch for a tapped notification action, reached from the
+    /// `UNUserNotificationCenterDelegate` below via `receiveTappedAction` — kept separate and
+    /// directly callable so a test can exercise the staleness/dispatch logic without constructing a
+    /// real `UNNotificationResponse` (no usable public initializer). AC-09: a tap whose notification id
     /// no longer matches the CURRENT actionable one — because a later transition, of ANY origin,
     /// already invalidated it in `observe` — is a no-op: the notification is dismissed, no command
     /// is issued.
@@ -330,6 +330,27 @@ final class NotificationManager: NSObject {
         default: break
         }
     }
+
+    /// Everything the `didReceive` delegate callback does after reading the two identifiers off the
+    /// response: hop to the main actor, dispatch the tap, then call the OS's completion handler.
+    /// Split out of the delegate method (review round 10, R10-F1) because `UNNotificationResponse`
+    /// has no usable public initializer, so the delegate method itself cannot be driven from a
+    /// test — before this, the hop and the completion call ran in no test at all, and deleting the
+    /// dispatch left every notification button dead with the gate green.
+    /// `SessionFlowIntegrationTests.wireNotificationAndSoundWiresBothObserversTheControllerAndTheMuteStore`
+    /// enters here through the delegate `wireNotificationAndSound` installs. What remains untested
+    /// is the delegate's own reading of `response.notification.request.identifier` and
+    /// `response.actionIdentifier` — recorded as debt in `sad.md` §11.
+    nonisolated func receiveTappedAction(
+        notificationID: String,
+        actionIdentifier: String,
+        completion: @escaping @Sendable () -> Void
+    ) {
+        Task { @MainActor [weak self] in
+            self?.handleTappedAction(notificationID: notificationID, actionIdentifier: actionIdentifier)
+            completion()
+        }
+    }
 }
 
 extension NotificationManager: UNUserNotificationCenterDelegate {
@@ -338,12 +359,11 @@ extension NotificationManager: UNUserNotificationCenterDelegate {
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping @Sendable () -> Void
     ) {
-        let notificationID = response.notification.request.identifier
-        let actionIdentifier = response.actionIdentifier
-        Task { @MainActor [weak self] in
-            self?.handleTappedAction(notificationID: notificationID, actionIdentifier: actionIdentifier)
-            completionHandler()
-        }
+        receiveTappedAction(
+            notificationID: response.notification.request.identifier,
+            actionIdentifier: response.actionIdentifier,
+            completion: completionHandler
+        )
     }
 
     /// Without this delegate method, macOS suppresses a notification's banner entirely whenever

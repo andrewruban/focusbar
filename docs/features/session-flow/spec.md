@@ -379,6 +379,15 @@ per-segment properties, and the rhythm change is still stated as applying only f
   §11 with its exit condition. — owner: Andrii R, due: when SwiftUI makes
   `.borderedProminent`/`.bordered` buttons headlessly discoverable, or at the next change to
   `FocusPickerView`'s buttons, whichever is first.
+- [ ] The `didReceive` delegate callback's own reading of `UNNotificationResponse` is run by no
+  test (review round 10, R10-F1 — **accepted debt**, decided by Andrii R in the round-10 review,
+  2026-09-25, `_review/review-2026-09-25-round10.md`). The response has no usable public
+  initializer; everything after the read — `receiveTappedAction`'s main-actor hop, AC-07/AC-09's
+  dispatch, the completion handler — is entered through the installed delegate by
+  `SessionFlowIntegrationTests.wireNotificationAndSoundWiresBothObserversTheControllerAndTheMuteStore`.
+  Recorded in `sad.md` §11 with its exit condition. — owner: Andrii R, due: when UserNotifications
+  gives `UNNotificationResponse` a usable initializer, or at the next change to the delegate method,
+  whichever is first.
 - [x] ~~`SessionPersistenceCoordinator.performEnrichmentWrite`'s nil-enrichment-store guard returns
   success when no enrichment store is configured~~ — **closed at the `resolveLaunchStores` →
   `makePersistence` hop by a compile error (review round 7, R7-F2), by this entry's own second default

@@ -83,11 +83,17 @@ struct SessionFlowIntegrationTests {
         let sounded = await eventually { soundSpy.playCount == 1 }
         #expect(sounded, "the player wireNotificationAndSound builds must be registered with the coordinator — a live overtime crossing played nothing")
 
-        // 2. A tapped action reaches the controller.
+        // 2. A tapped action reaches the controller — through the delegate this function installed,
+        // entering where the OS's `didReceive` callback enters (review round 10, R10-F1).
         let overtimeID = try #require(wiring.notifier.currentActionableNotificationID, "sanity: the overtime notification is actionable")
-        wiring.notifier.handleTappedAction(
-            notificationID: overtimeID, actionIdentifier: NotificationManager.finishOvertimeActionIdentifier
-        )
+        let delegate = try #require(fakeCenter.delegate as? NotificationManager, "sanity: the installed delegate is the notifier")
+        let completed = await awaitCallback { resume in
+            delegate.receiveTappedAction(
+                notificationID: overtimeID, actionIdentifier: NotificationManager.finishOvertimeActionIdentifier,
+                completion: { Task { @MainActor in resume() } }
+            )
+        }
+        #expect(completed, "the delegate must call the OS's completion handler once the tap is handled")
         guard case .awaitingNext = controller.state else {
             Issue.record("a tapped Finish must reach the controller wireNotificationAndSound was given — the state is still \(controller.state)")
             return

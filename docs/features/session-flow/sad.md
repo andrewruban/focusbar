@@ -693,6 +693,20 @@ re-deferred):**
   `popoverRenderedSettingsButtonOpensTheRealWindow`'s `buttons.count == 1` then fails and says so —
   click each start button and assert the started duration and `controller.displayedIntent`.
   Owner: Andrii R.
+- **The `didReceive` delegate callback's reading of the response is run by no test** (review round
+  10, R10-F1 — accepted debt, decided by Andrii R in the round-10 review, 2026-09-25; recorded in
+  `_review/review-2026-09-25-round10.md`). `UNNotificationResponse` has no usable public
+  initializer, so `NotificationManager.userNotificationCenter(_:didReceive:withCompletionHandler:)`
+  cannot be driven from a test. Everything after the read is: the delegate forwards
+  `response.notification.request.identifier` and `response.actionIdentifier` to
+  `receiveTappedAction(notificationID:actionIdentifier:completion:)`, which hops to the main actor,
+  dispatches through `handleTappedAction`, and calls the completion handler — entered through the
+  delegate `wireNotificationAndSound` installs by
+  `SessionFlowIntegrationTests.wireNotificationAndSoundWiresBothObserversTheControllerAndTheMuteStore`.
+  What remains: swapping the two identifiers, or dropping the forward, inside the delegate method
+  itself would leave every notification button dead with the gate green. Exit condition: if a
+  UserNotifications release gives `UNNotificationResponse` a usable initializer, drive the delegate
+  method directly and close this. Owner: Andrii R.
 - **`declinedPermissionGuidanceRenders` has a 2 pt measurement window** (review round 5, R5-F3). The
   guidance string cannot be asserted directly: measured twice over, a static SwiftUI `Text` is
   invisible both to `NSTextField` discovery and to the AppKit accessibility tree (which exposes only

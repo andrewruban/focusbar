@@ -27,7 +27,7 @@ import Foundation
 @MainActor
 func awaitCallback(
     within timeout: Duration = .seconds(5),
-    _ start: (_ resume: @escaping @MainActor () -> Void) -> Void
+    _ start: (_ resume: @escaping @Sendable @MainActor () -> Void) -> Void
 ) async -> Bool {
     await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
         let once = OneShotResume(continuation)
