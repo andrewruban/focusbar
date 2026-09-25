@@ -142,8 +142,21 @@ struct SoundPlayerTests {
         #expect(mutedPlayer.playCount == 0, "muting must silence the sound entirely, while the identical unmuted control sounded")
     }
 
-    @Test("a .command-origin transition (finishOvertime/convertToBreak, the Engineer's own action) never re-sounds for the same focus")
-    func commandOriginNeverSounds() async throws {
+    /// Parameterised over the states the Engineer's commands actually PRODUCE (review round 9,
+    /// R9-F4 — R8-F4's fix, which parameterised only the notification side). This drove
+    /// `.breakRunning` only, so letting a `.command` event in `.awaitingNext` sound passed the full
+    /// bundle (mutation S-d, executed round 9): Finish, which lands in `.awaitingNext(.shortBreak)`
+    /// and maps to `.focusEnd`, replayed the completion sound. `SessionFlowIntegrationTests.overtimeActionsDoNotNotifyAgain`
+    /// drives Finish and Convert to Break themselves through the real controller.
+    @Test(
+        "a .command-origin transition (finishOvertime/convertToBreak, the Engineer's own action) never re-sounds for the same focus",
+        arguments: [
+            TimerState.overtime(elapsed: .zero),
+            .breakRunning(.shortBreak, remaining: .seconds(300)), // convertToBreak, startNext
+            .awaitingNext(next: .shortBreak),                    // finishOvertime, auto-start off
+        ]
+    )
+    func commandOriginNeverSounds(state: TimerState) async throws {
         let player = SpySystemSoundPlaying()
         let sut = SoundPlayer(player: player, enrichmentStore: MainActorSoundMuteStoring())
 
@@ -163,11 +176,11 @@ struct SoundPlayerTests {
         // Task hopped to a different actor inside `playIfNotMuted` and could return in either order.
         // As with any barrier-based negative assertion, a regression that inserted its own delay on
         // the `.command` path alone would still outrun it.
-        sut.observe(.breakRunning(.shortBreak, remaining: .seconds(300)), nil, .command)
+        sut.observe(state, nil, .command)
 
         let controlPlayer = SpySystemSoundPlaying()
         let controlSut = SoundPlayer(player: controlPlayer, enrichmentStore: MainActorSoundMuteStoring())
-        controlSut.observe(.breakRunning(.shortBreak, remaining: .seconds(300)), nil, .timer)
+        controlSut.observe(state, nil, .timer)
 
         let controlSounded = await eventually { controlPlayer.playCount == 1 }
         #expect(controlSounded, "the control's .timer-origin event must have sounded — without it, the assertion below cannot distinguish 'silent' from 'not yet run'. Saw \(controlPlayer.playCount)")

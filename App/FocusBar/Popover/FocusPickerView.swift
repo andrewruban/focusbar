@@ -103,13 +103,25 @@ final class FocusPickerModel {
         recentTaskNames = (try? await store.recentTaskNames()) ?? []
     }
 
-    /// Both start paths hand `onStart` the duration AND `titleOrNil` themselves (review round 8,
-    /// R8-F3). `FocusPickerView.body`'s three buttons used to supply the title in their own
-    /// closures, where replacing it with `nil` passed the full bundle — those buttons do not bridge
-    /// to a clickable `NSButton` headlessly, so no test could press them. Supplied here, the title
-    /// is pinned by `FocusPickerTests.commitHandsTheTitleToOnStart` /
-    /// `quickPickHandsTheTitleToOnStart`, and the buttons forward `onStart` with no title to drop.
-    func commit(onStart: (Duration, String?) -> Void) {
+    /// Where both start paths send the duration and the title. Held by the model, not passed in per
+    /// call (review round 9, R9-F9), so `FocusPickerView.body` has no closure that ever sees the
+    /// title. Round 8 (R8-F3) moved title supply into `commit` / `startQuickPick`, but each still
+    /// took an `onStart` argument, and a button passing `{ d, _ in onStart(d, nil) }` instead of
+    /// `onStart` passed the full bundle (mutation CPv) — those buttons do not bridge to a clickable
+    /// `NSButton` headlessly (measured, round 9: the idle popover renders none), so no test can
+    /// press them. Captured once here, the only place a title can be dropped is this model or
+    /// `FocusPickerView.init`'s one construction of it, and both are reachable without a click:
+    /// `FocusPickerTests` drives the model, and `PopoverViewTests.popoverStartActionCarriesTheTitle`
+    /// drives the model the view built.
+    private let onStart: (Duration, String?) -> Void
+
+    init(onStart: @escaping (Duration, String?) -> Void) {
+        self.onStart = onStart
+    }
+
+    /// Hands `onStart` the validated duration AND `titleOrNil` (review round 8, R8-F3). Pinned by
+    /// `FocusPickerTests.commitHandsTheTitleToOnStart`.
+    func commit() {
         switch FocusDurationValidator.validate(customMinutes) {
         case .valid(let duration):
             errorMessage = nil
@@ -122,7 +134,7 @@ final class FocusPickerModel {
     /// A quick-pick starts a known-good preset immediately (no validation — a preset is always
     /// positive), but must still clear any stale AC-03 message left by a prior invalid custom entry
     /// so the running-focus popover never shows a lingering error. Supplies the title like `commit`.
-    func startQuickPick(_ duration: Duration, onStart: (Duration, String?) -> Void) {
+    func startQuickPick(_ duration: Duration) {
         errorMessage = nil
         onStart(duration, titleOrNil)
     }
@@ -142,20 +154,39 @@ struct FocusPickerView: View {
     /// engine-chained segments, never a focus the Engineer actually started from this picker.
     let storedFocusDuration: Duration?
 
-    /// Handed a validated positive duration + the optional title when the user commits a valid focus.
-    let onStart: (Duration, String?) -> Void
-
     /// Recent-task history source (T9, AC-03/AC-04) — the composition root (T14) supplies the real
-    /// `SessionEnrichmentStore`, sharing the app's one physical `ModelContainer`. Defaults to a
-    /// no-op so every existing `FocusPickerView(storedFocusDuration:onStart:)` call site (the
-    /// session-persistence/settings-presets suites have dozens, and `PopoverView` itself predates
-    /// this parameter) keeps compiling unchanged — the same pattern
-    /// `SessionPersistenceCoordinator`'s optional `settingsStore`/`enrichmentStore` already use.
-    var enrichmentStore: any SessionEnrichmentStoring = NoOpSessionEnrichmentStoring()
+    /// `SessionEnrichmentStore`, sharing the app's one physical `ModelContainer`, through
+    /// `PopoverView.focusPicker`, this view's only construction. Required, not defaulted (review
+    /// round 9, R9-F9): it defaulted to `NoOpSessionEnrichmentStoring()` on the stated premise of
+    /// "dozens" of call sites that did not name it; there was one, and it named it, so the default
+    /// only let that argument be dropped silently.
+    let enrichmentStore: any SessionEnrichmentStoring
 
-    @State private var model = FocusPickerModel()
+    /// Not `private` (review round 9, R9-F9): a test reads the model this initializer built and
+    /// drives a start through it, which is the only headless route through the view's own wiring
+    /// — its buttons cannot be clicked (see `FocusPickerModel.onStart`). Read outside an installed
+    /// view, `@State` returns its initial value, which is this reference.
+    @State var model: FocusPickerModel
 
     private let quickPicks: [Int] = [15, 25, 45, 60]
+
+    /// `onStart` is handed a validated positive duration + the optional title when the user commits
+    /// a valid focus. It goes straight into the model and is not stored on the view (review round 9,
+    /// R9-F9), so `body` holds nothing that could drop the title.
+    ///
+    /// `@State` keeps the FIRST model across re-renders, so a later `onStart` passed by a
+    /// re-evaluated parent is not adopted — the typed title and minutes survive a re-render only
+    /// because of that. `PopoverView.focusPicker`'s closure captures its `controller`, the one
+    /// `SessionController` for the popover's whole life, so every closure it passes is equivalent.
+    init(
+        storedFocusDuration: Duration?,
+        onStart: @escaping (Duration, String?) -> Void,
+        enrichmentStore: any SessionEnrichmentStoring
+    ) {
+        self.storedFocusDuration = storedFocusDuration
+        self.enrichmentStore = enrichmentStore
+        _model = State(initialValue: FocusPickerModel(onStart: onStart))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -164,7 +195,7 @@ struct FocusPickerView: View {
 
             if let storedFocusDuration {
                 Button("Start (\(RhythmDurationValidator.minutesText(storedFocusDuration))m)") {
-                    model.startQuickPick(storedFocusDuration, onStart: onStart)
+                    model.startQuickPick(storedFocusDuration)
                 }
                 .buttonStyle(.borderedProminent)
             }
@@ -172,7 +203,7 @@ struct FocusPickerView: View {
             HStack {
                 ForEach(quickPicks, id: \.self) { minutes in
                     Button("\(minutes)m") {
-                        model.startQuickPick(.seconds(Double(minutes) * 60), onStart: onStart)
+                        model.startQuickPick(.seconds(Double(minutes) * 60))
                     }
                     .buttonStyle(.bordered)
                 }
@@ -189,7 +220,7 @@ struct FocusPickerView: View {
                 TextField("Custom minutes", text: $model.customMinutes)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 110)
-                Button("Start") { model.commit(onStart: onStart) }
+                Button("Start") { model.commit() }
                     .buttonStyle(.borderedProminent)
             }
 
@@ -205,8 +236,8 @@ struct FocusPickerView: View {
 }
 
 /// The AC-03 suggestion list, extracted from `FocusPickerView.body` so it is directly testable with
-/// a plain `[String]` — no async `.task` load, no opaque `@State private var model` to drive
-/// (review round 2, R2-F7: this is F1's render gap one layer down — `PopoverViewTests` proved the
+/// a plain `[String]` — no async `.task` load, and (when extracted) no `@State private var model`
+/// a test could reach (review round 2, R2-F7: this is F1's render gap one layer down — `PopoverViewTests` proved the
 /// enrichment store reaches `FocusPickerView`, and `FocusPickerAutocompleteTests` proved
 /// `FocusPickerModel.suggestions` computes correctly, but nothing joined the two: this exact
 /// `if !model.suggestions.isEmpty { ... }` block, or the `.task` that loads the names, could be
@@ -227,10 +258,11 @@ struct SuggestionListView: View {
     }
 }
 
-/// The default `enrichmentStore` — never wired to any real storage. `FocusBarApp.wirePersistence`
-/// (T14) passes the real `SessionEnrichmentStore` explicitly; a `FocusPickerView` built without
-/// naming the parameter (every pre-T9 call site) simply offers no autocomplete suggestions, which
-/// is the correct degraded behavior, not a crash.
+/// An enrichment store wired to no real storage. In production it backs only the picker of a
+/// persistence-unaware `PopoverView` — `makeMenuBar`'s placeholder, which `wirePersistence` replaces
+/// with one over the real `SessionEnrichmentStore` — where it offers no autocomplete suggestions:
+/// the correct degraded behaviour, not a crash. Tests pass it, by name, wherever a real store is
+/// beside the point.
 struct NoOpSessionEnrichmentStoring: SessionEnrichmentStoring {
     func attachNote(_ text: String?, to sessionID: UUID) async throws {}
     /// `true` — nothing here can ever store a note, so there is nothing to prompt for; `false`

@@ -55,7 +55,7 @@ struct PopoverViewTests {
     }
 
     @Test("committing the stored-duration action starts a focus of exactly that length")
-    func storedDurationActionStartsMatchingFocus() {
+    func storedDurationActionStartsMatchingFocus() throws {
         let controller = SessionController(clock: TestClock())
         let stored = AppSettings(
             focusDuration: .seconds(3000), shortBreakDuration: .seconds(600),
@@ -64,55 +64,40 @@ struct PopoverViewTests {
         )
         controller.applyCommittedSettings(stored, isLaunchSeed: true)
         let popover = PopoverView(controller: controller)
+        let picker = popover.focusPicker
 
-        // Drives `onStart` DIRECTLY (corrected, review round 16, stage-2 — "re-drives the exact
-        // call" overclaimed this): the button's actual action is
-        // `model.startQuickPick(storedFocusDuration, onStart: onStart)` (`FocusPickerView.swift`),
-        // not a bare `onStart` call — `startQuickPick` also clears any stale AC-03 error left from a
-        // prior invalid custom-minutes entry, and supplies `model.titleOrNil` itself (since review
-        // round 8, R8-F3; pinned by `FocusPickerTests.quickPickHandsTheTitleToOnStart`). Neither is
-        // exercised here: dropping `startQuickPick` from the button (so a stale "a positive focus
-        // length is required" message keeps showing over a newly-started focus) leaves this test
-        // green. NOT a real,
-        // hosted `performClick(nil)` on the render site itself either (round 15, stage-1: the
-        // prior claim here — "a SwiftUI button tap cannot be simulated headlessly" — is false as a
-        // general statement; round 14's own work proved `.borderless` buttons DO bridge to a
-        // clickable `NSButton` in this exact host, e.g.
-        // `SettingsViewTests.presetActionRealHostedButtonClickAdoptsThePreset`). The real residual
-        // is narrower and style-specific: this button uses `.borderedProminent` — macOS's
-        // convention for a form's primary/default action — which, like `.bordered`, has not been
-        // confirmed to materialize as an introspectable `NSButton` here. Closing that render-site
-        // gap the way the preset buttons were closed would mean restyling a primary CTA purely for
-        // testability, a UX tradeoff not made for this button; tracked honestly as an open residual
-        // rather than silently assumed closed — since review round 8 recorded as accepted debt in
-        // `sad.md` §11's focus-picker start-button entry, which covers these buttons' whole render
-        // site: the title they forward, and this stale-error clear.
-        popover.focusPicker.onStart(popover.focusPicker.storedFocusDuration!, nil)
+        // Drives the action the primary button calls, `model.startQuickPick(storedFocusDuration)`,
+        // on the model `FocusPickerView.init` built around the popover's own `onStart` — not the
+        // button itself. The picker's `.bordered`/`.borderedProminent` buttons do not bridge to an
+        // `NSButton` in this host (measured, review round 9: the idle popover renders none), unlike
+        // the settings form's `.borderless` preset buttons, which round 14 made clickable
+        // (`SettingsViewTests.presetActionRealHostedButtonClickAdoptsThePreset`).
+        picker.model.startQuickPick(try #require(picker.storedFocusDuration))
 
         #expect(controller.state == .focus(remaining: .seconds(3000)))
     }
 
-    /// AC-01's title, through the popover's own `onStart` closure (review round 7, R7-F3). That
-    /// closure is the only UI route from the picker to `controller.start`, and the one test that went
-    /// through it (above) passes `nil` as the title — so changing the closure to
-    /// `controller.start(focusDuration: duration, title: nil)` left the whole app bundle green
-    /// (mutation B01, executed), silently dropping the focus's name, and with it the recent-task
-    /// record (AC-04) and chained-intent inheritance (AC-14). The picker's own `@State` model is not
-    /// reachable from a test, so this drives the closure the picker calls with the title the
-    /// picker would pass. The hop above — the model handing that title to `onStart` — is pinned at
-    /// the model since review round 8 (R8-F3, `FocusPickerTests.commitHandsTheTitleToOnStart`); the
-    /// buttons between the two are the accepted debt in `sad.md` §11.
-    @Test("the popover's start action carries the typed title through to the running focus (AC-01, R7-F3)")
+    /// AC-01's title, from the picker's model through to the running focus (review round 7, R7-F3;
+    /// round 9, R9-F9). Two hops in a row could each drop it with the full bundle green: the
+    /// popover's `onStart` closure passing `title: nil` to `controller.start` (mutation B01, round
+    /// 7), and a picker button wrapping `onStart` as `{ d, _ in onStart(d, nil) }` (mutation CPv,
+    /// round 8). This test used to call `focusPicker.onStart` directly with the title the picker
+    /// "would pass", so it saw the first hop only. The model now captures `onStart` in
+    /// `FocusPickerView.init` and the buttons call parameterless actions, so typing into the model
+    /// the view built and starting through it covers model → view initializer → popover closure →
+    /// controller — every hop that can see the title.
+    @Test("a title typed into the popover's picker reaches the running focus (AC-01, R7-F3, R9-F9)")
     func popoverStartActionCarriesTheTitle() {
         let controller = SessionController(clock: TestClock())
-        let popover = PopoverView(controller: controller)
+        let picker = PopoverView(controller: controller).focusPicker
 
-        popover.focusPicker.onStart(.seconds(1500), "write the report")
+        picker.model.title = "write the report"
+        picker.model.startQuickPick(.seconds(1500))
 
         #expect(controller.state == .focus(remaining: .seconds(1500)), "sanity: the start itself happened")
         #expect(
             controller.displayedIntent == "write the report",
-            "the title typed into the picker must reach the running focus — nil here means PopoverView's onStart dropped it on the way to controller.start"
+            "the title typed into the picker must reach the running focus — nil here means the picker's model, FocusPickerView.init's construction of it, or PopoverView's onStart dropped it on the way to controller.start"
         )
     }
 

@@ -205,12 +205,18 @@ struct SessionFlowIntegrationTests {
     /// states through `observe` — with no delay at all — passed the full bundle (mutations M11c,
     /// M11d, executed round 8).
     ///
+    /// The same holds for the completion sound (review round 9, R9-F4): round 8 attached no player
+    /// here, and letting a `.command` event in `.awaitingNext` sound passed (mutation S-d) — Finish
+    /// replayed the focus-end sound. A spy player is registered alongside the notifier.
+    ///
     /// Barrier: after the command, the break runs out on a `tick()` — a `.timer` boundary that
-    /// must notify. Its delivery proves the command's observer Task already ran, on the premise
+    /// must notify. Its delivery proves the command's observer Tasks already ran, on the premise
     /// `observeIgnoresCommandOrigin` states (main-actor Tasks from one context start FIFO, and the
-    /// fake never suspends); a leaked delivery would therefore already be in the list.
+    /// fakes never suspend off the main actor); a leaked delivery would therefore already be in the
+    /// list. The player's Task for the break's boundary is enqueued in that same fan-out right behind
+    /// the notifier's, so one further drained main-actor Task puts its play in the list too.
     @Test(
-        "Finish / Convert to Break after an overtime notification deliver no notification of their own — only the next timer boundary does (AC-07, review round 8 R8-F4)",
+        "Finish / Convert to Break after an overtime notification deliver no notification or sound of their own — only the next timer boundary does (AC-07/AC-11, review round 8 R8-F4, round 9 R9-F4)",
         arguments: ["finishOvertime", "convertToBreak"]
     )
     func overtimeActionsDoNotNotifyAgain(action: String) async throws {
@@ -227,7 +233,10 @@ struct SessionFlowIntegrationTests {
         let fakeCenter = FakeUserNotificationCentering()
         let notifier = NotificationManager(center: fakeCenter)
         notifier.controller = controller
+        let soundSpy = SpySystemSoundPlaying()
+        let sound = SoundPlayer(player: soundSpy, enrichmentStore: MainActorSoundMuteStoring())
         coordinator.addObserver(notifier.observe)
+        coordinator.addObserver(sound.observe)
         coordinator.attach(to: controller)
 
         controller.start(focusDuration: .seconds(1), title: "deep work")
@@ -254,6 +263,11 @@ struct SessionFlowIntegrationTests {
         #expect(
             fakeCenter.addedRequests.map(\.content.categoryIdentifier) == ["session-flow.overtime", "session-flow.awaitingFocus"],
             "\(action) is the Engineer's own action on the overtime notification — it must add no notification of its own. Delivered: \(fakeCenter.addedRequests.map(\.content.categoryIdentifier))"
+        )
+        await Task { @MainActor in }.value
+        #expect(
+            soundSpy.playedSounds == [.focusEnd, .breakEnd],
+            "\(action) must play no sound of its own — only the overtime crossing (focus-end) and the break's own end (break-end) do. Played: \(soundSpy.playedSounds)"
         )
     }
 

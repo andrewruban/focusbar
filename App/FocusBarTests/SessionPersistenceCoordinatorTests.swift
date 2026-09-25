@@ -757,6 +757,44 @@ struct SessionPersistenceCoordinatorWakeTests {
         #expect(!notices.contains { $0.1 == true }, "wake must queue no notice at all")
     }
 
+    /// Review round 9, R9-F3: wake's reconcile records a manually titled focus it discovers complete
+    /// into recent-task history — `performWakeRealignment`'s `.taskNameRecord` write, the wake copy
+    /// of the write R2-F4 added to both reconcile paths. Round 3 pinned `restore()`'s copy
+    /// (`reconciledCompletionFiresNeitherNotifierNorSound`) but not this one: deleting it passed the
+    /// full bundle (mutation R4-wake, executed round 9), and a focus that ran out while the lid was
+    /// closed then never reached the history AC-04 autocompletes from.
+    @Test("a manually titled focus that completes while the Mac sleeps is recorded into recent-task history at wake (AC-04/AC-08, review round 9 R9-F3)")
+    func wakeCompletedManualFocusRecordsItsTaskName() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        controller.applyCommittedSettings(
+            AppSettings(
+                focusDuration: .seconds(1), shortBreakDuration: .seconds(1), longBreakDuration: .seconds(1),
+                focusesBeforeLongBreak: 4, overtimeEnabled: false, autoStartEnabled: false
+            ),
+            isLaunchSeed: true
+        )
+        let store = SpySessionStoring()
+        let enrichmentStore = SpySessionEnrichmentStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store, enrichmentStore: enrichmentStore)
+        coordinator.attach(to: controller)
+        await coordinator.restore() // fresh install: sets hasCompletedRestore, required by realignAfterWake
+
+        controller.start(focusDuration: .seconds(1), title: "write the report")
+        await coordinator.drainPendingOperations()
+        // The lid closes mid-focus — the disk holds exactly that state — and reopens after the focus
+        // has run out, so wake's reconcile (not a `tick()`) is what completes it.
+        await store.setStubbedSnapshot(controller.snapshot())
+        clock.advance(by: .seconds(1))
+        await coordinator.realignAfterWake()
+
+        try #require(await store.recordedSessions.count == 1, "sanity: wake's reconcile completed and recorded the focus")
+        #expect(
+            await enrichmentStore.recordedNames == ["write the report"],
+            "a manually titled focus completed by wake's reconcile must reach recent-task history (AC-04) — the live write path never sees it, since the transition happens inside a controlled reconcile"
+        )
+    }
+
     @Test("a snapshot captured later than now (clock moved backward) preserves the session rather than resetting it (AC-09b)")
     func backwardClockPreservesSession() async throws {
         let clock = TestClock(now: Date(timeIntervalSince1970: 1_700_000_000))

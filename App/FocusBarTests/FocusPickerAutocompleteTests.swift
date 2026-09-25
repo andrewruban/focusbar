@@ -24,7 +24,7 @@ actor FakeAutocompleteEnrichmentStoring: SessionEnrichmentStoring {
 
     @Test("an empty (untouched) title field offers no suggestions")
     func emptyFieldOffersNothing() async {
-        let model = FocusPickerModel()
+        let model = FocusPickerModel(onStart: { _, _ in })
         let store = FakeAutocompleteEnrichmentStoring()
         await store.setStubbedNames(["deep work", "review PRs"])
         await model.loadRecentTaskNames(from: store)
@@ -35,7 +35,7 @@ actor FakeAutocompleteEnrichmentStoring: SessionEnrichmentStoring {
 
     @Test("typing one character offers case-insensitive prefix matches, most-recent-first")
     func onePlusCharactersOffersPrefixMatchesMostRecentFirst() async {
-        let model = FocusPickerModel()
+        let model = FocusPickerModel(onStart: { _, _ in })
         let store = FakeAutocompleteEnrichmentStoring()
         await store.setStubbedNames(["Deep Work", "Design Review", "dashboard cleanup", "deploy"])
         await model.loadRecentTaskNames(from: store)
@@ -46,7 +46,7 @@ actor FakeAutocompleteEnrichmentStoring: SessionEnrichmentStoring {
 
     @Test("at most 5 suggestions are offered even when more match")
     func atMost5Suggestions() async {
-        let model = FocusPickerModel()
+        let model = FocusPickerModel(onStart: { _, _ in })
         let store = FakeAutocompleteEnrichmentStoring()
         await store.setStubbedNames((1...7).map { "task-\($0)" })
         await model.loadRecentTaskNames(from: store)
@@ -58,7 +58,7 @@ actor FakeAutocompleteEnrichmentStoring: SessionEnrichmentStoring {
 
     @Test("selecting a suggestion fills the field with that exact name")
     func selectingASuggestionFillsTheField() async {
-        let model = FocusPickerModel()
+        let model = FocusPickerModel(onStart: { _, _ in })
         let store = FakeAutocompleteEnrichmentStoring()
         await store.setStubbedNames(["Deep Work"])
         await model.loadRecentTaskNames(from: store)
@@ -71,20 +71,20 @@ actor FakeAutocompleteEnrichmentStoring: SessionEnrichmentStoring {
 
     @Test("a title exceeding 200 characters is still capped, unregressed by autocomplete (AC-01/AC-02)")
     func titleStillCappedAt200() async {
-        let model = FocusPickerModel()
+        let model = FocusPickerModel(onStart: { _, _ in })
         model.title = String(repeating: "x", count: 250)
         #expect(model.title.count == FocusPickerModel.maxTitleLength)
     }
 
     @Test("starting a focus with no title typed remains fully optional, unregressed by autocomplete (AC-01)")
     func startingWithNoTitleStillOptional() {
-        let model = FocusPickerModel()
+        let model = FocusPickerModel(onStart: { _, _ in })
         #expect(model.titleOrNil == nil)
     }
 
     @Test("the in-memory filter step alone meets the ≤ 50 ms budget at a full 20-entry history (p95, 100 iterations, review F13)")
     func suggestionsLatencyAtFullHistory() async {
-        let model = FocusPickerModel()
+        let model = FocusPickerModel(onStart: { _, _ in })
         let store = FakeAutocompleteEnrichmentStoring()
         await store.setStubbedNames((1...20).map { "task-\($0)" })
         await model.loadRecentTaskNames(from: store)
@@ -126,7 +126,7 @@ actor FakeAutocompleteEnrichmentStoring: SessionEnrichmentStoring {
         var samples: [Double] = []
         samples.reserveCapacity(100)
         for _ in 0..<100 {
-            let model = FocusPickerModel()
+            let model = FocusPickerModel(onStart: { _, _ in })
             let start = DispatchTime.now()
             await model.loadRecentTaskNames(from: enrichmentStore)
             model.title = "task"

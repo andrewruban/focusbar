@@ -13,7 +13,7 @@ struct FocusTitleBoundTests {
 
     @Test("the model refuses to hold more than 200 characters")
     func titleIsCappedAtInput() {
-        let model = FocusPickerModel()
+        let model = FocusPickerModel(onStart: { _, _ in })
         model.title = String(repeating: "z", count: 250)
         #expect(model.title.count == FocusPickerModel.maxTitleLength)
         #expect(model.title.count == 200)
@@ -21,7 +21,7 @@ struct FocusTitleBoundTests {
 
     @Test("a title exactly at the bound is kept whole — the bound is inclusive")
     func exactBoundIsAccepted() {
-        let model = FocusPickerModel()
+        let model = FocusPickerModel(onStart: { _, _ in })
         let atBound = String(repeating: "q", count: 200)
         model.title = atBound
         #expect(model.title == atBound)
@@ -29,14 +29,14 @@ struct FocusTitleBoundTests {
 
     @Test("an ordinary title is untouched")
     func shortTitleUnchanged() {
-        let model = FocusPickerModel()
+        let model = FocusPickerModel(onStart: { _, _ in })
         model.title = "deep-work block"
         #expect(model.title == "deep-work block")
     }
 
     @Test("the committed title is trimmed, and empty means no title")
     func titleOrNilTrimsAndNils() {
-        let model = FocusPickerModel()
+        let model = FocusPickerModel(onStart: { _, _ in })
         model.title = "   "
         #expect(model.titleOrNil == nil)
         model.title = "  refactor the parser  "
@@ -45,13 +45,12 @@ struct FocusTitleBoundTests {
 
     @Test("a capped title reaches the start callback already within the bound")
     func startReceivesBoundedTitle() {
-        let model = FocusPickerModel()
-        model.title = String(repeating: "w", count: 400)
-        model.customMinutes = "25"
-
         // The title `commit` itself hands over (R8-F3), not one this test reads back from the model.
         var seen: String??
-        model.commit { _, title in seen = title }
+        let model = FocusPickerModel { _, title in seen = title }
+        model.title = String(repeating: "w", count: 400)
+        model.customMinutes = "25"
+        model.commit()
 
         #expect(seen??.count == 200)
     }
