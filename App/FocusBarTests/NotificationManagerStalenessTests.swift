@@ -33,6 +33,14 @@ final class OrderControllableNotificationCentering: UserNotificationCentering {
     }
 }
 
+/// A `TransitionFanOutTracking` a test flips by hand — so a transition can start awaiting its fan-out
+/// at a chosen moment, e.g. while a delivery is held in its authorization check (review round 13,
+/// R13-T1).
+@MainActor
+final class StubTransitionFanOut: TransitionFanOutTracking {
+    var hasTransitionAwaitingFanOut = false
+}
+
 /// T5 (AC-07b, AC-09): the auto-start-chained informational branch, and the stale-action no-op.
 ///
 /// `.timeLimit` (review round 9, R9-F5's sweep): `OrderControllableNotificationCentering` holds
@@ -393,5 +401,56 @@ struct NotificationManagerStalenessTests {
             stale.content.categoryIdentifier == "session-flow.informational",
             "a superseded generation must deliver informational copy with no actions; it delivered '\(stale.content.categoryIdentifier)', whose buttons handleTappedAction is guaranteed to reject"
         )
+    }
+
+    /// R12-F8's check is read AFTER `handleLiveCompletion`'s authorization `await`, not before it
+    /// (review round 13, R13-T1). The Engineer can act from the popover while that XPC call is in
+    /// flight; a check read at entry would miss the transition, ship a live "Start Break" and arm a
+    /// token that `handleTappedAction`'s fan-out gate then rejects — the dead button R5-F12 and R12-F8
+    /// exist to prevent. `completionDeliveredBehindAPendingTransitionIsInformational` cannot show this:
+    /// its transition is pending before delivery begins, so it passes on either side of the `await`.
+    @Test("a transition that starts awaiting fan-out while the authorization check is suspended still downgrades the notification (AC-07/AC-09, R13-T1)")
+    func fanOutPendingDuringTheAuthorizationCheckDowngrades() async throws {
+        let fake = OrderControllableNotificationCentering()
+        fake.releaseAutomatically = false
+        let sut = NotificationManager(center: fake)
+        let fanOut = StubTransitionFanOut()
+        sut.transitionFanOut = fanOut
+
+        let delivery = Task { await sut.handleLiveCompletion(resultingState: .awaitingNext(next: .shortBreak)) }
+        try await Task.sleep(for: .milliseconds(20)) // the delivery is now suspended in its authorization check
+        #expect(fake.addedRequests.isEmpty, "sanity: the delivery must still be suspended in its authorization check")
+
+        fanOut.hasTransitionAwaitingFanOut = true // the Engineer acts; the command's write is queued
+        fake.releaseOldest()
+        await delivery.value
+
+        let delivered = try #require(fake.addedRequests.first, "sanity: the completion is still delivered — informational, not suppressed")
+        #expect(
+            delivered.content.categoryIdentifier == "session-flow.informational",
+            "a transition queued during the authorization check must downgrade the notification — got '\(delivered.content.categoryIdentifier)'"
+        )
+        #expect(sut.currentActionableNotificationID == nil, "and must arm no staleness token")
+    }
+
+    /// The control for `fanOutPendingDuringTheAuthorizationCheckDowngrades`: the same held delivery
+    /// with nothing pending keeps its buttons, so the downgrade above is the fan-out's doing, not the
+    /// hold's.
+    @Test("control: with no transition pending, the same held delivery stays actionable (R13-T1)")
+    func heldDeliveryWithNothingPendingStaysActionable() async throws {
+        let fake = OrderControllableNotificationCentering()
+        fake.releaseAutomatically = false
+        let sut = NotificationManager(center: fake)
+        let fanOut = StubTransitionFanOut()
+        sut.transitionFanOut = fanOut
+
+        let delivery = Task { await sut.handleLiveCompletion(resultingState: .awaitingNext(next: .shortBreak)) }
+        try await Task.sleep(for: .milliseconds(20))
+        fake.releaseOldest()
+        await delivery.value
+
+        let delivered = try #require(fake.addedRequests.first, "sanity: the held completion is delivered once released")
+        #expect(delivered.content.categoryIdentifier == "session-flow.awaitingBreak", "nothing pending, so the held delivery keeps its Start Break button")
+        #expect(sut.currentActionableNotificationID == delivered.identifier, "and arms its token")
     }
 }
