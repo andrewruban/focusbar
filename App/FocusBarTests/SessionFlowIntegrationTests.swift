@@ -560,7 +560,7 @@ struct SessionFlowIntegrationTests {
         controller.start(focusDuration: .seconds(1), title: "session B")
         controller.endFocus()
         try #require(controller.state == .awaitingNext(next: .shortBreak), "sanity: B ended early awaits a break, as A did — got \(controller.state)")
-        try #require(wiring.notifier.currentActionableNotificationID == staleID, "sanity: the writes are still in flight, so no fan-out has cleared A's token yet")
+        try #require(wiring.notifier.currentActionableNotificationID == staleID, "sanity: no chained write has run yet, so no fan-out has cleared A's token")
 
         let delegate = try #require(fakeCenter.delegate as? NotificationManager, "sanity: the installed delegate is the notifier")
         let completed = await awaitCallback { resume in
@@ -570,6 +570,11 @@ struct SessionFlowIntegrationTests {
             )
         }
         try #require(completed, "the delegate must call the OS's completion handler for a stale tap too")
+        // The window, proven entered (review round 12, R12-F4): the check above runs before any
+        // chained write starts, so it holds at any delay. Only this shows the tap was handled while
+        // B's writes were still in flight — on a host stalled past the delay, the cancel's fan-out
+        // would have cleared A's token first and the expectation below would pass vacuously.
+        try #require(coordinator.hasTransitionAwaitingFanOut, "the tap must have landed inside the write window, or this test proves nothing")
 
         #expect(
             controller.state == .awaitingNext(next: .shortBreak),
@@ -630,6 +635,79 @@ struct SessionFlowIntegrationTests {
             "the Engineer already moved on — A's notification must carry no button the tap would reject (categories: \(fakeCenter.addedRequests.map(\.content.categoryIdentifier)))"
         )
         #expect(wiring.notifier.currentActionableNotificationID == nil, "and must arm no staleness token")
+        await coordinator.drainPendingOperations()
+    }
+
+    /// The tap side of the same window, and the invariant under it (review round 12, R12-F1): the
+    /// fan-out generation is captured when the transition happens, not read when its write lands.
+    /// Read late (`= self.owedWriteGeneration` inside the chained `Task`, mutation F5-lateCapture),
+    /// A's fan-out records every queued write as already fanned out, the gate reports nothing
+    /// pending, and A's "Start Break" starts B's break — the full bundle passed, because
+    /// `staleTapDuringAnInFlightWriteIsANoOp` holds its writes only after A's token is armed. The id
+    /// tapped is the delivered notification's own, whatever category it was delivered with.
+    @Test("a tap on a notification fanned out behind the Engineer's later commands is a no-op (AC-09, review round 12 R12-F1)")
+    func tapOnACompletionFannedOutBehindLaterCommandsIsANoOp() async throws {
+        let (controller, coordinator, fakeCenter, _) = try await completionFannedOutBehindLaterCommands()
+        let deliveredID = try #require(fakeCenter.addedRequests.first?.identifier)
+
+        let delegate = try #require(fakeCenter.delegate as? NotificationManager, "sanity: the installed delegate is the notifier")
+        let completed = await awaitCallback { resume in
+            delegate.receiveTappedAction(
+                notificationID: deliveredID, actionIdentifier: NotificationManager.startNextActionIdentifier,
+                completion: { Task { @MainActor in resume() } }
+            )
+        }
+        try #require(completed, "the delegate must call the OS's completion handler for a stale tap too")
+
+        #expect(controller.state == .awaitingNext(next: .shortBreak), "A's Start Break must not start B's break — got \(controller.state)")
+        await coordinator.drainPendingOperations()
+    }
+
+    /// Fan-out is owed whatever the write's outcome (review round 12, R12-F2) — `fannedOutWriteGeneration`'s
+    /// doc said so, and nothing tested it. Advancing the counter only for a write that landed
+    /// (mutation VAL-fanOnlyOnLanded) passed the full bundle, while in the "can't be saved" state it
+    /// would leave the gate shut for good: every notification button silently dead.
+    @Test("a CURRENT notification's button still issues its command while the store is failing writes (AC-07, review round 12 R12-F2)")
+    func currentTapWorksWhileTheStoreIsFailing() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        controller.applyCommittedSettings(
+            AppSettings(
+                focusDuration: .seconds(1), shortBreakDuration: .seconds(300), longBreakDuration: .seconds(900),
+                focusesBeforeLongBreak: 4, overtimeEnabled: false, autoStartEnabled: false
+            ),
+            isLaunchSeed: true
+        )
+        let store = SpySessionStoring()
+        await store.setShouldThrowOnWrite(true)
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        let fakeCenter = FakeUserNotificationCentering()
+        let wiring = AppComposition.wireNotificationAndSound(
+            coordinator: coordinator, controller: controller,
+            enrichmentStore: FakeIntegrationEnrichmentStoring(), notificationCenter: fakeCenter,
+            soundPlayer: SpySystemSoundPlaying()
+        )
+        coordinator.attach(to: controller)
+
+        controller.start(focusDuration: .seconds(1), title: nil)
+        clock.advance(by: .seconds(1))
+        controller.tick() // live completion; its write fails
+        let armed = await eventually { wiring.notifier.currentActionableNotificationID != nil }
+        let notificationID = try #require(wiring.notifier.currentActionableNotificationID, "sanity: the live completion arms a token though its write failed (armed: \(armed))")
+
+        let delegate = try #require(fakeCenter.delegate as? NotificationManager, "sanity: the installed delegate is the notifier")
+        let completed = await awaitCallback { resume in
+            delegate.receiveTappedAction(
+                notificationID: notificationID, actionIdentifier: NotificationManager.startNextActionIdentifier,
+                completion: { Task { @MainActor in resume() } }
+            )
+        }
+        try #require(completed, "the delegate must call the OS's completion handler once the tap is handled")
+
+        guard case .breakRunning = controller.state else {
+            Issue.record("a current Start Break must start the break while writes fail — got \(controller.state)")
+            return
+        }
         await coordinator.drainPendingOperations()
     }
 
