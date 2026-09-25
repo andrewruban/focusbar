@@ -578,6 +578,61 @@ struct SessionFlowIntegrationTests {
         await coordinator.drainPendingOperations()
     }
 
+    /// Session A's live completion, fanned out while the Engineer's later commands are still queued
+    /// behind its held write: they start the break, stop, start focus B and end it early, all before
+    /// A's write lands. Shared by the delivery (R12-F8) and tap (R12-F1) sides of the same window.
+    private func completionFannedOutBehindLaterCommands() async throws -> (SessionController, SessionPersistenceCoordinator, FakeUserNotificationCentering, AppComposition.NotificationAndSound) {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        controller.applyCommittedSettings(
+            AppSettings(
+                focusDuration: .seconds(1), shortBreakDuration: .seconds(300), longBreakDuration: .seconds(900),
+                focusesBeforeLongBreak: 4, overtimeEnabled: false, autoStartEnabled: false
+            ),
+            isLaunchSeed: true
+        )
+        let store = SpySessionStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        let fakeCenter = FakeUserNotificationCentering()
+        let wiring = AppComposition.wireNotificationAndSound(
+            coordinator: coordinator, controller: controller,
+            enrichmentStore: FakeIntegrationEnrichmentStoring(), notificationCenter: fakeCenter,
+            soundPlayer: SpySystemSoundPlaying()
+        )
+        coordinator.attach(to: controller)
+
+        controller.start(focusDuration: .seconds(1), title: "session A")
+        await coordinator.drainPendingOperations()
+        await store.setWriteDelay(.milliseconds(500))
+        clock.advance(by: .seconds(1))
+        controller.tick()       // A's live completion; its write is held
+        controller.startNext()  // the Engineer, from the popover, before A's write lands
+        controller.cancel()
+        controller.start(focusDuration: .seconds(1), title: "session B")
+        controller.endFocus()   // -> .awaitingNext(.shortBreak), as A's completion was
+        try #require(controller.state == .awaitingNext(next: .shortBreak), "sanity: B ended early awaits a break — got \(controller.state)")
+        let delivered = await eventually { !fakeCenter.addedRequests.isEmpty }
+        try #require(delivered, "sanity: A's completion is delivered once its write lands")
+        try #require(coordinator.hasTransitionAwaitingFanOut, "sanity: B's writes are still queued when A's notification is delivered")
+        return (controller, coordinator, fakeCenter, wiring)
+    }
+
+    /// The delivery side of R11-F5's window (review round 12, R12-F8). The tap side rejects a tap
+    /// while a later transition awaits fan-out, but delivery only downgraded a notification a newer
+    /// `observe` had superseded — so A's notification still offered "Start Break", a button the tap
+    /// side was then guaranteed to reject: the dead buttons R5-F12 chose informational copy to avoid.
+    @Test("a completion delivered while a later transition awaits fan-out is informational and arms no token (AC-07/AC-09, review round 12 R12-F8)")
+    func completionDeliveredBehindAPendingTransitionIsInformational() async throws {
+        let (_, coordinator, fakeCenter, wiring) = try await completionFannedOutBehindLaterCommands()
+
+        #expect(
+            fakeCenter.addedRequests.map(\.content.categoryIdentifier) == ["session-flow.informational"],
+            "the Engineer already moved on — A's notification must carry no button the tap would reject (categories: \(fakeCenter.addedRequests.map(\.content.categoryIdentifier)))"
+        )
+        #expect(wiring.notifier.currentActionableNotificationID == nil, "and must arm no staleness token")
+        await coordinator.drainPendingOperations()
+    }
+
     // MARK: AC-10 — declined notification permission never blocks sound/note-eligibility
 
     @Test("a DENIED notification permission never blocks the sound player or note-prompt eligibility — only the notification itself is skipped (AC-10)")

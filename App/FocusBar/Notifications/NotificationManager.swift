@@ -256,7 +256,13 @@ final class NotificationManager: NSObject {
         // delivery on the very next completion with no app-side reset.
         guard await center.currentAuthorizationStatus() == .authorized else { return }
         guard var (request, isActionable) = Self.makeRequest(for: resultingState) else { return }
-        let isCurrentGeneration = generation == nil || generation == currentObservationGeneration
+        // Superseded two ways (review round 12, R12-F8): a newer `observe` has run, or a later
+        // transition has changed `controller.state` and still awaits its fan-out. The second is the
+        // delivery twin of `handleTappedAction`'s gate — this call runs after its OWN fan-out has
+        // begun, so a pending one is always a later transition, and the tap it would arm a button
+        // for is one `handleTappedAction` now rejects.
+        let isCurrentGeneration = (generation == nil || generation == currentObservationGeneration)
+            && transitionFanOut?.hasTransitionAwaitingFanOut != true
 
         // A superseded generation delivers INFORMATIONAL copy, not dead buttons (review round 5,
         // R5-F12 — round 4 carried this as an undecided note).
