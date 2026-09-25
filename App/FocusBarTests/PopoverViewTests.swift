@@ -391,11 +391,14 @@ struct PopoverViewDisplayedIntentTests {
         try #require(first.contains { $0 != first.first }, "sanity: the popover must render something, not a uniform bitmap")
         #expect(first != other, "two different intents must draw different pixels — identical output means the intent's text is not drawn")
 
-        // The WHOLE name, not its first glyph (review round 12, R12-F3): the pair above differs at
-        // its first character, so drawing only `prefix(1)` (mutation CV-firstChar), or a frame that
-        // tail-truncates the name to about "de…" (CV-narrowFrame), still differed and passed.
+        // Through its LAST character, not only its first glyph (review round 12, R12-F3): the pair
+        // above differs at its first character, so drawing only `prefix(1)` (mutation CV-firstChar),
+        // or a frame that tail-truncates the name to about "de…" (CV-narrowFrame), still differed and
+        // passed. This shows the name's end is drawn, not that every character is: dropping its first
+        // character, or head/middle truncation, still passes (review round 13 — AC-01 names no
+        // truncation mode, and no edit short of those mutants produces one).
         let lastCharacterChanged = try renderedPixels(intent: "deep-work blocs", size: size)
-        #expect(first != lastCharacterChanged, "names differing only in their LAST character must draw differently — identical output means the name is truncated or cut short")
+        #expect(first != lastCharacterChanged, "names differing only in their LAST character must draw differently — identical output means the name's end is not drawn (e.g. tail-truncated or only its first glyph)")
     }
 }
 

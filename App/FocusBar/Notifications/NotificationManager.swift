@@ -59,9 +59,11 @@ final class NotificationManager: NSObject {
     private(set) var currentActionableNotificationID: String?
 
     /// Whether a transition has happened that this notifier has not yet been told about — the
-    /// coordinator's side of `handleTappedAction`'s staleness check (review round 11, R11-F5). Weak,
-    /// like `controller`, and set by the composition root (`wireNotificationAndSound`); `nil` in a
-    /// notifier built standalone for a test that drives `observe` itself.
+    /// coordinator's side of `handleTappedAction`'s staleness check (review round 11, R11-F5), and of
+    /// `handleLiveCompletion`'s, which delivers informational copy while it reports one (review round
+    /// 12, R12-F8). Weak, like `controller`, and set by the composition root
+    /// (`wireNotificationAndSound`); `nil` in a notifier built standalone for a test that drives
+    /// `observe` itself, which both sides read as "nothing pending".
     weak var transitionFanOut: (any TransitionFanOutTracking)?
 
     /// The newest generation whose `run(_:generation:)` `Task` has started — so its clear has run,
@@ -167,10 +169,11 @@ final class NotificationManager: NSObject {
     /// `finishOvertime`/`convertToBreak` are the Engineer's own action, `.command`-origin, and must
     /// never re-notify for the same focus).
     ///
-    /// If a NEWER completion supersedes this one before its `Task` reaches `handleLiveCompletion`,
-    /// the notification is still delivered but is downgraded to informational — see that method
-    /// (review round 5, R5-F12). It is not suppressed: the Engineer still gets told the segment
-    /// ended; it simply carries no button that would be guaranteed to no-op.
+    /// If, once `handleLiveCompletion` has its authorization answer, a newer `observe` of any origin
+    /// has superseded this one (review round 5, R5-F12) or a later transition still awaits its fan-out
+    /// (review round 12, R12-F8), the notification is still delivered but is downgraded to
+    /// informational — see that method. It is not suppressed: the Engineer still gets told the
+    /// segment ended; it simply carries no button that would be guaranteed to no-op.
     ///
     /// **The `.command` carve-out is decided here, synchronously, never inside the `Task`** (review
     /// round 9, R9-F7). `observationPlan(for:origin:)` — a pure function, pinned for every state and
@@ -265,7 +268,9 @@ final class NotificationManager: NSObject {
         // transition has changed `controller.state` and still awaits its fan-out. The second is the
         // delivery twin of `handleTappedAction`'s gate — this call runs after its OWN fan-out has
         // begun, so a pending one is always a later transition, and the tap it would arm a button
-        // for is one `handleTappedAction` now rejects.
+        // for is one `handleTappedAction` now rejects. Both are read here, AFTER the authorization
+        // `await`, so a transition the Engineer makes while that check is in flight still counts
+        // (review round 13, R13-T1: `fanOutPendingDuringTheAuthorizationCheckDowngrades`).
         let isCurrent = (generation == nil || generation == currentObservationGeneration)
             && transitionFanOut?.hasTransitionAwaitingFanOut != true
 
@@ -283,9 +288,9 @@ final class NotificationManager: NSObject {
         }
 
         // `observe` already cleared this at the top of its own Task; only actionable requests
-        // re-arm it, one per live notification (T5, AC-09) — and only if no NEWER completion has
-        // started since this one's generation was captured (F8) and no later transition awaits
-        // its fan-out (R12-F8).
+        // re-arm it, one per live notification (T5, AC-09) — and only if no newer `observe`, of any
+        // origin, has run since this one's generation was captured (F8) and no later transition
+        // awaits its fan-out (R12-F8).
         if isActionable, isCurrent {
             currentActionableNotificationID = request.identifier
         }

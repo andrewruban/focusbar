@@ -15,9 +15,12 @@ import FocusData
 /// pins the delegate, and `wireNotificationAndSoundWiresBothObserversTheControllerAndTheMuteStore`
 /// pins the observers, the controller and the mute store (review round 9, R9-F1 — the delegate
 /// test alone was once described as proving the whole path, while four one-line deletions in it
-/// passed). Two more go through it because what they pin is wiring too (review round 11): the tap
-/// for each action through the installed delegate (`delegateEntryTapIssuesItsOwnCommand(tap:)`, R11-F3)
-/// and the notifier's `transitionFanOut` (`staleTapDuringAnInFlightWriteIsANoOp`, R11-F5).
+/// passed). The rest that go through it do so because what they pin is wiring too: the tap for each
+/// action through the installed delegate (`delegateEntryTapIssuesItsOwnCommand(tap:)`, review round
+/// 11, R11-F3) and the notifier's `transitionFanOut`, on both the tap and the delivery side
+/// (`staleTapDuringAnInFlightWriteIsANoOp`, R11-F5; the `completionFannedOutBehindLaterCommands`
+/// setup, R12-F1/F8; `currentTapWorksWhileTheStoreIsFailing`, R12-F2). No count is kept here — a
+/// count goes stale on the next such test (review round 13, R13-S3).
 @MainActor
 @Suite("session-flow — app-bundle integration (T15)")
 struct SessionFlowIntegrationTests {
@@ -710,7 +713,7 @@ struct SessionFlowIntegrationTests {
         clock.advance(by: .seconds(1))
         controller.tick() // live completion; its write fails
         let armed = await eventually { wiring.notifier.currentActionableNotificationID != nil }
-        let notificationID = try #require(wiring.notifier.currentActionableNotificationID, "sanity: the live completion arms a token though its write failed (armed: \(armed))")
+        let notificationID = try #require(wiring.notifier.currentActionableNotificationID, "the live completion must arm a token though its write failed — the fan-out gate reopens whatever the write's outcome, or every button is dead while the store fails (armed: \(armed))")
 
         let delegate = try #require(fakeCenter.delegate as? NotificationManager, "sanity: the installed delegate is the notifier")
         let completed = await awaitCallback { resume in

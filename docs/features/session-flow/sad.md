@@ -409,7 +409,14 @@ The same window has a delivery side (review round 12, R12-F8). A completion whos
 while a later transition still awaits its fan-out is delivered informational, and no token is armed:
 `handleLiveCompletion` treats a pending fan-out as superseded, as it does a newer `observe`.
 Otherwise the notification would offer a button the tap side is guaranteed to reject. Pinned by
-`completionDeliveredBehindAPendingTransitionIsInformational`. The invariants this rests on also have
+`completionDeliveredBehindAPendingTransitionIsInformational`. Both conditions are read after
+`handleLiveCompletion`'s authorization check, so a transition the Engineer makes while that check is
+in flight also counts (review round 13, R13-T1:
+`NotificationManagerStalenessTests.fanOutPendingDuringTheAuthorizationCheckDowngrades`). Each
+integration test also asserts which guard fired, not only the outcome (R13-T2/S2): the stale-tap test
+requires A's token untouched after the tap (no fan-out had cleared it, so the id check could not
+have been what rejected it), and the delivery test requires that no later write had finished when A
+was delivered (so no newer `observe` had run, and the generation check could not have downgraded it). The invariants this rests on also have
 tests: `currentTapWorksWhileTheStoreIsFailing` shows the gate reopens whatever a write's outcome, and
 `tapOnACompletionFannedOutBehindLaterCommandsIsANoOp` shows the fan-out generation is captured when
 the transition happens (R12-F1/F2).

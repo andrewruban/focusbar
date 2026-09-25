@@ -80,8 +80,11 @@ enum AppComposition {
     /// assignment, or building the player over a NoOp store instead of `enrichmentStore` each
     /// passed the full bundle while shipping an app that never notified, never sounded, ignored
     /// every tapped action, or ignored mute. The production caller passes `NSSoundPlayer()`.
-    /// `notifier.transitionFanOut` (review round 11, R11-F5) is pinned by
-    /// `SessionFlowIntegrationTests.staleTapDuringAnInFlightWriteIsANoOp`.
+    /// `notifier.transitionFanOut` serves both sides of the notifier's staleness check — the tap
+    /// (review round 11, R11-F5) and the delivery (review round 12, R12-F8) — and is pinned by
+    /// `SessionFlowIntegrationTests.staleTapDuringAnInFlightWriteIsANoOp`,
+    /// `completionDeliveredBehindAPendingTransitionIsInformational` and
+    /// `tapOnACompletionFannedOutBehindLaterCommandsIsANoOp`, each of which fails without it.
     @MainActor
     static func wireNotificationAndSound(
         coordinator: SessionPersistenceCoordinator,
@@ -97,7 +100,8 @@ enum AppComposition {
         // the app in production, however correct `handleTappedAction` itself was.
         notificationCenter.setDelegate(notifier)
         // review round 11, R11-F5: without this, a tap landing while a later transition's write is
-        // still in flight matches the old token and dispatches against the new state.
+        // still in flight matches the old token and dispatches against the new state. Review round
+        // 12, R12-F8: and a completion delivered in that window ships buttons the tap then rejects.
         notifier.transitionFanOut = coordinator
         let sound = SoundPlayer(player: soundPlayer, enrichmentStore: enrichmentStore)
         coordinator.addObserver(notifier.observe)
