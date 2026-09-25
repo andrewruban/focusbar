@@ -327,6 +327,99 @@ struct SessionFlowIntegrationTests {
         )
     }
 
+    enum ReconcilePath: String, CaseIterable, Sendable { case wake, relaunch }
+
+    /// AC-08 past the reconcile itself (review round 10, R10-F3). A reconcile is silent because the
+    /// coordinator realigns `lastCase` to the reconciled state; the NEXT `tick()` — which always
+    /// reports a state change — then reads as no transition. Delete that realignment in
+    /// `performWakeRealignment` (mutation W-lastCase) and the first tick after wake looked like a
+    /// live `.focus` → `.overtime` crossing: a "Focus complete" notification with Finish / Convert
+    /// and the focus-end sound, for a focus that ended while the lid was closed. The full bundle
+    /// passed, because every test of a reconcile asserted right after it and none ticked. Overtime
+    /// ON here, the production default — a reconcile into `.overtime` records nothing, so only the
+    /// fan-out can observe it. `restore()`'s own realignment is the sibling, covered by `.relaunch`.
+    ///
+    /// Barrier for "nothing fired": a later live boundary that MUST notify and sound (the break's
+    /// end), then one drained main-actor Task — observer Tasks start in fan-out order from the
+    /// coordinator's serialized fan-out, and a spurious post-reconcile fan-out would come first.
+    @Test("the first tick after a reconcile into overtime neither notifies nor sounds — wake and relaunch (AC-08, review round 10 R10-F3)", arguments: ReconcilePath.allCases)
+    func firstTickAfterReconcileIntoOvertimeIsSilent(path: ReconcilePath) async throws {
+        let clock = TestClock(now: Date(timeIntervalSince1970: 1_700_010_000))
+        let controller = SessionController(clock: clock)
+        controller.applyCommittedSettings(
+            AppSettings(
+                focusDuration: .seconds(1), shortBreakDuration: .seconds(1), longBreakDuration: .seconds(1),
+                focusesBeforeLongBreak: 4, overtimeEnabled: true, autoStartEnabled: false
+            ),
+            isLaunchSeed: true
+        )
+        let store = SpySessionStoring()
+        if path == .relaunch {
+            // A focus that ran out while the app was closed, overtime on — relaunch reconciles it
+            // into `.overtime`.
+            await store.setStubbedSnapshot(Snapshot(
+                schemaVersion: TimerEngine.currentSchemaVersion,
+                state: .focus(remaining: .seconds(1500)),
+                latched: LatchedSettings(
+                    focusDuration: .seconds(1500), shortBreakDuration: .seconds(1),
+                    longBreakDuration: .seconds(1), focusesBeforeLongBreak: 4, overtimeEnabled: true
+                ),
+                cycle: Cycle(currentSegment: .focus, longBreakTally: 0, position: .focusPhase),
+                capturedAt: Date(timeIntervalSince1970: 1_700_008_000),
+                title: nil
+            ))
+        }
+        let fakeCenter = FakeUserNotificationCentering()
+        let notifier = NotificationManager(center: fakeCenter)
+        notifier.controller = controller
+        let soundSpy = SpySystemSoundPlaying()
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        let sound = SoundPlayer(player: soundSpy, enrichmentStore: FakeIntegrationEnrichmentStoring())
+        coordinator.addObserver(notifier.observe)
+        coordinator.addObserver(sound.observe)
+        coordinator.attach(to: controller)
+        await coordinator.restore()
+
+        if path == .wake {
+            controller.start(focusDuration: .seconds(1), title: nil)
+            await coordinator.drainPendingOperations()
+            // The lid closes mid-focus and reopens after it ran out: wake's reconcile, not a tick,
+            // moves it into overtime.
+            await store.setStubbedSnapshot(controller.snapshot())
+            clock.advance(by: .seconds(2))
+            await coordinator.realignAfterWake()
+        }
+        guard case .overtime = controller.state else {
+            Issue.record("sanity: the \(path.rawValue) reconcile must land in .overtime — got \(controller.state)")
+            return
+        }
+
+        // The tick under test.
+        clock.advance(by: .seconds(1))
+        controller.tick()
+        await coordinator.drainPendingOperations()
+
+        // The barrier: Finish and Start Break are commands (silent by AC-07's carve-out); the
+        // break's own end is a live boundary that notifies and sounds.
+        controller.finishOvertime()
+        controller.startNext()
+        clock.advance(by: .seconds(1))
+        controller.tick()
+        let breakEndNotified = await eventually { !fakeCenter.addedRequests.isEmpty }
+        try #require(breakEndNotified, "sanity: the break's own live end must notify")
+        await coordinator.drainPendingOperations()
+        await Task { @MainActor in }.value
+
+        #expect(
+            fakeCenter.addedRequests.count == 1,
+            "AC-08: the \(path.rawValue) reconcile's first tick must not notify — only the break's live end may (requests: \(fakeCenter.addedRequests.map(\.content.title)))"
+        )
+        #expect(
+            soundSpy.playedSounds == [.breakEnd],
+            "AC-08: the \(path.rawValue) reconcile's first tick must not sound — only the break's live end may (plays: \(soundSpy.playedSounds))"
+        )
+    }
+
     // MARK: AC-09 — a stale notification action, through the real coordinator + controller
 
     @Test("a notification action tapped after a LATER transition (of any origin) is a no-op through the real wiring (AC-09)")

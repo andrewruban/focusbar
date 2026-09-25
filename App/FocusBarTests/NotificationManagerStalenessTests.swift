@@ -189,10 +189,47 @@ struct NotificationManagerStalenessTests {
         // (.command-origin) transition — which the SAME fan-out path invalidates the token through.
         controller.cancel()
         try await Task.sleep(for: .milliseconds(30))
+        // The invalidation itself, asserted (review round 10, R10-F2). The tap below cannot show it:
+        // from `.idle` the engine rejects `startNext()` whether or not the token survived — so with
+        // the clear deleted outright (mutation RUN-noclear) this test still passed.
+        let invalidated = await eventually { sut.currentActionableNotificationID == nil }
+        #expect(invalidated, "the cancel's .command fan-out must clear session A's token — left set, a later session reaching .awaitingNext without a fan-out (a wake reconcile) would accept A's stale tap")
 
         sut.handleTappedAction(notificationID: staleNotificationID, actionIdentifier: NotificationManager.startNextActionIdentifier)
 
         #expect(controller.state == .idle, "the stale tap must not have chained startNext() — the engine stays exactly where cancel() left it")
+    }
+
+    /// The clear a `.command` event is owed even though it delivers nothing (review round 10,
+    /// R10-F2). `observationPlan(for:origin:)` makes a `.command` plan with no deliverable, and
+    /// `run(_:generation:)` still spawns its `Task` for exactly this clear. Nothing asserted it: with
+    /// the clear deleted (mutation RUN-noclear), or run only when the plan has a deliverable
+    /// (RUN-clearTimerOnly), the full bundle passed. The shipped consequence: session A's
+    /// notification arrives, the Engineer cancels and starts focus B, B completes during sleep and
+    /// wake's reconcile lands in `.awaitingNext` with no fan-out — so no new token is armed, and
+    /// tapping A's stale "Start Break" starts B's break.
+    @Test(
+        "a .command transition clears the current actionable token though it delivers nothing (AC-09, review round 10 R10-F2)",
+        arguments: [
+            TimerState.idle,                                       // cancel()
+            .focus(remaining: .seconds(1500)),                     // a manual start
+            .breakRunning(.shortBreak, remaining: .seconds(300)), // startNext() / convertToBreak()
+            .awaitingNext(next: .shortBreak),                      // finishOvertime()
+        ]
+    )
+    func commandTransitionClearsTheCurrentToken(state: TimerState) async throws {
+        let fake = FakeUserNotificationCentering()
+        let sut = NotificationManager(center: fake)
+
+        sut.observe(.overtime(elapsed: .zero), nil, .timer)
+        let armed = await eventually { sut.currentActionableNotificationID != nil }
+        try #require(armed, "sanity: the live overtime crossing arms a token")
+
+        sut.observe(state, nil, .command)
+
+        let cleared = await eventually { sut.currentActionableNotificationID == nil }
+        #expect(cleared, "a .command transition to \(state) must clear the token it superseded")
+        #expect(fake.addedRequests.count == 1, "and must deliver nothing itself (AC-07's carve-out)")
     }
 
     @Test("a second live completion invalidates the previous notification's token, even before any tap (AC-09)")
