@@ -18,9 +18,13 @@ import FocusData
 /// passed). The rest that go through it do so because what they pin is wiring too: the tap for each
 /// action through the installed delegate (`delegateEntryTapIssuesItsOwnCommand(tap:)`, review round
 /// 11, R11-F3) and the notifier's `transitionFanOut`, on both the tap and the delivery side
-/// (`staleTapDuringAnInFlightWriteIsANoOp`, R11-F5; the `completionFannedOutBehindLaterCommands`
-/// setup, R12-F1/F8; `currentTapWorksWhileTheStoreIsFailing`, R12-F2). No count is kept here — a
-/// count goes stale on the next such test (review round 13, R13-S3).
+/// (`staleTapDuringAnInFlightWriteIsANoOp`, R11-F5; both users of the
+/// `completionFannedOutBehindLaterCommands` setup, R12-F1/F8) — each of these fails with the
+/// `transitionFanOut` assignment deleted. `currentTapWorksWhileTheStoreIsFailing` (R12-F2) also goes
+/// through it, but what it pins is the coordinator's side: the fan-out gate reopens after a failed
+/// write. A positive test, it passes with that assignment deleted, so it is not one of its guards
+/// (corrected, review round 14, R14-T1). No count is kept here — a count goes stale on the next such
+/// test (review round 13, R13-S3).
 @MainActor
 @Suite("session-flow — app-bundle integration (T15)")
 struct SessionFlowIntegrationTests {

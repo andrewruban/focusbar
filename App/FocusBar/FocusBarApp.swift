@@ -101,7 +101,10 @@ enum AppComposition {
         notificationCenter.setDelegate(notifier)
         // review round 11, R11-F5: without this, a tap landing while a later transition's write is
         // still in flight matches the old token and dispatches against the new state. Review round
-        // 12, R12-F8: and a completion delivered in that window ships buttons the tap then rejects.
+        // 12, R12-F8: nor is a completion delivered in that window downgraded — it ships live
+        // buttons, and its tap too dispatches against the new state. Both sides read this one
+        // property, so without it neither sees the pending write (corrected, review round 14,
+        // R14-T1: this said the tap would reject those buttons).
         notifier.transitionFanOut = coordinator
         let sound = SoundPlayer(player: soundPlayer, enrichmentStore: enrichmentStore)
         coordinator.addObserver(notifier.observe)
