@@ -115,6 +115,38 @@ import FocusCore
         #expect(sut.displayedIntent == "deep-work block", "the intent must survive the pause/resume round-trip unedited")
     }
 
+    enum OvertimeIntentSource: String, CaseIterable, Sendable { case typed, inherited }
+
+    /// Overtime is the same focus running on (review round 11, R11-F1). This suite defaults
+    /// `overtimeEnabled: false`, and nothing ticked a titled focus into `.overtime`, so dropping
+    /// `.overtime` from `refresh`'s `displayedIntent` condition (mutation SC-noOvertimeIntent) passed
+    /// the full bundle — with overtime on, the production default, the name would vanish at the
+    /// planned length for the rest of the session (AC-01: "for the session's duration"). Both a
+    /// typed name and an inherited one (AC-14), since the chained focus reaches overtime the same way.
+    @Test("a titled focus running into overtime keeps its intent displayed — typed or inherited (AC-01/AC-14, review round 11 R11-F1)", arguments: OvertimeIntentSource.allCases)
+    func overtimeKeepsTheIntentDisplayed(source: OvertimeIntentSource) {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        sut.applyCommittedSettings(makeCommitted(overtimeEnabled: true, autoStartEnabled: false), isLaunchSeed: true)
+        sut.start(focusDuration: .seconds(1), title: "write the report")
+        if source == .inherited {
+            clock.advance(by: .seconds(1))
+            _ = sut.tick()     // -> .overtime
+            _ = sut.finishOvertime() // -> .awaitingNext(next: .shortBreak)
+            sut.startNext()    // -> the break
+            clock.advance(by: .seconds(1))
+            _ = sut.tick()     // -> .awaitingNext(next: .focus)
+            sut.startNext()    // -> the chained focus, carrying the intent
+        }
+        guard case .focus = sut.state else { Issue.record("sanity: expected a running focus, got \(sut.state)"); return }
+
+        clock.advance(by: .seconds(1))
+        _ = sut.tick()
+        guard case .overtime = sut.state else { Issue.record("sanity: overtime on must carry the finished focus into .overtime, got \(sut.state)"); return }
+
+        #expect(sut.displayedIntent == "write the report", "the \(source.rawValue) name must stay visible through overtime — it is the same focus running on")
+    }
+
     @Test("inheriting an intent into a chained focus is unaffected by a mid-chain rhythm edit (AC-15)")
     func inheritedIntentUnaffectedByMidChainRhythmEdit() {
         let clock = TestClock()

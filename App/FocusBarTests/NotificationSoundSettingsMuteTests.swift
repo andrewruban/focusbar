@@ -88,16 +88,23 @@ final class FakeMuteNotificationCentering: UserNotificationCentering {
         #expect(await enrichmentStore.savedMuted == [true, false])
     }
 
-    @Test("an authorized notification center reports no declined-permission notice")
-    func authorizedReportsNoDeclinedNotice() async {
+    /// Every status except `.denied` (review round 11, R11-F4). Only `.authorized` was checked, so
+    /// widening the test to `!= .authorized` (mutation NSSM-declinedNotAuth) passed: on a fresh
+    /// install, before AC-10's first prompt (`.notDetermined`), Settings would have said
+    /// "Notifications are off" and pointed at a System Settings entry that does not exist yet.
+    @Test(
+        "a notification center that has not denied permission reports no declined-permission notice — authorized, never asked, or provisional (AC-10, review round 11 R11-F4)",
+        arguments: [UNAuthorizationStatus.authorized, .notDetermined, .provisional]
+    )
+    func undeniedStatusReportsNoDeclinedNotice(status: UNAuthorizationStatus) async {
         let enrichmentStore = FakeMuteEnrichmentStoring()
         let center = FakeMuteNotificationCentering()
-        center.stubbedStatus = .authorized
+        center.stubbedStatus = status
         let model = NotificationSoundSettingsModel.forTesting(enrichmentStore: enrichmentStore, notificationCenter: center)
 
         await model.refresh()
 
-        #expect(model.isNotificationPermissionDeclined == false)
+        #expect(model.isNotificationPermissionDeclined == false, "status \(status.rawValue) was never declined — only .denied is")
     }
 
     @Test("a denied notification center is visibly stated with guidance (AC-10)")
@@ -149,6 +156,6 @@ final class FakeMuteNotificationCentering: UserNotificationCentering {
     // `noNotificationCenterNeverClaimsDeclined` was deleted in review round 7 (R7-F2): it pinned the
     // `nil`-center branch of `refresh()`, and `notificationCenter` is no longer optional — the one
     // production construction always passed one, so that branch existed only to be switched onto by
-    // an omitted argument. `authorizedReportsNoDeclinedNotice` above covers "authorized never claims
-    // declined" against a real center.
+    // an omitted argument. `undeniedStatusReportsNoDeclinedNotice(status:)` above covers "only
+    // `.denied` claims declined" against a center stub.
 }
