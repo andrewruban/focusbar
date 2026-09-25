@@ -10,9 +10,11 @@ import FocusData
 /// popover open, per spec AC-01/05/05b/10's "the next popover open".
 ///
 /// The persistence-side inputs below are optional, and the memberwise initializer defaults them to
-/// `nil`: `makeMenuBar` builds a persistence-unaware popover before any coordinator exists, and
-/// tests build partial ones. The composition root does NOT use that initializer — it builds through
-/// `persistenceAware(...)`, where each input is required (review round 8, R8-F2).
+/// `nil`: `makeMenuBar` builds a persistence-unaware popover with it before any coordinator exists,
+/// and tests build partial ones. `wirePersistence` does not use it — both of its swaps build
+/// through `persistenceAware(...)`, where each input is required (review round 8, R8-F2) — and its
+/// first swap replaces `makeMenuBar`'s placeholder (corrected, review round 9, R9-F8: this said the
+/// composition root never uses the memberwise initializer; `makeMenuBar` is part of it and does).
 struct PopoverView: View {
 
     let controller: SessionController
@@ -91,8 +93,10 @@ extension PopoverView {
     /// in `sad.md` §11 as a deferral instead of raising it. Here each omission is a compile error.
     ///
     /// Declared in an extension so the memberwise initializer survives for `makeMenuBar` and tests.
-    /// This body is the one remaining memberwise call on the production path;
-    /// `PopoverViewTests.persistenceAwareForwardsEveryInput` pins that each input reaches the view.
+    /// This body is one of the two memberwise calls in production — the other is `makeMenuBar`'s
+    /// persistence-unaware placeholder, which `wirePersistence`'s first swap replaces (corrected,
+    /// review round 9, R9-F8: this said it was the only one). Dropping an argument here compiles,
+    /// so `PopoverViewTests.persistenceAwareForwardsEveryInput` pins that each input reaches the view.
     static func persistenceAware(
         controller: SessionController,
         persistence: SessionPersistenceCoordinator,

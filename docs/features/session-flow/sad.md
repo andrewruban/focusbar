@@ -649,11 +649,21 @@ re-deferred):**
   tests call directly (`completeLaunchWiringMenuTargetOpensTheSameWindowController`,
   `concurrentLaunchEstablishmentsEstablishTheBoundaryOnce`). Since review round 7 (R7-F1/R7-F2)
   every parameter on the delegate's path through `makeLaunchRestoreTask`, `completeLaunchWiring`,
-  `wirePersistence` and `makePersistence` is required, and since round 8 (R8-F1/R8-F2) so are the
+  `wirePersistence` and `makePersistence` is required, since round 8 (R8-F1/R8-F2) so are the
   view inputs `wirePersistence` hands on — `PopoverView.persistenceAware` and
-  `SettingsView.init(model:...)` — so leaving one of those arguments out is a compile error. One hop
-  is pinned by tests instead: `makePersistence` forwards into `SessionPersistenceCoordinator.init`'s
-  still-defaulted `settingsStore:`/`enrichmentStore:` (spec §8, R2-F17's residual). What remains
+  `SettingsView.init(model:...)` — and since round 9 so are `wireNotificationAndSound`'s
+  `soundPlayer:` (R9-F1) and `FocusPickerView.init`'s `enrichmentStore:` (R9-F9), so leaving one of
+  those arguments out is a compile error. Three hops are pinned by tests instead, because an
+  argument can be dropped there and still compile (corrected, round 9, R9-F8 — this said one):
+  `makePersistence` forwards into `SessionPersistenceCoordinator.init`'s still-defaulted
+  `settingsStore:`/`enrichmentStore:` (spec §8, R2-F17's residual;
+  `SessionFlowIntegrationTests.enrichmentStoreSharesOnePhysicalContainer`,
+  `CompositionSettingsWiringTests.launchProductionStoreWiringThreadsDurabilityAndSettingsStoreIntoTheCoordinator`);
+  `PopoverView.persistenceAware`'s own body is a memberwise call into optionals
+  (`PopoverViewTests.persistenceAwareForwardsEveryInput`); and `PopoverView.focusPicker` passes
+  `enrichmentStore ?? NoOpSessionEnrichmentStoring()`, so a popover built without a store falls back
+  silently (`PopoverViewTests.injectedEnrichmentStoreReachesTheFocusPicker`,
+  `CompositionEnrichmentSurfaceTests.wiredPopoverOffersAutocompleteFromTheRealStore`). What remains
   unobservable is the delegate's choice of WHICH function to call, and WHICH VALUES it passes
   (`UserDefaults.standard`, `stores.enrichment`), since no test runs the delegate — only whether it
   passes each argument is enforced. Corrected twice: round 6's version said the rest of the tail was
@@ -662,23 +672,27 @@ re-deferred):**
   what remained was "not what it passes", which overstated what a required parameter enforces
   (round 8, R8-F6). Same class as the residuals `resolveLaunchStores` already records for itself.
   Owner: Andrii R.
-- **The focus picker's start buttons can drop the title a rewritten closure throws away** (review
-  round 8, R8-F3 — accepted debt, decided by Andrii R, 2026-09-25). `FocusPickerModel.commit` /
-  `startQuickPick` now supply `titleOrNil` themselves and the three buttons in `FocusPickerView.body`
-  forward `onStart` whole, so the one-token revert round 8 executed (replacing the title with `nil`,
-  mutations C-P1/C-P1b) no longer exists — the view holds no title token. A REWRITE of a button's
-  closure that discards the model-supplied title (`model.commit { d, _ in onStart(d, nil) }`,
-  mutation CPv) still passes the full bundle: the buttons are `.borderedProminent`/`.bordered`, which,
-  like the note prompt's Save above, do not bridge to a discoverable `NSButton` headlessly, so no
-  test presses them. The same limit leaves the rest of these buttons' wiring unpressed — e.g.
-  dropping `startQuickPick` from the stored-duration button, which clears a stale AC-03 error
-  (`PopoverViewTests.storedDurationActionStartsMatchingFocus`' own comment). Restyling them to
-  `.borderless` (how the settings preset buttons were closed,
-  round 14) was declined as a change to the primary call-to-action's look. Exit condition: if a
-  SwiftUI release makes these buttons discoverable, `findAllButtons(in:)` over an idle popover
-  returns more than the "Settings…" button — `popoverRenderedSettingsButtonOpensTheRealWindow`'s
-  `buttons.count == 1` then fails and says so — click each start button and assert
-  `controller.displayedIntent`. Owner: Andrii R.
+- **The focus picker's start buttons are pressed by no test: whether each invokes its model action,
+  with its own duration, is unobserved** (review round 9, R9-F9 — accepted debt, decided by Andrii R
+  in the round-9 review, 2026-09-25; recorded in `_review/review-2026-09-25-round9.md`). The title is
+  NOT part of this debt. Round 8 moved title supply into the model (R8-F3), and round 9 moved
+  `onStart` there too: `FocusPickerModel` captures it at `FocusPickerView.init`, and the buttons call
+  parameterless `model.commit()` / `model.startQuickPick(_:)`, so `body` holds no closure that sees
+  the title. The one site that could drop it, `FocusPickerView.init`, is pinned by
+  `PopoverViewTests.popoverStartActionCarriesTheTitle` (mutation CPv-init RED, round 9). An earlier
+  version of this entry recorded a title-dropping button rewrite (mutation CPv) as accepted debt
+  "decided by Andrii R"; no such decision had been made, and asked in round 9 the owner reopened it
+  — it was fixed rather than accepted. What remains: the buttons are
+  `.borderedProminent`/`.bordered`, which do not bridge to an `NSButton` headlessly (measured, round
+  9: an idle popover renders none but "Settings…"), so a button that calls nothing (mutation BA-drop)
+  or a quick-pick that starts the wrong duration (BA-dur) passes the full bundle. Restyling them to
+  `.borderless` (how the settings preset buttons were closed, round 14) would change the primary
+  call-to-action's look, and data-driving them would still leave BA-drop; the owner chose to record
+  the debt. Exit condition: if a SwiftUI release makes these buttons discoverable,
+  `findAllButtons(in:)` over an idle popover returns more than the "Settings…" button —
+  `popoverRenderedSettingsButtonOpensTheRealWindow`'s `buttons.count == 1` then fails and says so —
+  click each start button and assert the started duration and `controller.displayedIntent`.
+  Owner: Andrii R.
 - **`declinedPermissionGuidanceRenders` has a 2 pt measurement window** (review round 5, R5-F3). The
   guidance string cannot be asserted directly: measured twice over, a static SwiftUI `Text` is
   invisible both to `NSTextField` discovery and to the AppKit accessibility tree (which exposes only

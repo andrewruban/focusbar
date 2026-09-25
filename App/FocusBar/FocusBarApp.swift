@@ -303,7 +303,7 @@ enum AppComposition {
     /// gate green, since nothing exercises that closure at all (measured: 0% coverage). The
     /// consequences are silent, not a crash: without a retained `settingsWindowController`,
     /// `applicationShouldTerminate` → `handleShouldTerminate` derives `awaitingSettingsCommit` from
-    /// `nil` (`:308` below), reintroducing F12 — a ⌘Q during an in-flight settings commit no longer
+    /// `nil` (see `handleShouldTerminate`), reintroducing F12 — a ⌘Q during an in-flight settings commit no longer
     /// waits for it; without a retained `settingsMenuTarget`, the ⌘, Settings command silently stops
     /// working, since an `NSMenuItem`'s `target` is not itself a strong reference
     /// (`installAppMenu`'s own doc). Bundling into one struct, assigned to ONE stored property,
@@ -334,9 +334,12 @@ enum AppComposition {
     /// `NotificationSoundSettingsModel.setSoundMuted` wrote through `coordinator.saveSoundMuted`,
     /// whose coordinator held the real store — but `refresh()` read the mute state back from the
     /// no-op.) `wirePersistence` now takes `coordinator`, `launchRestore` and `enrichmentStore`
-    /// non-optionally, so each omission at either hop is a compile error; the views it hands them
-    /// to take them non-optionally too (`PopoverView.persistenceAware`, `SettingsView.init(model:...)`,
-    /// review round 8, R8-F1/R8-F2).
+    /// non-optionally, so each omission at either hop is a compile error. The view initialisers it
+    /// calls have no defaults for what it passes them either (review round 8, R8-F1/R8-F2), so an
+    /// omission there is a compile error too — required, not always non-optional:
+    /// `PopoverView.persistenceAware`'s inputs are non-optional, while `SettingsView.init(model:...)`
+    /// takes `persistence` and `notificationSoundModel` as optionals with no default (corrected,
+    /// review round 9, R9-F8: this said both views took them "non-optionally").
     /// `notePromptBoundaryStore` is no longer a parameter here at all: `wirePersistence` never builds
     /// a model now, so the only consumer of a boundary store is `makeLaunchRestoreTask`, where it
     /// stays required (R6-F3; the R4-F10 leak it prevents is recorded there).

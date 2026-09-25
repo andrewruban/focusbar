@@ -205,6 +205,25 @@ questions: **R9-F1…F4 "Fix now"** with the recommended fixes; **R9-F7 "Close i
 now, all"** including the pre-feature `:308` citation; and, asked whether the CPv residual recorded as
 accepted debt was their decision, **"No, reopen it"** — filed as R9-F9. **None deferred, none dismissed.**
 
+### Addendum — decisions taken during the fix pass (Andrii R, 2026-09-25)
+
+- **R9-F9's residual, asked via `AskUserQuestion` during batch 3: "Record as debt".** With the title
+  closed structurally (the model holds `onStart`; `FocusPickerView.init` is the only site that could
+  drop it, pinned — CPv-init RED), the picker's `.bordered`/`.borderedProminent` buttons were
+  measured to bridge no `NSButton` headlessly (0 in an idle popover). A button calling nothing
+  (BA-drop) or a quick-pick starting the wrong duration (BA-dur) passes the full bundle (491 green).
+  Options offered: record as debt / restyle to `.borderless` / data-drive the buttons. **Chosen:
+  record as debt** — `sad.md` §11 and spec §8 carry it, scoped to "a button invokes its model action
+  with its duration", citing this record as where the decision was made. The earlier "decided by
+  Andrii R" CPv attribution is removed from both.
+- **R9-F7, as implemented.** The recorded fix said "no `Task` is ever scheduled for a `.command`
+  event". That is not possible as worded: `NotificationManager.observe`'s `Task` also performs the
+  stale-token clear (AC-09) and the manual-focus-start permission request (AC-10), both owed for a
+  `.command` event. Implemented instead: the delivery decision is a pure synchronous function
+  (`NotificationManager.observationPlan(for:origin:)`, `SoundPlayer.soundToPlay(for:origin:)`), pinned
+  for every state × origin with no barrier, and the `Task` is spawned from the plan alone — the
+  event's state and origin are not in its scope, so no code in it can deliver for a `.command` event.
+
 ## Gate
 
 **CHANGES REQUESTED** — all findings return to `implement`. Order (the doc batch must be last):

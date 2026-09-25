@@ -368,16 +368,23 @@ per-segment properties, and the rhythm change is still stated as applying only f
   "first N unresolved session ids" query on `SessionEnrichmentStoring`, or bound the scan to the
   most recent ~50 sessions. — owner: Andrii R, due: before this feature's next touch to
   `NotePromptModel` or `SessionEnrichmentStoring`.
-- [ ] AC-01's title through the focus picker's rendered start buttons is pinned at the model, not at
-  the buttons (review round 8, R8-F3 — **accepted debt**, decided by Andrii R, 2026-09-25).
-  `FocusPickerModel` now supplies the title itself, so the view has no title token to drop; a
-  rewritten button closure that discards it still passes the gate, because those buttons cannot be
-  pressed headlessly. Recorded in `sad.md` §11 with its exit condition. — owner: Andrii R, due: when
-  SwiftUI makes `.borderedProminent`/`.bordered` buttons headlessly discoverable, or at the next
-  change to `FocusPickerView`'s buttons, whichever is first.
+- [ ] The focus picker's rendered start buttons are pressed by no test — whether each invokes its
+  model action, with its own duration, is unobserved (review round 9, R9-F9 — **accepted debt**,
+  decided by Andrii R in the round-9 review, 2026-09-25, `_review/review-2026-09-25-round9.md`).
+  AC-01's title is not part of it: since round 9 `FocusPickerModel` holds `onStart` and the buttons
+  call parameterless actions, so no view closure sees the title, and the one construction site is
+  pinned (`PopoverViewTests.popoverStartActionCarriesTheTitle`). An earlier version of this entry
+  recorded a title-dropping button rewrite (CPv) as accepted debt "decided by Andrii R"; that decision
+  had not been made, and the owner reopened it in round 9, where it was fixed. Recorded in `sad.md`
+  §11 with its exit condition. — owner: Andrii R, due: when SwiftUI makes
+  `.borderedProminent`/`.bordered` buttons headlessly discoverable, or at the next change to
+  `FocusPickerView`'s buttons, whichever is first.
 - [x] ~~`SessionPersistenceCoordinator.performEnrichmentWrite`'s nil-enrichment-store guard returns
-  success when no enrichment store is configured~~ — **closed at the composition boundary (review
-  round 7, R7-F2), by this entry's own second default fix.** Filed round 2 as unreachable because
+  success when no enrichment store is configured~~ — **closed at the `resolveLaunchStores` →
+  `makePersistence` hop by a compile error (review round 7, R7-F2), by this entry's own second default
+  fix; the next hop, into the coordinator, is pinned by tests (below).** (Narrowed, review round 9,
+  R9-F8: the headline said "closed at the composition boundary", the claim round 8 narrowed in
+  `makePersistence`'s doc and missed here.) Filed round 2 as unreachable because
   `resolveLaunchStores` "always threads a real store". Round 7 showed that premise rested on a
   defaulted `enrichmentStore: … = nil` on `makePersistence`: deleting the one argument compiled, and
   the gate stayed green because no test read enrichment behaviour through that coordinator — the same
@@ -387,8 +394,10 @@ per-segment properties, and the rhythm change is still stated as applying only f
   `SessionFlowIntegrationTests.enrichmentStoreSharesOnePhysicalContainer` writes through
   `resolveLaunchStores`' coordinator and reads the value back from disk (RED when that coordinator is
   built over any other store). **Residual, stated:** `SessionPersistenceCoordinator.init` itself keeps
-  `enrichmentStore` (and `settingsStore`) optional and defaulted to `nil` — 140 direct constructions
-  in the test target, counted at review round 8, and most of them omit it — so the guard is still
+  `enrichmentStore` (and `settingsStore`) optional and defaulted to `nil` — most of the test target's
+  direct constructions omit it (138 when round 8 counted, at `c3d909c`; corrected, review round 9,
+  R9-F8: the figure here was 140, the count after round 8's own fixes, attributed to round 8's
+  count) — so the guard is still
   reachable by constructing a coordinator without one. The only production construction is
   `makePersistence`'s, which forwards both arguments into those defaulted parameters; that hop is
   pinned by TESTS, not by the compiler: dropping `enrichmentStore:` there turns

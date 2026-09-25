@@ -250,14 +250,19 @@ final class NotePromptModel {
     /// the prompt was answered. Not necessarily: `markStoreNotDurable()` queues only
     /// `.historyUnavailable`, so until some enrichment write is attempted the banner showing is the
     /// history one. The enrichment banner is raised by the attempt, not before it. One such attempt
-    /// is `.taskNameRecord`, made when a manually started, titled focus COMPLETES its planned length
-    /// (live: `SessionController.refresh` sets `manualIntentToRecord` only for
-    /// `isGenuineCompletion && completingFocusWasManualStart`; on the restore and wake reconcile
-    /// paths the coordinator falls back to the completed session's own title, which the engine
-    /// leaves `nil` for a chained focus) — not when it starts, not when it ends early, and not for a
-    /// chained focus, whose inherited title goes to the session store through `performTitleWrite`
-    /// instead. Corrected (review round 8, R8-F6): round 7's version of this
-    /// paragraph named "a titled focus start" as the attempt.
+    /// is `.taskNameRecord`, made when a manually started, titled focus's completed record is
+    /// written: `SessionController.refresh` sets `manualIntentToRecord` only for
+    /// `isGenuineCompletion && completingFocusWasManualStart`, and `isGenuineCompletion` needs an
+    /// emitted session with `actual >= planned`. With overtime off that is the zero-crossing; with
+    /// overtime on — the production default (`SessionController.mvpDefaults`,
+    /// `SessionPersistenceCoordinator.deepWorkFallback`) — the zero-crossing only enters `.overtime`
+    /// and emits nothing, and the record is written when the Engineer presses Finish or Convert to
+    /// Break. On the restore and wake reconcile paths the coordinator falls back to the completed
+    /// session's own title, which the engine leaves `nil` for a chained focus. So: not when a focus
+    /// starts, not when it ends early, and not for a chained focus, whose inherited title goes to the
+    /// session store through `performTitleWrite` instead. Corrected (review round 8, R8-F6: round 7
+    /// named "a titled focus start" as the attempt; review round 9, R9-F8: round 8 said it happened
+    /// when the focus "COMPLETES its planned length", which is false under the default overtime).
     ///
     /// Corrected (review round 5, R5-F8): this used to justify the branch by saying the banner tells
     /// the Engineer "this launch's writes will not survive quit". No banner says that. The copy
