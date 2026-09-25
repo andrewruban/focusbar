@@ -89,7 +89,8 @@ final class FakeMuteNotificationCentering: UserNotificationCentering {
     }
 
     /// Every status except `.denied` (review round 11, R11-F4). Only `.authorized` was checked, so
-    /// widening the test to `!= .authorized` (mutation NSSM-declinedNotAuth) passed: on a fresh
+    /// widening `isNotificationPermissionDeclined` to `!= .authorized` (mutation
+    /// NSSM-declinedNotAuth) passed: on a fresh
     /// install, before AC-10's first prompt (`.notDetermined`), Settings would have said
     /// "Notifications are off" and pointed at a System Settings entry that does not exist yet.
     @Test(

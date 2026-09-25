@@ -359,7 +359,8 @@ sequenceDiagram
 above is the CURRENT-generation case only. Round 5 (R5-F12) added a second informational path this
 diagram did not yet describe: if the observation generation this completion was issued for has
 already been superseded by the time delivery is prepared — `NotificationManager.handleLiveCompletion`
-sees `!isCurrentGeneration` — the request is downgraded to informational, no action buttons, the same
+sees `!isCurrent`, which since review round 12 (R12-F8) also covers a later transition still awaiting
+its fan-out (Flow 2's note) — the request is downgraded to informational, no action buttons, the same
 shape Flow J below describes for the auto-start-already-chained case. Delivering buttons
 `handleTappedAction` is guaranteed to reject (Flow 2's own no-op) was judged a worse outcome than
 simply saying so. Both informational triggers share the informational CATEGORY (no action
@@ -404,6 +405,14 @@ counters), or an `observe` whose `Task` has not started. Both gaps end in a clea
 when a tap becomes a no-op, not which taps count. Pinned by
 `SessionFlowIntegrationTests.staleTapDuringAnInFlightWriteIsANoOp` (held writes, tapped through the
 installed delegate) and `NotificationManagerStalenessTests.tapBeforeTheObservationsClearHasRunIsANoOp`.
+The same window has a delivery side (review round 12, R12-F8). A completion whose own fan-out lands
+while a later transition still awaits its fan-out is delivered informational, and no token is armed:
+`handleLiveCompletion` treats a pending fan-out as superseded, as it does a newer `observe`.
+Otherwise the notification would offer a button the tap side is guaranteed to reject. Pinned by
+`completionDeliveredBehindAPendingTransitionIsInformational`. The invariants this rests on also have
+tests: `currentTapWorksWhileTheStoreIsFailing` shows the gate reopens whatever a write's outcome, and
+`tapOnACompletionFannedOutBehindLaterCommandsIsANoOp` shows the fan-out generation is captured when
+the transition happens (R12-F1/F2).
 
 ### Flow J (US-03): auto-start already chained by notification time (AC-07b)
 

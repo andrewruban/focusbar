@@ -68,8 +68,10 @@ final class NotificationManager: NSObject {
     /// or been skipped because a newer generation's clear supersedes it. Below
     /// `currentObservationGeneration`, an `observe` has returned whose `Task` has not run yet, and
     /// the token may still be the one that observation supersedes (review round 11, R11-F5). A max,
-    /// not a plain assignment: those `Task`s can start in either order (`observationGeneration`'s
-    /// doc).
+    /// not a plain assignment, because Swift does not promise those `Task`s start in creation order
+    /// (`observationGeneration`'s doc). In practice they do — the coordinator calls `observe` in
+    /// order on the main actor — so the max is defensive, and no test can force the other order
+    /// (mutation F5-plainAssign is equivalent, review round 12).
     private var newestStartedObservationGeneration = 0
 
     /// Bumped genuinely synchronously — a lock-protected counter, not `@MainActor`-isolated state —
@@ -84,14 +86,16 @@ final class NotificationManager: NSObject {
     /// the kind of tap it exists to reject. Only the invocation whose captured generation still
     /// matches the counter's CURRENT value, at the moment it is ready to assign, is allowed to.
     ///
-    /// `observe` is `nonisolated` (it is the closure `SessionPersistenceCoordinator` calls off the
-    /// main actor), so a `@MainActor`-isolated `var` bumped inside the spawned `Task`'s body — as an
-    /// earlier version of this fix did — is only synchronous with respect to OTHER main-actor work,
-    /// not with respect to `observe`'s own call site; its actual correctness rested on an unstated
-    /// assumption that those unstructured `Task`s begin executing in creation order. A lock-backed
-    /// counter bumped here removes that dependency entirely: the generation captured by the SECOND
-    /// call to `observe` is always numerically greater than the first's, decided before either
-    /// `Task` has had a chance to run at all.
+    /// `observe` is `nonisolated` so it can be registered as a plain observer closure. Its one
+    /// production caller, `SessionPersistenceCoordinator.attach(to:)`'s chained `@MainActor` `Task`,
+    /// does call it on the main actor (corrected, review round 12, R12-F5: this said "off the main
+    /// actor"), but the `Task` `observe` spawns runs later. A `@MainActor`-isolated `var` bumped
+    /// inside that `Task`'s body — as an earlier version of this fix did — therefore rested on an
+    /// unstated assumption that those unstructured `Task`s begin executing in creation order, which
+    /// Swift does not promise. A lock-backed counter bumped here, at `observe`'s own call site and
+    /// readable from its `nonisolated` context, removes that dependency: the generation captured by
+    /// the SECOND call to `observe` is always numerically greater than the first's, decided before
+    /// either `Task` has had a chance to run at all.
     private let observationGeneration = OSAllocatedUnfairLock(initialState: 0)
 
     /// Atomically increments the counter and returns the NEW value — the generation this call to
@@ -247,9 +251,10 @@ final class NotificationManager: NSObject {
     /// running `.breakRunning`/`.focus`, not the waiting `.overtime`/`.awaitingNext` — still
     /// delivers, but informational-only, since there's nothing left for the Engineer to start.
     ///
-    /// `generation`, `nil` by default (every existing direct-call test passes none, and behaves
-    /// exactly as before — always assigns): `observe` passes its own captured generation (F8), so
-    /// only the invocation still current when it's ready to assign the staleness token actually does.
+    /// `generation`, `nil` by default (a direct-call test passes none): `observe` passes its own
+    /// captured generation (F8), so only the invocation still current when it's ready to assign the
+    /// staleness token actually does. "Current" also requires no later transition awaiting fan-out
+    /// (review round 12, R12-F8), which a notifier with no `transitionFanOut` never reports.
     func handleLiveCompletion(resultingState: TimerState, generation: Int? = nil) async {
         // AC-10: fresh on EVERY attempt — never gated on `hasRequestedPermission` or any cached
         // status, so a permission granted later (via System Settings, outside the app) resumes
@@ -261,26 +266,27 @@ final class NotificationManager: NSObject {
         // delivery twin of `handleTappedAction`'s gate — this call runs after its OWN fan-out has
         // begun, so a pending one is always a later transition, and the tap it would arm a button
         // for is one `handleTappedAction` now rejects.
-        let isCurrentGeneration = (generation == nil || generation == currentObservationGeneration)
+        let isCurrent = (generation == nil || generation == currentObservationGeneration)
             && transitionFanOut?.hasTransitionAwaitingFanOut != true
 
-        // A superseded generation delivers INFORMATIONAL copy, not dead buttons (review round 5,
+        // A superseded notification delivers INFORMATIONAL copy, not dead buttons (review round 5,
         // R5-F12 — round 4 carried this as an undecided note).
         //
-        // The staleness token below is only armed for the current generation, so an action button on
-        // a superseded notification is guaranteed to be rejected by `handleTappedAction`. Shipping a
+        // The staleness token below is only armed when current, so an action button on a
+        // superseded notification is guaranteed to be rejected by `handleTappedAction`. Shipping a
         // button that cannot do anything is worse than saying plainly that the moment has passed, and
         // it is the same situation AC-07b already has an answer for: when there is nothing left for
         // the Engineer to start, the notification is informational. This makes the two agree.
-        if isActionable, !isCurrentGeneration {
+        if isActionable, !isCurrent {
             request = Self.informationalRequest(like: request)
             isActionable = false
         }
 
         // `observe` already cleared this at the top of its own Task; only actionable requests
         // re-arm it, one per live notification (T5, AC-09) — and only if no NEWER completion has
-        // started since this one's generation was captured (F8).
-        if isActionable, isCurrentGeneration {
+        // started since this one's generation was captured (F8) and no later transition awaits
+        // its fan-out (R12-F8).
+        if isActionable, isCurrent {
             currentActionableNotificationID = request.identifier
         }
         try? await center.add(request)

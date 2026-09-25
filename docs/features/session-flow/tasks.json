@@ -43,7 +43,7 @@
       "layer": "app",
       "deps": ["T4"],
       "acs": ["AC-07b", "AC-09"],
-      "dod": "unit tests prove a tap on a stale session id is a no-op, and a notification for an already-auto-chained segment carries no action buttons",
+      "dod": "unit tests prove a stale tap (a notification a later transition superseded; the check compares notification ids against the staleness token, sad.md §6 Flow 2) is a no-op, and a notification for an already-auto-chained segment carries no action buttons",
       "files_hint": ["App/FocusBar/Notifications/NotificationManager.swift"]
     },
     {

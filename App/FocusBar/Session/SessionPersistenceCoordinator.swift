@@ -324,11 +324,16 @@ final class SessionPersistenceCoordinator {
 
     /// The `owedWriteGeneration` value whose fan-out to `observers` has most recently begun. Every
     /// write `owedWriteGeneration` counts is fanned out exactly once, in chain order, whatever the
-    /// write's outcome — so the two differ exactly while some transition has changed
-    /// `controller.state` but not yet reached the observers. `NotificationManager` reads that gap
-    /// through `hasTransitionAwaitingFanOut` (review round 11, R11-F5): its staleness token is
-    /// cleared by the fan-out, so during the write it still matched a notification the Engineer had
-    /// already moved past. A second counter rather than a second meaning for `owedWriteGeneration`
+    /// write's outcome — so the two differ exactly while a write-owing transition has changed
+    /// `controller.state` but not yet reached the observers. A controlled reconcile (restore, wake)
+    /// changes `controller.state` too but owes no fan-out: `attach(to:)`'s closure returns on
+    /// `isApplyingControlledReconcile` before the bump, so it never opens the gap (wording narrowed,
+    /// review round 12, R12-F6). `NotificationManager` reads that gap through
+    /// `hasTransitionAwaitingFanOut` (review round 11, R11-F5): its staleness token is cleared by the
+    /// fan-out, so during the write it still matched a notification the Engineer had already moved
+    /// past; and a notification delivered inside it is informational (R12-F8). "Whatever the
+    /// write's outcome" is pinned by `SessionFlowIntegrationTests.currentTapWorksWhileTheStoreIsFailing`,
+    /// the synchronous capture by `tapOnACompletionFannedOutBehindLaterCommandsIsANoOp` (R12-F1/F2). A second counter rather than a second meaning for `owedWriteGeneration`
     /// — see `userCommandGeneration`'s doc for what one variable with two meanings cost.
     /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above for the rule.
     @ObservationIgnored

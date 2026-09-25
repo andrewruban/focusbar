@@ -19,14 +19,16 @@ branches a devil's-advocate pass surfaced during `specify`.
 
 ## What
 
-Extend `NotificationManager` (T4) with: (1) a session-id check on the delegate callback — a tapped
-action whose originating session id no longer matches the current session is a silent no-op,
-dismissing only the notification; (2) at delivery-request time, if auto-start has already advanced
-to the next segment, build the notification with no action buttons (informational only).
+Extend `NotificationManager` (T4) with: (1) a staleness check on the delegate callback — a tapped
+action is a silent no-op, dismissing only the notification, unless its notification id is the one
+current staleness token and no later transition is still in flight (the mechanism as built, which
+compares notification ids, not session ids — see [sad §6 Flow 2](../sad.md)'s note; wording
+corrected in review round 12, R12-F7); (2) at delivery-request time, if auto-start has already
+advanced to the next segment, build the notification with no action buttons (informational only).
 
 ## Definition of Done
 
-- [ ] A test proves a stale-session tap produces no command and no crash
+- [ ] A test proves a stale tap — one a later transition has superseded — produces no command and no crash
 - [ ] A test proves an already-auto-chained completion's notification carries zero actions
 - [ ] lint + vet clean
 
