@@ -129,6 +129,68 @@ struct SessionFlowIntegrationTests {
         )
     }
 
+    enum DelegateTap: String, CaseIterable, Sendable { case convertFromOvertime, finishFromOvertime, startNextFromAwaiting }
+
+    /// Every action, entered where the OS's `didReceive` enters (review round 11, R11-F3). The
+    /// wiring test above taps Finish only, so `receiveTappedAction` forwarding the Finish identifier
+    /// in place of the tapped one (mutation TAP-hardFinish) passed the full bundle: "Start Break"
+    /// would have issued a `finishOvertime()` the engine rejects from `.awaitingNext`, and "Convert
+    /// to Break" would have finished instead. R10-F1's and R9-F1's recorded fixes both asked for a
+    /// tapped `startNext`; this is where it lands. With auto-start off, each command reaches a
+    /// state the other two would not reach from the same setup.
+    @Test("a tap entering through the installed delegate issues its own action's command — Convert, Finish, and Start Break (AC-07, review round 11 R11-F3)", arguments: DelegateTap.allCases)
+    func delegateEntryTapIssuesItsOwnCommand(tap: DelegateTap) async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        controller.applyCommittedSettings(
+            AppSettings(
+                focusDuration: .seconds(1), shortBreakDuration: .seconds(300), longBreakDuration: .seconds(900),
+                focusesBeforeLongBreak: 4, overtimeEnabled: tap != .startNextFromAwaiting, autoStartEnabled: false
+            ),
+            isLaunchSeed: true
+        )
+        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring())
+        let fakeCenter = FakeUserNotificationCentering()
+        let wiring = AppComposition.wireNotificationAndSound(
+            coordinator: coordinator, controller: controller,
+            enrichmentStore: FakeIntegrationEnrichmentStoring(), notificationCenter: fakeCenter,
+            soundPlayer: SpySystemSoundPlaying()
+        )
+        coordinator.attach(to: controller)
+
+        controller.start(focusDuration: .seconds(1), title: nil)
+        clock.advance(by: .seconds(1))
+        controller.tick() // live: .overtime, or .awaitingNext(.shortBreak) with overtime off
+        let armed = await eventually { wiring.notifier.currentActionableNotificationID != nil }
+        let notificationID = try #require(wiring.notifier.currentActionableNotificationID, "sanity: the live completion's notification is actionable (armed: \(armed))")
+
+        let actionIdentifier: String
+        switch tap {
+        case .convertFromOvertime: actionIdentifier = NotificationManager.convertToBreakActionIdentifier
+        case .finishFromOvertime: actionIdentifier = NotificationManager.finishOvertimeActionIdentifier
+        case .startNextFromAwaiting: actionIdentifier = NotificationManager.startNextActionIdentifier
+        }
+        let delegate = try #require(fakeCenter.delegate as? NotificationManager, "sanity: the installed delegate is the notifier")
+        let completed = await awaitCallback { resume in
+            delegate.receiveTappedAction(
+                notificationID: notificationID, actionIdentifier: actionIdentifier,
+                completion: { Task { @MainActor in resume() } }
+            )
+        }
+        try #require(completed, "the delegate must call the OS's completion handler once the tap is handled")
+
+        switch tap {
+        case .convertFromOvertime, .startNextFromAwaiting:
+            guard case .breakRunning(.shortBreak, _) = controller.state else {
+                Issue.record("\(tap.rawValue) must start the short break — got \(controller.state)")
+                return
+            }
+        case .finishFromOvertime:
+            #expect(controller.state == .awaitingNext(next: .shortBreak), "Finish must end the overtime and await the break — got \(controller.state)")
+        }
+        await coordinator.drainPendingOperations()
+    }
+
     // MARK: AC-06 — SessionEnrichmentStore shares the one physical container
 
     @Test("SessionEnrichmentStore shares the SAME physical container as SessionStore/SettingsStore — the real production entry point (AC-06, mirrors settings-presets' AC-12 test)")
