@@ -59,8 +59,16 @@ final class FocusPickerModel {
     private(set) var recentTaskNames: [String] = []
 
     /// The optional task title. Capped on assignment so the bound holds however the field is
-    /// driven — typing, paste, or a programmatic set. Assigning inside `didSet` does not re-enter
-    /// it, so this settles in one pass.
+    /// driven — typing, paste, or a programmatic set.
+    ///
+    /// The capping assignment DOES re-enter this `didSet`, once (corrected, review round 8, R8-F6 —
+    /// this used to say it "does not re-enter it, so this settles in one pass"). `@Observable`
+    /// moves the observer onto the macro-generated backing storage, so the reassignment below goes
+    /// back through the tracked setter; executed, a standalone `@Observable` class with this exact
+    /// cap ran the observer twice for one over-long assignment (a plain class, once). It still
+    /// settles: the second pass sees a title within the bound and does nothing. That depends on the
+    /// cap actually reaching the bound — one that left the title over it would recurse without end,
+    /// which is how review round 7's mutation B02 (`prefix(max + 1)`) crashed the test host.
     var title: String = "" {
         didSet {
             if title.count > Self.maxTitleLength {

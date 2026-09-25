@@ -368,6 +368,13 @@ per-segment properties, and the rhythm change is still stated as applying only f
   "first N unresolved session ids" query on `SessionEnrichmentStoring`, or bound the scan to the
   most recent ~50 sessions. — owner: Andrii R, due: before this feature's next touch to
   `NotePromptModel` or `SessionEnrichmentStoring`.
+- [ ] AC-01's title through the focus picker's rendered start buttons is pinned at the model, not at
+  the buttons (review round 8, R8-F3 — **accepted debt**, decided by Andrii R, 2026-09-25).
+  `FocusPickerModel` now supplies the title itself, so the view has no title token to drop; a
+  rewritten button closure that discards it still passes the gate, because those buttons cannot be
+  pressed headlessly. Recorded in `sad.md` §11 with its exit condition. — owner: Andrii R, due: when
+  SwiftUI makes `.borderedProminent`/`.bordered` buttons headlessly discoverable, or at the next
+  change to `FocusPickerView`'s buttons, whichever is first.
 - [x] ~~`SessionPersistenceCoordinator.performEnrichmentWrite`'s nil-enrichment-store guard returns
   success when no enrichment store is configured~~ — **closed at the composition boundary (review
   round 7, R7-F2), by this entry's own second default fix.** Filed round 2 as unreachable because
@@ -380,9 +387,17 @@ per-segment properties, and the rhythm change is still stated as applying only f
   `SessionFlowIntegrationTests.enrichmentStoreSharesOnePhysicalContainer` writes through
   `resolveLaunchStores`' coordinator and reads the value back from disk (RED when that coordinator is
   built over any other store). **Residual, stated:** `SessionPersistenceCoordinator.init` itself keeps
-  `enrichmentStore` optional — ~140 session-persistence test constructions rely on it — so the guard
-  is still reachable by constructing a coordinator directly. No production code does; only
-  `makePersistence` constructs one. — owner: Andrii R.
+  `enrichmentStore` (and `settingsStore`) optional and defaulted to `nil` — 140 direct constructions
+  in the test target, counted at review round 8, and most of them omit it — so the guard is still
+  reachable by constructing a coordinator without one. The only production construction is
+  `makePersistence`'s, which forwards both arguments into those defaulted parameters; that hop is
+  pinned by TESTS, not by the compiler: dropping `enrichmentStore:` there turns
+  `SessionFlowIntegrationTests.enrichmentStoreSharesOnePhysicalContainer` red, and dropping
+  `settingsStore:` turns
+  `CompositionSettingsWiringTests.launchProductionStoreWiringThreadsDurabilityAndSettingsStoreIntoTheCoordinator`
+  red (mutations B1, B2, executed round 8). Corrected (review round 8, R8-F6): this used to say "no
+  production code" constructs a coordinator directly, next to "only `makePersistence` constructs
+  one" — which is production code constructing one directly. — owner: Andrii R.
 - [x] ~~`SessionStoring.updateSessionTitle`'s **default no-op**~~ — **FIXED, and it was never the
   latent risk it was filed as (review round 4, R4-F14 → R4-F3).** Filed as a fourth "reports success
   on a write that didn't happen" door judged *unreachable in production* because `SessionStore`

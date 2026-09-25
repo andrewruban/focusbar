@@ -420,14 +420,14 @@ struct SessionPersistenceCoordinatorChainedIntentTests {
         )
     }
 
-    /// `restore()`'s own `inheritedIntentToRecordAcrossReconcile` branch is DEAD in production
-    /// (its own doc: a genuine relaunch always gets a brand-new `SessionController`, so
-    /// `controller.inheritedIntentToRecord` is unconditionally `nil` there) — the reconcile path
-    /// where a chained intent is actually live is wake, where the process (and `controller`) never
-    /// goes away. Both `restore()`'s and `performWakeRealignment()`'s copies of the
-    /// `chainedThrowing { performTitleWrite(...) }` block were, until now, executed by NO test —
+    /// The reconcile path where a chained intent is live is wake, where the process (and
+    /// `controller`) never goes away. `restore()` HAD a copy of the same branch until review round 7
+    /// (R7-F6) deleted it as dead — a genuine relaunch always gets a brand-new `SessionController`,
+    /// so `controller.inheritedIntentToRecord` was unconditionally `nil` there; `restore()`'s own
+    /// comment now records the removal. When round 6 wrote this test, neither copy of the
+    /// `chainedThrowing { performTitleWrite(...) }` block had been executed by any test —
     /// `chainedFocusPersistsInheritedIntentOntoItsOwnRecord` above drives the LIVE call site only
-    /// (review round 6, R6-F6). This drives the chained focus's completion through
+    /// (review round 6, R6-F6; tense corrected, round 8, R8-F6). This drives the chained focus's completion through
     /// `coordinator.realignAfterWake()` instead of `controller.tick()`, so the write comes from the
     /// reconcile branch `66a414a` wrapped in `chainedThrowing` per R5-F5. Deleting that branch turns
     /// this red. Unwrapping the `chainedThrowing` does NOT (corrected, review round 7, R7-F6 — round

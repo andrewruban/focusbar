@@ -77,9 +77,11 @@ history. There is no way to note a focus from before the update.
 If the store has fallen back to a non-durable mode, the popover warns you — but which warning you
 see first depends on what has happened since launch. At first the banner says your history couldn't
 be opened. As soon as FocusBar tries to save a note, a task name or a sound setting in that state,
-it switches to **"Your note, task name, or sound setting couldn't be saved."** Starting a focus with
-a task name is one such save, so if you did, that is the banner you will already see when the note
-prompt appears; if you didn't, you will see it right after you press Save or Skip. Saving or
+it switches to **"Your note, task name, or sound setting couldn't be saved."** A focus you started
+with a task name that then ran its full length is one such save: FocusBar records the name as that
+focus ends — not when you start it, and not for a focus you end early. If that has happened since
+launch, it is the banner you will already see when the note prompt appears (unless you dismissed
+it); otherwise you will see it right after you press Save or Skip. Saving or
 skipping still closes the prompt so it isn't stuck on screen — but the note is discarded immediately
 either way. Nothing is stored, not even for this launch.
 

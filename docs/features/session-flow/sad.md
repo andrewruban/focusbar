@@ -647,25 +647,38 @@ re-deferred):**
   leaves the gate green. The ordering *inside* `makeLaunchRestoreTask` is pinned
   (`LaunchRestoreBoundaryOrderingTests`). The delegate's tail is `completeLaunchWiring`, which two
   tests call directly (`completeLaunchWiringMenuTargetOpensTheSameWindowController`,
-  `concurrentLaunchEstablishmentsEstablishTheBoundaryOnce`), and since review round 7 (R7-F1/R7-F2)
-  every argument the delegate passes on that path — to `makeLaunchRestoreTask`,
-  `completeLaunchWiring`, `wirePersistence`, `makePersistence` — is required, so dropping one is a
-  compile error rather than a silent fallback. What remains unobservable is the delegate's choice of
-  WHICH function to call, not what it passes. Corrected: round 6's version said the rest of the tail
-  was "covered via `completeLaunchWiring`" while `wirePersistence`, one hop below, still took
-  defaulted `notePrompt:`/`restoreTask:`/`coordinator:` optionals that a one-argument deletion
-  silently replaced (mutation-proven, round 7). Same class as the residuals `resolveLaunchStores`
-  already records for itself. Owner: Andrii R.
-- **`PopoverView`'s persistence-side properties are optional, and the two production content swaps
-  are their only production supplier** (found during the R7-F2 fix, not yet fixed). `persistence`,
-  `notePrompt`, `enrichmentStore` and `onOpenSettings` are optional by design — `makeMenuBar` builds a
-  persistence-unaware popover first, and ~30 tests build partial ones — so omitting `notePrompt:` or
-  `enrichmentStore:` from a `setPopoverContent(PopoverView(...))` call inside `wirePersistence`
-  compiles, and would silently drop the note prompt or autocomplete. The same silent-revert class
-  R7-F1/R7-F2 closed one level up; not closed here because doing it means redesigning `PopoverView`'s
-  initialiser (e.g. a separate persistence-aware initialiser with every input required), which is
-  outside what round 7 approved. Exit condition: the two `wirePersistence` swaps go through an
-  initialiser where omitting either argument is a compile error. Owner: Andrii R.
+  `concurrentLaunchEstablishmentsEstablishTheBoundaryOnce`). Since review round 7 (R7-F1/R7-F2)
+  every parameter on the delegate's path through `makeLaunchRestoreTask`, `completeLaunchWiring`,
+  `wirePersistence` and `makePersistence` is required, and since round 8 (R8-F1/R8-F2) so are the
+  view inputs `wirePersistence` hands on — `PopoverView.persistenceAware` and
+  `SettingsView.init(model:...)` — so leaving one of those arguments out is a compile error. One hop
+  is pinned by tests instead: `makePersistence` forwards into `SessionPersistenceCoordinator.init`'s
+  still-defaulted `settingsStore:`/`enrichmentStore:` (spec §8, R2-F17's residual). What remains
+  unobservable is the delegate's choice of WHICH function to call, and WHICH VALUES it passes
+  (`UserDefaults.standard`, `stores.enrichment`), since no test runs the delegate — only whether it
+  passes each argument is enforced. Corrected twice: round 6's version said the rest of the tail was
+  "covered via `completeLaunchWiring`" while `wirePersistence`, one hop below, still took defaulted
+  `notePrompt:`/`restoreTask:`/`coordinator:` optionals (mutation-proven, round 7); round 7's said
+  what remained was "not what it passes", which overstated what a required parameter enforces
+  (round 8, R8-F6). Same class as the residuals `resolveLaunchStores` already records for itself.
+  Owner: Andrii R.
+- **The focus picker's start buttons can drop the title a rewritten closure throws away** (review
+  round 8, R8-F3 — accepted debt, decided by Andrii R, 2026-09-25). `FocusPickerModel.commit` /
+  `startQuickPick` now supply `titleOrNil` themselves and the three buttons in `FocusPickerView.body`
+  forward `onStart` whole, so the one-token revert round 8 executed (replacing the title with `nil`,
+  mutations C-P1/C-P1b) no longer exists — the view holds no title token. A REWRITE of a button's
+  closure that discards the model-supplied title (`model.commit { d, _ in onStart(d, nil) }`,
+  mutation CPv) still passes the full bundle: the buttons are `.borderedProminent`/`.bordered`, which,
+  like the note prompt's Save above, do not bridge to a discoverable `NSButton` headlessly, so no
+  test presses them. The same limit leaves the rest of these buttons' wiring unpressed — e.g.
+  dropping `startQuickPick` from the stored-duration button, which clears a stale AC-03 error
+  (`PopoverViewTests.storedDurationActionStartsMatchingFocus`' own comment). Restyling them to
+  `.borderless` (how the settings preset buttons were closed,
+  round 14) was declined as a change to the primary call-to-action's look. Exit condition: if a
+  SwiftUI release makes these buttons discoverable, `findAllButtons(in:)` over an idle popover
+  returns more than the "Settings…" button — `popoverRenderedSettingsButtonOpensTheRealWindow`'s
+  `buttons.count == 1` then fails and says so — click each start button and assert
+  `controller.displayedIntent`. Owner: Andrii R.
 - **`declinedPermissionGuidanceRenders` has a 2 pt measurement window** (review round 5, R5-F3). The
   guidance string cannot be asserted directly: measured twice over, a static SwiftUI `Text` is
   invisible both to `NSTextField` discovery and to the AppKit accessibility tree (which exposes only

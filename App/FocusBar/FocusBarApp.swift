@@ -38,9 +38,18 @@ enum AppComposition {
     /// `storeIsDurable` to `true` — so dropping any one argument at `resolveLaunchStores`' production
     /// call compiled. For `enrichmentStore` that was mutation-proven silent: the coordinator's
     /// `performEnrichmentWrite` then takes its nil-store guard and reports every note, task-name,
-    /// mute and history write `.saved` while writing nothing (spec §8's R2-F17 guard, which this makes
-    /// unreachable from the composition boundary). A test with no enrichment store to hand passes
-    /// `NoOpSessionEnrichmentStoring()` — spelled out, at the call site, where a reader can see it.
+    /// mute and history write `.saved` while writing nothing (spec §8's R2-F17 guard). A test with no
+    /// enrichment store to hand passes `NoOpSessionEnrichmentStoring()` — spelled out, at the call
+    /// site, where a reader can see it.
+    ///
+    /// Required HERE is a compile error at the `resolveLaunchStores` → `makePersistence` hop only
+    /// (narrowed, review round 8, R8-F6: this said it made the guard "unreachable from the
+    /// composition boundary"). The next hop, the `SessionPersistenceCoordinator(...)` call below,
+    /// forwards into `init`'s still-defaulted `settingsStore:`/`enrichmentStore:` parameters, so
+    /// dropping either argument there compiles. Tests pin it instead:
+    /// `SessionFlowIntegrationTests.enrichmentStoreSharesOnePhysicalContainer` and
+    /// `CompositionSettingsWiringTests.launchProductionStoreWiringThreadsDurabilityAndSettingsStoreIntoTheCoordinator`
+    /// (each red when its argument is dropped — mutations B1, B2, executed round 8).
     @MainActor
     static func makePersistence(
         controller: SessionController,
@@ -311,9 +320,15 @@ enum AppComposition {
     /// `launchRestore` whole here but forwarded its halves into `wirePersistence`'s defaulted
     /// optionals, and `enrichmentStore` stayed `= nil` — so deleting a forwarding argument, or the
     /// production call's `enrichmentStore:`, compiled with the gate green. The latter handed the
-    /// popover and the settings window `NoOpSessionEnrichmentStoring`: no autocomplete, and a mute
-    /// toggle that never saved. `wirePersistence` now takes `coordinator`, `launchRestore` and
-    /// `enrichmentStore` non-optionally, so each omission at either hop is a compile error.
+    /// popover and the settings window `NoOpSessionEnrichmentStoring`: no autocomplete, an empty
+    /// recent-task list, and a mute toggle that read back as unmuted on every reopen. (Corrected,
+    /// review round 8, R8-F6: this said the toggle "never saved". It did save —
+    /// `NotificationSoundSettingsModel.setSoundMuted` wrote through `coordinator.saveSoundMuted`,
+    /// whose coordinator held the real store — but `refresh()` read the mute state back from the
+    /// no-op.) `wirePersistence` now takes `coordinator`, `launchRestore` and `enrichmentStore`
+    /// non-optionally, so each omission at either hop is a compile error; the views it hands them
+    /// to take them non-optionally too (`PopoverView.persistenceAware`, `SettingsView.init(model:...)`,
+    /// review round 8, R8-F1/R8-F2).
     /// `notePromptBoundaryStore` is no longer a parameter here at all: `wirePersistence` never builds
     /// a model now, so the only consumer of a boundary store is `makeLaunchRestoreTask`, where it
     /// stays required (R6-F3; the R4-F10 leak it prevents is recorded there).

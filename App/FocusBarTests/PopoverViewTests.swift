@@ -84,7 +84,9 @@ struct PopoverViewTests {
         // confirmed to materialize as an introspectable `NSButton` here. Closing that render-site
         // gap the way the preset buttons were closed would mean restyling a primary CTA purely for
         // testability, a UX tradeoff not made for this button; tracked honestly as an open residual
-        // rather than silently assumed closed.
+        // rather than silently assumed closed — since review round 8 recorded as accepted debt in
+        // `sad.md` §11's focus-picker start-button entry, which covers these buttons' whole render
+        // site: the title they forward, and this stale-error clear.
         popover.focusPicker.onStart(popover.focusPicker.storedFocusDuration!, nil)
 
         #expect(controller.state == .focus(remaining: .seconds(3000)))
@@ -97,7 +99,9 @@ struct PopoverViewTests {
     /// (mutation B01, executed), silently dropping the focus's name, and with it the recent-task
     /// record (AC-04) and chained-intent inheritance (AC-14). The picker's own `@State` model is not
     /// reachable from a test, so this drives the closure the picker calls with the title the
-    /// picker would pass.
+    /// picker would pass. The hop above — the model handing that title to `onStart` — is pinned at
+    /// the model since review round 8 (R8-F3, `FocusPickerTests.commitHandsTheTitleToOnStart`); the
+    /// buttons between the two are the accepted debt in `sad.md` §11.
     @Test("the popover's start action carries the typed title through to the running focus (AC-01, R7-F3)")
     func popoverStartActionCarriesTheTitle() {
         let controller = SessionController(clock: TestClock())
