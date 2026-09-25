@@ -308,7 +308,7 @@ struct CompositionPersistenceTests {
         // A real transition so flushBeforeExit's guard lets the write through.
         controller.start(focusDuration: .seconds(1500), title: nil)
         // The handshake, not a guessed sleep (round 7, F77) — the idiom rounds 2 and 4 standardised.
-        await store.waitUntilWriteBegins()
+        try #require(await store.waitUntilWriteBegins(), "the write under test never began")
 
         var replyCount = 0
         var outcome: NSApplication.TerminateReply?

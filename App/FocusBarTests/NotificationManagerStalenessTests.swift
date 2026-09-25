@@ -34,8 +34,13 @@ final class OrderControllableNotificationCentering: UserNotificationCentering {
 }
 
 /// T5 (AC-07b, AC-09): the auto-start-chained informational branch, and the stale-action no-op.
+///
+/// `.timeLimit` (review round 9, R9-F5's sweep): `OrderControllableNotificationCentering` holds
+/// `currentAuthorizationStatus()` calls on continuations only `releaseOldest()` resumes, so a
+/// regression that changes how many checks a case makes, or when, can strand one — and Swift
+/// Testing applies no default limit.
 @MainActor
-@Suite("NotificationManager — staleness + informational branch (T5)")
+@Suite("NotificationManager — staleness + informational branch (T5)", .timeLimit(.minutes(1)))
 struct NotificationManagerStalenessTests {
 
     @Test("auto-start chaining straight into a running break delivers an INFORMATIONAL notification — no actionable token (AC-07b)")

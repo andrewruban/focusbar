@@ -5,8 +5,12 @@ import FocusCore
 import FocusData
 @testable import FocusBar
 
+/// `.timeLimit` (review round 9, R9-F5): `flushBeforeExitAwaitsCompletion` waits on
+/// `DelayedSessionStoring`'s write handshake. That wait is bounded and `#require`d now, but it was
+/// not when a regression that stopped live writes (mutation HANG1) stalled this suite until killed
+/// at 240 s with no summary; the limit is the backstop for any other await a regression strands.
 @MainActor
-@Suite("SessionPersistenceCoordinator — cancellation and exit flush (flow 4)")
+@Suite("SessionPersistenceCoordinator — cancellation and exit flush (flow 4)", .timeLimit(.minutes(1)))
 struct SessionPersistenceCancelExitTests {
 
     @Test("cancelling overwrites the single live-snapshot row to idle; a real relaunch reads it back with no resurrected timer (AC-07)")
@@ -90,7 +94,7 @@ struct SessionPersistenceCancelExitTests {
         controller.start(focusDuration: .seconds(1500), title: nil)
 
         // Act once the transition write is genuinely in flight — no sleep-and-hope.
-        await store.waitUntilWriteBegins()
+        try #require(await store.waitUntilWriteBegins(), "the write under test never began")
 
         await coordinator.flushBeforeExit()
 
