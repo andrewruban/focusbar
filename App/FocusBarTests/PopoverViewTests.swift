@@ -390,6 +390,12 @@ struct PopoverViewDisplayedIntentTests {
         try #require(first == again, "sanity: the same popover must render identically twice — otherwise a difference below proves nothing")
         try #require(first.contains { $0 != first.first }, "sanity: the popover must render something, not a uniform bitmap")
         #expect(first != other, "two different intents must draw different pixels — identical output means the intent's text is not drawn")
+
+        // The WHOLE name, not its first glyph (review round 12, R12-F3): the pair above differs at
+        // its first character, so drawing only `prefix(1)` (mutation CV-firstChar), or a frame that
+        // tail-truncates the name to about "de…" (CV-narrowFrame), still differed and passed.
+        let lastCharacterChanged = try renderedPixels(intent: "deep-work blocs", size: size)
+        #expect(first != lastCharacterChanged, "names differing only in their LAST character must draw differently — identical output means the name is truncated or cut short")
     }
 }
 
