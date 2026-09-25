@@ -94,6 +94,9 @@ enum AppComposition {
         // conformance was never installed anywhere — a tapped notification action could never reach
         // the app in production, however correct `handleTappedAction` itself was.
         notificationCenter.setDelegate(notifier)
+        // review round 11, R11-F5: without this, a tap landing while a later transition's write is
+        // still in flight matches the old token and dispatches against the new state.
+        notifier.transitionFanOut = coordinator
         let sound = SoundPlayer(player: soundPlayer, enrichmentStore: enrichmentStore)
         coordinator.addObserver(notifier.observe)
         coordinator.addObserver(sound.observe)

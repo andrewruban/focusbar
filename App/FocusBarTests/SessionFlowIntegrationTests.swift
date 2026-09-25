@@ -455,6 +455,64 @@ struct SessionFlowIntegrationTests {
         #expect(controller.state == .idle, "the stale tap must not have chained startNext()")
     }
 
+    /// The write window (review round 11, R11-F5). The coordinator fans a transition out only after
+    /// its store write lands, and the token used to be cleared only by that fan-out — so while a
+    /// write was in flight, the previous notification's token still matched, and a tap dispatched
+    /// against a state the Engineer had already moved on from. Session A's "Start Break" is showing;
+    /// the Engineer cancels, starts focus B and ends it early (→ `.awaitingNext(.shortBreak)` again),
+    /// then taps A's button before the writes land: that started B's break. Entered through the
+    /// delegate `wireNotificationAndSound` installs, as the OS's `didReceive` enters.
+    @Test("a stale notification tap is a no-op while the later transitions' store writes are still in flight (AC-09, review round 11 R11-F5)")
+    func staleTapDuringAnInFlightWriteIsANoOp() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        controller.applyCommittedSettings(
+            AppSettings(
+                focusDuration: .seconds(1), shortBreakDuration: .seconds(300), longBreakDuration: .seconds(900),
+                focusesBeforeLongBreak: 4, overtimeEnabled: false, autoStartEnabled: false
+            ),
+            isLaunchSeed: true
+        )
+        let store = SpySessionStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        let fakeCenter = FakeUserNotificationCentering()
+        let wiring = AppComposition.wireNotificationAndSound(
+            coordinator: coordinator, controller: controller,
+            enrichmentStore: FakeIntegrationEnrichmentStoring(), notificationCenter: fakeCenter,
+            soundPlayer: SpySystemSoundPlaying()
+        )
+        coordinator.attach(to: controller)
+
+        controller.start(focusDuration: .seconds(1), title: "session A")
+        clock.advance(by: .seconds(1))
+        controller.tick() // -> .awaitingNext(next: .shortBreak), A's live completion
+        let notified = await eventually { wiring.notifier.currentActionableNotificationID != nil }
+        let staleID = try #require(wiring.notifier.currentActionableNotificationID, "sanity: A's completion arms a token (notified: \(notified))")
+
+        // Every write from here on is held long enough for the tap to land inside it.
+        await store.setWriteDelay(.milliseconds(500))
+        controller.cancel()
+        controller.start(focusDuration: .seconds(1), title: "session B")
+        controller.endFocus()
+        try #require(controller.state == .awaitingNext(next: .shortBreak), "sanity: B ended early awaits a break, as A did — got \(controller.state)")
+        try #require(wiring.notifier.currentActionableNotificationID == staleID, "sanity: the writes are still in flight, so no fan-out has cleared A's token yet")
+
+        let delegate = try #require(fakeCenter.delegate as? NotificationManager, "sanity: the installed delegate is the notifier")
+        let completed = await awaitCallback { resume in
+            delegate.receiveTappedAction(
+                notificationID: staleID, actionIdentifier: NotificationManager.startNextActionIdentifier,
+                completion: { Task { @MainActor in resume() } }
+            )
+        }
+        try #require(completed, "the delegate must call the OS's completion handler for a stale tap too")
+
+        #expect(
+            controller.state == .awaitingNext(next: .shortBreak),
+            "A's stale Start Break must not start B's break while B's writes are in flight — got \(controller.state)"
+        )
+        await coordinator.drainPendingOperations()
+    }
+
     // MARK: AC-10 — declined notification permission never blocks sound/note-eligibility
 
     @Test("a DENIED notification permission never blocks the sound player or note-prompt eligibility — only the notification itself is skipped (AC-10)")

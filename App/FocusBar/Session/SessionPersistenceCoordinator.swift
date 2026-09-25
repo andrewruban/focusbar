@@ -322,6 +322,21 @@ final class SessionPersistenceCoordinator {
     @ObservationIgnored
     private var owedWriteGeneration = 0
 
+    /// The `owedWriteGeneration` value whose fan-out to `observers` has most recently begun. Every
+    /// write `owedWriteGeneration` counts is fanned out exactly once, in chain order, whatever the
+    /// write's outcome — so the two differ exactly while some transition has changed
+    /// `controller.state` but not yet reached the observers. `NotificationManager` reads that gap
+    /// through `hasTransitionAwaitingFanOut` (review round 11, R11-F5): its staleness token is
+    /// cleared by the fan-out, so during the write it still matched a notification the Engineer had
+    /// already moved past. A second counter rather than a second meaning for `owedWriteGeneration`
+    /// — see `userCommandGeneration`'s doc for what one variable with two meanings cost.
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above for the rule.
+    @ObservationIgnored
+    private var fannedOutWriteGeneration = 0
+
+    /// `TransitionFanOutTracking` — see `fannedOutWriteGeneration`.
+    var hasTransitionAwaitingFanOut: Bool { fannedOutWriteGeneration != owedWriteGeneration }
+
     /// Bumped on the subset of the above that the ENGINEER caused — `StateChangeOrigin.command`,
     /// i.e. everything except the tick loop.
     ///
@@ -717,6 +732,7 @@ final class SessionPersistenceCoordinator {
             // same-case tick (round 9, F91 — a tick used to bump this too, since the bump
             // previously ran unconditionally above the guard).
             self.owedWriteGeneration += 1
+            let fanOutGeneration = self.owedWriteGeneration
             // ...but only a COMMAND is the Engineer acting. A case-crossing tick owes a write while
             // being nobody's action, and `restore()` must not read it as "the Engineer already
             // acted" (round 10, F112). See both counters' docs for the two questions they answer.
@@ -747,6 +763,7 @@ final class SessionPersistenceCoordinator {
                 // AC-08). Fan-out is unconditional on the OUTCOME of the write — the popover/sound
                 // observers react to the state change itself, not to whether it persisted — so
                 // `transitionWriteLanded` is deliberately never consulted here, only below.
+                self.fannedOutWriteGeneration = fanOutGeneration
                 for observer in self.observers { observer(state, session, origin) }
                 // R2-F8: routed through `performEnrichmentWrite` — the one enrichment write that
                 // used to bypass the failure counter F7 introduced for the other three.
@@ -1481,3 +1498,5 @@ enum TimerStateCase: Equatable {
         }
     }
 }
+
+extension SessionPersistenceCoordinator: TransitionFanOutTracking {}

@@ -233,6 +233,41 @@ struct NotificationManagerStalenessTests {
         #expect(fake.addedRequests.count == 1, "and must deliver nothing itself (AC-07's carve-out)")
     }
 
+    /// The window between an observation and its clear (review round 11, R11-F5). `observe` returns
+    /// before its `Task` runs the clear, so a tap handled in the same main-actor turn — as the
+    /// delegate's hop can be, queued ahead of that `Task` — still matched the superseded token and
+    /// dispatched against the NEW state. Here the controller really is in `.awaitingNext`, so a
+    /// dispatched `startNext()` would visibly start a break.
+    @Test("a tap handled after an observation but before its Task has cleared the token is a no-op (AC-09, review round 11 R11-F5)")
+    func tapBeforeTheObservationsClearHasRunIsANoOp() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        controller.applyCommittedSettings(
+            AppSettings(
+                focusDuration: .seconds(1), shortBreakDuration: .seconds(300), longBreakDuration: .seconds(900),
+                focusesBeforeLongBreak: 4, overtimeEnabled: false, autoStartEnabled: false
+            ),
+            isLaunchSeed: true
+        )
+        controller.start(focusDuration: .seconds(1), title: nil)
+        clock.advance(by: .seconds(1))
+        controller.tick() // -> .awaitingNext(next: .shortBreak)
+        let sut = NotificationManager(center: FakeUserNotificationCentering())
+        sut.controller = controller
+        sut.observe(controller.state, nil, .timer)
+        let armed = await eventually { sut.currentActionableNotificationID != nil }
+        let staleID = try #require(sut.currentActionableNotificationID, "sanity: the live completion arms a token (armed: \(armed))")
+
+        // A later transition is observed; its Task has not run yet when the tap is handled.
+        sut.observe(.awaitingNext(next: .shortBreak), nil, .command)
+        sut.handleTappedAction(notificationID: staleID, actionIdentifier: NotificationManager.startNextActionIdentifier)
+
+        #expect(
+            controller.state == .awaitingNext(next: .shortBreak),
+            "a tap superseded by an observed transition must be a no-op even before that transition's Task clears the token — got \(controller.state)"
+        )
+    }
+
     @Test("a second live completion invalidates the previous notification's token, even before any tap (AC-09)")
     func secondLiveCompletionInvalidatesThePrevious() async throws {
         let fake = FakeUserNotificationCentering()

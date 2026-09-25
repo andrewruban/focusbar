@@ -30,6 +30,14 @@ extension UNUserNotificationCenter: UserNotificationCentering {
     }
 }
 
+/// What `NotificationManager` needs to know about the coordinator's fan-out, and nothing more — a
+/// read-only seam, so the notifier holds no path to the store (review round 11, R11-F5).
+@MainActor
+protocol TransitionFanOutTracking: AnyObject {
+    /// True from the moment a transition owes a write until its fan-out to observers has begun.
+    var hasTransitionAwaitingFanOut: Bool { get }
+}
+
 /// Requests/delivers actionable completion notifications (ADR-0003, sad.md §5) and issues the
 /// tapped action's command back to the engine. Registered as a `SessionPersistenceCoordinator`
 /// secondary observer (T7/T14) — `observe(_:_:_:)` IS the closure the coordinator fans a live
@@ -49,6 +57,20 @@ final class NotificationManager: NSObject {
     /// The identifier of the notification currently eligible to issue a command, or `nil` — T5's
     /// staleness token (AC-09): a tap whose identifier doesn't match this is a no-op.
     private(set) var currentActionableNotificationID: String?
+
+    /// Whether a transition has happened that this notifier has not yet been told about — the
+    /// coordinator's side of `handleTappedAction`'s staleness check (review round 11, R11-F5). Weak,
+    /// like `controller`, and set by the composition root (`wireNotificationAndSound`); `nil` in a
+    /// notifier built standalone for a test that drives `observe` itself.
+    weak var transitionFanOut: (any TransitionFanOutTracking)?
+
+    /// The newest generation whose `run(_:generation:)` `Task` has started — so its clear has run,
+    /// or been skipped because a newer generation's clear supersedes it. Below
+    /// `currentObservationGeneration`, an `observe` has returned whose `Task` has not run yet, and
+    /// the token may still be the one that observation supersedes (review round 11, R11-F5). A max,
+    /// not a plain assignment: those `Task`s can start in either order (`observationGeneration`'s
+    /// doc).
+    private var newestStartedObservationGeneration = 0
 
     /// Bumped genuinely synchronously — a lock-protected counter, not `@MainActor`-isolated state —
     /// at the very top of `observe(_:_:_:)` itself, before the `Task` it spawns even exists. The
@@ -190,6 +212,7 @@ final class NotificationManager: NSObject {
     private nonisolated func run(_ plan: ObservationPlan, generation: Int) {
         Task { @MainActor [weak self] in
             guard let self else { return }
+            self.newestStartedObservationGeneration = max(self.newestStartedObservationGeneration, generation)
             self.clearStaleTokenIfCurrent(generation: generation)
             if plan.requestsPermission {
                 await self.requestPermissionIfNeeded()
@@ -320,8 +343,22 @@ final class NotificationManager: NSObject {
     /// no longer matches the CURRENT actionable one — because a later transition, of ANY origin,
     /// already invalidated it in `observe` — is a no-op: the notification is dismissed, no command
     /// is issued.
+    ///
+    /// A matching id is not enough on its own (review round 11, R11-F5). The token is cleared by
+    /// the NEXT transition's fan-out, and that arrives late twice over: the coordinator fans out only
+    /// after the transition's store write lands, and `observe` clears only once its `Task` runs. In
+    /// either gap `controller.state` has already moved on while the old id still matches — a tap
+    /// there dispatched against the new state (A's "Start Break" starting B's break). So the tap is
+    /// also a no-op while `transitionFanOut` reports a transition not yet fanned out, or while an
+    /// observation's `Task` has not started. Both gaps end in a clear, so rejecting early changes
+    /// only when the no-op happens, never which taps count. Pinned by
+    /// `SessionFlowIntegrationTests.staleTapDuringAnInFlightWriteIsANoOp` and
+    /// `NotificationManagerStalenessTests.tapBeforeTheObservationsClearHasRunIsANoOp`.
     func handleTappedAction(notificationID: String, actionIdentifier: String) {
-        guard notificationID == currentActionableNotificationID else { return }
+        guard notificationID == currentActionableNotificationID,
+              newestStartedObservationGeneration == currentObservationGeneration,
+              transitionFanOut?.hasTransitionAwaitingFanOut != true
+        else { return }
         currentActionableNotificationID = nil
         switch actionIdentifier {
         case Self.startNextActionIdentifier: controller?.startNext()
