@@ -174,8 +174,9 @@ struct SoundPlayerTests {
         // That last part holds only because both players use `MainActorSoundMuteStoring` (review
         // round 8, R8-F7): round 7 gave each its own `FakeSoundMuteStoring`, an `actor`, so each
         // Task hopped to a different actor inside `playIfNotMuted` and could return in either order.
-        // As with any barrier-based negative assertion, a regression that inserted its own delay on
-        // the `.command` path alone would still outrun it.
+        // A delayed leak would still outrun this barrier, as it would any barrier-based negative
+        // assertion — which is why `soundToPlayIsNilForEveryCommand` below pins the carve-out with
+        // no barrier, on the pure function `observe` decides through (review round 9, R9-F7).
         sut.observe(state, nil, .command)
 
         let controlPlayer = SpySystemSoundPlaying()
@@ -185,6 +186,26 @@ struct SoundPlayerTests {
         let controlSounded = await eventually { controlPlayer.playCount == 1 }
         #expect(controlSounded, "the control's .timer-origin event must have sounded — without it, the assertion below cannot distinguish 'silent' from 'not yet run'. Saw \(controlPlayer.playCount)")
         #expect(player.playCount == 0, "a .command-origin transition must never sound — the identical .timer event on the control did. Played: \(player.playedSounds)")
+    }
+
+    /// The `.command` carve-out, asserted with no barrier (review round 9, R9-F7): `observe` decides
+    /// through this pure function and hands its `Task` only the resulting sound.
+    @Test(
+        "soundToPlay is nil for every .command-origin transition, and the state's completion sound for a .timer one (AC-11, review round 9 R9-F7)",
+        arguments: [
+            (TimerState.idle, nil),
+            (.focus(remaining: .seconds(1500)), SystemSound.breakEnd),
+            (.paused(Paused(segment: .focus, remaining: .seconds(10))), nil),
+            (.overtime(elapsed: .zero), .focusEnd),
+            (.breakRunning(.shortBreak, remaining: .seconds(300)), .focusEnd),
+            (.awaitingNext(next: .shortBreak), .focusEnd),
+            (.awaitingNext(next: .longBreak), .focusEnd),
+            (.awaitingNext(next: .focus), .breakEnd),
+        ] as [(TimerState, SystemSound?)]
+    )
+    func soundToPlayIsNilForEveryCommand(state: TimerState, timerSound: SystemSound?) {
+        #expect(SoundPlayer.soundToPlay(for: state, origin: .command) == nil, "a .command-origin transition must never sound (AC-11's carve-out)")
+        #expect(SoundPlayer.soundToPlay(for: state, origin: .timer) == timerSound)
     }
 
     @Test("OQ4's resolved system sound names are exactly \"Glass\" (focus-end) and \"Pop\" (break-end) — renaming either raw value must be caught, not just its enum case (review round 2, R2-F14)")

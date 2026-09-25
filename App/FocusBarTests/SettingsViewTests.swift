@@ -679,8 +679,10 @@ struct SettingsViewRenderingTests {
         // 5, not 3: `.borderless` bridges the three preset buttons to real `NSButton`s (the point
         // of round 14's style change), and `findAllButtons` walks the WHOLE tree depth-first, so
         // it also picks up the two `Toggle` checkboxes rendered later in `body` — all five come
-        // back together, in render order.
-        #expect(buttons.count == 5, "sanity: the three preset buttons AND the two toggle checkboxes must all be found")
+        // back together, in render order. `#require`, not `#expect`, before `buttons[index]` below
+        // (review round 9, R9-F6 — R7-F8's class, missed by round 8's sweep): with fewer buttons the
+        // index trapped, the host restarted, and the summary understated the run (mutation SV-preset).
+        try #require(buttons.count == 5, "sanity: the three preset buttons AND the two toggle checkboxes must all be found")
         #expect(
             settingsController.activeRhythm != .preset(target),
             "sanity: must not already be on the preset this iteration clicks, or the click below cannot prove anything (review round 16's own undetected .classic vacuity)"
@@ -900,7 +902,8 @@ struct SettingsViewRenderingTests {
         contentView.layoutSubtreeIfNeeded()
 
         let fields = findAllTextFields(in: contentView)
-        #expect(fields.count == 4, "sanity: exactly the four rhythm fields must be found")
+        // `#require`, not `#expect`, before the index (review round 9, R9-F6 — R7-F8's class).
+        try #require(fields.count == 4, "sanity: exactly the four rhythm fields must be found")
         let target = fields[field.index]
 
         // Set through the SAME model `body`'s TextField binds `text` to, then trigger the REAL,
@@ -1615,7 +1618,8 @@ struct SettingsViewNotificationSoundSectionTests {
         // + the THREE `.borderless` "×" removal buttons (`RecentTaskHistoryView`, one per
         // `model.recentTaskNames` entry) — the removal buttons render LAST, after every other
         // button in `body`.
-        #expect(buttons.count == 9, "sanity: exactly 9 buttons must be found in this configuration")
+        // `#require` before `removalButtons[index]` below (review round 9, R9-F6 — R7-F8's class).
+        try #require(buttons.count == 9, "sanity: exactly 9 buttons must be found in this configuration")
 
         // The three `.borderless` removal buttons render LAST, after every other button in `body`.
         // Positional selection is forced here (no AppKit-visible per-row identity exists headlessly

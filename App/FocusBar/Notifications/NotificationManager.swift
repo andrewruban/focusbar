@@ -145,23 +145,57 @@ final class NotificationManager: NSObject {
     /// the notification is still delivered but is downgraded to informational — see that method
     /// (review round 5, R5-F12). It is not suppressed: the Engineer still gets told the segment
     /// ended; it simply carries no button that would be guaranteed to no-op.
+    ///
+    /// **The `.command` carve-out is decided here, synchronously, never inside the `Task`** (review
+    /// round 9, R9-F7). `observationPlan(for:origin:)` — a pure function, pinned for every state and
+    /// both origins by `NotificationManagerTests.observationPlanNeverDeliversForACommand` — turns
+    /// the event into what is owed, and `run(_:generation:)` spawns the `Task` from that plan alone:
+    /// neither `state` nor `origin` is in its scope, so nothing in the `Task` can deliver for a
+    /// `.command` event. The carve-out used to be a `guard origin == .timer` inside the `Task`, where
+    /// a leak delayed past the tests' barriers (mutation M11, a 100 ms sleep) passed the full bundle
+    /// — each barrier test conceded as much in a comment. A `Task` still runs for a `.command`
+    /// event, because the stale-token clear (AC-09) and the permission request (AC-10) are owed for
+    /// one; delivery is not.
     nonisolated func observe(_ state: TimerState, _ session: FocusSession?, _ origin: SessionController.StateChangeOrigin) {
         // Bumped HERE, genuinely synchronously — before the `Task` below even exists, let alone
         // runs — see `observationGeneration`'s own doc (F8/R2-F12) for why this must not depend on
         // main-actor `Task` scheduling order.
         let generation = nextObservationGeneration()
+        run(Self.observationPlan(for: state, origin: origin), generation: generation)
+    }
+
+    /// What one observed transition owes, decided before any `Task` exists (R9-F7).
+    struct ObservationPlan: Equatable {
+        /// AC-10: "requested only at a focus start" — a MANUAL start (`.command`-origin arrival at
+        /// `.focus`; a chained/auto-started one is `.timer`-origin and already covered by the manual
+        /// start that began its chain). `requestPermissionIfNeeded()` is itself a one-shot no matter
+        /// how many focuses this is set for.
+        let requestsPermission: Bool
+        /// The state to notify about, or `nil`. Only a TIMER-driven transition is a live completion
+        /// boundary (AC-07's own carve-out: `finishOvertime`/`convertToBreak` are the Engineer's
+        /// own action and must never re-notify for the same focus).
+        let deliverable: TimerState?
+    }
+
+    nonisolated static func observationPlan(
+        for state: TimerState, origin: SessionController.StateChangeOrigin
+    ) -> ObservationPlan {
+        let isManualFocusStart: Bool
+        if case .focus = state, origin == .command { isManualFocusStart = true } else { isManualFocusStart = false }
+        return ObservationPlan(requestsPermission: isManualFocusStart, deliverable: origin == .timer ? state : nil)
+    }
+
+    /// Spawns the one `Task` an observation needs, from its plan alone — see `observe`'s doc for why
+    /// this takes no `state` or `origin`.
+    private nonisolated func run(_ plan: ObservationPlan, generation: Int) {
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.clearStaleTokenIfCurrent(generation: generation)
-            // AC-10: "requested only at a focus start" — a MANUAL start (`.command`-origin arrival
-            // at `.focus`; a chained/auto-started one is `.timer`-origin and already covered by the
-            // manual start that began its chain). `requestPermissionIfNeeded()` is itself a one-shot
-            // no matter how many focuses this fires for.
-            if case .focus = state, origin == .command {
+            if plan.requestsPermission {
                 await self.requestPermissionIfNeeded()
             }
-            guard origin == .timer else { return }
-            await self.handleLiveCompletion(resultingState: state, generation: generation)
+            guard let deliverable = plan.deliverable else { return }
+            await self.handleLiveCompletion(resultingState: deliverable, generation: generation)
         }
     }
 

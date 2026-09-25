@@ -200,9 +200,11 @@ struct NotificationManagerTests {
         // the same context at the same priority, which the main executor starts FIFO, and both run
         // the same pipeline (`handleLiveCompletion`'s two awaits against a fake that never suspends).
         // `NotificationManager`'s own `observationGeneration` doc declines to rely on start order
-        // for PRODUCTION correctness; a test may rely on it only where it says so. A regression that
-        // also inserted its own delay on the `.command` path alone would outrun this barrier — as it
-        // would any barrier-based negative assertion.
+        // for PRODUCTION correctness; a test may rely on it only where it says so. A delayed leak
+        // would outrun this barrier, as it would any barrier-based negative assertion — which is why
+        // the carve-out is no longer decided inside the `Task` at all (review round 9, R9-F7):
+        // `observationPlanNeverDeliversForACommand` below pins it synchronously, and the `Task` is
+        // not handed the event's origin or state.
         sut.observe(state, nil, .command)
 
         let controlFake = FakeUserNotificationCentering()
@@ -215,6 +217,35 @@ struct NotificationManagerTests {
             fake.addedRequests.isEmpty,
             "a .command-origin transition must deliver nothing — the identical .timer event on the control delivered, so this one was ignored, not late. Delivered: \(fake.addedRequests.map(\.content.categoryIdentifier))"
         )
+    }
+
+    /// The `.command` carve-out, asserted with no barrier (review round 9, R9-F7): `observe` decides
+    /// through this pure function before any `Task` exists, and hands the `Task` only its result.
+    /// Every state, both origins — delivery exactly for `.timer`, the permission request exactly
+    /// for a manual (`.command`) arrival at `.focus`.
+    @Test(
+        "observationPlan delivers only for a .timer-origin transition, and requests permission only on a manual focus start (AC-07/AC-10, review round 9 R9-F7)",
+        arguments: [
+            TimerState.idle,
+            .focus(remaining: .seconds(1500)),
+            .paused(Paused(segment: .focus, remaining: .seconds(10))),
+            .overtime(elapsed: .zero),
+            .breakRunning(.shortBreak, remaining: .seconds(300)),
+            .awaitingNext(next: .shortBreak),
+            .awaitingNext(next: .longBreak),
+            .awaitingNext(next: .focus),
+        ]
+    )
+    func observationPlanNeverDeliversForACommand(state: TimerState) {
+        let command = NotificationManager.observationPlan(for: state, origin: .command)
+        let timer = NotificationManager.observationPlan(for: state, origin: .timer)
+        let isFocus: Bool
+        if case .focus = state { isFocus = true } else { isFocus = false }
+
+        #expect(command.deliverable == nil, "a .command-origin transition must never be handed to delivery — the Engineer's own action is not a segment boundary (AC-07)")
+        #expect(timer.deliverable == state, "a .timer-origin transition is handed to delivery as-is")
+        #expect(command.requestsPermission == isFocus, "permission is requested at a MANUAL focus start only (AC-10)")
+        #expect(!timer.requestsPermission, "a chained (.timer) arrival never requests permission — the manual start that began its chain already did")
     }
 
     @Test("observe(_:_:_:) requests delivery for a .timer-origin transition")

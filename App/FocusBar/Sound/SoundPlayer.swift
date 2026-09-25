@@ -44,15 +44,27 @@ final class SoundPlayer {
         self.enrichmentStore = enrichmentStore
     }
 
-    /// The coordinator's secondary-observer closure shape (T7). Only a TIMER-driven transition is
-    /// a live completion boundary — matching `NotificationManager.observe`'s own carve-out (a
-    /// manually-issued `finishOvertime`/`convertToBreak` is the Engineer's own action, not a
-    /// segment boundary, and must not sound again for the same focus).
+    /// The coordinator's secondary-observer closure shape (T7). Decides synchronously, through
+    /// `soundToPlay(for:origin:)`, and hands the spawned `Task` only the sound — never the event's
+    /// state or origin, so nothing in the `Task` can sound for a `.command` event (review round 9,
+    /// R9-F7, the same shape as `NotificationManager.observe`).
     nonisolated func observe(_ state: TimerState, _ session: FocusSession?, _ origin: SessionController.StateChangeOrigin) {
-        guard origin == .timer, let sound = Self.completionSound(for: state) else { return }
+        guard let sound = Self.soundToPlay(for: state, origin: origin) else { return }
         Task { @MainActor [weak self] in
             await self?.playIfNotMuted(sound)
         }
+    }
+
+    /// Only a TIMER-driven transition is a live completion boundary — matching
+    /// `NotificationManager.observationPlan`'s carve-out (a manually-issued
+    /// `finishOvertime`/`convertToBreak` is the Engineer's own action, not a segment boundary, and
+    /// must not sound again for the same focus). A pure function (review round 9, R9-F7), pinned for
+    /// every state and both origins by `SoundPlayerTests.soundToPlayIsNilForEveryCommand`, so the
+    /// carve-out is asserted without a barrier: a delayed `.command` leak used to outrun every
+    /// barrier test (mutation S2n).
+    nonisolated static func soundToPlay(for state: TimerState, origin: SessionController.StateChangeOrigin) -> SystemSound? {
+        guard origin == .timer else { return nil }
+        return completionSound(for: state)
     }
 
     /// A segment reaching `.overtime` or `.awaitingNext` (the two "waiting for the Engineer" cases)
