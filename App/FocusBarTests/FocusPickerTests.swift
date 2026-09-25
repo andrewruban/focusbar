@@ -69,6 +69,14 @@ import FocusData
     func validIssuesStart() {
         var started: [Duration] = []
         let model = FocusPickerModel { duration, _ in started.append(duration) }
+        // An error to clear, left by a prior invalid entry the way the Engineer would hit it
+        // (review round 10, R10-F8): without it the `errorMessage == nil` check below held
+        // trivially, and deleting `commit()`'s own `errorMessage = nil` (mutation FPM-commitErr)
+        // passed the full bundle.
+        model.customMinutes = "abc"
+        model.commit()
+        #expect(started.isEmpty, "sanity: an invalid entry starts nothing")
+        #expect(model.errorMessage != nil, "sanity: an invalid entry leaves an error to clear")
         model.customMinutes = "0.1"
         model.commit()
         #expect(started == [.seconds(6)])
