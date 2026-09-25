@@ -288,9 +288,15 @@ final class NotificationManager: NSObject {
         }
 
         // `observe` already cleared this at the top of its own Task; only actionable requests
-        // re-arm it, one per live notification (T5, AC-09) — and only if no newer `observe`, of any
-        // origin, has run since this one's generation was captured (F8) and no later transition
-        // awaits its fan-out (R12-F8).
+        // re-arm it, one per live notification (T5, AC-09) — and only if, when `isCurrent` was read
+        // above, no newer `observe`, of any origin, had run since this one's generation was captured
+        // (F8) and no later transition awaited its fan-out (R12-F8).
+        //
+        // Armed BEFORE `center.add`, never after it (review round 14, R14-T2). `isCurrent` is not
+        // re-read across that suspension: a transition observed while the post is in flight is
+        // handled by its own `observe` Task's clear, which only works if the arm has already
+        // happened. Armed after the add, the stale answer would overwrite that clear and leave the
+        // superseded notification's id armed (`transitionDuringTheAddLeavesNoStaleToken`).
         if isActionable, isCurrent {
             currentActionableNotificationID = request.identifier
         }

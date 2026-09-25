@@ -41,12 +41,46 @@ final class StubTransitionFanOut: TransitionFanOutTracking {
     var hasTransitionAwaitingFanOut = false
 }
 
+/// Holds every `add(_:)` suspended until `releaseHeldAdd()` — so a transition can be observed while
+/// a delivery is inside its post to the notification center (review round 14, R14-T2). Authorization
+/// always resolves immediately. `heldAddCount` lets a test REQUIRE that the delivery reached `add`,
+/// rather than assume it from a sleep; `permissionRequestCount` lets it require that a manual focus
+/// start's `observe` `Task` has run (it requests permission right after its clear).
+@MainActor
+final class AddHoldingNotificationCentering: UserNotificationCentering {
+    private var heldAdds: [CheckedContinuation<Void, Never>] = []
+    private(set) var addedRequests: [UNNotificationRequest] = []
+    private(set) var permissionRequestCount = 0
+    var heldAddCount: Int { heldAdds.count }
+
+    func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool {
+        permissionRequestCount += 1
+        return true
+    }
+    func currentAuthorizationStatus() async -> UNAuthorizationStatus { .authorized }
+
+    func add(_ request: UNNotificationRequest) async throws {
+        await withCheckedContinuation { heldAdds.append($0) }
+        addedRequests.append(request)
+    }
+
+    func setNotificationCategories(_ categories: Set<UNNotificationCategory>) {}
+    func setDelegate(_ delegate: (any UNUserNotificationCenterDelegate)?) {}
+
+    /// Resumes the oldest held `add(_:)`.
+    func releaseHeldAdd() {
+        guard !heldAdds.isEmpty else { return }
+        heldAdds.removeFirst().resume()
+    }
+}
+
 /// T5 (AC-07b, AC-09): the auto-start-chained informational branch, and the stale-action no-op.
 ///
 /// `.timeLimit` (review round 9, R9-F5's sweep): `OrderControllableNotificationCentering` holds
-/// `currentAuthorizationStatus()` calls on continuations only `releaseOldest()` resumes, so a
-/// regression that changes how many checks a case makes, or when, can strand one — and Swift
-/// Testing applies no default limit.
+/// `currentAuthorizationStatus()` calls on continuations only `releaseOldest()` resumes, and
+/// `AddHoldingNotificationCentering` (review round 14) holds `add(_:)` calls the same way until
+/// `releaseHeldAdd()`, so a regression that changes how many checks or posts a case makes, or
+/// when, can strand one — and Swift Testing applies no default limit.
 @MainActor
 @Suite("NotificationManager — staleness + informational branch (T5)", .timeLimit(.minutes(1)))
 struct NotificationManagerStalenessTests {
@@ -452,5 +486,37 @@ struct NotificationManagerStalenessTests {
         let delivered = try #require(fake.addedRequests.first, "sanity: the held completion is delivered once released")
         #expect(delivered.content.categoryIdentifier == "session-flow.awaitingBreak", "nothing pending, so the held delivery keeps its Start Break button")
         #expect(sut.currentActionableNotificationID == delivered.identifier, "and arms its token")
+    }
+
+    /// `handleLiveCompletion` arms the token BEFORE `await center.add`, not after it (review round
+    /// 14, R14-T2 — R13-T1's "when is it read" rule at the next suspension point). `isCurrent` is
+    /// computed before the add; arming after it would act on that stale answer, overwriting the
+    /// clear of a transition observed while the post was in flight and leaving the superseded
+    /// notification's id armed. No other fake suspends inside `add`, so with the arm moved below it
+    /// (mutation NM-armAfterAdd) the full bundle passed.
+    @Test("a transition observed while the delivery is inside center.add leaves no stale token armed (AC-09, R14-T2)")
+    func transitionDuringTheAddLeavesNoStaleToken() async throws {
+        let fake = AddHoldingNotificationCentering()
+        let sut = NotificationManager(center: fake)
+
+        let delivery = Task { await sut.handleLiveCompletion(resultingState: .awaitingNext(next: .shortBreak)) }
+        let held = await eventually { fake.heldAddCount == 1 }
+        try #require(held, "sanity: the delivery must be held inside center.add, or this test proves nothing")
+
+        // The Engineer starts a new focus while the post is in flight. Its `observe` `Task` clears the
+        // token and then requests permission (AC-10, a manual focus start), so the request below
+        // proves the clear has run BEFORE the add is released — a clear landing after a late arm
+        // would hide exactly the regression this test exists for.
+        sut.observe(.focus(remaining: .seconds(1500)), nil, .command)
+        let cleared = await eventually { fake.permissionRequestCount == 1 }
+        try #require(cleared, "sanity: the focus start's observe Task must have run its clear before the add is released")
+        fake.releaseHeldAdd()
+        await delivery.value
+
+        #expect(fake.addedRequests.count == 1, "sanity: the completion is still posted")
+        #expect(
+            sut.currentActionableNotificationID == nil,
+            "a transition observed during the add must leave no token armed — got \(String(describing: sut.currentActionableNotificationID)), the superseded notification's id"
+        )
     }
 }
