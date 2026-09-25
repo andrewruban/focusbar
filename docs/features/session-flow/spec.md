@@ -370,7 +370,8 @@ per-segment properties, and the rhythm change is still stated as applying only f
   `NotePromptModel` or `SessionEnrichmentStoring`.
 - [ ] The focus picker's rendered start buttons are pressed by no test — whether each invokes its
   model action, with its own duration, is unobserved (review round 9, R9-F9 — **accepted debt**,
-  decided by Andrii R in the round-9 review, 2026-09-25, `_review/review-2026-09-25-round9.md`).
+  decided by Andrii R in the round-9 review, 2026-09-25, `_review/review-2026-09-25-round9.md`;
+  confirmed by the owner when asked directly in round 10, `_review/review-2026-09-25-round10.md`).
   AC-01's title is not part of it: since round 9 `FocusPickerModel` holds `onStart` and the buttons
   call parameterless actions, so no view closure sees the title, and the one construction site is
   pinned (`PopoverViewTests.popoverStartActionCarriesTheTitle`). An earlier version of this entry

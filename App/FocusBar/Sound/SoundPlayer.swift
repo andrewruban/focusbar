@@ -45,9 +45,12 @@ final class SoundPlayer {
     }
 
     /// The coordinator's secondary-observer closure shape (T7). Decides synchronously, through
-    /// `soundToPlay(for:origin:)`, and hands the spawned `Task` only the sound — never the event's
-    /// state or origin, so nothing in the `Task` can sound for a `.command` event (review round 9,
-    /// R9-F7, the same shape as `NotificationManager.observe`).
+    /// `soundToPlay(for:origin:)` (review round 9, R9-F7): for a `.command` event the `guard` returns
+    /// before any `Task` is created, so there is no `Task` that could sound for one. The `Task`
+    /// captures only the sound. Not the same shape as `NotificationManager.observe`, which must still
+    /// spawn a `Task` for a `.command` event (its stale-token clear) and so moves the spawn into
+    /// `run(_:generation:)`, which receives only the plan and the generation, never the origin
+    /// (corrected, review round 10, R10-F6: this claimed the two had the same shape).
     nonisolated func observe(_ state: TimerState, _ session: FocusSession?, _ origin: SessionController.StateChangeOrigin) {
         guard let sound = Self.soundToPlay(for: state, origin: origin) else { return }
         Task { @MainActor [weak self] in

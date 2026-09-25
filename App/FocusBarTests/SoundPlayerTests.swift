@@ -174,9 +174,8 @@ struct SoundPlayerTests {
         // That last part holds only because both players use `MainActorSoundMuteStoring` (review
         // round 8, R8-F7): round 7 gave each its own `FakeSoundMuteStoring`, an `actor`, so each
         // Task hopped to a different actor inside `playIfNotMuted` and could return in either order.
-        // A delayed leak would still outrun this barrier, as it would any barrier-based negative
-        // assertion — which is why `soundToPlayIsNilForEveryCommand` below pins the carve-out with
-        // no barrier, on the pure function `observe` decides through (review round 9, R9-F7).
+        // The carve-out itself is pinned with no barrier by `soundToPlayIsNilForEveryCommand` below,
+        // on the pure function `observe` decides through (review round 9, R9-F7).
         sut.observe(state, nil, .command)
 
         let controlPlayer = SpySystemSoundPlaying()

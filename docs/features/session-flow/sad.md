@@ -674,7 +674,8 @@ re-deferred):**
   Owner: Andrii R.
 - **The focus picker's start buttons are pressed by no test: whether each invokes its model action,
   with its own duration, is unobserved** (review round 9, R9-F9 — accepted debt, decided by Andrii R
-  in the round-9 review, 2026-09-25; recorded in `_review/review-2026-09-25-round9.md`). The title is
+  in the round-9 review, 2026-09-25; recorded in `_review/review-2026-09-25-round9.md`; confirmed by
+  the owner when asked directly in round 10, `_review/review-2026-09-25-round10.md`). The title is
   NOT part of this debt. Round 8 moved title supply into the model (R8-F3), and round 9 moved
   `onStart` there too: `FocusPickerModel` captures it at `FocusPickerView.init`, and the buttons call
   parameterless `model.commit()` / `model.startQuickPick(_:)`, so `body` holds no closure that sees

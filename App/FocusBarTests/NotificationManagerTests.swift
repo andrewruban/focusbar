@@ -200,11 +200,9 @@ struct NotificationManagerTests {
         // the same context at the same priority, which the main executor starts FIFO, and both run
         // the same pipeline (`handleLiveCompletion`'s two awaits against a fake that never suspends).
         // `NotificationManager`'s own `observationGeneration` doc declines to rely on start order
-        // for PRODUCTION correctness; a test may rely on it only where it says so. A delayed leak
-        // would outrun this barrier, as it would any barrier-based negative assertion — which is why
-        // the carve-out is no longer decided inside the `Task` at all (review round 9, R9-F7):
-        // `observationPlanNeverDeliversForACommand` below pins it synchronously, and the `Task` is
-        // not handed the event's origin or state.
+        // for PRODUCTION correctness; a test may rely on it only where it says so. The carve-out
+        // itself is pinned with no barrier by `observationPlanNeverDeliversForACommand` below (review
+        // round 9, R9-F7).
         sut.observe(state, nil, .command)
 
         let controlFake = FakeUserNotificationCentering()

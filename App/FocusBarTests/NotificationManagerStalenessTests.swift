@@ -202,12 +202,13 @@ struct NotificationManagerStalenessTests {
 
     /// The clear a `.command` event is owed even though it delivers nothing (review round 10,
     /// R10-F2). `observationPlan(for:origin:)` makes a `.command` plan with no deliverable, and
-    /// `run(_:generation:)` still spawns its `Task` for exactly this clear. Nothing asserted it: with
-    /// the clear deleted (mutation RUN-noclear), or run only when the plan has a deliverable
-    /// (RUN-clearTimerOnly), the full bundle passed. The shipped consequence: session A's
-    /// notification arrives, the Engineer cancels and starts focus B, B completes during sleep and
-    /// wake's reconcile lands in `.awaitingNext` with no fan-out — so no new token is armed, and
-    /// tapping A's stale "Start Break" starts B's break.
+    /// `run(_:generation:)` still spawns its `Task` — for this clear, and at a manual focus start for
+    /// AC-10's permission request too. Nothing asserted the clear: with it deleted (mutation
+    /// RUN-noclear), or run only when the plan has a deliverable (RUN-clearTimerOnly), the full
+    /// bundle passed. The shipped consequence: session A's notification arrives, the Engineer
+    /// cancels and starts focus B, B completes during sleep and wake's reconcile lands in
+    /// `.awaitingNext` with no fan-out — so no new token is armed, and tapping A's stale "Start
+    /// Break" starts B's break.
     @Test(
         "a .command transition clears the current actionable token though it delivers nothing (AC-09, review round 10 R10-F2)",
         arguments: [

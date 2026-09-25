@@ -1,16 +1,15 @@
 ---
 status: Living
-updated_at: "2026-09-16"
+updated_at: "2026-09-25"
 ---
 
 # Domain Context — session-flow
 
 ## Glossary
 
-- Chained focus — focus-сесія, розпочата через startNext() або autoStartNextFocus/autoStartBreak (не вручну start() з .idle); успадковує focus intent від попереднього focus на app-шарі, бо заморожений startNext() не приймає title безпосередньо. NOT manually-started focus (з .idle через start(), отримує title безпосередньо від движка).
-- Focus intent — опційна однорядкова назва завдання, яку користувач може вказати перед початком focus-сесії; зберігається як FocusSession.title та Snapshot.title в замороженому FocusCore. NOT post-session note (той записується після завершення й описує результат, а не намір).
-- Live completion — FocusSession, емітований поки додаток активно працював у реальному часі (звичайний шлях). NOT reconciled completion.
-- Post-session note — опційний однорядковий текст про те, що виконано, який користувач може додати після завершення focus-сесії; зберігається в app+persistence-шарі, НЕ в замороженому FocusCore. NOT focus intent (той вводиться до старту й описує намір, а не результат).
-- Reconciled completion — FocusSession, матеріалізований заднім числом через TimerEngine.reconcile() при relaunch або wake-from-sleep, для сесії, яка завершилась поки додаток її не спостерігав. За нею НЕ взагалі не спрацьовують сповіщення/звук. NOT live completion.
-- Recent-task history — локальний, обмежений 20-ма останніми унікальними (case-insensitive) записами список назв focus intent, що живить автодоповнення при вводі нового intent. NOT session history / worklog (повний журнал завершених сесій з Today view, Місяць 5 — цей термін лише список текстових назв для autocomplete).
-
+- Chained focus — a focus session started via startNext() or autoStartNextFocus/autoStartBreak (not manually via start() from .idle); it inherits the focus intent of the previous focus at the app layer, because the frozen startNext() does not accept a title directly. NOT manually-started focus (from .idle via start(), which receives its title directly from the engine).
+- Focus intent — an optional one-line task name the user may enter before starting a focus session; stored as FocusSession.title and Snapshot.title in the frozen FocusCore. NOT post-session note (that is written after the session ends and describes the outcome, not the intent).
+- Live completion — a FocusSession emitted while the app was actively running in real time (the ordinary path). NOT reconciled completion.
+- Post-session note — optional one-line text about what was done, which the user may add after a focus session ends; stored in the app + persistence layer, NOT in the frozen FocusCore. NOT focus intent (that is entered before the start and describes the intent, not the outcome).
+- Reconciled completion — a FocusSession materialized after the fact by TimerEngine.reconcile() at relaunch or wake-from-sleep, for a session that ended while the app was not observing it. No notification or sound fires for it at all. NOT live completion.
+- Recent-task history — a local list of focus-intent names, capped at the 20 most recent unique (case-insensitive) entries, that feeds autocomplete when entering a new intent. NOT session history / worklog (the full log of completed sessions from the Today view, Month 5 — this term is only the list of text names for autocomplete).

@@ -134,7 +134,7 @@ struct PopoverViewTests {
         #expect(withPrimaryAction > baseline, "the stored-duration primary button must actually render, not just be reachable in code")
     }
 
-    @Test("the injected enrichmentStore reaches the embedded focus picker, not the NoOp default (review F1 — AC-03 was dead-wired in production)")
+    @Test("the injected enrichmentStore reaches the embedded focus picker, not the NoOp fallback (review F1 — AC-03 was dead-wired in production)")
     func injectedEnrichmentStoreReachesTheFocusPicker() {
         let controller = SessionController(clock: TestClock())
         let store = StubEnrichmentStoring()

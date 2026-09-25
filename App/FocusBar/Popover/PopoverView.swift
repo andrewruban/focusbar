@@ -21,8 +21,10 @@ struct PopoverView: View {
     var persistence: SessionPersistenceCoordinator?
     /// The post-session note prompt seam (T10, Flow G).
     var notePrompt: NotePromptModel?
-    /// Recent-task history source, forwarded to `focusPicker` (T9) — `nil` uses `FocusPickerView`'s
-    /// own no-op default.
+    /// Recent-task history source, forwarded to `focusPicker` (T9). `nil` makes `focusPicker` pass
+    /// `NoOpSessionEnrichmentStoring()` — `FocusPickerView.init` requires a store and has no default
+    /// of its own (corrected, review round 10, R10-F6: this said `nil` used `FocusPickerView`'s own
+    /// no-op default, which round 9 removed).
     var enrichmentStore: (any SessionEnrichmentStoring)?
     /// Opens the settings window (review round 3, H16). Before this, the only entry point was a
     /// ⌘, key equivalent on `NSApp.mainMenu` — but AC-01b's own Given is "no window currently

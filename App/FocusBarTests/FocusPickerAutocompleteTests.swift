@@ -172,10 +172,12 @@ struct SuggestionListViewTests {
     /// this suite): measured directly — `buttonStyle(.plain)` does NOT bridge to a discoverable
     /// `NSButton` in this headless host the way `.borderless` does (`findAllButtons` returns zero
     /// here). Restyling purely for testability is a UX tradeoff this fix pass does not have the
-    /// authority to make unilaterally (mirrors `PopoverViewTests.storedDurationActionStartsMatchingFocus`'s
-    /// own honestly-tracked residual for `.borderedProminent`) — so this proves `onSelect` routes
-    /// the exact name when invoked, which is what `body`'s literal `Button(suggestion) { onSelect(suggestion) }`
-    /// closure does, without claiming the render-site tap itself was driven.
+    /// authority to make unilaterally (mirrors the focus picker's `.borderedProminent` start buttons,
+    /// recorded as debt in `sad.md` §11's focus-picker start-button entry — corrected, review round
+    /// 10, R10-F6: this pointed at a residual note in `PopoverViewTests` that round 9 removed) — so
+    /// this proves `onSelect` routes the exact name when invoked, which is what `body`'s literal
+    /// `Button(suggestion) { onSelect(suggestion) }` closure does, without claiming the render-site
+    /// tap itself was driven.
     @Test("SuggestionListView's per-row action routes back the EXACT name for that row, not a shared/hardcoded one")
     func actionRoutesTheExactNameForEachRow() {
         let names = ["deep work", "design review", "deploy"]
