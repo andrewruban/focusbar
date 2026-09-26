@@ -260,11 +260,17 @@ struct NotificationManagerTests {
         // downgrade or mask the sut's delivery, and the assertion is emptiness, not a count.
         //
         // THE PREMISE, stated because the barrier rests on it (R7-F8): the control's delivery proves
-        // the sut's Task already ran only because both are main-actor Tasks created in this order from
-        // the same context at the same priority, which the main executor starts FIFO, and both run
-        // the same pipeline (`handleLiveCompletion`'s two awaits against a fake that never suspends).
-        // `NotificationManager`'s own `observationGeneration` doc declines to rely on start order
-        // for PRODUCTION correctness; a test may rely on it only where it says so. The carve-out
+        // the sut's Task already ran if both run the same pipeline without ever leaving the main
+        // actor (`handleLiveCompletion`'s two awaits against a fake that never suspends). That both
+        // are main-actor Tasks created in this order, at the same priority, which the main executor
+        // starts FIFO, is SUFFICIENT — not shown necessary (corrected, review round 18, R18-Q1: this
+        // said "only because" of that order). The one barrier in this bundle that was run reordered,
+        // and replaced by a single `Task.yield()`, still caught its mutant both ways, because the
+        // wait's own suspension lets every queued main-actor Task run
+        // (`NotificationManagerStalenessTests.secondManualStartDuringAHeldPermissionRequestDoesNotRequestAgain`,
+        // review round 17); this barrier was not run that way. `NotificationManager`'s own
+        // `observationGeneration` doc declines to rely on start order for PRODUCTION correctness; a
+        // test may rely on it only where it says so. The carve-out
         // itself is pinned with no barrier by `observationPlanNeverDeliversForACommand` below (review
         // round 9, R9-F7).
         sut.observe(state, nil, .command)
@@ -359,11 +365,14 @@ struct NotificationManagerTests {
         // assertion being able to hide behind it.
         //
         // PREMISE (stated in review round 7, R7-F8 — round 6 wrote "proves" without it): the
-        // control's request proves the sut's Task has already run only because both are main-actor
-        // Tasks created in this order from the same context at the same priority, which the main
-        // executor starts FIFO, and a regressed sut would take the same path to the request the
-        // control does. `NotificationManager`'s `observationGeneration` doc declines to rely on that
-        // start order for production correctness; this test relies on it deliberately, and says so.
+        // control's request proves the sut's Task has already run if a regressed sut would take the
+        // same main-actor path to the request the control does. That both are main-actor Tasks
+        // created in this order from the same context at the same priority, which the main executor
+        // starts FIFO, is sufficient — not shown necessary (corrected, review round 18, R18-Q1: this
+        // said "only because"; see `observeIgnoresCommandOrigin`'s premise for the run that showed a
+        // barrier resting on the wait instead). `NotificationManager`'s
+        // `observationGeneration` doc declines to rely on that start order for production
+        // correctness; this test relies on it deliberately, and says so.
         let controlFake = FakeUserNotificationCentering()
         let controlSut = NotificationManager(center: controlFake)
         controlSut.observe(.focus(remaining: .seconds(1500)), nil, .command)

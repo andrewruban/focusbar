@@ -127,8 +127,10 @@ struct SoundPlayerTests {
         // first attempt at this barrier flipped `saveSoundMuted(false)` while the muted observe's
         // own async mute-read was still in flight, so it read `false` and the sound played twice.
         // Two independent players share no state, and the control sounding proves the muted one's
-        // Task already ran, because both are main-actor Tasks started FIFO over a pipeline that
-        // never leaves the main actor — both stores are `MainActorSoundMuteStoring`. Corrected
+        // Task already ran. PREMISE (labelled in review round 18, R18-N2 — this stated it as fact):
+        // the pipeline never leaves the main actor — both stores are `MainActorSoundMuteStoring` —
+        // and both are main-actor Tasks started FIFO, which is sufficient, not shown necessary (see
+        // `NotificationManagerTests.observeIgnoresCommandOrigin`'s premise). Corrected
         // (review round 8, R8-F7): each used to get its own `FakeSoundMuteStoring`, an `actor`, and
         // two Tasks hopping to two different actors can return in either order.
         let controlPlayer = SpySystemSoundPlaying()
@@ -169,9 +171,10 @@ struct SoundPlayerTests {
         //
         // Now the sut gets only the `.command` event and a separate player —
         // `mutedSilencesSound`'s pattern — takes a `.timer` event as the barrier. Same premise as
-        // `NotificationManagerTests.observeIgnoresCommandOrigin` states: both are main-actor Tasks
-        // created in this order and started FIFO, over a pipeline that never leaves the main actor.
-        // That last part holds only because both players use `MainActorSoundMuteStoring` (review
+        // `NotificationManagerTests.observeIgnoresCommandOrigin` states: a pipeline that never leaves
+        // the main actor, with FIFO start order of the two main-actor Tasks sufficient but not shown
+        // necessary (review round 18, R18-Q1).
+        // The main-actor part holds only because both players use `MainActorSoundMuteStoring` (review
         // round 8, R8-F7): round 7 gave each its own `FakeSoundMuteStoring`, an `actor`, so each
         // Task hopped to a different actor inside `playIfNotMuted` and could return in either order.
         // The carve-out itself is pinned with no barrier by `soundToPlayIsNilForEveryCommand` below,

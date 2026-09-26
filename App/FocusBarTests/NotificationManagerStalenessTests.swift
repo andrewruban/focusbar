@@ -78,9 +78,12 @@ final class AddHoldingNotificationCentering: UserNotificationCentering {
 /// R16-T1). It is derived from the stored continuations, not a separate counter, so a request is
 /// only counted once it is really held.
 ///
-/// Keep it `@MainActor` (review round 17, R17-Q1): that test relies on a request being stored
-/// before the requesting `Task` first suspends, which holds only while this fake runs on the
-/// caller's actor.
+/// Keep its methods main-actor isolated (review round 17, R17-Q1; corrected round 18, R18-Q2): that
+/// test relies on a request being stored before the requesting `Task` first suspends, which holds
+/// only while this fake runs on the caller's actor. The lever is `UserNotificationCentering`'s own
+/// `@MainActor`, which this conformance inherits — so removing the attribute here alone should change
+/// nothing, while removing the protocol's, or marking a witness `nonisolated`, would (reasoned from
+/// Swift's conformance isolation inference, not run).
 @MainActor
 final class PermissionHoldingNotificationCentering: UserNotificationCentering {
     private var heldPermissionRequests: [CheckedContinuation<Void, Never>] = []
@@ -643,10 +646,12 @@ struct NotificationManagerStalenessTests {
     /// sleep.
     ///
     /// PREMISE: the second start's path to its held request never leaves the main actor.
-    /// `requestPermissionIfNeeded` is a same-actor call and `PermissionHoldingNotificationCentering`
-    /// is `@MainActor`, so the request is stored before that `Task` first suspends. A fake moved off
-    /// the main actor would let the barrier's post land first, and the count be read while the
-    /// second request is still on its way.
+    /// `requestPermissionIfNeeded` is a same-actor call and the fake's `requestAuthorization` is
+    /// main-actor isolated — through `UserNotificationCentering`, which is itself `@MainActor` — so
+    /// the request is stored before that `Task` first suspends. If that isolation changed (the
+    /// protocol's `@MainActor` removed, or the witness marked `nonisolated`), the second request and
+    /// the barrier's post could race, and the count could be read before the second request lands —
+    /// reasoned, not run (review round 18, R18-Q2: this said "would").
     @Test("a second manual focus start while the first permission request is in flight does not request again (AC-10, R16-T1)")
     func secondManualStartDuringAHeldPermissionRequestDoesNotRequestAgain() async throws {
         let fake = PermissionHoldingNotificationCentering()

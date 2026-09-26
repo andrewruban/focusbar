@@ -7,6 +7,11 @@ import FocusCore
 /// app-layer protocol (ADR-0003), not a `FocusCore` port: `TimerEngine` never consults
 /// notifications. Exists so a test can inject a fake center instead of the real system one, which
 /// has no usable public initializer and would pop a real permission dialog under test.
+///
+/// `@MainActor` is load-bearing for tests, not only for production: several barrier tests assume a
+/// fake's calls run on the caller's actor without hopping (review round 18, R18-Q2 — see
+/// `NotificationManagerStalenessTests.secondManualStartDuringAHeldPermissionRequestDoesNotRequestAgain`'s
+/// PREMISE). Removing it, or marking a conformer's witness `nonisolated`, can make them racy.
 @MainActor
 protocol UserNotificationCentering: AnyObject {
     func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool
@@ -49,7 +54,10 @@ final class NotificationManager: NSObject {
     /// when it returns (see `requestPermissionIfNeeded`) — AC-10: "the app never asks again through
     /// its own prompting", however many times a later focus starts and finds it still declined. Held
     /// whether the request is granted, declined or throws (review round 17, R17-T1: the three cases
-    /// of `requestPermissionIfNeededIsOneShot`).
+    /// of `requestPermissionIfNeededIsOneShot`). Per launch, not per install: it is instance state,
+    /// so a relaunch's first manual focus start requests again, and that AC-10 still holds across
+    /// launches rests on macOS not re-showing its prompt once it has been answered — reasoned, never
+    /// run against the real app (review round 18).
     private var hasRequestedPermission = false
 
     /// Weak: the controller owns the app's lifetime, never the other way around. Set by the

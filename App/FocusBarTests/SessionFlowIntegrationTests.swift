@@ -289,9 +289,9 @@ struct SessionFlowIntegrationTests {
     ///
     /// Barrier: after the command, the break runs out on a `tick()` — a `.timer` boundary that
     /// must notify. Its delivery proves the command's observer Tasks already ran, on the premise
-    /// `observeIgnoresCommandOrigin` states (main-actor Tasks from one context start FIFO, and the
-    /// fakes never suspend off the main actor); a leaked delivery would therefore already be in the
-    /// list. The player's Task for the break's boundary is enqueued in that same fan-out right behind
+    /// `observeIgnoresCommandOrigin` states (the fakes never suspend off the main actor; FIFO start
+    /// order is sufficient, not shown necessary — review round 18, R18-Q1); a leaked delivery would
+    /// therefore already be in the list. The player's Task for the break's boundary is enqueued in that same fan-out right behind
     /// the notifier's, so one further drained main-actor Task puts its play in the list too.
     @Test(
         "Finish / Convert to Break after an overtime notification deliver no notification or sound of their own — only the next timer boundary does (AC-07/AC-11, review round 8 R8-F4, round 9 R9-F4)",
