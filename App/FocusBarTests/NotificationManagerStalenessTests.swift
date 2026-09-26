@@ -74,12 +74,40 @@ final class AddHoldingNotificationCentering: UserNotificationCentering {
     }
 }
 
+/// Holds every `requestAuthorization(options:)` suspended until `releaseHeldPermissionRequest()` —
+/// so a test can look at the staleness token while a manual focus start's `observe` `Task` is inside
+/// its permission request (review round 15, R15-T1). Authorization status and `add(_:)` resolve
+/// immediately, so a live completion arms its token as usual. `heldPermissionRequestCount` lets a
+/// test REQUIRE that the request is held, rather than assume it from a sleep.
+@MainActor
+final class PermissionHoldingNotificationCentering: UserNotificationCentering {
+    private var heldPermissionRequests: [CheckedContinuation<Void, Never>] = []
+    private(set) var addedRequests: [UNNotificationRequest] = []
+    var heldPermissionRequestCount: Int { heldPermissionRequests.count }
+
+    func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool {
+        await withCheckedContinuation { heldPermissionRequests.append($0) }
+        return true
+    }
+    func currentAuthorizationStatus() async -> UNAuthorizationStatus { .authorized }
+    func add(_ request: UNNotificationRequest) async throws { addedRequests.append(request) }
+    func setNotificationCategories(_ categories: Set<UNNotificationCategory>) {}
+    func setDelegate(_ delegate: (any UNUserNotificationCenterDelegate)?) {}
+
+    /// Resumes the oldest held `requestAuthorization(options:)`.
+    func releaseHeldPermissionRequest() {
+        guard !heldPermissionRequests.isEmpty else { return }
+        heldPermissionRequests.removeFirst().resume()
+    }
+}
+
 /// T5 (AC-07b, AC-09): the auto-start-chained informational branch, and the stale-action no-op.
 ///
 /// `.timeLimit` (review round 9, R9-F5's sweep): `OrderControllableNotificationCentering` holds
 /// `currentAuthorizationStatus()` calls on continuations only `releaseOldest()` resumes, and
 /// `AddHoldingNotificationCentering` (review round 14) holds `add(_:)` calls the same way until
-/// `releaseHeldAdd()`, so a regression that changes how many checks or posts a case makes, or
+/// `releaseHeldAdd()`, and `PermissionHoldingNotificationCentering` (review round 15) holds
+/// `requestAuthorization(options:)` until `releaseHeldPermissionRequest()`, so a regression that changes how many checks or posts a case makes, or
 /// when, can strand one — and Swift Testing applies no default limit.
 @MainActor
 @Suite("NotificationManager — staleness + informational branch (T5)", .timeLimit(.minutes(1)))
@@ -518,5 +546,32 @@ struct NotificationManagerStalenessTests {
             sut.currentActionableNotificationID == nil,
             "a transition observed during the add must leave no token armed — got \(String(describing: sut.currentActionableNotificationID)), the superseded notification's id"
         )
+    }
+
+    /// `run(_:generation:)` clears the token BEFORE awaiting the permission request, not after it
+    /// (review round 15, R15-T1 — the same "which suspension" rule as R13-T1 and R14-T2, at the
+    /// `await` in `run` itself). A manual focus start supersedes the notification that is armed. In
+    /// production, `requestAuthorization` is an XPC call on the first manual start. If the clear
+    /// waited for it, a stale tap arriving during that call would still match the armed token. No
+    /// fake held the permission request, so with the clear moved below that `await` (mutation
+    /// NM-clearAfterPermission) the full bundle passed.
+    @Test("a manual focus start clears the token before its permission request, not after it (AC-09/AC-10, R15-T1)")
+    func tokenIsClearedWhileThePermissionRequestIsHeld() async throws {
+        let fake = PermissionHoldingNotificationCentering()
+        let sut = NotificationManager(center: fake)
+
+        sut.observe(.awaitingNext(next: .shortBreak), nil, .timer)
+        let armed = await eventually { sut.currentActionableNotificationID != nil }
+        try #require(armed, "sanity: the live completion arms a token")
+
+        sut.observe(.focus(remaining: .seconds(1500)), nil, .command) // a manual focus start
+        let held = await eventually { fake.heldPermissionRequestCount == 1 }
+        try #require(held, "sanity: the focus start's observe Task must be held inside its permission request, or this test proves nothing")
+
+        #expect(
+            sut.currentActionableNotificationID == nil,
+            "the superseded token must already be cleared while the permission request is in flight — got \(String(describing: sut.currentActionableNotificationID))"
+        )
+        fake.releaseHeldPermissionRequest()
     }
 }

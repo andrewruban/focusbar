@@ -220,6 +220,10 @@ final class NotificationManager: NSObject {
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.newestStartedObservationGeneration = max(self.newestStartedObservationGeneration, generation)
+            // Cleared BEFORE the permission request's `await`, never after it (review round 15,
+            // R15-T1). That request is an XPC call at a manual focus start; a clear waiting behind it
+            // leaves the superseded token armed for the whole call
+            // (`tokenIsClearedWhileThePermissionRequestIsHeld`).
             self.clearStaleTokenIfCurrent(generation: generation)
             if plan.requestsPermission {
                 await self.requestPermissionIfNeeded()
