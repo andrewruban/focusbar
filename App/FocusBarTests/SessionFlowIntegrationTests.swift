@@ -737,14 +737,20 @@ struct SessionFlowIntegrationTests {
 
     // MARK: AC-10 — declined notification permission never blocks sound/note-eligibility
 
-    @Test("a DENIED notification permission never blocks the sound player or note-prompt eligibility — only the notification itself is skipped (AC-10)")
+    /// AC-10: "sound, the note prompt, and focus intent continue to work exactly as if permission had
+    /// never been requested". Review round 18 (R18-S1): this test used to stub only a `.denied`
+    /// STATUS while its permission request still granted, never asserted the focus intent (the title
+    /// it starts with) at all, and waited with fixed sleeps. It now declines the request itself — the
+    /// AC's own Given — requires the recorded session to carry its intent, and waits boundedly.
+    @Test("a DECLINED notification permission never blocks the sound player, note-prompt eligibility or focus intent — only the notification itself is skipped (AC-10)")
     func deniedPermissionNeverBlocksSoundOrNoteEligibility() async throws {
         let clock = TestClock()
         let controller = SessionController(clock: clock)
         let store = SpySessionStoring()
         let coordinator = SessionPersistenceCoordinator(store: store)
         let fakeCenter = FakeUserNotificationCentering()
-        fakeCenter.stubbedAuthorizationStatus = .denied
+        fakeCenter.stubbedRequestAuthorizationResult = false // the Engineer declines the prompt …
+        fakeCenter.stubbedAuthorizationStatus = .denied // … which is what every later check then reads
         let notifier = NotificationManager(center: fakeCenter)
         notifier.controller = controller
         let soundSpy = SpySystemSoundPlaying()
@@ -755,16 +761,26 @@ struct SessionFlowIntegrationTests {
         coordinator.attach(to: controller)
 
         controller.start(focusDuration: .seconds(1), title: "deep work")
+        let asked = await eventually { fakeCenter.requestAuthorizationCallCount == 1 }
+        try #require(asked, "sanity: the manual focus start asks for permission, which the Engineer declines")
         clock.advance(by: .seconds(1))
         controller.tick() // live completion; overtime on by MVP defaults
-        try await Task.sleep(for: .milliseconds(30))
+        let sounded = await eventually { soundSpy.playCount == 1 }
+        let checked = await eventually { fakeCenter.currentAuthorizationStatusCallCount == 1 }
+        try #require(checked, "sanity: the live completion's delivery has read the authorization status")
 
         #expect(fakeCenter.addedRequests.isEmpty, "sanity: permission is declined, so no notification is delivered")
-        #expect(soundSpy.playCount == 1, "AC-10: sound continues working normally despite declined permission")
+        #expect(sounded, "AC-10: sound continues working normally despite declined permission — played \(soundSpy.playCount) times")
 
         controller.finishOvertime()
-        try await Task.sleep(for: .milliseconds(30))
-        #expect(await store.recordedSessions.count == 1, "AC-10: the completed focus is still recorded normally, eligible for the note prompt")
+        let recorded = await eventually { await store.recordedSessions.count == 1 }
+        try #require(recorded, "AC-10: the completed focus is still recorded normally, eligible for the note prompt")
+        let session = await store.recordedSessions[0].0
+        #expect(
+            session.title == "deep work",
+            "AC-10: the focus intent survives a declined permission exactly as if it had never been requested — got \(String(describing: session.title))"
+        )
+        #expect(fakeCenter.requestAuthorizationCallCount == 1, "AC-10: the Engineer is not asked again after declining")
     }
 }
 
