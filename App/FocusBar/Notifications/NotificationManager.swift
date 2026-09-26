@@ -278,8 +278,12 @@ final class NotificationManager: NSObject {
         let isCurrent = (generation == nil || generation == currentObservationGeneration)
             && transitionFanOut?.hasTransitionAwaitingFanOut != true
 
-        // A superseded notification delivers INFORMATIONAL copy, not dead buttons (review round 5,
-        // R5-F12 — round 4 carried this as an undecided note).
+        // A notification found superseded when `isCurrent` is read above delivers INFORMATIONAL
+        // copy, not dead buttons (review round 5, R5-F12 — round 4 carried this as an undecided
+        // note). One superseded LATER, while `center.add` below is in flight, was current when read,
+        // so it is posted with its buttons; the transition's own clear leaves no token for them to
+        // match, and a tap on them is a no-op (review round 15, R15-S1:
+        // `transitionDuringTheAddLeavesNoStaleToken` asserts both the posted category and the token).
         //
         // The staleness token below is only armed when current, so an action button on a
         // superseded notification is guaranteed to be rejected by `handleTappedAction`. Shipping a
@@ -300,7 +304,9 @@ final class NotificationManager: NSObject {
         // re-read across that suspension: a transition observed while the post is in flight is
         // handled by its own `observe` Task's clear, which only works if the arm has already
         // happened. Armed after the add, the stale answer would overwrite that clear and leave the
-        // superseded notification's id armed (`transitionDuringTheAddLeavesNoStaleToken`).
+        // superseded notification's id armed. `transitionDuringTheAddLeavesNoStaleToken` requires the
+        // token armed while the add is held, so it fails an arm moved after the add at that require,
+        // whether or not `isCurrent` is re-read there (review round 15, R15-O2).
         if isActionable, isCurrent {
             currentActionableNotificationID = request.identifier
         }

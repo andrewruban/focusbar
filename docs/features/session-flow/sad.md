@@ -419,7 +419,11 @@ check could not have been what rejected it), and the delivery test requires that
 finished when A was delivered (so no newer `observe` had run, and the generation check could not
 have downgraded it). The token is armed before the notification is posted, not after, so a
 transition observed while the post is in flight clears it (review round 14, R14-T2:
-`NotificationManagerStalenessTests.transitionDuringTheAddLeavesNoStaleToken`). The invariants this
+`NotificationManagerStalenessTests.transitionDuringTheAddLeavesNoStaleToken`). That notification
+was current when checked, so it is posted with its buttons; with its token cleared, their tap is a
+no-op (review round 15, R15-S1, asserted by the same test). Likewise, a manual focus start clears
+the token before its permission request, not after that call returns (review round 15, R15-T1:
+`NotificationManagerStalenessTests.tokenIsClearedWhileThePermissionRequestIsHeld`). The invariants this
 rests on also have tests: `currentTapWorksWhileTheStoreIsFailing` shows the gate reopens whatever a
 write's outcome, and `tapOnACompletionFannedOutBehindLaterCommandsIsANoOp` shows the fan-out
 generation is captured when the transition happens (R12-F1/F2).

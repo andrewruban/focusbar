@@ -44,19 +44,14 @@ final class StubTransitionFanOut: TransitionFanOutTracking {
 /// Holds every `add(_:)` suspended until `releaseHeldAdd()` — so a transition can be observed while
 /// a delivery is inside its post to the notification center (review round 14, R14-T2). Authorization
 /// always resolves immediately. `heldAddCount` lets a test REQUIRE that the delivery reached `add`,
-/// rather than assume it from a sleep; `permissionRequestCount` lets it require that a manual focus
-/// start's `observe` `Task` has run (it requests permission right after its clear).
+/// rather than assume it from a sleep.
 @MainActor
 final class AddHoldingNotificationCentering: UserNotificationCentering {
     private var heldAdds: [CheckedContinuation<Void, Never>] = []
     private(set) var addedRequests: [UNNotificationRequest] = []
-    private(set) var permissionRequestCount = 0
     var heldAddCount: Int { heldAdds.count }
 
-    func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool {
-        permissionRequestCount += 1
-        return true
-    }
+    func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool { true }
     func currentAuthorizationStatus() async -> UNAuthorizationStatus { .authorized }
 
     func add(_ request: UNNotificationRequest) async throws {
@@ -435,7 +430,9 @@ struct NotificationManagerStalenessTests {
     /// `observe` still delivers an actionable notification whose action is guaranteed to no-op …
     /// decide explicitly and record the choice" — and the decision was never made.
     ///
-    /// It is made here: a superseded generation delivers INFORMATIONAL copy with no action buttons.
+    /// It is made here: a generation already superseded when `handleLiveCompletion` reads `isCurrent`
+    /// delivers INFORMATIONAL copy with no action buttons. (One superseded later, while the post is in
+    /// flight, keeps its buttons with no token behind them — `transitionDuringTheAddLeavesNoStaleToken`.)
     /// Delivering buttons that `handleTappedAction` is guaranteed to reject is a worse outcome than
     /// AC-07b's own already-chained case, which this now matches — there, too, there is nothing left
     /// for the Engineer to start, and the notification says so rather than offering a dead control.
