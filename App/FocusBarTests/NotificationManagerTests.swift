@@ -10,6 +10,9 @@ import FocusCore
 final class FakeUserNotificationCentering: UserNotificationCentering {
     var stubbedAuthorizationStatus: UNAuthorizationStatus = .authorized
     var stubbedRequestAuthorizationResult = true
+    /// Thrown by `requestAuthorization(options:)` after it is counted, when set — so a test can drive
+    /// the request's failure branch, not only its two answers (review round 17, R17-T1).
+    var stubbedRequestAuthorizationError: (any Error)?
     private(set) var requestAuthorizationCallCount = 0
     private(set) var lastRequestedOptions: UNAuthorizationOptions?
     private(set) var addedRequests: [UNNotificationRequest] = []
@@ -20,6 +23,7 @@ final class FakeUserNotificationCentering: UserNotificationCentering {
     func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool {
         requestAuthorizationCallCount += 1
         lastRequestedOptions = options
+        if let stubbedRequestAuthorizationError { throw stubbedRequestAuthorizationError }
         return stubbedRequestAuthorizationResult
     }
 
@@ -46,16 +50,37 @@ final class FakeUserNotificationCentering: UserNotificationCentering {
 @Suite("NotificationManager — delivery + permission (T4)")
 struct NotificationManagerTests {
 
-    @Test("requestPermissionIfNeeded requests authorization exactly once, even across repeated calls (AC-10: lazy, first-use only)")
-    func requestPermissionIfNeededIsOneShot() async {
+    /// How the one permission request is answered. AC-10's Given is the Engineer DECLINING it, yet
+    /// until review round 17 (R17-T1) every fake granted: resetting the one-shot after a decline
+    /// (mutation REQ-reaskOnDecline) or after a thrown request (REQ-reaskOnThrow) left the full bundle
+    /// green.
+    enum PermissionAnswer: String, CaseIterable, Sendable {
+        case granted, declined, throwing
+    }
+
+    struct PermissionRequestFailed: Error {}
+
+    @Test(
+        "requestPermissionIfNeeded requests authorization exactly once, even across repeated calls, however the request is answered (AC-10: lazy, first-use only, never asked again after a decline)",
+        arguments: PermissionAnswer.allCases
+    )
+    func requestPermissionIfNeededIsOneShot(answer: PermissionAnswer) async {
         let fake = FakeUserNotificationCentering()
+        switch answer {
+        case .granted: fake.stubbedRequestAuthorizationResult = true
+        case .declined: fake.stubbedRequestAuthorizationResult = false
+        case .throwing: fake.stubbedRequestAuthorizationError = PermissionRequestFailed()
+        }
         let sut = NotificationManager(center: fake)
 
         await sut.requestPermissionIfNeeded()
         await sut.requestPermissionIfNeeded()
         await sut.requestPermissionIfNeeded()
 
-        #expect(fake.requestAuthorizationCallCount == 1)
+        #expect(
+            fake.requestAuthorizationCallCount == 1,
+            "a \(answer.rawValue) request must still spend the one-shot — the app asked \(fake.requestAuthorizationCallCount) times"
+        )
     }
 
     @Test("requestPermissionIfNeeded requests ONLY .alert — the app never lets a delivered notification carry its own sound (AC-11, review F11)")
