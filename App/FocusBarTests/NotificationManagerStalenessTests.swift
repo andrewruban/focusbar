@@ -522,26 +522,45 @@ struct NotificationManagerStalenessTests {
     /// clear of a transition observed while the post was in flight and leaving the superseded
     /// notification's id armed. No other fake suspends inside `add`, so with the arm moved below it
     /// (mutation NM-armAfterAdd) the full bundle passed.
+    ///
+    /// Driven through `observe(… .timer)` with a real generation (review round 15, R15-O1), the path
+    /// production takes, not a direct nil-generation `handleLiveCompletion` call. The token is
+    /// REQUIRED armed while the add is held (R15-O2), so the test stands on its own and pins the
+    /// arm-before-add order literally, as the arm site's "never after it" does. That require is
+    /// also why the test fails when the arm is moved after the add, even with `isCurrent` re-read
+    /// there.
+    ///
+    /// The notification it posts keeps its buttons (R15-S1): `isCurrent` was true when read, so
+    /// nothing downgraded it. The transition's cleared token is what makes a tap on them a no-op,
+    /// which is the residual the R5-F12 downgrade cannot reach.
     @Test("a transition observed while the delivery is inside center.add leaves no stale token armed (AC-09, R14-T2)")
     func transitionDuringTheAddLeavesNoStaleToken() async throws {
         let fake = AddHoldingNotificationCentering()
         let sut = NotificationManager(center: fake)
 
-        let delivery = Task { await sut.handleLiveCompletion(resultingState: .awaitingNext(next: .shortBreak)) }
+        sut.observe(.awaitingNext(next: .shortBreak), nil, .timer) // a live completion
         let held = await eventually { fake.heldAddCount == 1 }
         try #require(held, "sanity: the delivery must be held inside center.add, or this test proves nothing")
+        try #require(
+            sut.currentActionableNotificationID != nil,
+            "the token must be armed BEFORE center.add, while the post is still in flight — it is not armed yet"
+        )
 
-        // The Engineer starts a new focus while the post is in flight. Its `observe` `Task` clears the
-        // token and then requests permission (AC-10, a manual focus start), so the request below
-        // proves the clear has run BEFORE the add is released — a clear landing after a late arm
-        // would hide exactly the regression this test exists for.
+        // The Engineer starts a new focus while the post is in flight. The token was required armed
+        // above, so its going nil proves the focus start's `observe` `Task` has run its clear BEFORE
+        // the add is released — a clear landing after a late arm would hide exactly the regression
+        // this test exists for.
         sut.observe(.focus(remaining: .seconds(1500)), nil, .command)
-        let cleared = await eventually { fake.permissionRequestCount == 1 }
+        let cleared = await eventually { sut.currentActionableNotificationID == nil }
         try #require(cleared, "sanity: the focus start's observe Task must have run its clear before the add is released")
         fake.releaseHeldAdd()
-        await delivery.value
+        let posted = await eventually { fake.addedRequests.count == 1 }
+        let request = try #require(fake.addedRequests.first, "sanity: the completion is still posted (posted: \(posted))")
 
-        #expect(fake.addedRequests.count == 1, "sanity: the completion is still posted")
+        #expect(
+            request.content.categoryIdentifier == "session-flow.awaitingBreak",
+            "current when isCurrent was read, the notification is posted with its buttons — got '\(request.content.categoryIdentifier)'"
+        )
         #expect(
             sut.currentActionableNotificationID == nil,
             "a transition observed during the add must leave no token armed — got \(String(describing: sut.currentActionableNotificationID)), the superseded notification's id"
