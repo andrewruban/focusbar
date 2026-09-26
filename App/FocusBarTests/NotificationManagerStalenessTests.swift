@@ -102,8 +102,9 @@ final class PermissionHoldingNotificationCentering: UserNotificationCentering {
 /// `currentAuthorizationStatus()` calls on continuations only `releaseOldest()` resumes, and
 /// `AddHoldingNotificationCentering` (review round 14) holds `add(_:)` calls the same way until
 /// `releaseHeldAdd()`, and `PermissionHoldingNotificationCentering` (review round 15) holds
-/// `requestAuthorization(options:)` until `releaseHeldPermissionRequest()`, so a regression that changes how many checks or posts a case makes, or
-/// when, can strand one — and Swift Testing applies no default limit.
+/// `requestAuthorization(options:)` until `releaseHeldPermissionRequest()`, so a regression that
+/// changes how many checks, posts or permission requests a case makes, or when, can strand one —
+/// and Swift Testing applies no default limit.
 @MainActor
 @Suite("NotificationManager — staleness + informational branch (T5)", .timeLimit(.minutes(1)))
 struct NotificationManagerStalenessTests {
@@ -436,7 +437,7 @@ struct NotificationManagerStalenessTests {
     /// Delivering buttons that `handleTappedAction` is guaranteed to reject is a worse outcome than
     /// AC-07b's own already-chained case, which this now matches — there, too, there is nothing left
     /// for the Engineer to start, and the notification says so rather than offering a dead control.
-    @Test("a completion whose generation has been superseded delivers an INFORMATIONAL notification, never buttons guaranteed to no-op (AC-07/AC-09)")
+    @Test("a completion already superseded when its delivery reads isCurrent delivers an INFORMATIONAL notification, never buttons guaranteed to no-op (AC-07/AC-09)")
     func supersededGenerationDeliversInformationalOnly() async throws {
         let fake = FakeUserNotificationCentering()
         fake.stubbedAuthorizationStatus = .authorized
@@ -529,7 +530,9 @@ struct NotificationManagerStalenessTests {
     ///
     /// The notification it posts keeps its buttons (R15-S1): `isCurrent` was true when read, so
     /// nothing downgraded it. The transition's cleared token is what makes a tap on them a no-op,
-    /// which is the residual the R5-F12 downgrade cannot reach.
+    /// which is the residual the R5-F12 downgrade cannot reach — so the test taps the posted button
+    /// and requires the controller unchanged (review round 16, R16-S2; with `handleTappedAction`'s
+    /// id check removed, mutation TAP-idGate, that tap starts a break and this test fails).
     @Test("a transition observed while the delivery is inside center.add leaves no stale token armed (AC-09, R14-T2)")
     func transitionDuringTheAddLeavesNoStaleToken() async throws {
         // The controller is parked in `.awaitingNext` so the tap at the end has something to act on:

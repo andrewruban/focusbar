@@ -277,7 +277,8 @@ struct NotificationManagerTests {
 
         // Positive barrier after a negative assertion (review round 5, R5-F10; corrected round 6,
         // R6-F5 — round 5's version was UNFAILABLE). `requestPermissionIfNeeded()` is a one-shot
-        // gated by `hasRequestedPermission`, set before its first `await`. Driving both the chained
+        // gated by `hasRequestedPermission`, set before its first `await` (pinned by
+        // `secondManualStartDuringAHeldPermissionRequestDoesNotRequestAgain`). Driving both the chained
         // (.timer) and manual (.command) arrivals against the SAME `sut` means whichever runs first
         // consumes the one-shot: if the regression this test guards against fires (the chained
         // arrival wrongly requests), the flag is now set, so the manual arrival's own LEGITIMATE

@@ -421,9 +421,13 @@ have downgraded it). The token is armed before the notification is posted, not a
 transition observed while the post is in flight clears it (review round 14, R14-T2:
 `NotificationManagerStalenessTests.transitionDuringTheAddLeavesNoStaleToken`). That notification
 was current when checked, so it is posted with its buttons; with its token cleared, their tap is a
-no-op (review round 15, R15-S1, asserted by the same test). Likewise, a manual focus start clears
-the token before its permission request, not after that call returns (review round 15, R15-T1:
-`NotificationManagerStalenessTests.tokenIsClearedWhileThePermissionRequestIsHeld`). The invariants this
+no-op (review round 15, R15-S1; the same test taps the posted button and requires the controller
+unchanged, review round 16, R16-S2). Likewise, a manual focus start clears the token before its
+permission request, not after that call returns (review round 15, R15-T1:
+`NotificationManagerStalenessTests.tokenIsClearedWhileThePermissionRequestIsHeld`), and the
+permission request's one-shot is spent before that call, so a second manual start while the first
+request is still open does not ask again (review round 16, R16-T1:
+`NotificationManagerStalenessTests.secondManualStartDuringAHeldPermissionRequestDoesNotRequestAgain`). The invariants this
 rests on also have tests: `currentTapWorksWhileTheStoreIsFailing` shows the gate reopens whatever a
 write's outcome, and `tapOnACompletionFannedOutBehindLaterCommandsIsANoOp` shows the fan-out
 generation is captured when the transition happens (R12-F1/F2).

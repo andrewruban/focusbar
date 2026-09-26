@@ -45,8 +45,9 @@ protocol TransitionFanOutTracking: AnyObject {
 @MainActor
 final class NotificationManager: NSObject {
     private let center: any UserNotificationCentering
-    /// True once permission has been requested — AC-10: "the app never asks again through its own
-    /// prompting", however many times a later focus starts and finds it still declined.
+    /// True from the moment permission is first requested — set before that request's `await`, not
+    /// when it returns (see `requestPermissionIfNeeded`) — AC-10: "the app never asks again through
+    /// its own prompting", however many times a later focus starts and finds it still declined.
     private var hasRequestedPermission = false
 
     /// Weak: the controller owns the app's lifetime, never the other way around. Set by the
@@ -202,7 +203,9 @@ final class NotificationManager: NSObject {
         /// AC-10: "requested only at a focus start" — a MANUAL start (`.command`-origin arrival at
         /// `.focus`; a chained/auto-started one is `.timer`-origin and already covered by the manual
         /// start that began its chain). `requestPermissionIfNeeded()` is itself a one-shot no matter
-        /// how many focuses this is set for.
+        /// how many focuses this is set for — spent before its `await`, so even while the first
+        /// request is in flight (review round 16, R16-T1:
+        /// `secondManualStartDuringAHeldPermissionRequestDoesNotRequestAgain`).
         let requestsPermission: Bool
         /// The state to notify about, or `nil`. Only a TIMER-driven transition is a live completion
         /// boundary (AC-07's own carve-out: `finishOvertime`/`convertToBreak` are the Engineer's
@@ -225,8 +228,9 @@ final class NotificationManager: NSObject {
             guard let self else { return }
             self.newestStartedObservationGeneration = max(self.newestStartedObservationGeneration, generation)
             // Cleared BEFORE the permission request's `await`, never after it (review round 15,
-            // R15-T1). That request is an XPC call at a manual focus start; a clear waiting behind it
-            // leaves the superseded token armed for the whole call
+            // R15-T1). That request is an XPC call at the FIRST manual focus start
+            // (`requestPermissionIfNeeded` returns without suspending after that); a clear waiting
+            // behind it leaves the superseded token armed for the whole call
             // (`tokenIsClearedWhileThePermissionRequestIsHeld`).
             self.clearStaleTokenIfCurrent(generation: generation)
             if plan.requestsPermission {
@@ -286,14 +290,16 @@ final class NotificationManager: NSObject {
         // copy, not dead buttons (review round 5, R5-F12 — round 4 carried this as an undecided
         // note). One superseded LATER, while `center.add` below is in flight, was current when read,
         // so it is posted with its buttons; the transition's own clear leaves no token for them to
-        // match, and a tap on them is a no-op (review round 15, R15-S1:
-        // `transitionDuringTheAddLeavesNoStaleToken` asserts both the posted category and the token).
+        // match, and a tap on them is a no-op (review round 15, R15-S1; review round 16, R16-S2:
+        // `transitionDuringTheAddLeavesNoStaleToken` asserts the posted category, the cleared token,
+        // and that tapping the posted button leaves the controller where it was).
         //
         // The staleness token below is only armed when current, so an action button on a
-        // superseded notification is guaranteed to be rejected by `handleTappedAction`. Shipping a
-        // button that cannot do anything is worse than saying plainly that the moment has passed, and
-        // it is the same situation AC-07b already has an answer for: when there is nothing left for
-        // the Engineer to start, the notification is informational. This makes the two agree.
+        // notification found superseded here is guaranteed to be rejected by `handleTappedAction`.
+        // Shipping a button that cannot do anything is worse than saying plainly that the moment has
+        // passed, and it is the same situation AC-07b already has an answer for: when there is
+        // nothing left for the Engineer to start, the notification is informational. This makes the
+        // two agree.
         if isActionable, !isCurrent {
             request = Self.informationalRequest(like: request)
             isActionable = false
