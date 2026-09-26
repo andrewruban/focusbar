@@ -532,8 +532,23 @@ struct NotificationManagerStalenessTests {
     /// which is the residual the R5-F12 downgrade cannot reach.
     @Test("a transition observed while the delivery is inside center.add leaves no stale token armed (AC-09, R14-T2)")
     func transitionDuringTheAddLeavesNoStaleToken() async throws {
+        // The controller is parked in `.awaitingNext` so the tap at the end has something to act on:
+        // a `startNext()` dispatched from it would visibly start a break.
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        controller.applyCommittedSettings(
+            AppSettings(
+                focusDuration: .seconds(1), shortBreakDuration: .seconds(300), longBreakDuration: .seconds(900),
+                focusesBeforeLongBreak: 4, overtimeEnabled: false, autoStartEnabled: false
+            ),
+            isLaunchSeed: true
+        )
+        controller.start(focusDuration: .seconds(1), title: nil)
+        clock.advance(by: .seconds(1))
+        controller.tick() // -> .awaitingNext(next: .shortBreak)
         let fake = AddHoldingNotificationCentering()
         let sut = NotificationManager(center: fake)
+        sut.controller = controller
 
         sut.observe(.awaitingNext(next: .shortBreak), nil, .timer) // a live completion
         let held = await eventually { fake.heldAddCount == 1 }
@@ -552,7 +567,8 @@ struct NotificationManagerStalenessTests {
         try #require(cleared, "sanity: the focus start's observe Task must have run its clear before the add is released")
         fake.releaseHeldAdd()
         let posted = await eventually { fake.addedRequests.count == 1 }
-        let request = try #require(fake.addedRequests.first, "sanity: the completion is still posted (posted: \(posted))")
+        try #require(posted, "sanity: the completion is still posted once the add is released")
+        let request = fake.addedRequests[0]
 
         #expect(
             request.content.categoryIdentifier == "session-flow.awaitingBreak",
@@ -561,6 +577,13 @@ struct NotificationManagerStalenessTests {
         #expect(
             sut.currentActionableNotificationID == nil,
             "a transition observed during the add must leave no token armed — got \(String(describing: sut.currentActionableNotificationID)), the superseded notification's id"
+        )
+
+        // The Engineer taps the button the posted notification carries.
+        sut.handleTappedAction(notificationID: request.identifier, actionIdentifier: NotificationManager.startNextActionIdentifier)
+        #expect(
+            controller.state == .awaitingNext(next: .shortBreak),
+            "a tap on the buttons of a notification superseded during its add must be a no-op — got \(controller.state)"
         )
     }
 
