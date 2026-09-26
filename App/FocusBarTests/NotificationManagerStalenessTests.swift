@@ -590,4 +590,38 @@ struct NotificationManagerStalenessTests {
         )
         fake.releaseHeldPermissionRequest()
     }
+
+    /// `requestPermissionIfNeeded()` sets its one-shot flag BEFORE awaiting the permission request,
+    /// not after it (review round 16, R16-T1 — the "which suspension" rule once more, at a write
+    /// inside the awaited callee rather than in `run`). The request stays open while the system
+    /// prompt is unanswered; the Engineer can cancel and start another focus from the popover in that
+    /// time. `requestPermissionIfNeededIsOneShot` calls one after another against a fake that never
+    /// suspends, so with the flag moved below that `await` (mutation AW3-flagAfterAwait) the full
+    /// bundle passed and the second start asked again.
+    ///
+    /// The barrier is positive, not a wait for nothing to happen: the live completion observed last
+    /// has its `observe` `Task` spawned after the second start's, and main-actor `Task`s spawned from
+    /// one context start in order, so by the time its post lands the second start has already either
+    /// returned from the one-shot or appended a second held request.
+    @Test("a second manual focus start while the first permission request is in flight does not request again (AC-10, R16-T1)")
+    func secondManualStartDuringAHeldPermissionRequestDoesNotRequestAgain() async throws {
+        let fake = PermissionHoldingNotificationCentering()
+        let sut = NotificationManager(center: fake)
+        defer { while fake.heldPermissionRequestCount > 0 { fake.releaseHeldPermissionRequest() } }
+
+        sut.observe(.focus(remaining: .seconds(1500)), nil, .command) // the first manual focus start
+        let held = await eventually { fake.heldPermissionRequestCount == 1 }
+        try #require(held, "sanity: the first focus start must be held inside its permission request, or this test proves nothing")
+
+        sut.observe(.idle, nil, .command) // the Engineer cancels while the system prompt is up …
+        sut.observe(.focus(remaining: .seconds(1500)), nil, .command) // … and starts again
+        sut.observe(.awaitingNext(next: .shortBreak), nil, .timer) // the barrier
+        let barrier = await eventually { fake.addedRequests.count == 1 }
+        try #require(barrier, "sanity: the barrier completion must be posted, or the second start's Task may not have run yet")
+
+        #expect(
+            fake.heldPermissionRequestCount == 1,
+            "a second manual focus start must not request permission while the first request is still in flight — requested \(fake.heldPermissionRequestCount) times"
+        )
+    }
 }

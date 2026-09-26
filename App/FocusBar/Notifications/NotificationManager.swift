@@ -151,6 +151,10 @@ final class NotificationManager: NSObject {
     /// the app itself no matter how many times permission stays declined.
     func requestPermissionIfNeeded() async {
         guard !hasRequestedPermission else { return }
+        // Set BEFORE the request's `await`, never after it (review round 16, R16-T1). The request
+        // stays open while the system prompt is unanswered, and a second manual focus start in that
+        // time must find the one-shot already spent
+        // (`secondManualStartDuringAHeldPermissionRequestDoesNotRequestAgain`).
         hasRequestedPermission = true
         // `.alert` only (review session-flow F11) — a delivered notification never carries its own
         // sound (AC-11: the app plays it itself, via `SoundPlayer`, independently of delivery), so
