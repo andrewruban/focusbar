@@ -73,7 +73,14 @@ final class AddHoldingNotificationCentering: UserNotificationCentering {
 /// so a test can look at the staleness token while a manual focus start's `observe` `Task` is inside
 /// its permission request (review round 15, R15-T1). Authorization status and `add(_:)` resolve
 /// immediately, so a live completion arms its token as usual. `heldPermissionRequestCount` lets a
-/// test REQUIRE that the request is held, rather than assume it from a sleep.
+/// test REQUIRE that the request is held, rather than assume it from a sleep; it is also the count
+/// `secondManualStartDuringAHeldPermissionRequestDoesNotRequestAgain` asserts on (review round 16,
+/// R16-T1). It is derived from the stored continuations, not a separate counter, so a request is
+/// only counted once it is really held.
+///
+/// Keep it `@MainActor` (review round 17, R17-Q1): that test relies on a request being stored
+/// before the requesting `Task` first suspends, which holds only while this fake runs on the
+/// caller's actor.
 @MainActor
 final class PermissionHoldingNotificationCentering: UserNotificationCentering {
     private var heldPermissionRequests: [CheckedContinuation<Void, Never>] = []
@@ -625,10 +632,21 @@ struct NotificationManagerStalenessTests {
     /// suspends, so with the flag moved below that `await` (mutation AW3-flagAfterAwait) the full
     /// bundle passed and the second start asked again.
     ///
-    /// The barrier is positive, not a wait for nothing to happen: the live completion observed last
-    /// has its `observe` `Task` spawned after the second start's, and main-actor `Task`s spawned from
-    /// one context start in order, so by the time its post lands the second start has already either
-    /// returned from the one-shot or appended a second held request.
+    /// What the catch rests on is the barrier's WAIT, not the order its `Task` starts in (review
+    /// round 17, R17-Q1 — this doc said "start in order", which `newestStartedObservationGeneration`'s
+    /// own doc says Swift does not promise). `eventually` checks once, then suspends, and that
+    /// suspension lets every queued main-actor `Task` run, whatever order they start in. Round 17's
+    /// runs under AW3-flagAfterAwait: the barrier observed BEFORE `.idle` and the second start, or
+    /// replaced by a single `Task.yield()`, still fails the test; the barrier and its wait removed
+    /// altogether, the `#expect` runs before the second start's `Task` and the test passes — a
+    /// false green. The barrier's post is what makes the wait bounded and positive rather than a
+    /// sleep.
+    ///
+    /// PREMISE: the second start's path to its held request never leaves the main actor.
+    /// `requestPermissionIfNeeded` is a same-actor call and `PermissionHoldingNotificationCentering`
+    /// is `@MainActor`, so the request is stored before that `Task` first suspends. A fake moved off
+    /// the main actor would let the barrier's post land first, and the count be read while the
+    /// second request is still on its way.
     @Test("a second manual focus start while the first permission request is in flight does not request again (AC-10, R16-T1)")
     func secondManualStartDuringAHeldPermissionRequestDoesNotRequestAgain() async throws {
         let fake = PermissionHoldingNotificationCentering()

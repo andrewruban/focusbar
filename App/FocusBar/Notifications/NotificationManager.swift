@@ -47,7 +47,9 @@ final class NotificationManager: NSObject {
     private let center: any UserNotificationCentering
     /// True from the moment permission is first requested — set before that request's `await`, not
     /// when it returns (see `requestPermissionIfNeeded`) — AC-10: "the app never asks again through
-    /// its own prompting", however many times a later focus starts and finds it still declined.
+    /// its own prompting", however many times a later focus starts and finds it still declined. Held
+    /// whether the request is granted, declined or throws (review round 17, R17-T1: the three cases
+    /// of `requestPermissionIfNeededIsOneShot`).
     private var hasRequestedPermission = false
 
     /// Weak: the controller owns the app's lifetime, never the other way around. Set by the
@@ -149,7 +151,8 @@ final class NotificationManager: NSObject {
     }
 
     /// AC-10: requested lazily, at a focus start, and only the FIRST time — never re-prompted by
-    /// the app itself no matter how many times permission stays declined.
+    /// the app itself no matter how many times permission stays declined — nor after the request
+    /// itself fails (`requestPermissionIfNeededIsOneShot`, its declined and throwing cases).
     func requestPermissionIfNeeded() async {
         guard !hasRequestedPermission else { return }
         // Set BEFORE the request's `await`, never after it (review round 16, R16-T1). The request
