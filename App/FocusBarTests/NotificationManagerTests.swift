@@ -36,7 +36,14 @@ final class FakeUserNotificationCentering: UserNotificationCentering {
         return stubbedAuthorizationStatus
     }
 
+    /// Thrown by `add(_:)` after it is counted, when set — the request is then NOT recorded as added
+    /// (review round 18, R18-T1: until then no fake's `add` ever failed).
+    var stubbedAddError: (any Error)?
+    private(set) var addAttemptCount = 0
+
     func add(_ request: UNNotificationRequest) async throws {
+        addAttemptCount += 1
+        if let stubbedAddError { throw stubbedAddError }
         addedRequests.append(request)
     }
 
@@ -150,16 +157,48 @@ struct NotificationManagerTests {
         #expect(fake.currentAuthorizationStatusCallCount == 3, "one fresh check per attempt, not a single cached read reused three times")
     }
 
-    @Test("a declined authorization status delivers nothing, without ever throwing or crashing (AC-10)")
-    func declinedAuthorizationDeliversNothing() async {
+    /// `.notDetermined` too (review round 18, R18-T2): a live completion can arrive while the first
+    /// permission prompt is still unanswered, and until then only `.authorized` and `.denied` ever
+    /// reached `handleLiveCompletion` — delivering on anything but `.denied` (mutation AUTH-notDenied)
+    /// left the full bundle green.
+    @Test(
+        "an authorization status other than .authorized delivers nothing and arms no token, without ever throwing or crashing (AC-10)",
+        arguments: [UNAuthorizationStatus.denied, .notDetermined]
+    )
+    func declinedAuthorizationDeliversNothing(status: UNAuthorizationStatus) async {
         let fake = FakeUserNotificationCentering()
-        fake.stubbedAuthorizationStatus = .denied
+        fake.stubbedAuthorizationStatus = status
         let sut = NotificationManager(center: fake)
 
         await sut.handleLiveCompletion(resultingState: .overtime(elapsed: .zero))
 
-        #expect(fake.addedRequests.isEmpty)
+        #expect(fake.addedRequests.isEmpty, "status \(status.rawValue) must deliver nothing")
+        #expect(sut.currentActionableNotificationID == nil, "status \(status.rawValue) must arm no token")
     }
+
+    /// A failed post is swallowed, not fatal (review round 18, R18-T1). The real `add` can fail —
+    /// e.g. permission revoked in System Settings between the authorization check and the post — and
+    /// no fake's `add` ever failed, so `try!` in its place (mutation ADD-tryBang) left the full bundle
+    /// green: a crash that would take the timer down with it. With `scripts/check-test-run.sh` in the
+    /// gate (R18-G1), a crash here fails `make test` even when xcodebuild reports success.
+    @Test("a failed notification post neither crashes nor blocks the next completion's delivery (AC-07, AC-10)")
+    func failedPostIsSwallowedAndTheNextCompletionStillPosts() async throws {
+        let fake = FakeUserNotificationCentering()
+        fake.stubbedAddError = NotificationPostFailed()
+        let sut = NotificationManager(center: fake)
+
+        await sut.handleLiveCompletion(resultingState: .awaitingNext(next: .shortBreak))
+        #expect(fake.addAttemptCount == 1, "sanity: the post was attempted and failed")
+        #expect(fake.addedRequests.isEmpty)
+
+        fake.stubbedAddError = nil
+        await sut.handleLiveCompletion(resultingState: .awaitingNext(next: .shortBreak))
+
+        let posted = try #require(fake.addedRequests.first, "the next completion must still be posted after a failed one")
+        #expect(sut.currentActionableNotificationID == posted.identifier, "and arm its own token")
+    }
+
+    struct NotificationPostFailed: Error {}
 
     @Test("a later-granted authorization resumes delivery on the very next attempt, no app-side reset needed (AC-10)")
     func laterGrantedAuthorizationResumesWithoutReset() async {
