@@ -519,8 +519,13 @@ only from names loaded for the current bump, so the previous open's names are ne
 new read is in flight, and a cancelled older load never writes (round 20, R20-S1/R20-T2:
 `CompositionEnrichmentSurfaceTests.removedNameIsNoLongerSuggestedAfterTheNextPopoverOpen`, checked on
 the first layout after the hook; `FocusPickerAutocompleteTests.cancelledLoadNeverOverwritesANewerOne`).
-That SwiftUI re-runs the reload inside a reopened `NSPopover`, and that its first displayed frame
-matches the test window's first layout, is reasoned, not run against the app.
+**Run against the real app** (review round 21, R21-S1; 2026-09-27, by hand, signed + sandboxed
+`make run` build at `7c24faa`, by Andrii R): with a recorded name and "cl" typed, the suggestion
+was still offered after closing and reopening the popover twice (so SwiftUI does re-run the
+`.task(id:)` reload inside a reopened `NSPopover` — the gate never left the list empty); after
+removing the name in Settings and reopening, it was not suggested at any point, and did not return
+on a further reopen. Observed by eye, so "not at any point" means no visible frame; frame-level
+timing inside the real popover remains unmeasured.
 
 ### Flow I (US-07): notification permission declined — the rest keeps working (AC-10)
 
