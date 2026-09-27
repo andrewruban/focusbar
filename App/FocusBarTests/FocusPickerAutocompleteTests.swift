@@ -18,16 +18,75 @@ actor FakeAutocompleteEnrichmentStoring: SessionEnrichmentStoring {
     func saveSoundMuted(_ muted: Bool) async throws {}
 }
 
+/// Can hold one `recentTaskNames()` read AFTER it has taken its snapshot, until `releaseHeldRead()` —
+/// so an older load can be made to finish after a newer one (review round 20, R20-T2). `@MainActor`,
+/// like the model, so the snapshot is taken before the read first suspends.
+@MainActor
+final class HoldingRecentNamesStore: SessionEnrichmentStoring {
+    var names: [String]
+    var holdNextRead = false
+    private var heldRead: CheckedContinuation<Void, Never>?
+    var isHoldingARead: Bool { heldRead != nil }
+
+    init(names: [String]) { self.names = names }
+
+    func recentTaskNames() async throws -> [String] {
+        let snapshot = names
+        if holdNextRead {
+            holdNextRead = false
+            await withCheckedContinuation { heldRead = $0 }
+        }
+        return snapshot
+    }
+    func releaseHeldRead() {
+        heldRead?.resume()
+        heldRead = nil
+    }
+    func attachNote(_ text: String?, to sessionID: UUID) async throws {}
+    func noteResolutionStatus(for sessionID: UUID) async throws -> Bool { false }
+    func recordTaskName(_ name: String) async throws {}
+    func removeTaskName(_ name: String) async throws {}
+    func loadSoundMuted() async throws -> Bool { false }
+    func saveSoundMuted(_ muted: Bool) async throws {}
+}
+
 /// T9 (AC-01/AC-02/AC-03/AC-04): recent-task autocomplete on `FocusPickerModel`.
 @MainActor
-@Suite struct FocusPickerAutocompleteTests {
+@Suite("FocusPickerModel — recent-task autocomplete (T9)", .timeLimit(.minutes(1)))
+struct FocusPickerAutocompleteTests {
+
+    /// A load that `.task(id:)` has cancelled must not write its result (review round 20, R20-T2).
+    /// Each popover open cancels the previous open's load; one that read the names BEFORE a removal
+    /// and finished AFTER the newer open's load would put the removed name back (AC-05). Unreachable
+    /// with today's store — `SessionEnrichmentStore.recentTaskNames()` does not suspend inside the
+    /// actor, so same-priority loads finish in order (reasoned) — but one `await` in it would make it
+    /// live. A round-20 probe of this shape, through a hosted popover, restored the name.
+    @Test("a load cancelled by a newer one never writes its stale names over the newer result (AC-05, R20-T2)")
+    func cancelledLoadNeverOverwritesANewerOne() async throws {
+        let model = FocusPickerModel(onStart: { _, _ in })
+        let store = HoldingRecentNamesStore(names: ["client x", "clover"])
+        store.holdNextRead = true
+        let older = Task { await model.loadRecentTaskNames(from: store, forReloadID: 0) }
+        defer { store.releaseHeldRead() }
+        let held = await eventually { store.isHoldingARead }
+        try #require(held, "sanity: the older open's load must be held after reading ['client x', 'clover']")
+
+        store.names = ["clover"] // "client x" removed in Settings meanwhile
+        older.cancel() // what `.task(id:)` does to the older open's load when the id changes
+        await model.loadRecentTaskNames(from: store, forReloadID: 1) // the newer open's load
+        store.releaseHeldRead()
+        await older.value
+
+        model.title = "cl"
+        #expect(model.suggestions == ["clover"], "the cancelled older load must not restore the removed name — suggests \(model.suggestions)")
+    }
 
     @Test("an empty (untouched) title field offers no suggestions")
     func emptyFieldOffersNothing() async {
         let model = FocusPickerModel(onStart: { _, _ in })
         let store = FakeAutocompleteEnrichmentStoring()
         await store.setStubbedNames(["deep work", "review PRs"])
-        await model.loadRecentTaskNames(from: store)
+        await model.loadRecentTaskNames(from: store, forReloadID: 0)
 
         model.title = ""
         #expect(model.suggestions.isEmpty)
@@ -38,7 +97,7 @@ actor FakeAutocompleteEnrichmentStoring: SessionEnrichmentStoring {
         let model = FocusPickerModel(onStart: { _, _ in })
         let store = FakeAutocompleteEnrichmentStoring()
         await store.setStubbedNames(["Deep Work", "Design Review", "dashboard cleanup", "deploy"])
-        await model.loadRecentTaskNames(from: store)
+        await model.loadRecentTaskNames(from: store, forReloadID: 0)
 
         model.title = "de"
         #expect(model.suggestions == ["Deep Work", "Design Review", "deploy"])
@@ -49,7 +108,7 @@ actor FakeAutocompleteEnrichmentStoring: SessionEnrichmentStoring {
         let model = FocusPickerModel(onStart: { _, _ in })
         let store = FakeAutocompleteEnrichmentStoring()
         await store.setStubbedNames((1...7).map { "task-\($0)" })
-        await model.loadRecentTaskNames(from: store)
+        await model.loadRecentTaskNames(from: store, forReloadID: 0)
 
         model.title = "task"
         #expect(model.suggestions.count == 5)
@@ -61,7 +120,7 @@ actor FakeAutocompleteEnrichmentStoring: SessionEnrichmentStoring {
         let model = FocusPickerModel(onStart: { _, _ in })
         let store = FakeAutocompleteEnrichmentStoring()
         await store.setStubbedNames(["Deep Work"])
-        await model.loadRecentTaskNames(from: store)
+        await model.loadRecentTaskNames(from: store, forReloadID: 0)
 
         model.title = "de"
         model.selectSuggestion("Deep Work")
@@ -87,7 +146,7 @@ actor FakeAutocompleteEnrichmentStoring: SessionEnrichmentStoring {
         let model = FocusPickerModel(onStart: { _, _ in })
         let store = FakeAutocompleteEnrichmentStoring()
         await store.setStubbedNames((1...20).map { "task-\($0)" })
-        await model.loadRecentTaskNames(from: store)
+        await model.loadRecentTaskNames(from: store, forReloadID: 0)
         model.title = "task"
 
         var samples: [Double] = []
@@ -107,7 +166,7 @@ actor FakeAutocompleteEnrichmentStoring: SessionEnrichmentStoring {
     /// Review round 3, T-F16: the test above times `FocusPickerModel.suggestions` — a filter over a
     /// pre-loaded, in-memory `[String]` — which costs microseconds under ANY implementation and is
     /// structurally incapable of catching a regression on the real path. Spec §6's row is "≤ 50 ms
-    /// p95 **from keystroke to offered list**", which includes `loadRecentTaskNames(from:)`'s own
+    /// p95 **from keystroke to offered list**", which includes `loadRecentTaskNames(from:forReloadID:)`'s own
     /// store read — this measures that too, against a REAL on-disk `SessionEnrichmentStore`
     /// (`AppComposition.makeStoreContainer`, the same production entry point
     /// `SessionFlowIntegrationTests.enrichmentStoreSharesOnePhysicalContainer` uses), not the fake.
@@ -128,7 +187,7 @@ actor FakeAutocompleteEnrichmentStoring: SessionEnrichmentStoring {
         for _ in 0..<100 {
             let model = FocusPickerModel(onStart: { _, _ in })
             let start = DispatchTime.now()
-            await model.loadRecentTaskNames(from: enrichmentStore)
+            await model.loadRecentTaskNames(from: enrichmentStore, forReloadID: 0)
             model.title = "task"
             _ = model.suggestions
             let end = DispatchTime.now()

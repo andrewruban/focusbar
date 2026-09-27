@@ -1700,6 +1700,13 @@ struct CompositionEnrichmentSurfaceTests {
         let hook = try #require(app.menuBar.onWillShowPopover, "sanity: the pre-open hook must be wired")
         hook()
 
+        // The FIRST layout after the hook, with no wait (review round 20, R20-S1): the reload is an
+        // async store read and the popover shows straight after the hook, so the stale "client x"
+        // row used to be rendered until the read landed (measured in round 20: ~6 ms). No layout may
+        // show more than one row once the popover has reopened.
+        let firstLayout = height()
+        #expect(firstLayout <= oneRow, "the first layout after the reopen must not still show the removed name (height \(firstLayout), one row \(oneRow))")
+
         #expect(taskField.stringValue == "cl", "the typed prefix must survive the reopen — got '\(taskField.stringValue)'")
         let settled = await eventually { height() == oneRow }
         #expect(

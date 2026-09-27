@@ -53,7 +53,7 @@ final class FocusPickerModel {
     var customMinutes: String = ""
     var errorMessage: String?
 
-    /// The recent-task history, most-recent-first — loaded via `loadRecentTaskNames(from:)` when the
+    /// The recent-task history, most-recent-first — loaded via `loadRecentTaskNames(from:forReloadID:)` when the
     /// picker appears and again on every popover open (T9, AC-03/AC-04; the reload is review round
     /// 19, R19-S1 — see `FocusPickerView.namesReloadID`). Empty until the first load, which is
     /// indistinguishable from "no history yet" — both correctly offer no suggestions.
@@ -100,8 +100,20 @@ final class FocusPickerModel {
         title = name
     }
 
-    func loadRecentTaskNames(from store: any SessionEnrichmentStoring) async {
-        recentTaskNames = (try? await store.recentTaskNames()) ?? []
+    /// The popover open (`FocusPickerView.namesReloadID`) the names were last loaded for — `nil`
+    /// before the first load. The view offers suggestions only while this equals the current open
+    /// (review round 20, R20-S1), so names loaded for an earlier open are never shown after a reopen.
+    private(set) var loadedForReloadID: Int?
+
+    /// Loads the names for popover open `reloadID`. A load cancelled before its read returns — which
+    /// `.task(id:)` does to the previous open's load when the id changes — writes nothing: its names
+    /// are older than the newer open's, and could hold one removed in between (review round 20,
+    /// R20-T2; pinned by `FocusPickerAutocompleteTests.cancelledLoadNeverOverwritesANewerOne`).
+    func loadRecentTaskNames(from store: any SessionEnrichmentStoring, forReloadID reloadID: Int) async {
+        let names = (try? await store.recentTaskNames()) ?? []
+        guard !Task.isCancelled else { return }
+        recentTaskNames = names
+        loadedForReloadID = reloadID
     }
 
     /// Where both start paths send the duration and the title. Held by the model, not passed in per
@@ -223,7 +235,11 @@ struct FocusPickerView: View {
             TextField("Task (optional)", text: $model.title)
                 .textFieldStyle(.roundedBorder)
 
-            if !model.suggestions.isEmpty {
+            // Only names loaded for THIS open (review round 20, R20-S1): the reload below is an async
+            // store read, and the popover shows straight after the pre-open hook bumps the id, so
+            // without this the previous open's names — possibly one just removed in Settings (AC-05)
+            // — rendered until the read landed. Until it does, nothing is offered.
+            if model.loadedForReloadID == namesReloadID, !model.suggestions.isEmpty {
                 SuggestionListView(names: model.suggestions, onSelect: model.selectSuggestion)
             }
 
@@ -242,7 +258,7 @@ struct FocusPickerView: View {
             }
         }
         .padding(12)
-        .task(id: namesReloadID) { await model.loadRecentTaskNames(from: enrichmentStore) }
+        .task(id: namesReloadID) { await model.loadRecentTaskNames(from: enrichmentStore, forReloadID: namesReloadID) }
     }
 }
 

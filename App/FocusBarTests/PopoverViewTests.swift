@@ -188,7 +188,7 @@ struct PopoverViewTests {
     /// computing correctly (`FocusPickerAutocompleteTests`), but nothing joined the two THROUGH the
     /// real render site: `FocusPickerView.body`'s own `if !model.suggestions.isEmpty {
     /// SuggestionListView(...) }` block, or the `.task` (since review round 19, `.task(id:)`) that
-    /// calls `model.loadRecentTaskNames(from:)` in the first place, could be deleted and every other test stayed
+    /// calls `model.loadRecentTaskNames(from:forReloadID:)` in the first place, could be deleted and every other test stayed
     /// green (review round 3, R3-F5/T-F2). This drives the REAL, hosted "Task (optional)" field —
     /// not `FocusPickerModel` directly — so a regression on either join point turns this red.
     @Test("typing a matching prefix into the real, hosted 'Task (optional)' field renders the suggestion list (review round 2 R2-F7, round 3 R3-F5/T-F2)")
