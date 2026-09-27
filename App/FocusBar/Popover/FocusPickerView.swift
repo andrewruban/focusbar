@@ -269,8 +269,9 @@ struct FocusPickerView: View {
 /// a plain `[String]` — no async `.task` load, and (when extracted) no `@State private var model`
 /// a test could reach (review round 2, R2-F7: this is F1's render gap one layer down — `PopoverViewTests` proved the
 /// enrichment store reaches `FocusPickerView`, and `FocusPickerAutocompleteTests` proved
-/// `FocusPickerModel.suggestions` computes correctly, but nothing joined the two: this exact
-/// `if !model.suggestions.isEmpty { ... }` block, or the `.task` that loads the names, could be
+/// `FocusPickerModel.suggestions` computes correctly, but nothing joined the two: the condition in
+/// `FocusPickerView.body` that shows this list (since review round 20 also gated on the reload id —
+/// cited by symbol, not quoted, review round 21, R21-Q1), or the `.task` that loads the names, could be
 /// deleted with the whole gate green, silently returning autocomplete to "shows nothing when you
 /// type" in the real app).
 struct SuggestionListView: View {

@@ -32,8 +32,9 @@ struct PopoverView: View {
     /// IS frontmost instead.
     var onOpenSettings: (() -> Void)?
     /// Bumped by the pre-open hook; its count keys `focusPicker`'s recent-name reload (review round
-    /// 19, R19-S1). `nil` (the placeholder and partial test popovers) keys it on `0` — a single load,
-    /// the behaviour before this existed.
+    /// 19, R19-S1). `nil` (the placeholder and partial test popovers) keys it on `0` — no per-open
+    /// reload, the behaviour before this existed (reworded, review round 21, R21-Q2: this said "a
+    /// single load", which is what a plain `.task` does in a reopened `NSPopover` only by reasoning).
     var popoverOpens: PopoverOpenSignal?
 
     var body: some View {

@@ -79,6 +79,11 @@ struct FocusPickerAutocompleteTests {
 
         model.title = "cl"
         #expect(model.suggestions == ["clover"], "the cancelled older load must not restore the removed name — suggests \(model.suggestions)")
+        // Nor its reload id (review round 21, R21-T1): the view shows suggestions only while this
+        // equals the current open, so a cancelled load that recorded its older id — before the
+        // cancellation check (CANCEL-idOrderSwap) or on the cancelled path (CANCEL-setIDOnly), both
+        // GREEN across the full bundle until this line — would hide every name for that open.
+        #expect(model.loadedForReloadID == 1, "the names must stay recorded for the newer open — got \(String(describing: model.loadedForReloadID))")
     }
 
     @Test("an empty (untouched) title field offers no suggestions")

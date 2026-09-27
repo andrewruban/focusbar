@@ -186,8 +186,9 @@ struct PopoverViewTests {
     /// review round 2, R2-F7 — closed the render gap for `SuggestionListView` in isolation
     /// (`SuggestionListViewTests.rendersTallerWhenNamesArePresent`) and for `FocusPickerModel.suggestions`
     /// computing correctly (`FocusPickerAutocompleteTests`), but nothing joined the two THROUGH the
-    /// real render site: `FocusPickerView.body`'s own `if !model.suggestions.isEmpty {
-    /// SuggestionListView(...) }` block, or the `.task` (since review round 19, `.task(id:)`) that
+    /// real render site: the condition in `FocusPickerView.body` that shows `SuggestionListView`
+    /// (since review round 20 also gated on the reload id; cited by symbol, not quoted — review round
+    /// 21, R21-Q1), or the `.task` (since review round 19, `.task(id:)`) that
     /// calls `model.loadRecentTaskNames(from:forReloadID:)` in the first place, could be deleted and every other test stayed
     /// green (review round 3, R3-F5/T-F2). This drives the REAL, hosted "Task (optional)" field —
     /// not `FocusPickerModel` directly — so a regression on either join point turns this red.
