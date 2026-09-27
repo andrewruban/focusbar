@@ -6,3 +6,4 @@
 5	part4	ff2bb85	8b3a98c	reports/part5/patch-paths.txt	xcodegen generate && xcodebuild build -project FocusBar.xcodeproj -scheme FocusBar -destination 'platform=macOS' -quiet	pending
 6	part5	ff2bb85	8b3a98c	reports/part6/patch-paths.txt	xcodegen generate && xcodebuild build -project FocusBar.xcodeproj -scheme FocusBar -destination 'platform=macOS' -quiet	pending
 7	part6	ff2bb85	8b3a98c	reports/part7/patch-paths.txt	make test	pending
+8	part7	8b3a98cd95fe35275d76302ab08b45b3599b7cf8	90262f6bbebdb90de296701878379e5c6886ae74	reports/part8/patch-paths.txt	make test	pending

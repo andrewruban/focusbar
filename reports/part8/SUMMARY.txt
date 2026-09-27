@@ -1,0 +1,1 @@
+Napisanie AUTORSKIE; Actionable end-of-session notifications, a calm muteable completion sound, optional focus intent with recent-task autocomplete, and a skippable post-session note, stored in a new additive SchemaV3 alongside the existing session store.
