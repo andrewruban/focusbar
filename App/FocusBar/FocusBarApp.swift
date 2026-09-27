@@ -211,11 +211,18 @@ enum AppComposition {
         // Swap in the notice-aware popover content now that the coordinator exists (makeMenuBar
         // built the plain, persistence-unaware content first — it has no coordinator to give it).
         // `persistenceAware`, not the memberwise initializer, at both swaps: see its doc (R8-F2).
+        // Shared by both popover swaps, so the one the Engineer sees keys its reload on the same
+        // count the hook below bumps (review round 19, R19-S1).
+        let popoverOpens = PopoverOpenSignal()
         menuBar.setPopoverContent(PopoverView.persistenceAware(
             controller: controller, persistence: coordinator, notePrompt: notePrompt,
-            enrichmentStore: enrichmentStore, onOpenSettings: nil
+            enrichmentStore: enrichmentStore, onOpenSettings: nil, popoverOpens: popoverOpens
         ))
         menuBar.onWillShowPopover = { [weak coordinator] in
+            // AC-05: the picker re-reads the recent-task names on every open, so a name removed in
+            // Settings since the last one is no longer suggested (review round 19, R19-S1). Bumped
+            // synchronously, before the popover shows.
+            popoverOpens.bump()
             guard let coordinator else { return }
             Task { @MainActor in
                 await coordinator.refreshPendingNotice()
@@ -298,7 +305,7 @@ enum AppComposition {
         let openSettingsAction: () -> Void = { [weak settingsWindowController] in settingsWindowController?.show() }
         menuBar.setPopoverContent(PopoverView.persistenceAware(
             controller: controller, persistence: coordinator, notePrompt: notePrompt,
-            enrichmentStore: enrichmentStore, onOpenSettings: openSettingsAction
+            enrichmentStore: enrichmentStore, onOpenSettings: openSettingsAction, popoverOpens: popoverOpens
         ))
 
         return PersistenceWiring(

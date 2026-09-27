@@ -53,9 +53,10 @@ final class FocusPickerModel {
     var customMinutes: String = ""
     var errorMessage: String?
 
-    /// The recent-task history, most-recent-first — loaded once via `loadRecentTaskNames(from:)`
-    /// when the picker appears (T9, AC-03/AC-04). Empty until then, which is indistinguishable
-    /// from "no history yet" — both correctly offer no suggestions.
+    /// The recent-task history, most-recent-first — loaded via `loadRecentTaskNames(from:)` when the
+    /// picker appears and again on every popover open (T9, AC-03/AC-04; the reload is review round
+    /// 19, R19-S1 — see `FocusPickerView.namesReloadID`). Empty until the first load, which is
+    /// indistinguishable from "no history yet" — both correctly offer no suggestions.
     private(set) var recentTaskNames: [String] = []
 
     /// The optional task title. Capped on assignment so the bound holds however the field is
@@ -162,6 +163,14 @@ struct FocusPickerView: View {
     /// only let that argument be dropped silently.
     let enrichmentStore: any SessionEnrichmentStoring
 
+    /// The names are reloaded whenever this changes (review round 19, R19-S1). `PopoverView` passes
+    /// its `PopoverOpenSignal`'s count, which the pre-open hook bumps: the popover's hosted content
+    /// outlives each open, so a plain `.task` loaded the names only once, and a name removed in
+    /// Settings stayed suggested (AC-05: "never appears in autocomplete again") until the picker was
+    /// rebuilt. Pinned by `CompositionEnrichmentSurfaceTests.removedNameIsNoLongerSuggestedAfterTheNextPopoverOpen`.
+    /// Not defaulted, so a construction that forgets it does not compile.
+    let namesReloadID: Int
+
     /// Not `private` (review round 9, R9-F9): a test reads the model this initializer built and
     /// drives a start through it, which is the only headless route through the view's own wiring
     /// — its buttons cannot be clicked (see `FocusPickerModel.onStart`). Read outside an installed
@@ -181,10 +190,12 @@ struct FocusPickerView: View {
     init(
         storedFocusDuration: Duration?,
         onStart: @escaping (Duration, String?) -> Void,
-        enrichmentStore: any SessionEnrichmentStoring
+        enrichmentStore: any SessionEnrichmentStoring,
+        namesReloadID: Int
     ) {
         self.storedFocusDuration = storedFocusDuration
         self.enrichmentStore = enrichmentStore
+        self.namesReloadID = namesReloadID
         _model = State(initialValue: FocusPickerModel(onStart: onStart))
     }
 
@@ -231,7 +242,7 @@ struct FocusPickerView: View {
             }
         }
         .padding(12)
-        .task { await model.loadRecentTaskNames(from: enrichmentStore) }
+        .task(id: namesReloadID) { await model.loadRecentTaskNames(from: enrichmentStore) }
     }
 }
 

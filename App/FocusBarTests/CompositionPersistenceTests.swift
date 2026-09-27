@@ -1646,6 +1646,56 @@ struct CompositionEnrichmentSurfaceTests {
         )
     }
 
+    /// AC-05: a removed name "never appears in autocomplete again" (review round 19, R19-S1). The
+    /// popover's hosted content outlives each open (`MenuBarController.onWillShowPopover`'s doc), so a
+    /// picker that loaded its names once kept offering a name removed in Settings until it was next
+    /// rebuilt — the next focus start, or a relaunch. Every earlier AC-05 test stopped at the store or
+    /// the settings model. Driven here through the wired popover and the real pre-open hook.
+    @Test("a task name removed in Settings is no longer suggested by the already-built popover picker after the next popover open (AC-05, R19-S1)")
+    func removedNameIsNoLongerSuggestedAfterTheNextPopoverOpen() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var enrichment: SessionEnrichmentStore?
+        let app = try await launch(in: dir) { _, enrichmentStore in
+            try await enrichmentStore.recordTaskName("client x")
+            enrichment = enrichmentStore
+        }
+        let store = try #require(enrichment)
+
+        let contentView = try #require(app.menuBar.popoverContentView)
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 300, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = contentView
+        contentView.layoutSubtreeIfNeeded()
+        let baseline = contentView.fittingSize.height
+
+        let taskField = try #require(
+            findAllTextFields(in: contentView).first { $0.placeholderString == "Task (optional)" },
+            "sanity: the idle popover must render the real 'Task (optional)' field"
+        )
+        taskField.stringValue = "cl"
+        taskField.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: taskField))
+        let suggested = await eventually {
+            contentView.layoutSubtreeIfNeeded()
+            return contentView.fittingSize.height > baseline
+        }
+        try #require(suggested, "sanity: before the removal, the picker must suggest 'client x' for 'cl'")
+
+        // The Engineer removes the name in Settings (the same store call the settings model makes),
+        // then opens the popover again — still idle, so the picker is the same one.
+        try await store.removeTaskName("client x")
+        let hook = try #require(app.menuBar.onWillShowPopover, "sanity: the pre-open hook must be wired")
+        hook()
+
+        let withdrawn = await eventually {
+            contentView.layoutSubtreeIfNeeded()
+            return contentView.fittingSize.height <= baseline
+        }
+        #expect(
+            withdrawn,
+            "a name removed in Settings must no longer be suggested once the popover opens again — the picker still offers 'client x' for 'cl'"
+        )
+    }
+
     @Test("the settings window wirePersistence builds renders the Notifications & Sound section (AC-05/AC-10/AC-11, R8-F1)")
     func wiredSettingsWindowRendersTheNotificationSoundSection() async throws {
         let dir = try makeTempDir()

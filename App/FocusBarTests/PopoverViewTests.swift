@@ -163,15 +163,21 @@ struct PopoverViewTests {
             boundaryStore: FakeNotePromptBoundaryStoring()
         )
         var opened = 0
+        let popoverOpens = PopoverOpenSignal()
 
         let popover = PopoverView.persistenceAware(
             controller: controller, persistence: coordinator, notePrompt: notePrompt,
-            enrichmentStore: StubEnrichmentStoring(), onOpenSettings: { opened += 1 }
+            enrichmentStore: StubEnrichmentStoring(), onOpenSettings: { opened += 1 }, popoverOpens: popoverOpens
         )
 
         #expect(popover.persistence === coordinator)
         #expect(popover.notePrompt === notePrompt)
         #expect(popover.focusPicker.enrichmentStore is StubEnrichmentStoring)
+        // The picker's name reload is keyed on the signal's count (review round 19, R19-S1).
+        #expect(popover.popoverOpens === popoverOpens)
+        popoverOpens.bump()
+        popoverOpens.bump()
+        #expect(popover.focusPicker.namesReloadID == 2, "the picker must key its name reload on the signal's count")
         let onOpenSettings = try #require(popover.onOpenSettings)
         onOpenSettings()
         #expect(opened == 1)
@@ -181,8 +187,8 @@ struct PopoverViewTests {
     /// (`SuggestionListViewTests.rendersTallerWhenNamesArePresent`) and for `FocusPickerModel.suggestions`
     /// computing correctly (`FocusPickerAutocompleteTests`), but nothing joined the two THROUGH the
     /// real render site: `FocusPickerView.body`'s own `if !model.suggestions.isEmpty {
-    /// SuggestionListView(...) }` block, or the `.task { await model.loadRecentTaskNames(from:) }`
-    /// that populates the model in the first place, could be deleted and every other test stayed
+    /// SuggestionListView(...) }` block, or the `.task` (since review round 19, `.task(id:)`) that
+    /// calls `model.loadRecentTaskNames(from:)` in the first place, could be deleted and every other test stayed
     /// green (review round 3, R3-F5/T-F2). This drives the REAL, hosted "Task (optional)" field —
     /// not `FocusPickerModel` directly — so a regression on either join point turns this red.
     @Test("typing a matching prefix into the real, hosted 'Task (optional)' field renders the suggestion list (review round 2 R2-F7, round 3 R3-F5/T-F2)")

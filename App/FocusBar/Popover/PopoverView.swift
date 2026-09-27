@@ -31,6 +31,10 @@ struct PopoverView: View {
     /// visible", the exact state where FocusBar is not the active app and ⌘, routes to whatever
     /// IS frontmost instead.
     var onOpenSettings: (() -> Void)?
+    /// Bumped by the pre-open hook; its count keys `focusPicker`'s recent-name reload (review round
+    /// 19, R19-S1). `nil` (the placeholder and partial test popovers) keys it on `0` — a single load,
+    /// the behaviour before this existed.
+    var popoverOpens: PopoverOpenSignal?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -76,7 +80,8 @@ struct PopoverView: View {
         FocusPickerView(
             storedFocusDuration: controller.lastAppliedSettings?.focusDuration,
             onStart: { duration, title in controller.start(focusDuration: duration, title: title) },
-            enrichmentStore: enrichmentStore ?? NoOpSessionEnrichmentStoring()
+            enrichmentStore: enrichmentStore ?? NoOpSessionEnrichmentStoring(),
+            namesReloadID: popoverOpens?.count ?? 0
         )
     }
 }
@@ -104,11 +109,12 @@ extension PopoverView {
         persistence: SessionPersistenceCoordinator,
         notePrompt: NotePromptModel,
         enrichmentStore: any SessionEnrichmentStoring,
-        onOpenSettings: (() -> Void)?
+        onOpenSettings: (() -> Void)?,
+        popoverOpens: PopoverOpenSignal
     ) -> PopoverView {
         PopoverView(
             controller: controller, persistence: persistence, notePrompt: notePrompt,
-            enrichmentStore: enrichmentStore, onOpenSettings: onOpenSettings
+            enrichmentStore: enrichmentStore, onOpenSettings: onOpenSettings, popoverOpens: popoverOpens
         )
     }
 }
