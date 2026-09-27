@@ -10,8 +10,13 @@
 #          xcodegen — installed here for that reason, not only for Xcode's own benefit). The
 #          Makefile's CLT-only search-path flags are no-ops on the runner's full Xcode.
 #   app  — XcodeGen → `xcodebuild test` directly (not through `make`): a second, independent run
-#          of the app bundle that also produces the .xcresult artifact monthly reports collect
-#          (see scripts/reports/collect-evidence.sh) — `make test-app` alone doesn't produce one.
+#          of the app bundle that uploads its .xcresult as a build artifact — `make test-app`
+#          writes its own bundle under `.build/` only to check it, and does not upload it.
+#          (Corrected, review round 19, R19-G2: this said part reports "collect" this artifact via
+#          scripts/reports/collect-evidence.sh; that script runs its own tests by hand and never
+#          downloads it.) Both jobs fail a run whose test host crashed and was restarted
+#          (`scripts/check-test-run.sh`, review round 18, R18-G1), which xcodebuild alone can
+#          report as passed — never yet run on this runner's Xcode (see the script's header).
 #          Code signing is disabled in project.yml, so no certificates are needed.
 
 name: CI
@@ -62,6 +67,8 @@ jobs:
             -parallel-testing-enabled NO \
             -resultBundlePath TestResults.xcresult \
             | tee xcodebuild-test.log
+      - name: Fail on a crashed and restarted test host
+        run: scripts/check-test-run.sh TestResults.xcresult
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4

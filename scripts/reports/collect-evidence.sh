@@ -131,7 +131,14 @@ if command -v xcodebuild >/dev/null 2>&1 && xcodebuild -version >/dev/null 2>&1;
     if xcodebuild test -project FocusBar.xcodeproj -scheme FocusBar \
          -destination 'platform=macOS' -resultBundlePath "$XCRESULT" \
          > "$APP_LOG" 2>&1; then
-      echo "write $APP_LOG (PASS)"
+      # xcodebuild can exit 0 with a crashed case silently missing (session-flow review round 18,
+      # R18-G1); the same check `make test-app` runs keeps that out of a part's evidence (round 19,
+      # R19-G2).
+      if scripts/check-test-run.sh "$XCRESULT" >> "$APP_LOG" 2>&1; then
+        echo "write $APP_LOG (PASS)"
+      else
+        echo "write $APP_LOG (FAIL — test host restarted; see log)"; FAILURES=1
+      fi
     else
       echo "write $APP_LOG (FAIL — see log)"; FAILURES=1
     fi

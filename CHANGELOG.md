@@ -5,6 +5,50 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ## [Unreleased]
 
+## [v0.4.0] — unreleased — "Session flow"
+
+The timer talks back: the Month 4 roadmap milestone, plus the focus-intent scope deferred from
+v0.3.0. Spec at `docs/features/session-flow/`, full changelog at
+`docs/features/session-flow/changelog.md`, technical report at `reports/part8/`. Not yet merged or
+tagged.
+
+**What:** a focus or break that ends while FocusBar is tracking it sends an actionable notification
+matching the moment (Start Break / Start Next / Finish / Convert to Break). The notification is
+informational when auto-start has already moved on, and a stale tap does nothing. The app plays one
+calm built-in sound, with a mute. An optional ≤200-character focus intent offers prefix
+autocomplete from a 20-entry recent-task history; entries can be removed one at a time, and chained
+focuses inherit the intent. A passive, skippable one-line note is offered after each completed
+focus. A session only discovered after sleep or quit gets no notification and no sound, but keeps
+its note prompt. Declining notification permission costs nothing else.
+
+**Why:** see [spec](docs/features/session-flow/spec.md) §1–§2. Key decisions:
+[ADR-0001](docs/features/session-flow/adr/0001-coordinator-owned-state-change-dispatcher.md)
+(the persistence coordinator fans live transitions out to the notifier and the sound player, only
+after the write lands, never for a reconcile),
+[ADR-0002](docs/features/session-flow/adr/0002-single-session-enrichment-storing-port.md) (one
+`FocusData` port for note, history and mute, with notes in their own table so a re-reconcile can't
+lose them),
+[ADR-0003](docs/features/session-flow/adr/0003-app-layer-protocols-for-notification-sound.md)
+(notification and sound as app-layer protocols, not engine ports).
+
+### Added
+- `App/FocusBar/Notifications/NotificationManager`, `Sound/SoundPlayer`, `Popover/NotePromptModel`
+  + `NotePromptView`, recent-task autocomplete in `FocusPickerView`, and a "Notifications & Sound"
+  Settings section with a mute toggle and the Recent tasks list.
+- `FocusData` `SchemaV3`: `StoredSessionNote`, `StoredRecentTask`,
+  `StoredNotificationSoundPreference`; `SessionEnrichmentStoring` / `SessionEnrichmentStore`.
+- `FocusCore`: `SessionStoring.updateSessionTitle(_:for:)` (required, no default) and
+  `PendingNotice.enrichmentWriteFailure`. The engine API is unchanged.
+- `make test-app` fails a run whose test host crashed and restarted (`scripts/check-test-run.sh`),
+  also wired into CI.
+- 3 ADRs; 667 tests (89 `FocusCore`, 63 `FocusData`, 515 app), 21 review rounds.
+
+### Migration Notes
+- `SchemaV2` → `SchemaV3` is a purely additive lightweight stage. It runs automatically on first
+  launch after upgrade and touches no existing row. SwiftData cannot downgrade: once a store has
+  opened at `SchemaV3`, a build without it fails to open that store (see
+  `docs/features/session-flow/migrations/01_add_sessionenrichment.down.md`).
+
 ## [v0.3.0] — 2026-08-30 — "Settings presets"
 
 FocusBar's rhythm stops being hardcoded: the Month 3 roadmap milestone. Spec at

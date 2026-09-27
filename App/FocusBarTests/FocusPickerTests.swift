@@ -57,20 +57,28 @@ import FocusData
 
     @Test("committing invalid input shows the message and issues no start")
     func invalidIssuesNoStart() {
-        let model = FocusPickerModel()
-        model.customMinutes = "0"
         var started: Duration?
-        model.commit { started = $0 }
+        let model = FocusPickerModel { duration, _ in started = duration }
+        model.customMinutes = "0"
+        model.commit()
         #expect(started == nil)
         #expect(model.errorMessage == FocusDurationValidator.errorMessage)
     }
 
     @Test("committing valid input clears the error and issues exactly one start")
     func validIssuesStart() {
-        let model = FocusPickerModel()
-        model.customMinutes = "0.1"
         var started: [Duration] = []
-        model.commit { started.append($0) }
+        let model = FocusPickerModel { duration, _ in started.append(duration) }
+        // An error to clear, left by a prior invalid entry the way the Engineer would hit it
+        // (review round 10, R10-F8): without it the `errorMessage == nil` check below held
+        // trivially, and deleting `commit()`'s own `errorMessage = nil` (mutation FPM-commitErr)
+        // passed the full bundle.
+        model.customMinutes = "abc"
+        model.commit()
+        #expect(started.isEmpty, "sanity: an invalid entry starts nothing")
+        #expect(model.errorMessage != nil, "sanity: an invalid entry leaves an error to clear")
+        model.customMinutes = "0.1"
+        model.commit()
         #expect(started == [.seconds(6)])
         #expect(model.errorMessage == nil)
     }
@@ -84,11 +92,51 @@ import FocusData
 
     @Test("a quick-pick start clears any stale validation error (F5)")
     func quickPickClearsStaleError() {
-        let model = FocusPickerModel()
-        model.errorMessage = FocusDurationValidator.errorMessage   // left over from a prior invalid custom entry
         var started: [Duration] = []
-        model.startQuickPick(.seconds(1500)) { started.append($0) }
+        let model = FocusPickerModel { duration, _ in started.append(duration) }
+        model.errorMessage = FocusDurationValidator.errorMessage   // left over from a prior invalid custom entry
+        model.startQuickPick(.seconds(1500))
         #expect(started == [.seconds(1500)])
         #expect(model.errorMessage == nil)
+    }
+
+    // AC-01's title is supplied by the MODEL, not by the view (review round 8, R8-F3). Each of
+    // `FocusPickerView.body`'s three start buttons used to call `onStart($0, model.titleOrNil)`
+    // itself; replacing any of them with `nil` passed the full bundle (mutations C-P1, C-P1b,
+    // executed round 8), because those buttons do not bridge to a clickable `NSButton` headlessly
+    // and every popover-level test injected its own title. Since review round 9 (R9-F9) the model
+    // also holds `onStart` itself and the buttons call parameterless actions, so no view closure
+    // sees the title at all; these pin that the model fills it in.
+
+    @Test("a valid custom-minutes commit hands the trimmed typed title to onStart (AC-01, R8-F3)")
+    func commitHandsTheTitleToOnStart() {
+        var started: [(Duration, String?)] = []
+        let model = FocusPickerModel { started.append(($0, $1)) }
+        model.customMinutes = "25"
+        model.title = "  write the report  "
+        model.commit()
+        #expect(started.count == 1)
+        #expect(started.first?.0 == .seconds(1500))
+        #expect(started.first?.1 == "write the report")
+    }
+
+    @Test("a quick-pick start hands the trimmed typed title to onStart (AC-01, R8-F3)")
+    func quickPickHandsTheTitleToOnStart() {
+        var started: [(Duration, String?)] = []
+        let model = FocusPickerModel { started.append(($0, $1)) }
+        model.title = "write the report"
+        model.startQuickPick(.seconds(900))
+        #expect(started.count == 1)
+        #expect(started.first?.0 == .seconds(900))
+        #expect(started.first?.1 == "write the report")
+    }
+
+    @Test("with no typed title, the start carries nil rather than an empty string (AC-01, R8-F3)")
+    func untitledStartCarriesNil() {
+        var titles: [String?] = []
+        let model = FocusPickerModel { titles.append($1) }
+        model.title = "   "
+        model.startQuickPick(.seconds(900))
+        #expect(titles == [nil])
     }
 }

@@ -6,6 +6,12 @@ import FocusCore
 /// A store whose reads and writes take real time, so a test can act in the window a caller leaves
 /// open — and can prove a caller truly awaited an outstanding write.
 actor DelayedSessionStoring: SessionStoring {
+
+    /// Explicit no-op (review round 4, R4-F3): the protocol no longer provides a default, because
+    /// that default silently won dispatch over `SessionStore`'s real implementation and made AC-14's
+    /// persisted intent a no-op in production. A double that genuinely does not care about title
+    /// writes says so here, in one line, where it is visible.
+    func updateSessionTitle(_ title: String, for sessionID: UUID) async throws {}
     var stubbedSnapshot: Snapshot?
     /// Makes `loadLiveSnapshot()` throw instead of returning `stubbedSnapshot` — drives
     /// `restore()` into its unreadable-snapshot catch branch, the same way a corrupt row would.
@@ -101,19 +107,38 @@ actor DelayedSessionStoring: SessionStoring {
     /// of synchronizing. `atLeast:` (default 1, the prior one-shot behaviour) lets a case wait for
     /// the Nth read specifically — unlike the write handshake's `atLeast:`, which round 10's F122
     /// found no case ever needed, this one has real, exercised call sites (below).
+    ///
+    /// **Bounded** (review round 9, R9-F5): both handshakes return `false` once `timeout` passes
+    /// with no signal, and every caller `try #require`s the result. They used to await an unbounded
+    /// continuation: a regression that stopped the coordinator's live writes (mutation HANG1)
+    /// left `SessionPersistenceCancelExitTests.flushBeforeExitAwaitsCompletion` — in a suite with
+    /// no `.timeLimit` — suspended until killed at 240 s with no summary, R8-F5's hang one suite
+    /// over. The bound lives HERE, on the handshake, rather than only in each suite's
+    /// `.timeLimit`, so a new caller in any suite inherits it. The exactness is unchanged: the
+    /// signal still resumes the waiter directly, no polling; the timeout only decides a waiter the
+    /// signal never reached.
     private var loadCallCount = 0
-    private var loadBegunWaiters: [(threshold: Int, continuation: CheckedContinuation<Void, Never>)] = []
+    private var loadBegunWaiters: [(id: UUID, threshold: Int, continuation: CheckedContinuation<Bool, Never>)] = []
 
-    func waitUntilLoadBegins(atLeast threshold: Int = 1) async {
-        if loadCallCount >= threshold { return }
-        await withCheckedContinuation { loadBegunWaiters.append((threshold, $0)) }
+    func waitUntilLoadBegins(atLeast threshold: Int = 1, timeout: Duration = .seconds(5)) async -> Bool {
+        if loadCallCount >= threshold { return true }
+        let id = UUID()
+        return await withCheckedContinuation { continuation in
+            loadBegunWaiters.append((id, threshold, continuation))
+            Task { try? await Task.sleep(for: timeout); self.expireLoadWaiter(id) }
+        }
+    }
+
+    private func expireLoadWaiter(_ id: UUID) {
+        guard let index = loadBegunWaiters.firstIndex(where: { $0.id == id }) else { return }
+        loadBegunWaiters.remove(at: index).continuation.resume(returning: false)
     }
 
     private func signalLoadBegan() {
         loadCallCount += 1
         let ready = loadBegunWaiters.filter { loadCallCount >= $0.threshold }
         loadBegunWaiters.removeAll { loadCallCount >= $0.threshold }
-        for waiter in ready { waiter.continuation.resume() }
+        for waiter in ready { waiter.continuation.resume(returning: true) }
     }
 
     /// The same handshake for writes, so a test can act once a write is genuinely in flight rather
@@ -126,17 +151,28 @@ actor DelayedSessionStoring: SessionStoring {
     /// justification named, used the default — so at `threshold == 1` the counter was behaviourally
     /// identical to this flag and the doc asserted a need nothing had (round 10, F122). Reinstate a
     /// threshold when a case genuinely needs the second write, not before.
+    ///
+    /// Bounded exactly like the read handshake above (review round 9, R9-F5 — see there).
     private var writeHasBegun = false
-    private var writeBegunWaiters: [CheckedContinuation<Void, Never>] = []
+    private var writeBegunWaiters: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)] = []
 
-    func waitUntilWriteBegins() async {
-        if writeHasBegun { return }
-        await withCheckedContinuation { writeBegunWaiters.append($0) }
+    func waitUntilWriteBegins(timeout: Duration = .seconds(5)) async -> Bool {
+        if writeHasBegun { return true }
+        let id = UUID()
+        return await withCheckedContinuation { continuation in
+            writeBegunWaiters.append((id, continuation))
+            Task { try? await Task.sleep(for: timeout); self.expireWriteWaiter(id) }
+        }
+    }
+
+    private func expireWriteWaiter(_ id: UUID) {
+        guard let index = writeBegunWaiters.firstIndex(where: { $0.id == id }) else { return }
+        writeBegunWaiters.remove(at: index).continuation.resume(returning: false)
     }
 
     private func signalWriteBegan() {
         writeHasBegun = true
-        for waiter in writeBegunWaiters { waiter.resume() }
+        for waiter in writeBegunWaiters { waiter.continuation.resume(returning: true) }
         writeBegunWaiters.removeAll()
     }
 
@@ -199,11 +235,12 @@ actor DelayedSessionStoring: SessionStoring {
     func pendingNotices() async throws -> Set<PendingNotice> { [] }
 }
 
-/// `.timeLimit` because two cases here block on a continuation the store double resumes. The
-/// handshake is correct today — `restore()` always reads, so `loadLiveSnapshot` always fires it —
-/// but if a future early-out skipped the read, the awaiting test would suspend forever and Swift
-/// Testing applies no default limit, so the gate would hang instead of reporting a failure
-/// (review 2026-08-05 round 3, F44). A minute is far beyond the ~200 ms these need.
+/// `.timeLimit` because cases here block on continuations the store double resumes. If a future
+/// early-out skipped the read or write a case waits on, the wait must end in a failure, not a hang
+/// — Swift Testing applies no default limit (review 2026-08-05 round 3, F44). The handshakes
+/// themselves are now bounded and `#require`d (review round 9, R9-F5), so a missing signal fails
+/// the case within their timeout; this limit stays as the backstop for any other await a
+/// regression could strand. A minute is far beyond the ~200 ms these need.
 @MainActor
 @Suite("Launch and exit lifecycle races (F16, F17)", .timeLimit(.minutes(1)))
 struct SessionPersistenceLifecycleRaceTests {
@@ -227,7 +264,7 @@ struct SessionPersistenceLifecycleRaceTests {
         // window is still open. The previous version raced a 30 ms sleep against a 120 ms load: on
         // a stalled host restore() finished first and the assertion below passed vacuously,
         // without the guard under test ever being reached (review 2026-08-05 round 2, F31).
-        await store.waitUntilLoadBegins()
+        try #require(await store.waitUntilLoadBegins(), "the read under test never began")
 
         // The Engineer clicks through and starts a focus before the read lands.
         controller.start(focusDuration: .seconds(1500), title: "started during launch")
@@ -269,7 +306,7 @@ struct SessionPersistenceLifecycleRaceTests {
 
         let restoring = Task { @MainActor in await coordinator.restore() }
         // Act only once the restore write is genuinely in flight — no sleep-and-hope.
-        await store.waitUntilWriteBegins()
+        try #require(await store.waitUntilWriteBegins(), "the write under test never began")
 
         // The Engineer hits ⌘Q. Termination is gated on this call alone.
         await coordinator.flushBeforeExit()
@@ -305,7 +342,7 @@ struct SessionPersistenceLifecycleRaceTests {
         let restoring = Task { @MainActor in await coordinator.restore() }
         // Act once the read is genuinely in flight — the exact window where pendingWrite is nil
         // and the engine is still idle-by-construction.
-        await store.waitUntilLoadBegins()
+        try #require(await store.waitUntilLoadBegins(), "the read under test never began")
 
         // The Engineer hits ⌘Q while the disk read is still outstanding.
         await coordinator.flushBeforeExit()
@@ -344,7 +381,7 @@ struct SessionPersistenceLifecycleRaceTests {
         coordinator.attach(to: controller)
 
         let restoring = Task { @MainActor in await coordinator.restore() }
-        await store.waitUntilLoadBegins()
+        try #require(await store.waitUntilLoadBegins(), "the read under test never began")
 
         // The Engineer starts AND cancels before the read lands — a deliberate act, not "nothing
         // has happened yet", even though the engine is back at .idle by the time restore checks.
@@ -497,7 +534,7 @@ struct SessionPersistenceLifecycleRaceTests {
         await store.setStubbedSnapshot(makeSnapshot(state: .idle, capturedAt: clock.now))
         controller.start(focusDuration: .seconds(1500), title: "started just before a wake")
         // The transition write for `start` is chained and slow. Act once it is genuinely in flight.
-        await store.waitUntilWriteBegins()
+        try #require(await store.waitUntilWriteBegins(), "the write under test never began")
 
         // A wake fires while that write is still outstanding.
         await coordinator.realignAfterWake()
@@ -530,7 +567,7 @@ struct SessionPersistenceLifecycleRaceTests {
 
         let restoring = Task { @MainActor in await coordinator.restore() }
         // Act only once the reset write is genuinely in flight.
-        await store.waitUntilWriteBegins()
+        try #require(await store.waitUntilWriteBegins(), "the write under test never began")
 
         // The Engineer hits ⌘Q. Termination is gated on this call alone.
         await coordinator.flushBeforeExit()
@@ -578,7 +615,7 @@ struct SessionPersistenceLifecycleRaceTests {
 
         controller.start(focusDuration: .seconds(1500), title: nil)
         // Write #1 (the start transition) is now chained and slow.
-        await store.waitUntilWriteBegins()
+        try #require(await store.waitUntilWriteBegins(), "the write under test never began")
 
         // Deterministic handshake, not a guessed sleep (round 8, F81 — the 60 ms version of this
         // test measured false-passing roughly 1 run in 9 across independent verification runs).
@@ -587,18 +624,20 @@ struct SessionPersistenceLifecycleRaceTests {
         // has, by the time this test resumes, already captured write #1 as its tail and is
         // suspended awaiting it — precisely the window this test needs to act inside.
         var flushing: Task<Void, Never>!
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            // Cleared from INSIDE the closure, not only after the `await` below (round 10, F125):
-            // since F100 the hook fires once per drain ITERATION, so a flush that loops would fire
-            // it again — and a second `resume()` on the same continuation is a fatal
-            // continuation-misuse trap, i.e. a crashed suite instead of a reported failure. Nilling
-            // it here makes the one-shot resumer safe against a repeat fire by construction.
+        // Bounded (review round 10, R10-F5): a drain that never begins fails this case in seconds
+        // rather than tripping the suite limit and dropping the rest of the run from the summary.
+        let drainBegan = await awaitCallback { resume in
+            // Cleared from INSIDE the closure (round 10 of session-persistence, F125): since F100
+            // the hook fires once per drain ITERATION, so a flush that loops would fire it again.
+            // `awaitCallback`'s `resume` is one-shot, so a repeat fire cannot trap; clearing the
+            // hook here also keeps later iterations from calling into this test at all.
             coordinator.onDrainBegan = { [weak coordinator] in
                 coordinator?.onDrainBegan = nil
-                continuation.resume()
+                resume()
             }
             flushing = Task { @MainActor in await coordinator.flushBeforeExit() }
         }
+        try #require(drainBegan, "the exit flush's drain never began")
         coordinator.onDrainBegan = nil
 
         // End the focus early NOW — chaining write #2 (the completion record, and the ONLY other
@@ -669,23 +708,25 @@ struct SessionPersistenceLifecycleRaceTests {
         // A slow transition write, so the flush's drain has something to be awaiting when the
         // wake arrives.
         controller.start(focusDuration: .seconds(1500), title: nil)
-        await store.waitUntilWriteBegins()
+        try #require(await store.waitUntilWriteBegins(), "the write under test never began")
 
         // Same handshake as F81's fix above: by the time this resumes, flush has already read
         // `pendingWake` (nil — no wake exists yet) and committed to awaiting the transition write.
         var flushing: Task<Void, Never>!
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            // Cleared from INSIDE the closure, not only after the `await` below (round 10, F125):
-            // since F100 the hook fires once per drain ITERATION, so a flush that loops would fire
-            // it again — and a second `resume()` on the same continuation is a fatal
-            // continuation-misuse trap, i.e. a crashed suite instead of a reported failure. Nilling
-            // it here makes the one-shot resumer safe against a repeat fire by construction.
+        // Bounded (review round 10, R10-F5): a drain that never begins fails this case in seconds
+        // rather than tripping the suite limit and dropping the rest of the run from the summary.
+        let drainBegan = await awaitCallback { resume in
+            // Cleared from INSIDE the closure (round 10 of session-persistence, F125): since F100
+            // the hook fires once per drain ITERATION, so a flush that loops would fire it again.
+            // `awaitCallback`'s `resume` is one-shot, so a repeat fire cannot trap; clearing the
+            // hook here also keeps later iterations from calling into this test at all.
             coordinator.onDrainBegan = { [weak coordinator] in
                 coordinator?.onDrainBegan = nil
-                continuation.resume()
+                resume()
             }
             flushing = Task { @MainActor in await coordinator.flushBeforeExit() }
         }
+        try #require(drainBegan, "the exit flush's drain never began")
         coordinator.onDrainBegan = nil
 
         // The wake fires NOW — strictly after flush's one-and-only (pre-fix) read of `pendingWake`.
@@ -750,7 +791,7 @@ struct SessionPersistenceLifecycleRaceTests {
         let waking = Task { @MainActor in await coordinator.realignAfterWake() }
         // `atLeast: 2` — the fresh-install restore above was read #1; this waits for the WAKE's own
         // read specifically, not the earlier one a one-shot latch would have resolved on instead.
-        await store.waitUntilLoadBegins(atLeast: 2)
+        try #require(await store.waitUntilLoadBegins(atLeast: 2), "the read under test never began")
 
         // The Engineer quits WHILE the wake's read is still in flight.
         await coordinator.flushBeforeExit()
@@ -843,7 +884,7 @@ struct SessionPersistenceLifecycleRaceTests {
         clock.advance(by: .seconds(300))
         let waking = Task { @MainActor in await coordinator.realignAfterWake() }
         // `atLeast: 2` — the fresh-install restore above was read #1; wait for the wake's own read.
-        await store.waitUntilLoadBegins(atLeast: 2)
+        try #require(await store.waitUntilLoadBegins(atLeast: 2), "the read under test never began")
 
         // The Engineer clicks through and starts a focus before the wake's read lands.
         controller.start(focusDuration: .seconds(1500), title: "started during wake's read")
@@ -894,7 +935,7 @@ struct SessionPersistenceLifecycleRaceTests {
         clock.advance(by: .seconds(300))
         let waking = Task { @MainActor in await coordinator.realignAfterWake() }
         // `atLeast: 2` — the fresh-install restore above was read #1; wait for the wake's own read.
-        await store.waitUntilLoadBegins(atLeast: 2)
+        try #require(await store.waitUntilLoadBegins(atLeast: 2), "the read under test never began")
 
         // The Engineer cancels DURING the wake's read — the engine returns to `.idle`, the same
         // case the retained pre-sleep snapshot would reconcile to if nothing had happened.
@@ -943,7 +984,7 @@ struct SessionPersistenceLifecycleRaceTests {
         clock.advance(by: .seconds(300))
         let waking = Task { @MainActor in await coordinator.realignAfterWake() }
         // `atLeast: 2` — the fresh-install restore above was read #1; wait for the wake's own read.
-        await store.waitUntilLoadBegins(atLeast: 2)
+        try #require(await store.waitUntilLoadBegins(atLeast: 2), "the read under test never began")
 
         // `performWakeRealignment` drains the start's own transition write before reading, so by
         // the time the read has begun (the handshake above), that write has already landed.
@@ -997,7 +1038,7 @@ struct SessionPersistenceLifecycleRaceTests {
         clock.advance(by: .seconds(300))
         let waking = Task { @MainActor in await coordinator.realignAfterWake() }
         // `atLeast: 2` — the fresh-install restore above was read #1; wait for the wake's own read.
-        await store.waitUntilLoadBegins(atLeast: 2)
+        try #require(await store.waitUntilLoadBegins(atLeast: 2), "the read under test never began")
 
         // A routine TIMER tick crosses `.focus` -> `.overtime` DURING the wake's read — genuinely
         // owed a write (wake's question), but not Engineer input (restore's question).
@@ -1052,7 +1093,7 @@ struct SessionPersistenceLifecycleRaceTests {
         let flushing = Task { @MainActor in await coordinator.flushBeforeExit() }
         // Flush's drain is a no-op (nothing pending), so this is flush's own final write —
         // the first (and, pre-fix, only) write it ever issues.
-        await store.waitUntilWriteBegins()
+        try #require(await store.waitUntilWriteBegins(), "the write under test never began")
 
         // The wake fires NOW — strictly during flush's own final write, after its drain already
         // returned with nothing to await.
@@ -1122,7 +1163,7 @@ struct SessionPersistenceLifecycleRaceTests {
         let flushing = Task { @MainActor in await coordinator.flushBeforeExit() }
         // Flush's drain is a no-op (nothing pending), so this handshake catches flush's OWN write —
         // the slow one. The engine is still idle here, so the row it is writing says `.idle`.
-        await store.waitUntilWriteBegins()
+        try #require(await store.waitUntilWriteBegins(), "the write under test never began")
 
         // The wake fires during that slow write and settles completely inside it: read (instant),
         // reconcile to `.focus(1200)`, and its own instant write.
@@ -1179,7 +1220,7 @@ struct SessionPersistenceLifecycleRaceTests {
         coordinator.attach(to: controller)
 
         let restoring = Task { @MainActor in await coordinator.restore() }
-        await store.waitUntilLoadBegins()
+        try #require(await store.waitUntilLoadBegins(), "the read under test never began")
 
         // The Engineer starts a brand-new focus before the read lands — live input wins the live
         // session, but the retained snapshot's own completed focus must still reach history.
@@ -1247,7 +1288,7 @@ struct SessionPersistenceLifecycleRaceTests {
         coordinator.attach(to: controller)
 
         let restoring = Task { @MainActor in await coordinator.restore() }
-        await store.waitUntilLoadBegins()
+        try #require(await store.waitUntilLoadBegins(), "the read under test never began")
 
         // The Mac wakes while restore's own read is still outstanding.
         let waking = Task { @MainActor in await coordinator.realignAfterWake() }

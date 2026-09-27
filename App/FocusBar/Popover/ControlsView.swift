@@ -10,6 +10,14 @@ struct ControlsView: View {
 
     var body: some View {
         VStack(spacing: 8) {
+            // AC-01/AC-14: the running (or overtime) focus's typed-or-inherited intent — `nil`
+            // outside a focus/overtime state or when none was ever typed.
+            if let displayedIntent = controller.displayedIntent {
+                Text(displayedIntent)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
             ForEach(Self.orderedActions(for: controller.state), id: \.self) { action in
                 Button(Self.label(for: action)) { controller.perform(action) }
                     .buttonStyle(.bordered)

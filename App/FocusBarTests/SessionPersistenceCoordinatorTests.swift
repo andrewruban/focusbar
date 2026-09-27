@@ -11,12 +11,22 @@ import FocusData
 actor SpySessionStoring: SessionStoring {
     private(set) var savedSnapshots: [Snapshot] = []
     private(set) var recordedSessions: [(FocusSession, Snapshot)] = []
+    /// Review round 3, R3-F1/T-F3: records every `updateSessionTitle` call so a test can prove it
+    /// was actually made, and with what. When this was added the port carried a default no-op that
+    /// every other spy silently absorbed the call into; R4-F3 removed that default, so every
+    /// conformer now implements the method itself.
+    private(set) var updatedTitles: [(String, UUID)] = []
     private(set) var noticeChanges: [(PendingNotice, Bool)] = []
     /// Notices that rode along *inside* a write call (ADR-0005's one-transaction contract), as
     /// opposed to `noticeChanges`, which records standalone setNoticePending calls.
     private(set) var noticesOnWrites: [PendingNotice] = []
     /// Every store mutation in order, so a test can assert how MANY writes a path issued.
     private(set) var writeLog: [String] = []
+    /// Counts every write ATTEMPT, incremented before `shouldThrowOnWrite` is consulted — so a
+    /// FAILING write is still observable (review round 5, R5-F10). `writeLog` cannot serve that
+    /// purpose: it is appended only on the success path, so a test asserting "nothing followed the
+    /// failed write" has no way to prove the failed write itself ever ran.
+    private(set) var writeAttempts = 0
     var stubbedSnapshot: Snapshot?
     var stubbedHistory = HistoryLoadResult(sessions: [], hadDamagedRecords: false)
     var shouldThrowOnWrite = false
@@ -26,6 +36,10 @@ actor SpySessionStoring: SessionStoring {
     /// A history READ failure, which must not be mistaken for a write failure (F08).
     var stubbedHistoryError: Error?
     private(set) var noticeWriteAttempts = 0
+    /// Artificial delay before `recordCompletedFocus` records the write — lets a test observe
+    /// that the fan-out to secondary observers (T7) waits for the write to actually land, not
+    /// just for the write call to be issued.
+    var writeDelay: Duration = .zero
 
     struct Failure: Error {}
     struct UnreadableSnapshot: Error {}
@@ -36,6 +50,8 @@ actor SpySessionStoring: SessionStoring {
     }
 
     func saveLiveSnapshot(_ snapshot: Snapshot, markingPending notice: PendingNotice?) async throws {
+        if writeDelay > .zero { try? await Task.sleep(for: writeDelay) }
+        writeAttempts += 1
         if shouldThrowOnWrite { throw Failure() }
         savedSnapshots.append(snapshot)
         if let notice { noticesOnWrites.append(notice) }
@@ -47,6 +63,8 @@ actor SpySessionStoring: SessionStoring {
         advancingTo snapshot: Snapshot,
         markingPending notice: PendingNotice?
     ) async throws {
+        if writeDelay > .zero { try? await Task.sleep(for: writeDelay) }
+        writeAttempts += 1
         if shouldThrowOnWrite { throw Failure() }
         recordedSessions.append((session, snapshot))
         if let notice { noticesOnWrites.append(notice) }
@@ -72,12 +90,49 @@ actor SpySessionStoring: SessionStoring {
         return Set(latest.filter(\.value).map(\.key))
     }
 
+    var shouldThrowOnUpdateTitle = false
+
+    /// A hold on title writes, with a begin flag (review round 7, R7-F6) — so a test can act while a
+    /// title write is genuinely in flight rather than guessing when it started. The hold itself is
+    /// what lets a test prove a later write QUEUED behind this one rather than overtaking it.
+    ///
+    /// The begin signal is a flag a test POLLS with a bound (`eventually`), not a continuation it
+    /// awaits (review round 8, R8-F5). Round 7 shipped an unbounded `waitUntilTitleWriteBegins()`
+    /// continuation: with the wake title-write branch deleted (mutation M13) no title write ever
+    /// began, the await never returned, `make test` ran 753 s until killed, and the restarted host's
+    /// summary hid the failure. A regression in the code under test must fail the test, not stall it.
+    private var holdsTitleWrites = false
+    private(set) var titleWriteHasBegun = false
+    private var heldTitleWrite: CheckedContinuation<Void, Never>?
+    private var titleWriteReleasedEarly = false
+
+    func holdTitleWritesUntilReleased() { holdsTitleWrites = true }
+
+    func releaseTitleWrite() {
+        holdsTitleWrites = false
+        guard let held = heldTitleWrite else { titleWriteReleasedEarly = true; return }
+        heldTitleWrite = nil
+        held.resume()
+    }
+
+    func updateSessionTitle(_ title: String, for sessionID: UUID) async throws {
+        titleWriteHasBegun = true
+        if holdsTitleWrites, !titleWriteReleasedEarly {
+            await withCheckedContinuation { heldTitleWrite = $0 }
+        }
+        if shouldThrowOnUpdateTitle { throw Failure() }
+        updatedTitles.append((title, sessionID))
+        writeLog.append("updateSessionTitle")
+    }
+
     func setStubbedSnapshot(_ snapshot: Snapshot?) { stubbedSnapshot = snapshot }
     func setStubbedHistory(_ history: HistoryLoadResult) { stubbedHistory = history }
     func setStubbedLoadError(_ error: Error?) { stubbedLoadError = error }
     func setShouldThrowOnWrite(_ value: Bool) { shouldThrowOnWrite = value }
     func setShouldThrowOnNoticeWrite(_ value: Bool) { shouldThrowOnNoticeWrite = value }
     func setStubbedHistoryError(_ error: Error?) { stubbedHistoryError = error }
+    func setWriteDelay(_ value: Duration) { writeDelay = value }
+    func setShouldThrowOnUpdateTitle(_ value: Bool) { shouldThrowOnUpdateTitle = value }
 }
 
 /// T6's settings-write double — mirrors `SpySessionStoring`'s shape, scoped to the two
@@ -303,6 +358,373 @@ extension Duration {
     }
 }
 
+/// Review round 3: R3-F1/T-F3 found round 2's R2-F3 fix (`updateSessionTitle`) executed by zero
+/// tests — the port's default no-op extension meant `SpySessionStoring` silently absorbed the call
+/// with nothing to observe, so the whole fix was deletable with the gate green.
+/// `SessionControllerIntentInheritanceTests` only ever asserted `displayedIntent` (the on-screen
+/// overlay); these tests assert the outcome AC-14 actually promises — the record itself.
+///
+/// `.timeLimit` (review round 8, R8-F5) because `wakeTitleWriteQueuesACommandWriteBehindItOnTheChain`
+/// holds a store write open on a continuation; its begin wait is bounded, but the release path is
+/// the test's own, and a hang in a suite with no limit stalls the whole gate instead of failing it.
+@MainActor
+@Suite("SessionPersistenceCoordinator — chained-intent persistence onto the record (review round 2 R2-F3, round 3 R3-F1/S2-F1)", .timeLimit(.minutes(1)))
+struct SessionPersistenceCoordinatorChainedIntentTests {
+
+    private func makeCommitted(autoStartEnabled: Bool) -> AppSettings {
+        AppSettings(
+            focusDuration: .seconds(1), shortBreakDuration: .seconds(1),
+            longBreakDuration: .seconds(1), focusesBeforeLongBreak: 4,
+            overtimeEnabled: false, autoStartEnabled: autoStartEnabled
+        )
+    }
+
+    @Test("a chained focus's inherited intent is persisted onto ITS OWN stored record, not merely displayed (AC-14)")
+    func chainedFocusPersistsInheritedIntentOntoItsOwnRecord() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        controller.applyCommittedSettings(makeCommitted(autoStartEnabled: true), isLaunchSeed: true)
+        let store = SpySessionStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        controller.start(focusDuration: .seconds(1), title: "write the report")
+        clock.advance(by: .seconds(1))
+        controller.tick() // focus completes; auto-start chains straight into the break
+        try await Task.sleep(for: .milliseconds(30))
+
+        clock.advance(by: .seconds(1))
+        controller.tick() // break completes; auto-start chains straight into the next (chained) focus
+        try await Task.sleep(for: .milliseconds(30))
+
+        guard case .focus = controller.state else {
+            Issue.record("expected the chained focus to be running, got \(controller.state)")
+            return
+        }
+
+        clock.advance(by: .seconds(1))
+        controller.tick() // the CHAINED focus itself completes
+        try await Task.sleep(for: .milliseconds(30))
+
+        let recorded = await store.recordedSessions
+        // `#require`, not `#expect`, before `recorded[1]` (review round 8, R8-F8 — R7-F8's class):
+        // a non-fatal check followed by indexing crashes the test host on failure and loses the run.
+        try #require(recorded.count == 2, "the manual focus and the chained focus each record their own session")
+        let chainedSession = recorded[1].0
+        #expect(chainedSession.title == nil, "sanity: the engine itself clears the chained session's own title (Transitions.swift)")
+
+        let updatedTitles = await store.updatedTitles
+        #expect(
+            updatedTitles.contains { $0.0 == "write the report" && $0.1 == chainedSession.id },
+            "the chained session's OWN record must be updated with the inherited intent via updateSessionTitle — this is the persisted outcome AC-14 promises, not merely SessionController.displayedIntent"
+        )
+    }
+
+    /// The reconcile path where a chained intent is live is wake, where the process (and
+    /// `controller`) never goes away. `restore()` HAD a copy of the same branch until review round 7
+    /// (R7-F6) deleted it as dead — a genuine relaunch always gets a brand-new `SessionController`,
+    /// so `controller.inheritedIntentToRecord` was unconditionally `nil` there; `restore()`'s own
+    /// comment now records the removal. When round 6 wrote this test, neither copy of the
+    /// `chainedThrowing { performTitleWrite(...) }` block had been executed by any test —
+    /// `chainedFocusPersistsInheritedIntentOntoItsOwnRecord` above drives the LIVE call site only
+    /// (review round 6, R6-F6; tense corrected, round 8, R8-F6). This drives the chained focus's completion through
+    /// `coordinator.realignAfterWake()` instead of `controller.tick()`, so the write comes from the
+    /// reconcile branch `66a414a` wrapped in `chainedThrowing` per R5-F5. Deleting that branch turns
+    /// this red. Unwrapping the `chainedThrowing` does NOT (corrected, review round 7, R7-F6 — round
+    /// 6 claimed it did): the bare write still finishes before `realignAfterWake()` returns. The
+    /// chain link is pinned separately, by
+    /// `wakeTitleWriteQueuesACommandWriteBehindItOnTheChain` below.
+    @Test("a chained focus completed during a WAKE reconcile still persists its inherited intent onto its own record (AC-14, review round 6 R6-F6)")
+    func chainedFocusCompletedAtWakePersistsInheritedIntentOntoItsOwnRecord() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        controller.applyCommittedSettings(makeCommitted(autoStartEnabled: true), isLaunchSeed: true)
+        let store = SpySessionStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+        await coordinator.restore() // fresh install: sets hasCompletedRestore, required by realignAfterWake
+
+        controller.start(focusDuration: .seconds(1), title: "write the report")
+        clock.advance(by: .seconds(1))
+        controller.tick() // focus completes; auto-start chains straight into the break
+        try await Task.sleep(for: .milliseconds(30))
+        clock.advance(by: .seconds(1))
+        controller.tick() // break completes; auto-start chains into the next (chained) focus
+        try await Task.sleep(for: .milliseconds(30))
+
+        guard case .focus = controller.state else {
+            Issue.record("expected the chained focus to be running, got \(controller.state)")
+            return
+        }
+        // `inheritedIntentToRecord` is valid only for the synchronous callback of the transition
+        // that completes a chained focus (its own doc) — it is nil right now, and only becomes
+        // "write the report" once wake's `reconcile()` below discovers the chained focus itself
+        // completed. `inheritedIntent` (the carried-forward value feeding it) is private, so there
+        // is nothing else to assert here before wake runs.
+
+        // The lid closes right after the chained focus starts — the disk holds exactly that state.
+        await store.setStubbedSnapshot(controller.snapshot())
+        // ...and reopens once the chained focus's own duration has fully elapsed, so wake's
+        // reconcile (not a `tick()`) is what completes it — the process, and `controller`, never
+        // went away, unlike a relaunch.
+        clock.advance(by: .seconds(1))
+        await coordinator.realignAfterWake()
+
+        let recorded = await store.recordedSessions
+        try #require(recorded.count == 2, "the manual focus and the wake-completed chained focus each record their own session — a break emits no FocusSession") // R8-F8
+        let chainedSession = recorded[1].0
+        #expect(chainedSession.title == nil, "sanity: the engine itself clears the chained session's own title")
+
+        let updatedTitles = await store.updatedTitles
+        #expect(
+            updatedTitles.contains { $0.0 == "write the report" && $0.1 == chainedSession.id },
+            "AC-14 must hold on the wake reconcile path too, not only the live one — a chained focus discovered complete at wake still needs its inherited intent persisted onto its own record"
+        )
+    }
+
+    /// What `chainedThrowing` around wake's title write actually buys (review round 7, R7-F6). Not
+    /// exit durability: `flushBeforeExit()` drains `pendingWake`, and the whole realignment —
+    /// title write included — runs inside it, so a bare write is drained at ⌘Q either way. What the
+    /// chain changes is ORDER: while the title write is on `pendingWrite`, a write the Engineer's
+    /// next command owes links on BEHIND it (`attach`'s closure chains onto `pendingWrite`), instead
+    /// of racing it against the store. Round 6's resolution asked for exactly this assertion; it was
+    /// not added, and unwrapping the chain stayed green (mutation M12, executed).
+    ///
+    /// The title write is held open by the spy, and the test acts only after the spy's begin flag is
+    /// set, so "in flight" is a fact, not a guess. Two waits are timed. The wait for that flag fails
+    /// the test on timeout (R8-F5: it used to be an unbounded await that hung the gate). The poll
+    /// for the Start Next write while the title write is held can only make the test WEAKER if too
+    /// short — on the healthy path that write cannot run before release at all, so the poll simply
+    /// times out.
+    @Test("a command issued while wake's title write is in flight writes AFTER it — the title write is a link on the write chain (AC-14, review round 7 R7-F6)")
+    func wakeTitleWriteQueuesACommandWriteBehindItOnTheChain() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        controller.applyCommittedSettings(makeCommitted(autoStartEnabled: true), isLaunchSeed: true)
+        let store = SpySessionStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+        await coordinator.restore()
+
+        // Same path as `chainedFocusCompletedAtWakePersistsInheritedIntentOntoItsOwnRecord` above:
+        // manual focus → break → chained focus, lid closes, wake completes the chained focus.
+        controller.start(focusDuration: .seconds(1), title: "write the report")
+        clock.advance(by: .seconds(1))
+        controller.tick()
+        try await Task.sleep(for: .milliseconds(30))
+        clock.advance(by: .seconds(1))
+        controller.tick()
+        try await Task.sleep(for: .milliseconds(30))
+        guard case .focus = controller.state else {
+            Issue.record("expected the chained focus to be running, got \(controller.state)")
+            return
+        }
+        await store.setStubbedSnapshot(controller.snapshot())
+        clock.advance(by: .seconds(1))
+
+        await store.holdTitleWritesUntilReleased()
+        let wake = Task { await coordinator.realignAfterWake() }
+        // Bounded (review round 8, R8-F5): with no title write at all — the M13 regression — this
+        // must fail here, not park forever. Releasing first keeps a late-starting write from
+        // leaving `wake` suspended on the hold after the test has returned.
+        guard await eventually({ await store.titleWriteHasBegun }) else {
+            await store.releaseTitleWrite()
+            Issue.record("wake's realignment never began the chained focus's title write — the reconcile branch that persists the inherited intent did not run (AC-14)")
+            return
+        }
+        let logBeforeCommand = await store.writeLog.count
+
+        // Wake's reconcile leaves the completed chained focus awaiting its break (reconcile does not
+        // auto-chain); the Engineer taps Start Next while the title write is still held.
+        guard case .awaitingNext = controller.state else {
+            Issue.record("sanity: wake's reconcile must leave the next segment awaiting, got \(controller.state)")
+            await store.releaseTitleWrite()
+            return
+        }
+        controller.startNext()
+
+        let commandWroteWhileTitleHeld = await eventually(timeout: .milliseconds(200)) {
+            await store.writeLog.count > logBeforeCommand
+        }
+        let logWhileTitleHeld = await store.writeLog
+        #expect(
+            !commandWroteWhileTitleHeld,
+            "the Start Next write must wait for the in-flight title write — writing while it is held means the title write is not on the chain the command write links onto. Log: \(logWhileTitleHeld)"
+        )
+
+        await store.releaseTitleWrite()
+        await wake.value
+        let commandWrote = await eventually { await store.writeLog.count >= logBeforeCommand + 2 }
+        #expect(commandWrote, "sanity: both the title write and the Start Next write must eventually land")
+
+        let tail = Array(await store.writeLog.dropFirst(logBeforeCommand))
+        #expect(
+            tail == ["updateSessionTitle", "saveLiveSnapshot(notice: nil)"],
+            "the title write must land first and the Start Next snapshot write after it — the order the transitions happened in, which is what the write chain exists to guarantee (F17)"
+        )
+    }
+
+    @Test("a failed title-persist write is counted on the session failure counter, not silently swallowed (review round 3, R3-F8/S2-F1)")
+    func failedTitlePersistIsCounted() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        controller.applyCommittedSettings(makeCommitted(autoStartEnabled: true), isLaunchSeed: true)
+        let store = SpySessionStoring()
+        await store.setShouldThrowOnUpdateTitle(true)
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        controller.start(focusDuration: .seconds(1), title: "write the report")
+        clock.advance(by: .seconds(1))
+        controller.tick()
+        try await Task.sleep(for: .milliseconds(30))
+        clock.advance(by: .seconds(1))
+        controller.tick()
+        try await Task.sleep(for: .milliseconds(30))
+        clock.advance(by: .seconds(1))
+        controller.tick() // the chained focus completes; its title-persist write throws
+        try await Task.sleep(for: .milliseconds(30))
+
+        #expect(
+            coordinator.consecutiveFailures == 1,
+            "a failed updateSessionTitle write must move the session counter, exactly like any other write this coordinator makes — CLAUDE.md: 'a write that bypassed it would be a failure nothing counts'"
+        )
+    }
+
+    @Test("a title-persist write is never attempted against a session record the transition write itself failed to create")
+    func titleWriteSkippedWhenTransitionWriteFails() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        controller.applyCommittedSettings(makeCommitted(autoStartEnabled: true), isLaunchSeed: true)
+        let store = SpySessionStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        controller.start(focusDuration: .seconds(1), title: "write the report")
+        clock.advance(by: .seconds(1))
+        controller.tick()
+        try await Task.sleep(for: .milliseconds(30))
+        clock.advance(by: .seconds(1))
+        controller.tick()
+        try await Task.sleep(for: .milliseconds(30))
+
+        let attemptsBefore = await store.writeAttempts
+        await store.setShouldThrowOnWrite(true) // the chained focus's own recordCompletedFocus will now fail
+        clock.advance(by: .seconds(1))
+        controller.tick()
+
+        // Positive barrier before a negative assertion (review round 5, R5-F10). A fixed sleep
+        // followed only by `updatedTitles.isEmpty` passes VACUOUSLY if the transition write's Task
+        // had not been scheduled yet — the title write is skipped simply because NOTHING has run.
+        // `writeLog` cannot serve as the barrier here — `SpySessionStoring` throws BEFORE appending
+        // to it — so the spy counts write ATTEMPTS separately. That proves the failing transition
+        // write actually executed, which is what makes the negative assertion below meaningful.
+        let failingWriteRan = await eventually { await store.writeAttempts > attemptsBefore }
+        #expect(failingWriteRan, "the chained focus's failing transition write must have RUN before the negative assertion below means anything")
+
+        #expect(
+            await store.updatedTitles.isEmpty,
+            "no row was ever created for the chained session, so updating its title must never be attempted"
+        )
+    }
+}
+
+/// Review round 3, S2-F2: `performEnrichmentWrite` used to report success even when the store had
+/// silently fallen back to a non-durable in-memory container — reinstating F9/R2-F17's
+/// false-success shape through a third door.
+@MainActor
+@Suite("SessionPersistenceCoordinator — enrichment writes against a non-durable store (review round 3, S2-F2)")
+struct SessionPersistenceCoordinatorEnrichmentDurabilityTests {
+
+    @Test("a note-attach that succeeds against a non-durable (in-memory-fallback) store still counts as a failure and warns the Engineer")
+    func attachNoteAgainstNonDurableStoreCountsAsFailure() async throws {
+        let store = SpySessionStoring()
+        let enrichmentStore = SpySessionEnrichmentStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store, enrichmentStore: enrichmentStore)
+        coordinator.markStoreNotDurable()
+
+        let outcome = await coordinator.attachNote("done for today", to: UUID())
+
+        #expect(outcome.isSaved == false, "a write the in-memory fallback silently accepted must not be reported as a genuine success — it will not survive quit (spec §7's zero-tolerance note-loss KPI)")
+        #expect(
+            outcome == .storeNotDurable,
+            "the outcome must name the non-durable store specifically, not a generic failure — NotePromptModel resolves the prompt in memory for that case only (review round 4, R4-F2)"
+        )
+        #expect(coordinator.consecutiveEnrichmentWriteFailures == 1)
+        await coordinator.refreshPendingNotice()
+        #expect(coordinator.pendingNotice == .enrichmentWriteFailure)
+        // Pinned verbatim (review round 6, R6-F13). Corrected round 7 (R7-F7): this used to say it
+        // "mirrors .settingsWriteFailure's own copy assertion above" — there is none above, and the
+        // nearest one, `NoticeBannerViewTests.writeFailureCopyNamesSessionAndDiffersFromSettingsFailure`,
+        // checks what the settings copy SAYS, not its exact text. Verbatim is deliberate here:
+        // two doc comments quote this string verbatim (docs/user-guide/notifications.md,
+        // NotePromptModel.attachNote), and neither was pinned by any test: rewording it left both
+        // stale with the gate green, which is exactly what happened to R5-F8's fix.
+        #expect(
+            NoticeBannerView.text(for: .enrichmentWriteFailure) == "Your note, task name, or sound setting couldn't be saved.",
+            "the surfaced copy must match what the user guide and NotePromptModel.attachNote's doc both quote verbatim"
+        )
+    }
+
+    /// Review round 4, R4-F12: the durability gate now runs BEFORE the operation, so a write that
+    /// cannot be made durable never mutates the in-memory container either. Previously
+    /// `removeTaskName` genuinely removed the entry and THEN reported failure, so the Settings
+    /// list's follow-up refresh showed the name gone next to an "it didn't save" banner.
+    @Test("a write against a non-durable store is never attempted, so the in-memory container is not silently mutated")
+    func nonDurableWriteIsNotEvenAttempted() async throws {
+        let store = SpySessionStoring()
+        let enrichmentStore = SpySessionEnrichmentStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store, enrichmentStore: enrichmentStore)
+        coordinator.markStoreNotDurable()
+
+        let saved = await coordinator.removeTaskName("confidential project")
+
+        #expect(saved == false)
+        #expect(
+            await enrichmentStore.removedNames.isEmpty,
+            "the removal must not reach the store at all — running it first and then reporting failure left the entry visibly gone beside a failure banner"
+        )
+    }
+}
+
+/// Review round 3, S2-F6: a success on ANY of the four enrichment-write producers used to clear
+/// the shared `.enrichmentWriteFailure` notice for a DIFFERENT, still-failing producer.
+@MainActor
+@Suite("SessionPersistenceCoordinator — per-producer enrichment failure tracking (review round 3, S2-F6)")
+struct SessionPersistenceCoordinatorEnrichmentNoticeGranularityTests {
+
+    @Test("a successful recordTaskName must not clear a still-standing mute-write failure's banner")
+    func successOnOneProducerDoesNotMaskAnothersFailure() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        controller.applyCommittedSettings(AppSettings(
+            focusDuration: .seconds(1), shortBreakDuration: .seconds(1),
+            longBreakDuration: .seconds(1), focusesBeforeLongBreak: 4,
+            overtimeEnabled: false, autoStartEnabled: false
+        ), isLaunchSeed: true)
+        let store = SpySessionStoring()
+        let enrichmentStore = ThrowingMuteEnrichmentStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store, enrichmentStore: enrichmentStore)
+        coordinator.attach(to: controller)
+
+        let muteSucceeded = await coordinator.saveSoundMuted(true)
+        #expect(muteSucceeded == false, "sanity: the mute write itself failed")
+        await coordinator.refreshPendingNotice()
+        #expect(coordinator.pendingSettingsNotice == .enrichmentWriteFailure, "sanity: the failure is showing before the unrelated success below")
+
+        controller.start(focusDuration: .seconds(1), title: "deep-work block")
+        clock.advance(by: .seconds(1))
+        controller.tick() // a genuine completion, eligible for recordTaskName (AC-04) — recordTaskName itself no-ops successfully on this double
+        try await Task.sleep(for: .milliseconds(30))
+
+        await coordinator.refreshPendingNotice()
+        #expect(
+            coordinator.pendingSettingsNotice == .enrichmentWriteFailure,
+            "the mute write is STILL unsaved — an unrelated successful recordTaskName must never silently clear its banner"
+        )
+    }
+}
+
 @MainActor
 @Suite("SessionPersistenceCoordinator — wake realignment (flow 3)")
 struct SessionPersistenceCoordinatorWakeTests {
@@ -333,6 +755,44 @@ struct SessionPersistenceCoordinatorWakeTests {
         }
         let notices = await store.noticeChanges
         #expect(!notices.contains { $0.1 == true }, "wake must queue no notice at all")
+    }
+
+    /// Review round 9, R9-F3: wake's reconcile records a manually titled focus it discovers complete
+    /// into recent-task history — `performWakeRealignment`'s `.taskNameRecord` write, the wake copy
+    /// of the write R2-F4 added to both reconcile paths. Round 3 pinned `restore()`'s copy
+    /// (`reconciledCompletionFiresNeitherNotifierNorSound`) but not this one: deleting it passed the
+    /// full bundle (mutation R4-wake, executed round 9), and a focus that ran out while the lid was
+    /// closed then never reached the history AC-04 autocompletes from.
+    @Test("a manually titled focus that completes while the Mac sleeps is recorded into recent-task history at wake (AC-04/AC-08, review round 9 R9-F3)")
+    func wakeCompletedManualFocusRecordsItsTaskName() async throws {
+        let clock = TestClock()
+        let controller = SessionController(clock: clock)
+        controller.applyCommittedSettings(
+            AppSettings(
+                focusDuration: .seconds(1), shortBreakDuration: .seconds(1), longBreakDuration: .seconds(1),
+                focusesBeforeLongBreak: 4, overtimeEnabled: false, autoStartEnabled: false
+            ),
+            isLaunchSeed: true
+        )
+        let store = SpySessionStoring()
+        let enrichmentStore = SpySessionEnrichmentStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store, enrichmentStore: enrichmentStore)
+        coordinator.attach(to: controller)
+        await coordinator.restore() // fresh install: sets hasCompletedRestore, required by realignAfterWake
+
+        controller.start(focusDuration: .seconds(1), title: "write the report")
+        await coordinator.drainPendingOperations()
+        // The lid closes mid-focus — the disk holds exactly that state — and reopens after the focus
+        // has run out, so wake's reconcile (not a `tick()`) is what completes it.
+        await store.setStubbedSnapshot(controller.snapshot())
+        clock.advance(by: .seconds(1))
+        await coordinator.realignAfterWake()
+
+        try #require(await store.recordedSessions.count == 1, "sanity: wake's reconcile completed and recorded the focus")
+        #expect(
+            await enrichmentStore.recordedNames == ["write the report"],
+            "a manually titled focus completed by wake's reconcile must reach recent-task history (AC-04) — the live write path never sees it, since the transition happens inside a controlled reconcile"
+        )
     }
 
     @Test("a snapshot captured later than now (clock moved backward) preserves the session rather than resetting it (AC-09b)")
@@ -501,7 +961,7 @@ struct SessionPersistenceCoordinatorSettingsWriteTests {
             "a write into a non-durable store must re-warn about the RHYTHM specifically, not reuse .historyUnavailable's copy — that message names the history store's own open failure, a different cause, and reusing it here re-commits the exact misattribution AC-10 exists to prevent (review round 2, G4)"
         )
         #expect(
-            NoticeBannerView.text(for: coordinator.pendingNotice!) == "Your rhythm couldn't be saved.",
+            NoticeBannerView.text(for: try #require(coordinator.pendingNotice)) == "Your rhythm couldn't be saved.",
             "the surfaced copy itself must say the RHYTHM wasn't saved, not that history is unavailable"
         )
     }
@@ -894,7 +1354,7 @@ struct SettingsPresetsFaultInjectionTests {
         let container = try makeTestContainer()
         let controller = SessionController(clock: TestClock())
         let coordinator = AppComposition.makePersistence(
-            controller: controller, store: SessionStore(container: container), storeIsDurable: false
+            controller: controller, store: SessionStore(container: container), settingsStore: nil, enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: false
         )
         await coordinator.refreshPendingNotice()
 
@@ -920,7 +1380,7 @@ struct SettingsPresetsFaultInjectionTests {
 
         let controller = SessionController(clock: TestClock())
         let coordinator = AppComposition.makePersistence(
-            controller: controller, store: SessionStore(container: resolved.container), storeIsDurable: resolved.isDurable
+            controller: controller, store: SessionStore(container: resolved.container), settingsStore: nil, enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: resolved.isDurable
         )
         await coordinator.refreshPendingNotice()
 

@@ -1,0 +1,149 @@
+{
+  "slug": "session-flow",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Promote SchemaV3 (note, history, mute tables)",
+      "layer": "migration",
+      "deps": [],
+      "acs": [],
+      "dod": "SchemaV3 applies cleanly over a SchemaV2 store and the package test suite still passes",
+      "files_hint": ["docs/features/session-flow/migrations/01_add_sessionenrichment.up.swift", "Packages/FocusData/Sources/FocusData/Schema/SchemaV3.swift", "Packages/FocusData/Sources/FocusData/Schema/SchemaV1.swift"]
+    },
+    {
+      "id": "T2",
+      "title": "Implement SessionEnrichmentStoring protocol + SessionEnrichmentStore adapter",
+      "layer": "infra",
+      "deps": ["T1"],
+      "acs": [],
+      "dod": "unit tests cover attachNote, recentTaskNames/recordTaskName/removeTaskName, loadSoundMuted/saveSoundMuted against the real ModelContainer",
+      "files_hint": ["Packages/FocusData/Sources/FocusData/SessionEnrichmentStoring.swift", "Packages/FocusData/Sources/FocusData/SessionEnrichmentStore.swift"]
+    },
+    {
+      "id": "T3",
+      "title": "FocusData tests: history cap/dedup, note resolution, mute persistence",
+      "layer": "tests",
+      "deps": ["T2"],
+      "acs": ["AC-04", "AC-05", "AC-11", "AC-12", "AC-13"],
+      "dod": "tests prove 20-cap eviction, case-insensitive dedup-and-bump, note-survives-re-reconcile (AC-13), and single-entry removal leaves the rest untouched",
+      "files_hint": ["Packages/FocusData/Tests/FocusDataTests/"]
+    },
+    {
+      "id": "T4",
+      "title": "NotificationManager: request delivery + permission recheck",
+      "layer": "infra",
+      "deps": [],
+      "acs": ["AC-07", "AC-10"],
+      "dod": "unit tests with a fake UNUserNotificationCenter prove delivery request shape and that authorization is checked fresh before every attempt, never cached",
+      "files_hint": ["App/FocusBar/Notifications/NotificationManager.swift"]
+    },
+    {
+      "id": "T5",
+      "title": "NotificationManager: stale-action no-op + auto-start-chained informational branch",
+      "layer": "app",
+      "deps": ["T4"],
+      "acs": ["AC-07b", "AC-09"],
+      "dod": "unit tests prove a stale tap (a notification a later transition superseded; the check compares notification ids against the staleness token, sad.md §6 Flow 2) is a no-op, and a notification for an already-auto-chained segment carries no action buttons",
+      "files_hint": ["App/FocusBar/Notifications/NotificationManager.swift"]
+    },
+    {
+      "id": "T6",
+      "title": "SoundPlayer: app-played completion sound + mute",
+      "layer": "infra",
+      "deps": ["T2"],
+      "acs": ["AC-11"],
+      "dod": "unit tests prove the sound plays independently of notification permission/delivery and is silenced when SessionEnrichmentStoring reports muted",
+      "files_hint": ["App/FocusBar/Sound/SoundPlayer.swift"]
+    },
+    {
+      "id": "T7",
+      "title": "SessionPersistenceCoordinator: sole onStateChange owner + observer fan-out",
+      "layer": "app",
+      "deps": [],
+      "acs": [],
+      "dod": "unit tests prove persistence still runs on every transition, registered observers fire only after the persistence write completes, and registering a second observer never displaces the first",
+      "files_hint": ["App/FocusBar/Session/SessionPersistenceCoordinator.swift"]
+    },
+    {
+      "id": "T8",
+      "title": "Coordinator dispatcher tests (ADR-0001 regression net)",
+      "layer": "tests",
+      "deps": ["T7"],
+      "acs": [],
+      "dod": "a regression test exists that would fail if a future change silently overwrote the fan-out instead of extending it",
+      "files_hint": ["App/FocusBarTests/"]
+    },
+    {
+      "id": "T9",
+      "title": "FocusPickerView: recent-task autocomplete",
+      "layer": "ui",
+      "deps": ["T2"],
+      "acs": ["AC-01", "AC-02", "AC-03", "AC-04"],
+      "dod": "typing 1+ characters offers up to 5 case-insensitive prefix matches most-recent-first; an empty field shows nothing; existing 200-char cap and optional-start behavior (AC-01/AC-02) verified unregressed",
+      "files_hint": ["App/FocusBar/Popover/FocusPickerView.swift"]
+    },
+    {
+      "id": "T10",
+      "title": "Post-session note prompt (passive, single-slot queue)",
+      "layer": "ui",
+      "deps": ["T2"],
+      "acs": ["AC-12", "AC-13"],
+      "dod": "opening the popover with ≥1 unnoted live focus offers exactly the oldest one; submit/skip resolves it permanently and never activates the app window",
+      "files_hint": ["App/FocusBar/Popover/"]
+    },
+    {
+      "id": "T11",
+      "title": "Recent-task history management UI (per-item removal)",
+      "layer": "ui",
+      "deps": ["T2"],
+      "acs": ["AC-05"],
+      "dod": "tapping the trailing “×” on one row removes only that entry; the rest of the list and every already-recorded session's title are unaffected",
+      "files_hint": ["App/FocusBar/Settings/SettingsView.swift"]
+    },
+    {
+      "id": "T12",
+      "title": "Settings: \"Notifications & Sound\" section (mute toggle + permission notice)",
+      "layer": "ui",
+      "deps": ["T4", "T6"],
+      "acs": ["AC-10", "AC-11"],
+      "dod": "the mute toggle round-trips through SessionEnrichmentStoring; a declined-permission state is visibly stated with guidance to fix it",
+      "files_hint": ["App/FocusBar/Settings/SettingsView.swift"]
+    },
+    {
+      "id": "T13",
+      "title": "Chained-focus intent inheritance (display + persisted record)",
+      "layer": "app",
+      "deps": [],
+      "acs": ["AC-14", "AC-15"],
+      "dod": "unit tests prove a chained focus (startNext or auto-start) displays the immediately-preceding manual focus's intent, unedited, unaffected by a mid-chain rhythm edit, never bumps recent-task recency, AND (review round 2 R2-F3) persists that same intent onto the chained session's own stored record via SessionStoring.updateSessionTitle, counted on the session write-failure counter (review round 3, R3-F8) — corrected from this task's original in-memory-only scope, which round 2 found left AC-14's record-level guarantee unmet",
+      "files_hint": ["App/FocusBar/Session/SessionController.swift", "App/FocusBar/Session/SessionPersistenceCoordinator.swift", "Packages/FocusCore/Sources/FocusCore/Ports/SessionStoring.swift"]
+    },
+    {
+      "id": "T14",
+      "title": "Composition root: wire SchemaV3, register notifier + sound observers",
+      "layer": "wiring",
+      "deps": ["T1", "T2", "T4", "T6", "T7"],
+      "acs": [],
+      "dod": "a signed build launches, resolves a SchemaV3 store, and both NotificationManager and SoundPlayer are registered as coordinator observers before the first tick",
+      "files_hint": ["App/FocusBar/FocusBarApp.swift"]
+    },
+    {
+      "id": "T15",
+      "title": "App-bundle integration tests: live vs reconciled, staleness, degraded permission, shared container",
+      "layer": "tests",
+      "deps": ["T14"],
+      "acs": ["AC-06", "AC-07", "AC-07b", "AC-08", "AC-09", "AC-10", "AC-11"],
+      "dod": "a behavioral test proves SessionEnrichmentStore shares the one physical container with SessionStore/SettingsStore (AC-06, mirroring settings-presets' AC-12 test); host-loop tests cover live-fires vs reconciled-silent (AC-08), stale no-op (AC-09), and degraded-permission continuity (AC-10)",
+      "files_hint": ["App/FocusBarTests/"]
+    },
+    {
+      "id": "T16",
+      "title": "Docs: notifications & sound user guide",
+      "layer": "docs",
+      "deps": ["T14"],
+      "acs": [],
+      "dod": "user-guide/notifications.md and troubleshooting/notifications.md exist per ROADMAP Month 4's evidence line",
+      "files_hint": ["docs/user-guide/notifications.md", "docs/troubleshooting/notifications.md"]
+    }
+  ]
+}

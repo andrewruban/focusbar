@@ -120,6 +120,50 @@ struct SessionStoreTests {
         #expect(result.hadDamagedRecords == false)
     }
 
+    // MARK: AC-12 — oldest-first ordering (review round 6, R6-F1)
+
+    /// `loadHistory()`'s `SortDescriptor(\.completedAt, order: .forward)` is the ONLY thing that
+    /// makes AC-12's "the oldest unnoted focus first" true — `NotePromptModel` trusts the array
+    /// order it gets back with no re-sort of its own, and `establishBoundaryIfNeeded()` takes
+    /// `sessions.last?.id` as its upgrade cutoff. Before this test, every ordering assertion in the
+    /// repo ran against `SpySessionStoring`, a stub that returns whatever array it is handed — so
+    /// flipping this store's `.forward` to `.reverse` shipped green through all three test targets
+    /// (FocusCore, FocusData, the app bundle). Under a reversed order,
+    /// `establishBoundaryIfNeeded()` would name the OLDEST session as the cutoff and
+    /// `boundedEligibleSessions` would return an empty tail — the note prompt would never offer
+    /// anything again. Inserted directly via `ModelContext`, matching `damagedHistoryRowIsolated`
+    /// above, because `recordCompletedFocus` stamps `completedAt: Date()` itself and offers no way
+    /// to control it from a caller.
+    @Test("loadHistory returns sessions oldest-first by completedAt")
+    func loadHistoryReturnsOldestFirst() async throws {
+        let container = try makeTestStoreContainer()
+        let context = ModelContext(container)
+
+        let oldest = UUID()
+        let middle = UUID()
+        let newest = UUID()
+        // Inserted out of chronological order, so an accidental insertion-order read would fail too.
+        context.insert(StoredFocusSession(
+            id: newest, plannedSeconds: 1500, actualSeconds: 1500, overtimeSeconds: 0,
+            title: "newest", completedAt: Date(timeIntervalSince1970: 1_700_000_200)
+        ))
+        context.insert(StoredFocusSession(
+            id: oldest, plannedSeconds: 1500, actualSeconds: 1500, overtimeSeconds: 0,
+            title: "oldest", completedAt: Date(timeIntervalSince1970: 1_700_000_000)
+        ))
+        context.insert(StoredFocusSession(
+            id: middle, plannedSeconds: 1500, actualSeconds: 1500, overtimeSeconds: 0,
+            title: "middle", completedAt: Date(timeIntervalSince1970: 1_700_000_100)
+        ))
+        try context.save()
+
+        let store = SessionStore(container: container)
+        let result = try await store.loadHistory()
+
+        #expect(result.sessions.map(\.id) == [oldest, middle, newest],
+                "AC-12 needs the oldest unnoted focus FIRST — reversing this order silently empties the note prompt forever")
+    }
+
     // MARK: Pending notices
 
     @Test("notice flags round-trip independently on the singleton row")
@@ -329,3 +373,73 @@ struct SessionStoreTests {
                 "a completed focus appears exactly once, however often the restore replays it")
     }
 }
+
+/// Review round 4, R4-F3. `SessionStore.updateSessionTitle` is the real adapter behind AC-14's
+/// persisted chained intent, and it was executed by NO test: every existing exercise of that path
+/// used `SpySessionStoring` in the app bundle, and the port then carried a default no-op extension
+/// (removed in this same round, R4-F3 — it is gone from `public extension SessionStoring`), so
+/// replacing this adapter's body with `{}` left the entire gate green. Round 3's R3-F1 asked for
+/// exactly these three behaviours and only its app-layer half was written.
+@Suite("SessionStore.updateSessionTitle (AC-14, review round 4 R4-F3)")
+struct SessionStoreUpdateTitleTests {
+
+    @Test("updates the title on the already-recorded row")
+    func updatesTheRow() async throws {
+        let container = try makeTestStoreContainer()
+        let store = SessionStore(container: container)
+        let session = makeFocusSession(title: nil) // the engine clears a chained focus's own title
+        try await store.recordCompletedFocus(session, advancingTo: makeSnapshot())
+
+        try await store.updateSessionTitle("write the report", for: session.id)
+
+        let context = ModelContext(container)
+        let rows = try context.fetch(FetchDescriptor<StoredFocusSession>())
+        #expect(rows.count == 1, "sanity: one recorded session")
+        #expect(
+            rows.first?.title == "write the report",
+            "the inherited intent must land on the session's OWN stored row — this is the persisted outcome AC-14 promises"
+        )
+    }
+
+    @Test("an unknown session id is a silent no-op that never inserts a row")
+    func unknownIDNeverInserts() async throws {
+        let container = try makeTestStoreContainer()
+        let store = SessionStore(container: container)
+        let session = makeFocusSession(title: nil)
+        try await store.recordCompletedFocus(session, advancingTo: makeSnapshot())
+
+        // Documented as a silent no-op: the title write raced ahead of, or never reached, this
+        // session's own recordCompletedFocus.
+        try await store.updateSessionTitle("orphaned intent", for: UUID())
+
+        let context = ModelContext(container)
+        let rows = try context.fetch(FetchDescriptor<StoredFocusSession>())
+        #expect(
+            rows.count == 1,
+            "an unmatched id must never INSERT — a phantom session row would corrupt history and the note prompt's oldest-first ordering"
+        )
+        #expect(
+            rows.first?.title == nil,
+            "and must leave the existing row's own title untouched"
+        )
+    }
+
+    @Test("updating one session's title leaves every other session's title alone")
+    func updatesOnlyTheTargetedRow() async throws {
+        let container = try makeTestStoreContainer()
+        let store = SessionStore(container: container)
+        let first = makeFocusSession(title: "first intent")
+        let second = makeFocusSession(title: nil)
+        try await store.recordCompletedFocus(first, advancingTo: makeSnapshot())
+        try await store.recordCompletedFocus(second, advancingTo: makeSnapshot())
+
+        try await store.updateSessionTitle("second intent", for: second.id)
+
+        let context = ModelContext(container)
+        let rows = try context.fetch(FetchDescriptor<StoredFocusSession>())
+        #expect(rows.count == 2)
+        #expect(rows.first { $0.id == first.id }?.title == "first intent", "an untargeted session keeps its own title")
+        #expect(rows.first { $0.id == second.id }?.title == "second intent")
+    }
+}
+

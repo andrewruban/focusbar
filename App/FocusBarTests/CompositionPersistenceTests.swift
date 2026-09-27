@@ -37,9 +37,11 @@ private actor CancellableLatch {
 /// T11 — proves the composition-root wiring end to end: a real (non-mock) SessionStore, a real
 /// coordinator, restore before the UI renders, and the existing Observation-driven title sync
 /// (MenuBarController.observeState) picking up the restored state with no extra glue.
-/// `.timeLimit` because several cases below await a continuation `AppComposition.terminate`'s
-/// reply closure resumes; if that seam ever regresses to never replying, the case must time out
-/// and fail rather than hang the gate (mirrors `SessionPersistenceLifecycleRaceTests.swift`, F44).
+/// Several cases below await `AppComposition.terminate`'s reply. Each wait is bounded by
+/// `awaitCallback` (review round 10, R10-F5), so a seam that regresses to never replying fails that
+/// one case in seconds with the run's summary intact. `.timeLimit` stays as the backstop only: a
+/// tripped limit restarts the test host, which drops every not-yet-run test from the summary
+/// (mirrors `SessionPersistenceLifecycleRaceTests.swift`, F44).
 @MainActor
 @Suite("Composition — persistence wiring", .timeLimit(.minutes(1)))
 struct CompositionPersistenceTests {
@@ -55,7 +57,7 @@ struct CompositionPersistenceTests {
         ))
 
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: SystemClock())
-        let coordinator = AppComposition.makePersistence(controller: controller, store: store)
+        let coordinator = AppComposition.makePersistence(controller: controller, store: store, settingsStore: nil, enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true)
 
         #expect(menuBar.statusItem.button?.attributedTitle.string.contains("Ready") == true, "starts idle before restore runs")
 
@@ -95,9 +97,10 @@ struct CompositionPersistenceTests {
         // process-global, and another suite posting a wake notification to simulate one would
         // otherwise fire this test's coordinator too (review 2026-08-05 round 4, F51).
         let notificationCenter = NotificationCenter()
-        let wiring = await AppComposition.wirePersistence(
-            controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
-            notificationCenter: notificationCenter
+        let wiring = await AppComposition.wirePersistenceForTesting(
+            controller: controller, menuBar: menuBar, store: store, enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
+            notificationCenter: notificationCenter,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
         await wiring.restored.value
 
@@ -134,10 +137,13 @@ struct CompositionPersistenceTests {
                 "the pre-open hook must refresh the notice the launch restore queued")
 
         // 4. The hosted content is the notice-aware PopoverView. Measured by render height with the
-        //    notice now pending: the plain PopoverView has no banner branch at all, so it cannot
-        //    grow. This is what fails if the swap at wirePersistence is deleted.
+        //    notice now pending, against a baseline that differs from the hosted content ONLY in
+        //    having no coordinator: it carries the same "Settings…" row the final swap adds.
+        //    Corrected (review round 8, R8-F2): the baseline used to be `PopoverView(controller:)`
+        //    alone, which the Settings row makes shorter than the hosted content whether or not the
+        //    banner renders — so dropping the final swap's `persistence:` (mutation B5) stayed green.
         let hosted = try #require(menuBar.popoverContentHeight)
-        let plain = NSHostingView(rootView: PopoverView(controller: controller))
+        let plain = NSHostingView(rootView: PopoverView(controller: controller, onOpenSettings: {}))
         plain.layout()
         #expect(hosted > plain.fittingSize.height,
                 "the popover must have been swapped for the persistence-aware one that renders the banner")
@@ -181,9 +187,10 @@ struct CompositionPersistenceTests {
         // A private center (F51/F59): the shared NSWorkspace one is process-global, and this test's
         // wiring must not be reachable from any other suite's post.
         let notificationCenter = NotificationCenter()
-        let wiring = await AppComposition.wirePersistence(
-            controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
-            notificationCenter: notificationCenter
+        let wiring = await AppComposition.wirePersistenceForTesting(
+            controller: controller, menuBar: menuBar, store: store, enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
+            notificationCenter: notificationCenter,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         var replyCount = 0
@@ -193,9 +200,10 @@ struct CompositionPersistenceTests {
 
         // `terminate` itself returns synchronously (captured into `outcome` before the first
         // suspension below); the reply fires later, asynchronously — the reply closure resumes
-        // this continuation directly the moment it runs, so the test waits for the actual event
-        // rather than guessing at its timing with a sleep (F58).
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+        // the bounded wait (`awaitCallback`) directly the moment it runs, so the test waits for the
+        // actual event rather than guessing at its timing with a sleep (F58) — and a reply that never
+        // comes fails here in seconds rather than tripping the suite limit (R10-F5).
+        let replied = await awaitCallback { resume in
             outcome = AppComposition.terminate(coordinator: wiring.coordinator, awaiting: wiring.restored) { success in
                 replyCount += 1
                 repliedWith = success
@@ -204,9 +212,10 @@ struct CompositionPersistenceTests {
                 // `.focus`; with guard 1 removed it would be `.idle`, the engine's untouched
                 // construction-time default.
                 stateAtReply = controller.state
-                continuation.resume()
+                resume()
             }
         }
+        try #require(replied, "the terminate reply never arrived (bounded wait, review round 10, R10-F5)")
 
         #expect(outcome == .terminateLater)
         #expect(replyCount == 1, "reply must fire exactly once")
@@ -239,9 +248,10 @@ struct CompositionPersistenceTests {
         let store = DelayedSessionStoring()
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
         let notificationCenter = NotificationCenter()
-        let wiring = await AppComposition.wirePersistence(
-            controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
-            notificationCenter: notificationCenter
+        let wiring = await AppComposition.wirePersistenceForTesting(
+            controller: controller, menuBar: menuBar, store: store, enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
+            notificationCenter: notificationCenter,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         // Models a stuck read: suspended until this test cancels it below.
@@ -256,14 +266,15 @@ struct CompositionPersistenceTests {
 
         var replyCount = 0
         var outcome: NSApplication.TerminateReply?
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+        let replied = await awaitCallback { resume in
             outcome = AppComposition.terminate(
                 coordinator: wiring.coordinator, awaiting: stuckRestore, restoreTimeout: .milliseconds(30)
             ) { _ in
                 replyCount += 1
-                continuation.resume()
+                resume()
             }
         }
+        try #require(replied, "the terminate reply never arrived (bounded wait, review round 10, R10-F5)")
 
         #expect(outcome == .terminateLater)
         #expect(replyCount == 1, "a stuck restore must not make quitting impossible")
@@ -292,28 +303,30 @@ struct CompositionPersistenceTests {
         let store = DelayedSessionStoring(writeDelay: .seconds(3600))
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
         let notificationCenter = NotificationCenter()
-        let wiring = await AppComposition.wirePersistence(
-            controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
-            notificationCenter: notificationCenter
+        let wiring = await AppComposition.wirePersistenceForTesting(
+            controller: controller, menuBar: menuBar, store: store, enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
+            notificationCenter: notificationCenter,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
         await wiring.restored.value
 
         // A real transition so flushBeforeExit's guard lets the write through.
         controller.start(focusDuration: .seconds(1500), title: nil)
         // The handshake, not a guessed sleep (round 7, F77) — the idiom rounds 2 and 4 standardised.
-        await store.waitUntilWriteBegins()
+        try #require(await store.waitUntilWriteBegins(), "the write under test never began")
 
         var replyCount = 0
         var outcome: NSApplication.TerminateReply?
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+        let replied = await awaitCallback { resume in
             outcome = AppComposition.terminate(
                 coordinator: wiring.coordinator, awaiting: nil,
                 restoreTimeout: .milliseconds(30), flushTimeout: .milliseconds(30)
             ) { _ in
                 replyCount += 1
-                continuation.resume()
+                resume()
             }
         }
+        try #require(replied, "the terminate reply never arrived (bounded wait, review round 10, R10-F5)")
 
         #expect(outcome == .terminateLater)
         #expect(replyCount == 1, "a stuck exit-flush write must not make quitting impossible")
@@ -346,9 +359,13 @@ struct CompositionPersistenceTests {
     /// returned `.terminateNow` immediately — skipping the restore wait AND `flushBeforeExit()`. The
     /// fix publishes a synchronously-built coordinator to `wirePersistence(coordinator:)` and
     /// `terminate` before any `await`; this proves `terminate` sees the SAME coordinator instance
-    /// `wirePersistence` goes on to fully wire, and that `wirePersistence(coordinator:)` does not
-    /// build a second, different one.
-    @Test("wirePersistence(coordinator:) uses the pre-built coordinator instead of constructing a second one (review 2026-08-22, F10)")
+    /// `wirePersistence` goes on to fully wire.
+    ///
+    /// Calls the PRODUCTION `wirePersistence` directly, not `wirePersistenceForTesting` (review
+    /// round 7, R7-F1): since round 7 `coordinator:` is required there, so "does not build a second
+    /// one" is a property of the signature — what this still pins is that the function wires and
+    /// returns the instance it was handed, not a copy.
+    @Test("wirePersistence wires and returns the pre-built coordinator it was handed (review 2026-08-22, F10)")
     func wirePersistenceReusesThePreBuiltCoordinator() async throws {
         let container = try makeTestContainer()
         let store = SessionStore(container: container)
@@ -357,16 +374,24 @@ struct CompositionPersistenceTests {
 
         // Mirrors what `applicationDidFinishLaunching` now does: build + publish synchronously,
         // BEFORE any `await`.
-        let preBuilt = AppComposition.makePersistence(controller: controller, store: store)
+        let preBuilt = AppComposition.makePersistence(
+            controller: controller, store: store, settingsStore: nil,
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true
+        )
+        let launchRestore = AppComposition.makeLaunchRestoreTask(
+            coordinator: preBuilt, sessionStore: store, enrichmentStore: NoOpSessionEnrichmentStoring(),
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
+        )
 
         let wiring = await AppComposition.wirePersistence(
-            controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
-            notificationCenter: notificationCenter, coordinator: preBuilt
+            controller: controller, menuBar: menuBar, coordinator: preBuilt,
+            launchRestore: launchRestore, enrichmentStore: NoOpSessionEnrichmentStoring(),
+            notificationCenter: notificationCenter
         )
 
         #expect(
             wiring.coordinator === preBuilt,
-            "wirePersistence(coordinator:) must reuse the caller's instance, not silently build a second one"
+            "wirePersistence(coordinator:) must wire and return the caller's instance, not a different one"
         )
     }
 
@@ -376,29 +401,37 @@ struct CompositionPersistenceTests {
     /// (after the coordinator was published per F10, but before `wirePersistence` itself returned)
     /// still saw `launchRestoreTask == nil` in `applicationShouldTerminate`, skipping the restore
     /// wait. The fix mirrors F10's own pattern: the caller builds the restore `Task` synchronously,
-    /// publishes it immediately, and hands it to `wirePersistence(restoreTask:)` to reuse — this
-    /// proves that reuse, exactly as F10's test proves coordinator reuse.
-    @Test("wirePersistence(restoreTask:) uses the pre-built restore task instead of constructing a second one (review round 2, G5)")
+    /// publishes it immediately, and hands it to `wirePersistence` to reuse — this proves that reuse,
+    /// exactly as F10's test proves coordinator reuse. Production `wirePersistence`, directly, for
+    /// the reason F10's doc above gives (R7-F1).
+    @Test("wirePersistence returns the pre-built launch restore task as its restore handle (review round 2, G5)")
     func wirePersistenceReusesThePreBuiltRestoreTask() async throws {
         let container = try makeTestContainer()
         let store = SessionStore(container: container)
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
         let notificationCenter = NotificationCenter()
-        let preBuiltCoordinator = AppComposition.makePersistence(controller: controller, store: store)
+        let preBuiltCoordinator = AppComposition.makePersistence(
+            controller: controller, store: store, settingsStore: nil,
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true
+        )
 
         // Mirrors what `applicationDidFinishLaunching` now does: build + publish the restore task
         // synchronously, BEFORE any `await` — including `wirePersistence`'s own settings-load await.
-        let preBuiltRestoreTask = Task { @MainActor in await preBuiltCoordinator.restore() }
+        let launchRestore = AppComposition.makeLaunchRestoreTask(
+            coordinator: preBuiltCoordinator, sessionStore: store,
+            enrichmentStore: NoOpSessionEnrichmentStoring(),
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
+        )
 
         let wiring = await AppComposition.wirePersistence(
-            controller: controller, menuBar: menuBar, store: store, storeIsDurable: true,
-            notificationCenter: notificationCenter, coordinator: preBuiltCoordinator,
-            restoreTask: preBuiltRestoreTask
+            controller: controller, menuBar: menuBar, coordinator: preBuiltCoordinator,
+            launchRestore: launchRestore, enrichmentStore: NoOpSessionEnrichmentStoring(),
+            notificationCenter: notificationCenter
         )
 
         #expect(
-            wiring.restored == preBuiltRestoreTask,
-            "wirePersistence(restoreTask:) must reuse the caller's task, not silently build a second one"
+            wiring.restored == launchRestore.task,
+            "wirePersistence must hand back the caller's restore task, not a second one — terminate awaits THAT handle"
         )
     }
 
@@ -416,28 +449,30 @@ struct CompositionPersistenceTests {
         await settingsStore.setWriteDelay(.milliseconds(100))
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
         let notificationCenter = NotificationCenter()
-        let wiring = await AppComposition.wirePersistence(
+        let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar, store: store, settingsStore: settingsStore,
-            storeIsDurable: true, notificationCenter: notificationCenter
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true, notificationCenter: notificationCenter,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         let windowController = wiring.settingsWindowController
         defer { windowController.window?.close() } // review round 9, R9-6: every show()-calling case must tear its window down
         windowController.show() // realize the window so windowShouldClose has something to close
-        _ = windowController.windowShouldClose(windowController.window!)
+        _ = windowController.windowShouldClose(try #require(windowController.window))
         let closeCommit = windowController.pendingCloseCommit
         #expect(closeCommit != nil, "the close must have produced a retained handle to await")
 
         var replyCount = 0
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+        let replied = await awaitCallback { resume in
             _ = AppComposition.terminate(
                 coordinator: wiring.coordinator, awaiting: wiring.restored,
                 awaitingSettingsCommit: closeCommit
             ) { _ in
                 replyCount += 1
-                continuation.resume()
+                resume()
             }
         }
+        try #require(replied, "the terminate reply never arrived (bounded wait, review round 10, R10-F5)")
 
         #expect(replyCount == 1)
         let saved = await settingsStore.savedSettings
@@ -453,28 +488,30 @@ struct CompositionPersistenceTests {
         await settingsStore.setWriteDelay(.milliseconds(100))
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
         let notificationCenter = NotificationCenter()
-        let wiring = await AppComposition.wirePersistence(
+        let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar, store: store, settingsStore: settingsStore,
-            storeIsDurable: true, notificationCenter: notificationCenter
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true, notificationCenter: notificationCenter,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         let windowController = wiring.settingsWindowController
         defer { windowController.window?.close() } // review round 9, R9-6
         windowController.show()
-        _ = windowController.windowShouldClose(windowController.window!)
+        _ = windowController.windowShouldClose(try #require(windowController.window))
         #expect(windowController.pendingCloseCommit != nil, "sanity: the close produced a handle for handleShouldTerminate to find")
 
         var replyCount = 0
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+        let replied = await awaitCallback { resume in
             _ = AppComposition.handleShouldTerminate(
                 coordinator: wiring.coordinator,
                 launchRestoreTask: wiring.restored,
                 settingsWindowController: windowController
             ) { _ in
                 replyCount += 1
-                continuation.resume()
+                resume()
             }
         }
+        try #require(replied, "the terminate reply never arrived (bounded wait, review round 10, R10-F5)")
 
         #expect(replyCount == 1)
         let saved = await settingsStore.savedSettings
@@ -492,9 +529,10 @@ struct CompositionPersistenceTests {
         let settingsStore = SpySettingsStoring()
         await settingsStore.setWriteDelay(.milliseconds(100))
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
-        let wiring = await AppComposition.wirePersistence(
+        let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar, store: store, settingsStore: settingsStore,
-            storeIsDurable: true
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         let windowController = wiring.settingsWindowController
@@ -504,8 +542,8 @@ struct CompositionPersistenceTests {
         // A repeated ⌘W while the first commit is still mid-flight (the write has a 100ms delay,
         // nothing here waits for it) — `isCommittingClose` must refuse the second attempt outright
         // rather than spawning a second overlapping `commitOnClose()` task.
-        _ = windowController.windowShouldClose(windowController.window!)
-        _ = windowController.windowShouldClose(windowController.window!)
+        _ = windowController.windowShouldClose(try #require(windowController.window))
+        _ = windowController.windowShouldClose(try #require(windowController.window))
 
         try await Task.sleep(for: .milliseconds(200)) // let the one genuine write land
         let saved = await settingsStore.savedSettings
@@ -522,7 +560,7 @@ struct CompositionPersistenceTests {
         // it [weak self]; discarding the only strong reference deallocates it immediately and
         // silently no-ops every subsequent write, exactly as it would in production if
         // AppDelegate didn't retain it (this is why AppDelegate stores it in a property).
-        let coordinator = AppComposition.makePersistence(controller: controller, store: store)
+        let coordinator = AppComposition.makePersistence(controller: controller, store: store, settingsStore: nil, enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true)
         _ = coordinator
 
         controller.start(focusDuration: .seconds(1500), title: nil)
@@ -551,10 +589,11 @@ struct CompositionSettingsWiringTests {
 
         let clock = TestClock()
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
-        let wiring = await AppComposition.wirePersistence(
+        let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar,
             store: SessionStore(container: container), settingsStore: settingsStore,
-            storeIsDurable: true
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         #expect(wiring.settingsController.focusDuration == stored.focusDuration)
@@ -598,10 +637,11 @@ struct CompositionSettingsWiringTests {
         let settingsStore = SettingsStore(container: container)
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
 
-        let wiring = await AppComposition.wirePersistence(
+        let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar,
             store: SessionStore(container: container), settingsStore: settingsStore,
-            storeIsDurable: true
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         #expect(
@@ -651,7 +691,7 @@ struct CompositionSettingsWiringTests {
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
         let coordinator = AppComposition.makePersistence(
             controller: controller, store: SessionStore(container: container),
-            settingsStore: settingsStore, storeIsDurable: true
+            settingsStore: settingsStore, enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true
         )
         // Forces the exact ordering `wirePersistence`'s own structure allows but does not
         // guarantee (review round 10, R10-4): the restore fully completes — the segment is
@@ -665,10 +705,11 @@ struct CompositionSettingsWiringTests {
         _ = await preRestore.value
         #expect(controller.state == .focus(remaining: .seconds(1200)), "sanity: the segment is already active before wirePersistence's settings-load call runs")
 
-        let wiring = await AppComposition.wirePersistence(
+        let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar,
             store: SessionStore(container: container), settingsStore: settingsStore,
-            storeIsDurable: true, coordinator: coordinator, restoreTask: preRestore
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true, coordinator: coordinator, restoreTask: preRestore,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         let view = SettingsView(
@@ -692,15 +733,16 @@ struct CompositionSettingsWiringTests {
         let settingsStore = SpySettingsStoring()
         await settingsStore.setWriteDelay(.seconds(10)) // never resolves within the injected timeout below
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
-        let wiring = await AppComposition.wirePersistence(
+        let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar, store: store, settingsStore: settingsStore,
-            storeIsDurable: true, settingsCommitTimeout: .milliseconds(30)
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true, settingsCommitTimeout: .milliseconds(30),
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         let windowController = wiring.settingsWindowController
         defer { windowController.window?.close() } // review round 9, R9-6 — the timeout path never closes the window itself
         windowController.show()
-        _ = windowController.windowShouldClose(windowController.window!)
+        _ = windowController.windowShouldClose(try #require(windowController.window))
         try await Task.sleep(for: .milliseconds(100)) // past the 30ms injected timeout
 
         #expect(
@@ -721,15 +763,16 @@ struct CompositionSettingsWiringTests {
         let store = SessionStore(container: try makeTestContainer())
         let settingsStore = SpySettingsStoring() // no delay: the write resolves well before the timeout
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
-        let wiring = await AppComposition.wirePersistence(
+        let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar, store: store, settingsStore: settingsStore,
-            storeIsDurable: true, settingsCommitTimeout: .milliseconds(30)
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true, settingsCommitTimeout: .milliseconds(30),
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         let windowController = wiring.settingsWindowController
         defer { windowController.window?.close() } // review round 9, R9-6
         windowController.show()
-        _ = windowController.windowShouldClose(windowController.window!)
+        _ = windowController.windowShouldClose(try #require(windowController.window))
         try await Task.sleep(for: .milliseconds(100)) // past the 30ms timeout the fast write already beat
 
         #expect(
@@ -754,9 +797,10 @@ struct CompositionSettingsWiringTests {
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
         let sessionStore = SessionStore(container: container)
         let settingsStore = SettingsStore(container: container)
-        let wiring = await AppComposition.wirePersistence(
+        let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar,
-            store: sessionStore, settingsStore: settingsStore, storeIsDurable: true
+            store: sessionStore, settingsStore: settingsStore, enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         controller.start(focusDuration: wiring.settingsController.focusDuration, title: nil)
@@ -784,10 +828,11 @@ struct CompositionSettingsWiringTests {
         // drove `selectPreset` (as opposed to a hand-edited field) while a focus was running.
         let container = try makeTestContainer()
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
-        let wiring = await AppComposition.wirePersistence(
+        let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar,
             store: SessionStore(container: container), settingsStore: SettingsStore(container: container),
-            storeIsDurable: true
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
         let runningFocusDuration = wiring.settingsController.focusDuration
         controller.start(focusDuration: runningFocusDuration, title: nil)
@@ -813,9 +858,10 @@ struct CompositionSettingsWiringTests {
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
         let sessionStore = SessionStore(container: container)
         let settingsStore = SettingsStore(container: container)
-        let wiring = await AppComposition.wirePersistence(
+        let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar,
-            store: sessionStore, settingsStore: settingsStore, storeIsDurable: true
+            store: sessionStore, settingsStore: settingsStore, enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         wiring.settingsController.selectPreset(.sprint)
@@ -841,10 +887,11 @@ struct CompositionSettingsWiringTests {
         do {
             let container = try makeTestContainer(at: url)
             let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
-            let wiring = await AppComposition.wirePersistence(
+            let wiring = await AppComposition.wirePersistenceForTesting(
                 controller: controller, menuBar: menuBar,
                 store: SessionStore(container: container), settingsStore: SettingsStore(container: container),
-                storeIsDurable: true
+                enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
+                notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
             )
             wiring.settingsController.selectPreset(.classic)
             await wiring.settingsController.commitOnClose()
@@ -854,10 +901,11 @@ struct CompositionSettingsWiringTests {
         // A fresh process, same on-disk container.
         let reopenedContainer = try makeTestContainer(at: url)
         let (reopenedController, reopenedMenuBar) = AppComposition.makeMenuBar(clock: TestClock())
-        let relaunched = await AppComposition.wirePersistence(
+        let relaunched = await AppComposition.wirePersistenceForTesting(
             controller: reopenedController, menuBar: reopenedMenuBar,
             store: SessionStore(container: reopenedContainer), settingsStore: SettingsStore(container: reopenedContainer),
-            storeIsDurable: true
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         #expect(relaunched.settingsController.focusDuration == RhythmPreset.classic.focusDuration)
@@ -868,9 +916,10 @@ struct CompositionSettingsWiringTests {
     func noSettingsStoreDegradesToDeepWorkDefaults() async throws {
         let container = try makeTestContainer()
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
-        let wiring = await AppComposition.wirePersistence(
+        let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar,
-            store: SessionStore(container: container), storeIsDurable: true
+            store: SessionStore(container: container), enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         #expect(wiring.settingsController.focusDuration == RhythmPreset.deepWork.focusDuration)
@@ -880,10 +929,11 @@ struct CompositionSettingsWiringTests {
     func popoverSettingsAffordanceOpensTheRealWindow() async throws {
         let container = try makeTestContainer()
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
-        let wiring = await AppComposition.wirePersistence(
+        let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar,
             store: SessionStore(container: container), settingsStore: SettingsStore(container: container),
-            storeIsDurable: true
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         // Structural half: the REAL composed popover (not one the test builds separately) must be
@@ -915,10 +965,11 @@ struct CompositionSettingsWiringTests {
     func popoverRenderedSettingsButtonOpensTheRealWindow() async throws {
         let container = try makeTestContainer()
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
-        let wiring = await AppComposition.wirePersistence(
+        let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar,
             store: SessionStore(container: container), settingsStore: SettingsStore(container: container),
-            storeIsDurable: true
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         let contentView = try #require(menuBar.popoverContentView)
@@ -951,10 +1002,11 @@ struct CompositionSettingsWiringTests {
     func wirePersistenceWiresResyncContentToTheRealFormModel() async throws {
         let container = try makeTestContainer()
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
-        let wiring = await AppComposition.wirePersistence(
+        let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar,
             store: SessionStore(container: container), settingsStore: SettingsStore(container: container),
-            storeIsDurable: true
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
 
         defer { wiring.settingsWindowController.window?.close() } // review round 9, R9-6
@@ -982,10 +1034,11 @@ struct CompositionSettingsWiringTests {
     func settingsWindowRefreshesNoticeBeforeShowing() async throws {
         let container = try makeTestContainer()
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
-        let wiring = await AppComposition.wirePersistence(
+        let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar,
             store: SessionStore(container: container), settingsStore: SettingsStore(container: container),
-            storeIsDurable: true
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
         )
         #expect(wiring.coordinator.pendingNotice == nil)
 
@@ -998,9 +1051,12 @@ struct CompositionSettingsWiringTests {
 
         defer { wiring.settingsWindowController.window?.close() } // review round 9, R9-6
         wiring.settingsWindowController.show()
-        try await Task.sleep(for: .milliseconds(30))
+        // Bounded poll, not a fixed sleep: the refresh lands on a @MainActor hop this test does not
+        // own, and a 30 ms guess here was measured red in 2 of 4 clean-tree runs (review round 4,
+        // R4-F9). `eventually` returns as soon as the hop actually runs.
+        let refreshed = await eventually { wiring.coordinator.pendingNotice == .damagedHistory }
         #expect(
-            wiring.coordinator.pendingNotice == .damagedHistory,
+            refreshed,
             "show() must have refreshed the pending notice via the wired onWillShow hook, picking up what only the store knew"
         )
     }
@@ -1135,12 +1191,17 @@ struct CompositionSettingsWiringTests {
 
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
         let launch = try #require(AppComposition.resolveLaunchStores(controller: controller, url: url))
-        let restoreTask = Task { @MainActor in await launch.coordinator.restore() }
+        // review round 4, R4-F10: a fake, never `UserDefaults.standard` — otherwise this test writes
+        // the boundary keys into the SHIPPED app's own `com.focusbar.app` defaults.
+        let boundaryStore = FakeNotePromptBoundaryStoring()
+        let launchRestore = AppComposition.makeLaunchRestoreTask(
+            coordinator: launch.coordinator, sessionStore: launch.stores.session,
+            enrichmentStore: launch.stores.enrichment, notePromptBoundaryStore: boundaryStore
+        )
 
         let tail = await AppComposition.completeLaunchWiring(
-            controller: controller, menuBar: menuBar, store: launch.stores.session,
-            settingsStore: launch.stores.settings, storeIsDurable: launch.resolved.isDurable,
-            coordinator: launch.coordinator, restoreTask: restoreTask
+            controller: controller, menuBar: menuBar, coordinator: launch.coordinator,
+            launchRestore: launchRestore, enrichmentStore: launch.stores.enrichment
         )
         defer { tail.settingsWindowController.window?.close() }
 
@@ -1159,7 +1220,7 @@ struct CompositionSettingsWiringTests {
     }
 
     @Test("the Cmd+, app menu opens the singleton settings window")
-    func settingsMenuCommandOpensTheWindow() {
+    func settingsMenuCommandOpensTheWindow() throws {
         let settingsController = SettingsController(loaded: AppSettings(
             focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
             longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4,
@@ -1182,13 +1243,13 @@ struct CompositionSettingsWiringTests {
             "AC-01b's only named settings entry point must read as a settings command (review round 9, R9-9 — this string was placeholder-reducible with the gate green)"
         )
 
-        _ = target.perform(settingsItem!.action!, with: nil)
+        _ = target.perform(try #require(settingsItem?.action), with: nil)
         #expect(opened)
         #expect(windowController.hasWindow)
     }
 
     @Test("the ⌘, menu item's OWN target/action actually routes to the settings target — not proven merely by calling target.perform directly (review round 5, NEW-1a)")
-    func settingsMenuItemRoutesThroughItsOwnTargetAssignment() {
+    func settingsMenuItemRoutesThroughItsOwnTargetAssignment() throws {
         let settingsController = SettingsController(loaded: AppSettings(
             focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
             longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4,
@@ -1198,7 +1259,7 @@ struct CompositionSettingsWiringTests {
         defer { windowController.window?.close() } // review round 9, R9-6
         let target = SettingsMenuTarget { windowController.show() }
         let menu = AppComposition.makeAppMenu(target: target)
-        let settingsItem = try! #require(menu.items.first?.submenu?.items.first { $0.keyEquivalent == "," })
+        let settingsItem = try #require(menu.items.first?.submenu?.items.first { $0.keyEquivalent == "," })
 
         // Deleting `settingsItem.target = target` in `makeAppMenu` leaves `settingsItem.target`
         // `nil` — this is the assertion that actually catches that, unlike calling
@@ -1213,7 +1274,7 @@ struct CompositionSettingsWiringTests {
     }
 
     @Test("installAppMenu — the seam applicationDidFinishLaunching calls — actually assigns NSApp.mainMenu, not only builds a menu nobody installs (AC-01b, review round 8, R8-4a)")
-    func installAppMenuAssignsNSAppMainMenu() {
+    func installAppMenuAssignsNSAppMainMenu() throws {
         let originalMainMenu = NSApp.mainMenu
         defer { NSApp.mainMenu = originalMainMenu }
 
@@ -1228,9 +1289,525 @@ struct CompositionSettingsWiringTests {
 
         let target = AppComposition.installAppMenu(windowController: windowController)
 
-        let settingsItem = try! #require(NSApp.mainMenu?.items.first?.submenu?.items.first { $0.keyEquivalent == "," })
+        let settingsItem = try #require(NSApp.mainMenu?.items.first?.submenu?.items.first { $0.keyEquivalent == "," })
         #expect(settingsItem.target === target, "the installed menu must carry the same target this call returned")
         _ = settingsItem.target?.perform(settingsItem.action, with: settingsItem)
         #expect(windowController.hasWindow, "invoking the item actually installed on NSApp.mainMenu must route to the real window controller")
+    }
+}
+
+/// A session store whose history GROWS the first time `loadLiveSnapshot()` is called — i.e. during
+/// `restore()`, modelling AC-08's own scenario: a focus that finished while the app was closed is
+/// reconciled at launch and lands in history mid-restore.
+///
+/// This is what makes the note-prompt boundary's ordering observable. If the boundary is fixed
+/// BEFORE `restore()` runs, it names the pre-existing session and the reconciled one stays eligible.
+/// If it is fixed after, it swallows the reconciled session — exactly the AC-08 break R3-F3 was
+/// raised for, and the one round 4 (R4-F1) found the production call site still exposed to.
+actor ReconcilingDuringRestoreSessionStoring: SessionStoring {
+
+    /// Explicit no-op (review round 4, R4-F3): the protocol no longer provides a default, because
+    /// that default silently won dispatch over `SessionStore`'s real implementation and made AC-14's
+    /// persisted intent a no-op in production. A double that genuinely does not care about title
+    /// writes says so here, in one line, where it is visible.
+    func updateSessionTitle(_ title: String, for sessionID: UUID) async throws {}
+    let preExisting: FocusSession
+    let reconciledDuringRestore: FocusSession
+    private var history: [FocusSession]
+
+    init(preExisting: FocusSession, reconciledDuringRestore: FocusSession) {
+        self.preExisting = preExisting
+        self.reconciledDuringRestore = reconciledDuringRestore
+        self.history = [preExisting]
+    }
+
+    func loadLiveSnapshot() async throws -> Snapshot? {
+        // restore()'s first read — the reconcile "discovers" the finished focus here.
+        history = [preExisting, reconciledDuringRestore]
+        return nil
+    }
+
+    func saveLiveSnapshot(_ snapshot: Snapshot, markingPending notice: PendingNotice?) async throws {}
+    func recordCompletedFocus(
+        _ session: FocusSession, advancingTo snapshot: Snapshot, markingPending notice: PendingNotice?
+    ) async throws {}
+    func loadHistory() async throws -> HistoryLoadResult {
+        HistoryLoadResult(sessions: history, hadDamagedRecords: false)
+    }
+    func setNoticePending(_ notice: PendingNotice, _ isPending: Bool) async throws {}
+    func pendingNotices() async throws -> Set<PendingNotice> { [] }
+}
+
+/// Counts how many times the boundary is actually ESTABLISHED — i.e. how many times a caller got
+/// past the "once, ever" guard and wrote the cutoff.
+///
+/// Round 5 (R5-F1) needed this because the round-4 guard was a per-INSTANCE `Task`, while production
+/// establishes the boundary from two different `NotePromptModel`s. Asserting the resulting id alone
+/// cannot see that bug: both writers usually compute the same id, so the race is invisible until the
+/// day one of them reads history after `restore()` has written to it. Counting the writes makes the
+/// "once, ever" claim itself observable rather than its usual outcome.
+final class CountingNotePromptBoundaryStoring: NotePromptBoundaryStoring {
+    var notePromptBoundaryEstablished = false
+    private(set) var establishmentWrites = 0
+    private var storedSessionID: UUID?
+
+    var notePromptBoundarySessionID: UUID? {
+        get { storedSessionID }
+        set {
+            storedSessionID = newValue
+            establishmentWrites += 1
+        }
+    }
+}
+
+/// A session store whose `loadHistory()` genuinely suspends, so a second caller reaching the
+/// boundary guard DURING the first caller's history read is scheduled rather than hypothetical.
+/// Not "the exact interleaving `applicationDidFinishLaunching` produces" (corrected, review round 7,
+/// R7-F7 — R6-F15 corrected the using test's comment and left this one): the test using it reaches
+/// the guard through `completeLaunchWiring` BEFORE `makeLaunchRestoreTask`'s Task is scheduled, the
+/// mirror image of production's order. See
+/// `LaunchRestoreBoundaryOrderingTests.concurrentLaunchEstablishmentsEstablishTheBoundaryOnce`.
+actor SuspendingHistorySessionStoring: SessionStoring {
+    func updateSessionTitle(_ title: String, for sessionID: UUID) async throws {}
+
+    private let session: FocusSession
+
+    init(session: FocusSession) { self.session = session }
+
+    func loadLiveSnapshot() async throws -> Snapshot? { nil }
+    func saveLiveSnapshot(_ snapshot: Snapshot, markingPending notice: PendingNotice?) async throws {}
+    func recordCompletedFocus(
+        _ session: FocusSession, advancingTo snapshot: Snapshot, markingPending notice: PendingNotice?
+    ) async throws {}
+    func loadHistory() async throws -> HistoryLoadResult {
+        // Three real suspension points: long enough that a concurrent caller on the main actor
+        // reaches the boundary guard before this read returns and sets the flag. Not instrumented
+        // with a read counter (review round 6, R6-F15 removed one that was never asserted): both
+        // the boundary establishment AND `restore()`'s own `checkHistoryForDamage()` (on this
+        // fresh-install path) call `loadHistory()`, so a raw count cannot distinguish "the guard was
+        // raced around" from "the ordinary second read `restore()` always makes" — `establishmentWrites`
+        // below is the count that actually discriminates the defect this test pins.
+        await Task.yield()
+        await Task.yield()
+        await Task.yield()
+        return HistoryLoadResult(sessions: [session], hadDamagedRecords: false)
+    }
+    func setNoticePending(_ notice: PendingNotice, _ isPending: Bool) async throws {}
+    func pendingNotices() async throws -> Set<PendingNotice> { [] }
+}
+
+@Suite("AppComposition.makeLaunchRestoreTask — note-prompt boundary ordering (AC-08/AC-12, review round 4 R4-F1)")
+@MainActor
+struct LaunchRestoreBoundaryOrderingTests {
+    /// Round 5, R5-F1. The round-4 fix made `establishBoundaryIfNeeded()` reentrancy-safe with a
+    /// per-instance in-flight `Task` — but production built TWO `NotePromptModel`s over one boundary
+    /// store (`makeLaunchRestoreTask`'s own, and the one `wirePersistence` built), so that guard
+    /// serialised nothing between them and both could pass.
+    ///
+    /// Drives `completeLaunchWiring` — the function the delegate's Task tail calls — rather than
+    /// `wirePersistence` directly (review round 7, R7-F1): round 6's version called `wirePersistence`
+    /// with `notePrompt:` passed by hand, so it sat one hop BELOW the forwarding that round 7 then
+    /// deleted with the gate green. That hop can no longer be deleted (every parameter on it is now
+    /// required); this keeps the test on the production path in case a later edit adds a model
+    /// construction back inside either function.
+    @Test("two concurrent production establishments over one boundary store establish it ONCE")
+    func concurrentLaunchEstablishmentsEstablishTheBoundaryOnce() async throws {
+        let originalMainMenu = NSApp.mainMenu
+        defer { NSApp.mainMenu = originalMainMenu }
+
+        let existing = FocusSession(
+            id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero,
+            title: "finished before this run"
+        )
+        let store = SuspendingHistorySessionStoring(session: existing)
+        let boundaryStore = CountingNotePromptBoundaryStoring()
+        let controller = SessionController(clock: TestClock())
+        let menuBar = MenuBarController(controller: controller)
+        let enrichmentStore = NoOpSessionEnrichmentStoring()
+        let coordinator = SessionPersistenceCoordinator(store: store, enrichmentStore: enrichmentStore)
+        coordinator.attach(to: controller)
+
+        // Not "exactly what `applicationDidFinishLaunching` does" (review round 6, R6-F15): this
+        // test `await`s `completeLaunchWiring` from its own synchronous body, so the wiring reaches
+        // `establishBoundaryIfNeeded()` BEFORE `launchRestore.task` has ever been scheduled — the
+        // mirror image of production, where the restore Task is enqueued first. Both orders converge
+        // on one write (asserted below); the claim of identity did not hold, so it is not made.
+        let launchRestore = AppComposition.makeLaunchRestoreTask(
+            coordinator: coordinator, sessionStore: store, enrichmentStore: enrichmentStore,
+            notePromptBoundaryStore: boundaryStore
+        )
+        let tail = await AppComposition.completeLaunchWiring(
+            controller: controller, menuBar: menuBar, coordinator: coordinator,
+            launchRestore: launchRestore, enrichmentStore: enrichmentStore
+        )
+        defer { tail.settingsWindowController.window?.close() }
+        await launchRestore.task.value
+
+        #expect(
+            boundaryStore.establishmentWrites == 1,
+            "the boundary must be established ONCE, ever — \(boundaryStore.establishmentWrites) writes means two callers passed the guard, and the later one fixes the cutoff against a history that may already include a session reconciled by restore() (AC-08)"
+        )
+        #expect(
+            boundaryStore.notePromptBoundarySessionID == existing.id,
+            "the surviving boundary must still name the pre-restore session"
+        )
+    }
+
+    /// The regression test round 4 (R4-F1) found missing. Round 3's own test called
+    /// `establishBoundaryIfNeeded()` BY HAND and then swapped the stub history — its comment even
+    /// conceded it "models" the wiring. That pins the model's arithmetic, not the wiring: deleting
+    /// the production call left the whole app bundle green.
+    ///
+    /// This drives `AppComposition.makeLaunchRestoreTask`, the exact function
+    /// `applicationDidFinishLaunching` now calls, and lets the store itself add the session during
+    /// `restore()`. Nothing here orders anything by hand — the ordering under test is the
+    /// production one.
+    @Test("the boundary is fixed against PRE-restore history, so a focus reconciled during restore stays eligible")
+    func boundaryIsEstablishedBeforeRestoreRuns() async throws {
+        let preExisting = FocusSession(
+            id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero,
+            title: "finished before this run"
+        )
+        let reconciled = FocusSession(
+            id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero,
+            title: "reconciled during restore"
+        )
+        let store = ReconcilingDuringRestoreSessionStoring(
+            preExisting: preExisting, reconciledDuringRestore: reconciled
+        )
+        let boundaryStore = FakeNotePromptBoundaryStoring(established: false)
+        let controller = SessionController(clock: TestClock())
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        coordinator.attach(to: controller)
+
+        await AppComposition.makeLaunchRestoreTask(
+            coordinator: coordinator,
+            sessionStore: store,
+            enrichmentStore: NoOpSessionEnrichmentStoring(),
+            notePromptBoundaryStore: boundaryStore
+        ).task.value
+
+        #expect(
+            boundaryStore.notePromptBoundaryEstablished,
+            "makeLaunchRestoreTask must establish the boundary — deleting that call is what round 4 found the gate could not notice"
+        )
+        #expect(
+            boundaryStore.notePromptBoundarySessionID == preExisting.id,
+            "the boundary must name the session that predates this run; naming the reconciled one means it was fixed AFTER restore wrote, which permanently swallows AC-08's focus"
+        )
+        #expect(
+            boundaryStore.notePromptBoundarySessionID != reconciled.id,
+            "the focus reconciled during restore must NOT be inside the boundary — AC-08 requires it stay eligible for the note prompt"
+        )
+    }
+
+    /// `makeLaunchRestoreTask` used to take a SECOND, optional `coordinatorForNotePrompt` parameter
+    /// alongside its own non-optional `coordinator:` — every call site (production included) passed
+    /// the same value to both, but both test call sites above omit the optional one, so production's
+    /// shape (a note-prompt model that actually routes writes through the coordinator, counting
+    /// failures for AC-10) ran in no test at all. Now that the note-prompt model is built from the
+    /// one `coordinator:` parameter directly (review round 6, R6-F4), this drives a write through
+    /// `makeLaunchRestoreTask(...).notePrompt` and proves it reaches THIS coordinator. (Since review
+    /// round 7, R7-F2, `NotePromptModel` cannot be built without a coordinator at all; what this
+    /// still pins is that it is the one passed in, not another instance whose counters nobody reads.)
+    @Test("makeLaunchRestoreTask's note-prompt model routes writes through the SAME coordinator, counting a failure (AC-10, review round 6 R6-F4)")
+    func noteModelFromMakeLaunchRestoreTaskRoutesThroughTheCoordinator() async throws {
+        let session = FocusSession(
+            id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero, title: "x"
+        )
+        let sessionStore = SpySessionStoring()
+        await sessionStore.setStubbedHistory(HistoryLoadResult(sessions: [session], hadDamagedRecords: false))
+        let enrichmentStore = ThrowingNotePromptEnrichmentStoring()
+        let coordinator = SessionPersistenceCoordinator(store: sessionStore, enrichmentStore: enrichmentStore)
+
+        let launchRestore = AppComposition.makeLaunchRestoreTask(
+            coordinator: coordinator, sessionStore: sessionStore, enrichmentStore: enrichmentStore,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
+        )
+        await launchRestore.task.value
+        await launchRestore.notePrompt.refresh()
+        await launchRestore.notePrompt.submit("wrote the report")
+
+        #expect(
+            coordinator.consecutiveEnrichmentWriteFailures == 1,
+            "a note-attach write that throws must be counted by the coordinator makeLaunchRestoreTask was given — a model wired to any other coordinator leaves this at 0 and AC-10's notice silent"
+        )
+        #expect(coordinator.pendingNotice == .enrichmentWriteFailure)
+    }
+}
+
+
+/// What `wirePersistence` hands the two SwiftUI surfaces it installs, observed on those surfaces —
+/// over a REAL on-disk enrichment store, because `NoOpSessionEnrichmentStoring` answers "resolved"
+/// for every session and holds no history, so a test over it cannot tell a wired note prompt or
+/// autocomplete from a missing one (review round 8, R8-F1/R8-F2).
+///
+/// Round 7 made every argument on the composition FUNCTIONS required, but the view initialisers
+/// those functions call still defaulted their inputs: dropping `notePrompt:`, `enrichmentStore:` or
+/// `persistence:` from the final `PopoverView` swap, or `notificationSoundModel:` / `persistence:`
+/// from the settings window's `SettingsView`, each compiled with the full bundle green (mutations
+/// B3b, B4, B5, B8, B9, executed round 8) — the note prompt, autocomplete, the popover's notice
+/// banner, the Notifications & Sound section, or the settings banner silently gone. The
+/// initialisers now make each of those a compile error; these tests pin what the production
+/// wiring actually renders, which the compiler cannot.
+@MainActor
+@Suite("Composition — the enrichment-aware surfaces wirePersistence installs (AC-03/AC-05/AC-10/AC-11/AC-12, review round 8 R8-F1/R8-F2)", .timeLimit(.minutes(1)))
+struct CompositionEnrichmentSurfaceTests {
+
+    private struct Launch {
+        let controller: SessionController
+        let menuBar: MenuBarController
+        let wiring: AppComposition.PersistenceWiring
+    }
+
+    /// One on-disk store, both adapters and the coordinator built the way
+    /// `resolveLaunchStores` builds them, then the production `wirePersistence` over them.
+    private func launch(
+        in dir: URL, seed: (SessionStore, SessionEnrichmentStore) async throws -> Void
+    ) async throws -> Launch {
+        let resolved = try AppComposition.makeStoreContainer(url: dir.appendingPathComponent("store.sqlite"))
+        #expect(resolved.isDurable, "sanity: the on-disk store must have opened, not the in-memory fallback")
+        let stores = AppComposition.makeStores(from: resolved)
+        try await seed(stores.session, stores.enrichment)
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
+        let wiring = await AppComposition.wirePersistenceForTesting(
+            controller: controller, menuBar: menuBar,
+            store: stores.session, settingsStore: stores.settings, enrichmentStore: stores.enrichment,
+            storeIsDurable: resolved.isDurable,
+            // Private, for the same reason `wirePersistenceInstallsTheWholeLaunchWiring` gives (F51).
+            notificationCenter: NotificationCenter(),
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
+        )
+        await wiring.restored.value
+        return Launch(controller: controller, menuBar: menuBar, wiring: wiring)
+    }
+
+    private func makeTempDir() throws -> URL {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("focusbar-surfaces-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    @Test("an unnoted completed focus is offered in the popover wirePersistence installs once it opens (AC-12, R8-F2)")
+    func wiredPopoverOffersTheNotePrompt() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let app = try await launch(in: dir) { sessionStore, _ in
+            try await sessionStore.recordCompletedFocus(
+                makeFocusSession(title: "deep work"), advancingTo: makeSnapshot(state: .idle)
+            )
+        }
+
+        let closed = try #require(app.menuBar.popoverContentHeight)
+        let hook = try #require(app.menuBar.onWillShowPopover, "sanity: the pre-open hook must be wired")
+        hook()
+
+        // Polled: the hook's refresh reaches the store on its own main-actor hop.
+        let offered = await eventually { (app.menuBar.popoverContentHeight ?? 0) > closed }
+        #expect(app.wiring.coordinator.pendingNotice == nil, "sanity: no notice banner is pending, so any growth is the note prompt")
+        #expect(
+            offered,
+            "the popover wirePersistence installs must render the note prompt for an unnoted session — it grows only if the swap handed it the model makeLaunchRestoreTask built over the real enrichment store"
+        )
+    }
+
+    @Test("typing a prefix of a recorded task name into the wired popover's real field renders suggestions (AC-03, R8-F2)")
+    func wiredPopoverOffersAutocompleteFromTheRealStore() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let app = try await launch(in: dir) { _, enrichmentStore in
+            try await enrichmentStore.recordTaskName("deep-work block")
+        }
+
+        let contentView = try #require(app.menuBar.popoverContentView)
+        // Hosted in a real window, as `popoverRenderedSettingsButtonOpensTheRealWindow` explains.
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 300, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = contentView
+        contentView.layoutSubtreeIfNeeded()
+        let baseline = contentView.fittingSize.height
+
+        let taskField = try #require(
+            findAllTextFields(in: contentView).first { $0.placeholderString == "Task (optional)" },
+            "sanity: the idle popover must render the real 'Task (optional)' field"
+        )
+        taskField.stringValue = "deep"
+        taskField.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: taskField))
+
+        // Polled: the picker's `.task` loads the names from the store on its own hop, and the typed
+        // prefix only produces suggestions once that load has landed.
+        let suggested = await eventually {
+            contentView.layoutSubtreeIfNeeded()
+            return contentView.fittingSize.height > baseline
+        }
+        #expect(
+            suggested,
+            "the wired popover's picker must read the REAL enrichment store — with the swap's enrichmentStore missing it falls back to NoOpSessionEnrichmentStoring and offers nothing"
+        )
+    }
+
+    /// AC-05: a removed name "never appears in autocomplete again" (review round 19, R19-S1). The
+    /// popover's hosted content outlives each open (`MenuBarController.onWillShowPopover`'s doc). In
+    /// this test's window, which is never closed, a picker that loaded its names once kept offering a
+    /// name removed in Settings (the RED run of round 19); that the real `NSPopover` does the same is
+    /// reasoned from that doc, not reproduced in the app (labelled, review round 20, R20-Q3). Every
+    /// earlier AC-05 test stopped at the store or the settings model. Driven here through the wired
+    /// popover and the real pre-open hook — and, since round 20, on the FIRST layout after the hook
+    /// (R20-S1) and against which names are shown, not only how many (R20-T1).
+    @Test("a task name removed in Settings is no longer suggested by the already-built popover picker after the next popover open (AC-05, R19-S1)")
+    func removedNameIsNoLongerSuggestedAfterTheNextPopoverOpen() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var enrichment: SessionEnrichmentStore?
+        let app = try await launch(in: dir) { _, enrichmentStore in
+            try await enrichmentStore.recordTaskName("clover")
+            try await enrichmentStore.recordTaskName("client x")
+            enrichment = enrichmentStore
+        }
+        let store = try #require(enrichment)
+
+        let contentView = try #require(app.menuBar.popoverContentView)
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 300, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = contentView
+        contentView.layoutSubtreeIfNeeded()
+        let baseline = contentView.fittingSize.height
+
+        let taskField = try #require(
+            findAllTextFields(in: contentView).first { $0.placeholderString == "Task (optional)" },
+            "sanity: the idle popover must render the real 'Task (optional)' field"
+        )
+        func type(_ text: String) {
+            taskField.stringValue = text
+            taskField.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: taskField))
+        }
+        func height() -> CGFloat {
+            contentView.layoutSubtreeIfNeeded()
+            return contentView.fittingSize.height
+        }
+
+        // Height alone cannot tell WHICH names are shown (review round 20, R20-T1: clearing the typed
+        // title on each open emptied the list and passed this test with no reload at all). So the
+        // test measures a ONE-row height against a name that must survive the removal — "clo" matches
+        // only "clover" — and a TWO-row height for "cl", before removing anything.
+        type("clo")
+        let oneRowShown = await eventually { height() > baseline }
+        try #require(oneRowShown, "sanity: 'clo' must suggest 'clover'")
+        let oneRow = height()
+        type("cl")
+        let twoRowsShown = await eventually { height() > oneRow }
+        try #require(twoRowsShown, "sanity: before the removal, 'cl' must suggest both 'client x' and 'clover'")
+
+        // The Engineer removes the name in Settings (the same store call the settings model makes),
+        // then opens the popover again — still idle, so the picker is the same one.
+        try await store.removeTaskName("client x")
+        let hook = try #require(app.menuBar.onWillShowPopover, "sanity: the pre-open hook must be wired")
+        hook()
+
+        // The FIRST layout after the hook, with no wait (review round 20, R20-S1): the reload is an
+        // async store read and the popover shows straight after the hook, so the stale "client x"
+        // row used to be rendered until the read landed (measured in round 20: ~6 ms). No layout may
+        // show more than one row once the popover has reopened.
+        let firstLayout = height()
+        #expect(firstLayout <= oneRow, "the first layout after the reopen must not still show the removed name (height \(firstLayout), one row \(oneRow))")
+
+        #expect(taskField.stringValue == "cl", "the typed prefix must survive the reopen — got '\(taskField.stringValue)'")
+        let settled = await eventually { height() == oneRow }
+        #expect(
+            settled,
+            "after the reopen, 'cl' must suggest exactly one name — 'clover' — with 'client x' withdrawn (height \(height()), one row \(oneRow), baseline \(baseline))"
+        )
+        type("cl") // typed again after the reopen
+        let stillOne = await eventually { height() == oneRow }
+        #expect(stillOne, "re-typing 'cl' after the reopen must still suggest only 'clover' (height \(height()), one row \(oneRow))")
+    }
+
+    @Test("the settings window wirePersistence builds renders the Notifications & Sound section (AC-05/AC-10/AC-11, R8-F1)")
+    func wiredSettingsWindowRendersTheNotificationSoundSection() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let app = try await launch(in: dir) { _, _ in }
+        let rhythm = try #require(app.controller.lastAppliedSettings, "sanity: launch seeds the applied rhythm")
+
+        let withoutSection = NSHostingView(rootView: SettingsView(
+            model: SettingsFormModel(controller: app.wiring.settingsController),
+            sessionController: app.controller, storedRhythmAtLaunch: rhythm,
+            persistence: app.wiring.coordinator, notificationSoundModel: nil
+        ))
+        withoutSection.layout()
+
+        defer { app.wiring.settingsWindowController.window?.close() }
+        app.wiring.settingsWindowController.show()
+        let content = try #require(app.wiring.settingsWindowController.window?.contentViewController?.view)
+        content.layoutSubtreeIfNeeded()
+
+        #expect(
+            content.fittingSize.height > withoutSection.fittingSize.height,
+            "the settings window wirePersistence builds must render NotificationSoundSectionView and RecentTaskHistoryView — they exist only when its SettingsView is handed the notificationSoundModel"
+        )
+    }
+
+    /// `wiredSettingsWindowRendersTheNotificationSoundSection` seeds nothing, so it proves the
+    /// section is handed A model, not that the model reads THIS launch's store: building
+    /// `wirePersistence`'s `NotificationSoundSettingsModel` over `NoOpSessionEnrichmentStoring()`
+    /// passed the full bundle (mutation NSM-noop, executed review round 9, R9-F2) — a shipped window
+    /// with an always-empty history, so AC-05's removal is unreachable, and a mute toggle that reads
+    /// back unmuted on every open. Seeding a recorded name and a saved mute tells the two apart.
+    ///
+    /// Positional, as `hostedRemovalButtonRemovesExactlyThatEntry` explains (no AppKit-visible
+    /// identity headlessly): the form renders the three preset buttons and two rhythm checkboxes,
+    /// then the mute checkbox, then one "×" per recent task — 7 with one seeded name, 6 with none.
+    @Test("the wired settings window's Notifications & Sound section reads this launch's enrichment store — seeded history and mute both show (AC-05/AC-11, review round 9 R9-F2)")
+    func wiredSettingsWindowReadsTheRealEnrichmentStore() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let app = try await launch(in: dir) { _, enrichmentStore in
+            try await enrichmentStore.recordTaskName("deep-work block")
+            try await enrichmentStore.saveSoundMuted(true)
+        }
+
+        defer { app.wiring.settingsWindowController.window?.close() }
+        app.wiring.settingsWindowController.show()
+        let content = try #require(app.wiring.settingsWindowController.window?.contentView)
+
+        // Polled on BOTH conditions: the section's model loads on the window's own refresh hop, and
+        // `NotificationSoundSettingsModel.refresh()` assigns the names and the mute value across
+        // two separate awaits — a poll on the names alone can end between them.
+        let loaded = await eventually {
+            content.layoutSubtreeIfNeeded()
+            let buttons = findAllButtons(in: content)
+            return buttons.count == 7 && buttons[5].state == .on
+        }
+        let buttons = findAllButtons(in: content)
+        #expect(
+            loaded,
+            "the section's model must read the launch's real enrichment store, not a NoOp one — the seeded recent task renders its removal button and the mute checkbox reads the seeded muted value (buttons: \(buttons.count), states: \(buttons.map(\.state.rawValue)))"
+        )
+        try #require(buttons.count == 7, "presets ×3, rhythm checkboxes ×2, mute ×1, one removal button for the seeded task")
+        #expect(buttons[5].state == .on, "the mute checkbox must read the seeded muted value back from the launch's real enrichment store")
+    }
+
+    @Test("a settings notice raised while the wired settings window is open renders its banner there (AC-10, R8-F1)")
+    func wiredSettingsWindowRendersTheSettingsNotice() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let app = try await launch(in: dir) { _, _ in }
+
+        defer { app.wiring.settingsWindowController.window?.close() }
+        app.wiring.settingsWindowController.show()
+        let content = try #require(app.wiring.settingsWindowController.window?.contentViewController?.view)
+        content.layoutSubtreeIfNeeded()
+        let quiet = content.fittingSize.height
+
+        app.wiring.coordinator.noteSettingsCommitTimedOut()
+        #expect(app.wiring.coordinator.pendingSettingsNotice == .settingsWriteFailure, "sanity: the coordinator raised the settings notice")
+
+        let shown = await eventually {
+            content.layoutSubtreeIfNeeded()
+            return content.fittingSize.height > quiet
+        }
+        #expect(
+            shown,
+            "the settings window wirePersistence builds must render the coordinator's settings notice — its SettingsView shows a banner only when handed the coordinator as `persistence`"
+        )
     }
 }

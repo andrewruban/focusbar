@@ -52,6 +52,8 @@ struct NoticeBannerView: View {
             return "Your saved rhythm couldn't be read, so Deep Work's defaults were used instead."
         case .historyUnavailable:
             return "Your history couldn't be opened and hasn't been discarded."
+        case .enrichmentWriteFailure:
+            return "Your note, task name, or sound setting couldn't be saved."
         }
     }
 }
