@@ -1657,6 +1657,7 @@ struct CompositionEnrichmentSurfaceTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         var enrichment: SessionEnrichmentStore?
         let app = try await launch(in: dir) { _, enrichmentStore in
+            try await enrichmentStore.recordTaskName("clover")
             try await enrichmentStore.recordTaskName("client x")
             enrichment = enrichmentStore
         }
@@ -1672,13 +1673,26 @@ struct CompositionEnrichmentSurfaceTests {
             findAllTextFields(in: contentView).first { $0.placeholderString == "Task (optional)" },
             "sanity: the idle popover must render the real 'Task (optional)' field"
         )
-        taskField.stringValue = "cl"
-        taskField.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: taskField))
-        let suggested = await eventually {
-            contentView.layoutSubtreeIfNeeded()
-            return contentView.fittingSize.height > baseline
+        func type(_ text: String) {
+            taskField.stringValue = text
+            taskField.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: taskField))
         }
-        try #require(suggested, "sanity: before the removal, the picker must suggest 'client x' for 'cl'")
+        func height() -> CGFloat {
+            contentView.layoutSubtreeIfNeeded()
+            return contentView.fittingSize.height
+        }
+
+        // Height alone cannot tell WHICH names are shown (review round 20, R20-T1: clearing the typed
+        // title on each open emptied the list and passed this test with no reload at all). So the
+        // test measures a ONE-row height against a name that must survive the removal — "clo" matches
+        // only "clover" — and a TWO-row height for "cl", before removing anything.
+        type("clo")
+        let oneRowShown = await eventually { height() > baseline }
+        try #require(oneRowShown, "sanity: 'clo' must suggest 'clover'")
+        let oneRow = height()
+        type("cl")
+        let twoRowsShown = await eventually { height() > oneRow }
+        try #require(twoRowsShown, "sanity: before the removal, 'cl' must suggest both 'client x' and 'clover'")
 
         // The Engineer removes the name in Settings (the same store call the settings model makes),
         // then opens the popover again — still idle, so the picker is the same one.
@@ -1686,14 +1700,15 @@ struct CompositionEnrichmentSurfaceTests {
         let hook = try #require(app.menuBar.onWillShowPopover, "sanity: the pre-open hook must be wired")
         hook()
 
-        let withdrawn = await eventually {
-            contentView.layoutSubtreeIfNeeded()
-            return contentView.fittingSize.height <= baseline
-        }
+        #expect(taskField.stringValue == "cl", "the typed prefix must survive the reopen — got '\(taskField.stringValue)'")
+        let settled = await eventually { height() == oneRow }
         #expect(
-            withdrawn,
-            "a name removed in Settings must no longer be suggested once the popover opens again — the picker still offers 'client x' for 'cl'"
+            settled,
+            "after the reopen, 'cl' must suggest exactly one name — 'clover' — with 'client x' withdrawn (height \(height()), one row \(oneRow), baseline \(baseline))"
         )
+        type("cl") // typed again after the reopen
+        let stillOne = await eventually { height() == oneRow }
+        #expect(stillOne, "re-typing 'cl' after the reopen must still suggest only 'clover' (height \(height()), one row \(oneRow))")
     }
 
     @Test("the settings window wirePersistence builds renders the Notifications & Sound section (AC-05/AC-10/AC-11, R8-F1)")
