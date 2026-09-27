@@ -224,8 +224,18 @@ struct NotificationManagerTests {
             NotificationManager.finishOvertimeActionIdentifier, NotificationManager.convertToBreakActionIdentifier,
         ])
 
+        #expect(Set(overtimeCategory?.actions.map(\.title) ?? []) == ["Finish", "Convert to Break"])
+
         let awaitingBreak = fake.registeredCategories.first { $0.identifier == "session-flow.awaitingBreak" }
         #expect(awaitingBreak?.actions.map(\.identifier) == [NotificationManager.startNextActionIdentifier])
+        #expect(awaitingBreak?.actions.map(\.title) == ["Start Break"])
+
+        // A break's end (review round 19, R19-S2): AC-07 names "Start Next" for it, and until then
+        // only this category's ID was asserted — registering it with no action, or the wrong one,
+        // passed the full bundle.
+        let awaitingFocus = fake.registeredCategories.first { $0.identifier == "session-flow.awaitingFocus" }
+        #expect(awaitingFocus?.actions.map(\.identifier) == [NotificationManager.startNextActionIdentifier], "a break's end must offer Start Next")
+        #expect(awaitingFocus?.actions.map(\.title) == ["Start Next"])
     }
 
     /// Parameterised over the states the Engineer's commands actually PRODUCE (review round 8,

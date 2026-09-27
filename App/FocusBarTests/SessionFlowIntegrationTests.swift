@@ -780,7 +780,30 @@ struct SessionFlowIntegrationTests {
             session.title == "deep work",
             "AC-10: the focus intent survives a declined permission exactly as if it had never been requested — got \(String(describing: session.title))"
         )
-        #expect(fakeCenter.requestAuthorizationCallCount == 1, "AC-10: the Engineer is not asked again after declining")
+
+        // "the note prompt … continue[s] to work" (review round 19, R19-S5 — this was only the record
+        // count above). A real `NotePromptModel` over the same stores offers the session the declined
+        // flow recorded. The spy's history is stubbed, not recorded, so it is handed that session:
+        // this checks the model offers it, not the store's history read.
+        await store.setStubbedHistory(HistoryLoadResult(sessions: [session], hadDamagedRecords: false))
+        let notePrompt = NotePromptModel.forTesting(
+            sessionStore: store, enrichmentStore: enrichmentStore, boundaryStore: FakeNotePromptBoundaryStoring()
+        )
+        await notePrompt.refresh()
+        #expect(notePrompt.pendingSession?.id == session.id, "AC-10: the declined flow's focus must still be offered for a note")
+
+        // "not asked again" (review round 19, R19-Q3 — this was checked with no later start, so it
+        // could not fail). The Engineer cancels and starts a second focus by hand; its live completion
+        // is the positive barrier — its delivery reads the status a second time, after the second
+        // start's observation (FIFO-or-wait premise, as `observeIgnoresCommandOrigin` states).
+        controller.cancel()
+        try #require(controller.state == .idle, "sanity: the Engineer can start again by hand — got \(controller.state)")
+        controller.start(focusDuration: .seconds(1), title: nil)
+        clock.advance(by: .seconds(1))
+        controller.tick()
+        let secondChecked = await eventually { fakeCenter.currentAuthorizationStatusCallCount == 2 }
+        try #require(secondChecked, "sanity: the second focus's completion reached its authorization check")
+        #expect(fakeCenter.requestAuthorizationCallCount == 1, "AC-10: a second manual start after the decline must not ask again — asked \(fakeCenter.requestAuthorizationCallCount) times")
     }
 }
 

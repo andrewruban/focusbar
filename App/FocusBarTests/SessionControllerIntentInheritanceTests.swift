@@ -166,4 +166,59 @@ import FocusCore
 
         #expect(sut.displayedIntent == "write the report", "the rhythm edit must not touch the inherited intent")
     }
+
+    /// AC-14: "across any number of intervening breaks", and "each chained focus's own completed
+    /// record carries that inherited name" (review round 19, R19-S3). Every other chain test stops at
+    /// the FIRST chained focus, so clearing the inherited intent once a chained focus completes
+    /// (the chain dying after one hop) passed the full bundle.
+    @Test("the inherited intent survives a second hop: chained focus #2 displays it and each chained completion hands it to the record (AC-14, R19-S3)")
+    func inheritedIntentSurvivesASecondHop() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        sut.applyCommittedSettings(makeCommitted(autoStartEnabled: true), isLaunchSeed: true)
+        sut.start(focusDuration: .seconds(1), title: "write the report")
+
+        clock.advance(by: .seconds(1))
+        _ = sut.tick() // manual focus completes -> break
+        clock.advance(by: .seconds(1))
+        _ = sut.tick() // break completes -> chained focus #1
+        guard case .focus = sut.state else { Issue.record("expected chained focus #1, got \(sut.state)"); return }
+
+        clock.advance(by: .seconds(1))
+        _ = sut.tick() // chained focus #1 completes -> break
+        #expect(sut.inheritedIntentToRecord == "write the report", "chained focus #1's own record must carry the inherited name")
+        clock.advance(by: .seconds(1))
+        _ = sut.tick() // break completes -> chained focus #2
+        guard case .focus = sut.state else { Issue.record("expected chained focus #2, got \(sut.state)"); return }
+        #expect(sut.displayedIntent == "write the report", "a second hop must still display the preceding MANUAL focus's intent")
+
+        clock.advance(by: .seconds(1))
+        _ = sut.tick() // chained focus #2 completes
+        #expect(sut.inheritedIntentToRecord == "write the report", "chained focus #2's own record must carry the inherited name too")
+    }
+
+    /// AC-15's own Given and Then (review round 19, R19-S3): the edit is made "while that chained
+    /// focus is running", and the rhythm change "is still stated as applying only from the next
+    /// segment". `inheritedIntentUnaffectedByMidChainRhythmEdit` edits during the preceding break,
+    /// and a later tick recomputes the displayed intent — so clearing it inside
+    /// `applyCommittedSettings` passed.
+    @Test("a rhythm edit while the chained focus runs leaves its inherited intent displayed and is stated as applying from the next segment (AC-15, R19-S3)")
+    func rhythmEditDuringTheChainedFocusKeepsItsIntentAndFlagsTheNextSegment() {
+        let clock = TestClock()
+        let sut = SessionController(clock: clock)
+        sut.applyCommittedSettings(makeCommitted(autoStartEnabled: true), isLaunchSeed: true)
+        sut.start(focusDuration: .seconds(1), title: "write the report")
+        clock.advance(by: .seconds(1))
+        _ = sut.tick() // -> break
+        clock.advance(by: .seconds(1))
+        _ = sut.tick() // -> chained focus, now running
+        guard case .focus = sut.state else { Issue.record("expected the chained focus, got \(sut.state)"); return }
+        #expect(!sut.hasPendingSegmentRhythmChange, "sanity: no change is pending before the edit")
+
+        sut.applyCommittedSettings(makeCommitted(focusDuration: .seconds(3000), autoStartEnabled: true))
+
+        // No tick between the edit and these reads.
+        #expect(sut.displayedIntent == "write the report", "the rhythm edit must not touch the running chained focus's inherited intent")
+        #expect(sut.hasPendingSegmentRhythmChange, "the rhythm change must still be stated as applying from the next segment")
+    }
 }
