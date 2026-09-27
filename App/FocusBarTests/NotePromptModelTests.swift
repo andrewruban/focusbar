@@ -8,12 +8,20 @@ import FocusData
 actor FakeNotePromptEnrichmentStoring: SessionEnrichmentStoring {
     private(set) var resolvedIDs: Set<UUID> = []
     private(set) var attachedNotes: [(UUID, String?)] = []
+    /// When set, `noteResolutionStatus` throws — so a test can drive the read's failure branch
+    /// (review round 19, R19-T1: no fake's status read ever failed).
+    private(set) var failsStatusReads = false
+
+    func setFailsStatusReads(_ fails: Bool) { failsStatusReads = fails }
 
     func attachNote(_ text: String?, to sessionID: UUID) async throws {
         resolvedIDs.insert(sessionID)
         attachedNotes.append((sessionID, text))
     }
-    func noteResolutionStatus(for sessionID: UUID) async throws -> Bool { resolvedIDs.contains(sessionID) }
+    func noteResolutionStatus(for sessionID: UUID) async throws -> Bool {
+        if failsStatusReads { throw StubError() }
+        return resolvedIDs.contains(sessionID)
+    }
     func recentTaskNames() async throws -> [String] { [] }
     func recordTaskName(_ name: String) async throws {}
     func removeTaskName(_ name: String) async throws {}
@@ -161,6 +169,29 @@ actor ThrowingNotePromptEnrichmentStoring: SessionEnrichmentStoring {
         #expect(await enrichmentStore.attachedNotes.first?.1 == nil)
         #expect(model.pendingSession == nil)
         #expect(try await enrichmentStore.noteResolutionStatus(for: session.id) == true, "a skip is permanent — the prompt must never return for this session")
+    }
+
+    /// `refresh()` treats a note-status read that fails as RESOLVED (review round 19, R19-T1). The
+    /// other answer would re-offer a session that may already carry a note, and a Skip on it then
+    /// writes `attachNote(nil)`, which replaces the saved note with none — AC-13's "never lose" and
+    /// §7's zero note loss. No fake's status read ever failed, so flipping the fallback (mutation
+    /// NP-resolveReadFailOffers) left the full bundle green.
+    @Test("a failed note-status read offers no prompt, so a saved note can never be skipped over (AC-12/AC-13, R19-T1)")
+    func failedStatusReadOffersNoPromptAndKeepsTheNote() async throws {
+        let sessionStore = SpySessionStoring()
+        let session = FocusSession(id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero, title: nil)
+        await sessionStore.setStubbedHistory(HistoryLoadResult(sessions: [session], hadDamagedRecords: false))
+        let enrichmentStore = FakeNotePromptEnrichmentStoring()
+        try await enrichmentStore.attachNote("kept", to: session.id) // the session already has its note
+        await enrichmentStore.setFailsStatusReads(true)
+
+        let model = NotePromptModel.forTesting(sessionStore: sessionStore, enrichmentStore: enrichmentStore, boundaryStore: FakeNotePromptBoundaryStoring())
+        await model.refresh()
+        #expect(model.pendingSession == nil, "a session whose note status cannot be read must not be offered — it may already carry a note")
+
+        await model.skip() // what the Engineer could do next if it had been offered
+        let notes = await enrichmentStore.attachedNotes
+        #expect(notes.count == 1 && notes.first?.1 == "kept", "the saved note must survive — got \(notes.map(\.1))")
     }
 
     @Test("submit routes the write through the coordinator, and a failed write is counted (review F7)")
