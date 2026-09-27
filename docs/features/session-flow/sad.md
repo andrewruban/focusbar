@@ -511,11 +511,16 @@ sequenceDiagram
 
 "Never appears in autocomplete again" also covers a popover already open once: its hosted content
 outlives each open, and the picker used to load the names only on its first appearance, so a name
-removed in Settings stayed suggested until the picker was rebuilt (review round 19, R19-S1). The
-pre-open hook now bumps a `PopoverOpenSignal`, and `FocusPickerView` reloads the names on each
-bump (`CompositionEnrichmentSurfaceTests.removedNameIsNoLongerSuggestedAfterTheNextPopoverOpen`,
-through the wired popover and the real hook). That SwiftUI re-runs the reload inside a reopened
-`NSPopover` is reasoned, not run against the app.
+removed in Settings could stay suggested until the picker was rebuilt (review round 19, R19-S1 —
+shown in a test window that is never closed; for the real `NSPopover` reasoned from
+`MenuBarController.onWillShowPopover`'s doc, not reproduced in the app). The pre-open hook now bumps
+a `PopoverOpenSignal`, `FocusPickerView` reloads the names on each bump, and it offers suggestions
+only from names loaded for the current bump, so the previous open's names are never shown while the
+new read is in flight, and a cancelled older load never writes (round 20, R20-S1/R20-T2:
+`CompositionEnrichmentSurfaceTests.removedNameIsNoLongerSuggestedAfterTheNextPopoverOpen`, checked on
+the first layout after the hook; `FocusPickerAutocompleteTests.cancelledLoadNeverOverwritesANewerOne`).
+That SwiftUI re-runs the reload inside a reopened `NSPopover`, and that its first displayed frame
+matches the test window's first layout, is reasoned, not run against the app.
 
 ### Flow I (US-07): notification permission declined — the rest keeps working (AC-10)
 

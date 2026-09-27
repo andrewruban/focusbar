@@ -1647,10 +1647,13 @@ struct CompositionEnrichmentSurfaceTests {
     }
 
     /// AC-05: a removed name "never appears in autocomplete again" (review round 19, R19-S1). The
-    /// popover's hosted content outlives each open (`MenuBarController.onWillShowPopover`'s doc), so a
-    /// picker that loaded its names once kept offering a name removed in Settings until it was next
-    /// rebuilt — the next focus start, or a relaunch. Every earlier AC-05 test stopped at the store or
-    /// the settings model. Driven here through the wired popover and the real pre-open hook.
+    /// popover's hosted content outlives each open (`MenuBarController.onWillShowPopover`'s doc). In
+    /// this test's window, which is never closed, a picker that loaded its names once kept offering a
+    /// name removed in Settings (the RED run of round 19); that the real `NSPopover` does the same is
+    /// reasoned from that doc, not reproduced in the app (labelled, review round 20, R20-Q3). Every
+    /// earlier AC-05 test stopped at the store or the settings model. Driven here through the wired
+    /// popover and the real pre-open hook — and, since round 20, on the FIRST layout after the hook
+    /// (R20-S1) and against which names are shown, not only how many (R20-T1).
     @Test("a task name removed in Settings is no longer suggested by the already-built popover picker after the next popover open (AC-05, R19-S1)")
     func removedNameIsNoLongerSuggestedAfterTheNextPopoverOpen() async throws {
         let dir = try makeTempDir()

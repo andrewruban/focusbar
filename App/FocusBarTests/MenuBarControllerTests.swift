@@ -24,8 +24,10 @@ import FocusCore
     }
 
     /// AC-01: the menu-bar title's format is unchanged, "and it never carries the intent text"
-    /// (review round 19, R19-S4). Every other test here starts with `title: nil`, so appending the
-    /// displayed intent to the title passed the full bundle.
+    /// (review round 19, R19-S4). Every other test here starts with `title: nil`, so a title that
+    /// carried the intent was reasoned to pass every other test (corrected, review round 20,
+    /// R20-Q1: this said "passed the full bundle"; the one recorded run, TITLE-appendIntent, also
+    /// broke `RestoreLatencyTests`, whose exact-string check its appended space changes).
     @Test("the status-item title never carries the focus intent — its format is the untitled one (AC-01, R19-S4)")
     func titleNeverCarriesTheIntent() {
         let controller = SessionController(clock: TestClock())

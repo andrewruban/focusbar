@@ -170,7 +170,8 @@ import FocusCore
     /// AC-14: "across any number of intervening breaks", and "each chained focus's own completed
     /// record carries that inherited name" (review round 19, R19-S3). Every other chain test stops at
     /// the FIRST chained focus, so clearing the inherited intent once a chained focus completes
-    /// (the chain dying after one hop) passed the full bundle.
+    /// (the chain dying after one hop) was reasoned to pass them all — not run before this test
+    /// existed (corrected, review round 20, R20-Q1: this said "passed the full bundle").
     @Test("the inherited intent survives a second hop: chained focus #2 displays it and each chained completion hands it to the record (AC-14, R19-S3)")
     func inheritedIntentSurvivesASecondHop() {
         let clock = TestClock()
@@ -201,7 +202,8 @@ import FocusCore
     /// focus is running", and the rhythm change "is still stated as applying only from the next
     /// segment". `inheritedIntentUnaffectedByMidChainRhythmEdit` edits during the preceding break,
     /// and a later tick recomputes the displayed intent — so clearing it inside
-    /// `applyCommittedSettings` passed.
+    /// `applyCommittedSettings` was reasoned to pass it, not run (corrected, review round 20,
+    /// R20-Q1: this said it "passed").
     @Test("a rhythm edit while the chained focus runs leaves its inherited intent displayed and is stated as applying from the next segment (AC-15, R19-S3)")
     func rhythmEditDuringTheChainedFocusKeepsItsIntentAndFlagsTheNextSegment() {
         let clock = TestClock()

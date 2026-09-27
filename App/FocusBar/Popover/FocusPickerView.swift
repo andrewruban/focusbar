@@ -175,11 +175,14 @@ struct FocusPickerView: View {
     /// only let that argument be dropped silently.
     let enrichmentStore: any SessionEnrichmentStoring
 
-    /// The names are reloaded whenever this changes (review round 19, R19-S1). `PopoverView` passes
-    /// its `PopoverOpenSignal`'s count, which the pre-open hook bumps: the popover's hosted content
-    /// outlives each open, so a plain `.task` loaded the names only once, and a name removed in
-    /// Settings stayed suggested (AC-05: "never appears in autocomplete again") until the picker was
-    /// rebuilt. Pinned by `CompositionEnrichmentSurfaceTests.removedNameIsNoLongerSuggestedAfterTheNextPopoverOpen`.
+    /// The names are reloaded whenever this changes (review round 19, R19-S1), and suggestions are
+    /// offered only while the model's names were loaded for this value (round 20, R20-S1).
+    /// `PopoverView` passes its `PopoverOpenSignal`'s count, which the pre-open hook bumps: the
+    /// popover's hosted content outlives each open, so a plain `.task` is not relied on to reload
+    /// the names (it is not a reliable open signal, per `MenuBarController.onWillShowPopover`'s doc
+    /// — that it would keep a name removed in Settings suggested, against AC-05's "never appears in
+    /// autocomplete again", is reasoned from that doc, not reproduced in the app; review round 20,
+    /// R20-Q3). Pinned by `CompositionEnrichmentSurfaceTests.removedNameIsNoLongerSuggestedAfterTheNextPopoverOpen`.
     /// Not defaulted, so a construction that forgets it does not compile.
     let namesReloadID: Int
 

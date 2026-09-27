@@ -180,9 +180,11 @@ struct NotificationManagerTests {
     /// e.g. permission revoked in System Settings between the authorization check and the post — and
     /// no fake's `add` ever failed, so `try!` in its place (mutation ADD-tryBang) left the full bundle
     /// green: a crash that would take the timer down with it. A crash here fails `make test`: in
-    /// round 19's runs of ADD-tryBang, xcodebuild itself exited 65 every time (4 of 4), and
-    /// `scripts/check-test-run.sh` (R18-G1) flagged the restart as well — it is what catches the
-    /// exit-0 case xcodebuild can produce for a crashed case (see its header for what it does not).
+    /// round 19's runs of ADD-tryBang, xcodebuild itself exited 65 every time (4 of 4); run on an
+    /// ADD-tryBang bundle, `scripts/check-test-run.sh` (R18-G1) flags the restart too (round 18's
+    /// run, and round 20's: check exit 1 — attribution corrected, review round 20, R20-Q2). The
+    /// check is what catches the exit-0 case xcodebuild can produce for a crashed case (see its
+    /// header for what it does not).
     @Test("a failed notification post neither crashes nor blocks the next completion's delivery (AC-07, AC-10)")
     func failedPostIsSwallowedAndTheNextCompletionStillPosts() async throws {
         let fake = FakeUserNotificationCentering()
@@ -234,7 +236,7 @@ struct NotificationManagerTests {
 
         // A break's end (review round 19, R19-S2): AC-07 names "Start Next" for it, and until then
         // only this category's ID was asserted — registering it with no action, or the wrong one,
-        // passed the full bundle.
+        // was reasoned to pass the full bundle, not run (corrected, review round 20, R20-Q1).
         let awaitingFocus = fake.registeredCategories.first { $0.identifier == "session-flow.awaitingFocus" }
         #expect(awaitingFocus?.actions.map(\.identifier) == [NotificationManager.startNextActionIdentifier], "a break's end must offer Start Next")
         #expect(awaitingFocus?.actions.map(\.title) == ["Start Next"])
