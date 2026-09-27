@@ -43,7 +43,7 @@ import FocusCore
     }
 
     @Test("a control the popover renders is a live command — the rendered action drives the engine (F4)")
-    func renderedControlDispatchesToEngine() {
+    func renderedControlDispatchesToEngine() throws {
         // Drive the real controller to overtime, where the richest control set is offered.
         let clock = TestClock()
         let controller = SessionController(clock: clock)
@@ -54,7 +54,8 @@ import FocusCore
 
         // The exact list ControlsView.body renders and binds each Button to `controller.perform`.
         let rendered = ControlsView.orderedActions(for: controller.state)
-        #expect(rendered == [.finishOvertime, .convertToBreak, .stop])
+        // `#require` before `rendered[0]` (review round 8, R8-F8 — R7-F8's class).
+        try #require(rendered == [.finishOvertime, .convertToBreak, .stop])
 
         // Performing the first rendered control moves the engine off overtime — proving the
         // rendered-list → perform wiring is live, not merely that the offered set is correct.

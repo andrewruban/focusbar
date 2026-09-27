@@ -67,11 +67,24 @@ test-packages:
 # contention. Tracked as open debt in sad.md §11 — a real fix needs either an `.xctestplan` with
 # per-target parallelization disabled, or restructuring the timed suites under one `.serialized`
 # parent, neither attempted here yet.
+#
+# The result bundle and `scripts/check-test-run.sh` close a hole in the gate itself (session-flow
+# review round 18, R18-G1): a test case that crashes the test host makes xcodebuild restart the
+# runner and carry on, and it can still exit 0 with the bundle saying "Passed" — the crashed case
+# is just missing. A mutation run did exactly that in 1 of 4 attempts (601 of 602 cases), and in
+# 6 of 7 in round 19. The script fails the gate on the restart the action log records; what that
+# does and does not catch (a crash at test-host teardown, for one) is in its header. The bundle is
+# removed first because xcodebuild refuses to overwrite one; `.build/` is gitignored.
+APP_TEST_RESULTS := .build/app-tests.xcresult
+
 test-app:
 	xcodegen generate
+	rm -rf $(APP_TEST_RESULTS)
 	set -o pipefail; xcodebuild test \
 	  -project FocusBar.xcodeproj -scheme FocusBar \
-	  -destination 'platform=macOS' -parallel-testing-enabled NO -quiet
+	  -destination 'platform=macOS' -parallel-testing-enabled NO -quiet \
+	  -resultBundlePath $(APP_TEST_RESULTS)
+	scripts/check-test-run.sh $(APP_TEST_RESULTS)
 
 vet:
 	$(foreach pkg,$(PKGS),swift build --package-path $(pkg) &&) true

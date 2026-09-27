@@ -21,6 +21,24 @@ func findAllButtons(in root: NSView) -> [NSButton] {
     return result
 }
 
+/// There is deliberately NO `findButton(identifier:)` / `findButton(tooltip:)` here, and adding one
+/// will not work — this is recorded so the next person does not spend the afternoon round 4 spent
+/// (R4-F8).
+///
+/// Round 4's reviewers proposed selecting a per-row button by `accessibilityIdentifier` instead of
+/// by position. It was implemented and **measured**: a hosted `RecentTaskHistoryView` with
+/// `.accessibilityIdentifier` set on each row's button yields three `SwiftUIAppKitButton` instances
+/// whose `accessibilityIdentifier()`, `toolTip` AND `title` are ALL empty. `.help(_:)` was then
+/// tried on the theory that it maps to plain stored `NSView.toolTip` — same result, `nil`. Dumping
+/// the whole hosted tree found no AppKit-visible state distinguishing the three buttons from one
+/// another at all.
+///
+/// So positional selection is not laziness here, it is the only thing available headlessly. The
+/// defect it risks — rows and buttons disagreeing about order — must therefore be pinned by
+/// exercising EVERY row and asserting each removes its own name, which is what
+/// `hostedRemovalButtonRemovesExactlyThatEntry` does. One row clicked positionally proves nothing;
+/// all rows clicked positionally proves the correspondence.
+///
 /// The `NSTextField` sibling of `findAllButtons` above (review round 11, R11-4) — unlike a
 /// SwiftUI `Button`'s label, a SwiftUI `TextField`'s placeholder DOES reach AppKit's own
 /// `placeholderString` on the bridged `NSTextField`, so this is verifiable headlessly, in a real

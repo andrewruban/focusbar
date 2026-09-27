@@ -1,4 +1,5 @@
 import Testing
+import Foundation // UUID, for the explicit updateSessionTitle conformance below
 @testable import FocusCore
 
 /// Compile-time contract test (T4): a minimal in-memory conformance proves the protocol's shape
@@ -8,6 +9,12 @@ import Testing
 struct SessionStoringTests {
 
     actor InMemorySessionStoring: SessionStoring {
+        /// Explicit no-op (review round 4, R4-F3): the protocol no longer provides a default,
+        /// because that default silently won dispatch over `SessionStore`'s real implementation and
+        /// made AC-14's persisted intent a no-op in production. A double that genuinely does not
+        /// care about title writes says so here, in one line, where it is visible.
+        func updateSessionTitle(_ title: String, for sessionID: UUID) async throws {}
+
         private var snapshot: Snapshot?
         private var history: [FocusSession] = []
         private var pending: Set<PendingNotice> = []
@@ -68,10 +75,13 @@ struct SessionStoringTests {
     /// `setNoticePending` and reading its non-throwing return as proof, whether a conformer is
     /// actually expected to persist a given notice. Pinned exhaustively — a new case added without
     /// updating this switch fails to compile, not silently defaults to one class or the other.
-    @Test("exactly the four session/history notices are durable; the four settings-presets ones are memory-only")
+    @Test("exactly the four session/history notices are durable; the rest (settings-presets + session-flow) are memory-only")
     func isDurableClassifiesEveryCase() {
         let durable: Set<PendingNotice> = [.restoreBanner, .unrestorableState, .damagedHistory, .writeFailure]
-        let memoryOnly: Set<PendingNotice> = [.settingsWriteFailure, .corruptedSettings, .settingsUnreadable, .historyUnavailable]
+        let memoryOnly: Set<PendingNotice> = [
+            .settingsWriteFailure, .corruptedSettings, .settingsUnreadable, .historyUnavailable,
+            .enrichmentWriteFailure,
+        ]
         #expect(durable.union(memoryOnly) == Set(PendingNotice.allCases), "sanity: every case must be classified as exactly one or the other")
         for notice in durable {
             #expect(notice.isDurable, "\(notice) must be durable")

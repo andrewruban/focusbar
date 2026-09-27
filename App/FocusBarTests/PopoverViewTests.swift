@@ -3,7 +3,33 @@ import Foundation
 import AppKit
 import SwiftUI
 import FocusCore
+import FocusData
 @testable import FocusBar
+
+private actor StubEnrichmentStoring: SessionEnrichmentStoring {
+    var stubbedNames: [String] = []
+    func attachNote(_ text: String?, to sessionID: UUID) async throws {}
+    func noteResolutionStatus(for sessionID: UUID) async throws -> Bool { true }
+    func recentTaskNames() async throws -> [String] { stubbedNames }
+    func recordTaskName(_ name: String) async throws {}
+    func removeTaskName(_ name: String) async throws {}
+    func loadSoundMuted() async throws -> Bool { false }
+    func saveSoundMuted(_ muted: Bool) async throws {}
+}
+
+/// A plain (non-actor) double — its names are readable at CONSTRUCTION time, with no `await`
+/// needed before the view's own `.task` has a chance to load them (review round 3, R3-F5/T-F2).
+private final class ImmediateStubEnrichmentStoring: SessionEnrichmentStoring, @unchecked Sendable {
+    let stubbedNames: [String]
+    init(stubbedNames: [String]) { self.stubbedNames = stubbedNames }
+    func attachNote(_ text: String?, to sessionID: UUID) async throws {}
+    func noteResolutionStatus(for sessionID: UUID) async throws -> Bool { true }
+    func recentTaskNames() async throws -> [String] { stubbedNames }
+    func recordTaskName(_ name: String) async throws {}
+    func removeTaskName(_ name: String) async throws {}
+    func loadSoundMuted() async throws -> Bool { false }
+    func saveSoundMuted(_ muted: Bool) async throws {}
+}
 
 /// T8/T14 — the popover's focus picker (review round 3, H8: AC-08's "the next focus is offered
 /// the stored focus duration again" reached no production code — `FocusPickerView.quickPicks` was
@@ -29,7 +55,7 @@ struct PopoverViewTests {
     }
 
     @Test("committing the stored-duration action starts a focus of exactly that length")
-    func storedDurationActionStartsMatchingFocus() {
+    func storedDurationActionStartsMatchingFocus() throws {
         let controller = SessionController(clock: TestClock())
         let stored = AppSettings(
             focusDuration: .seconds(3000), shortBreakDuration: .seconds(600),
@@ -38,29 +64,41 @@ struct PopoverViewTests {
         )
         controller.applyCommittedSettings(stored, isLaunchSeed: true)
         let popover = PopoverView(controller: controller)
+        let picker = popover.focusPicker
 
-        // Drives `onStart` DIRECTLY (corrected, review round 16, stage-2 — "re-drives the exact
-        // call" overclaimed this): the button's actual action is
-        // `model.startQuickPick(storedFocusDuration) { onStart($0, model.titleOrNil) }`
-        // (`FocusPickerView.swift`), not a bare `onStart` call — `startQuickPick` also clears any
-        // stale AC-03 error left from a prior invalid custom-minutes entry, and the real closure
-        // supplies `model.titleOrNil`, not a hardcoded `nil`. Neither is exercised here: dropping
-        // `startQuickPick` from the button (so a stale "a positive focus length is required"
-        // message keeps showing over a newly-started focus) leaves this test green. NOT a real,
-        // hosted `performClick(nil)` on the render site itself either (round 15, stage-1: the
-        // prior claim here — "a SwiftUI button tap cannot be simulated headlessly" — is false as a
-        // general statement; round 14's own work proved `.borderless` buttons DO bridge to a
-        // clickable `NSButton` in this exact host, e.g.
-        // `SettingsViewTests.presetActionRealHostedButtonClickAdoptsThePreset`). The real residual
-        // is narrower and style-specific: this button uses `.borderedProminent` — macOS's
-        // convention for a form's primary/default action — which, like `.bordered`, has not been
-        // confirmed to materialize as an introspectable `NSButton` here. Closing that render-site
-        // gap the way the preset buttons were closed would mean restyling a primary CTA purely for
-        // testability, a UX tradeoff not made for this button; tracked honestly as an open residual
-        // rather than silently assumed closed.
-        popover.focusPicker.onStart(popover.focusPicker.storedFocusDuration!, nil)
+        // Drives the action the primary button calls, `model.startQuickPick(storedFocusDuration)`,
+        // on the model `FocusPickerView.init` built around the popover's own `onStart` — not the
+        // button itself. The picker's `.bordered`/`.borderedProminent` buttons do not bridge to an
+        // `NSButton` in this host (measured, review round 9: the idle popover renders none), unlike
+        // the settings form's `.borderless` preset buttons, which round 14 made clickable
+        // (`SettingsViewTests.presetActionRealHostedButtonClickAdoptsThePreset`).
+        picker.model.startQuickPick(try #require(picker.storedFocusDuration))
 
         #expect(controller.state == .focus(remaining: .seconds(3000)))
+    }
+
+    /// AC-01's title, from the picker's model through to the running focus (review round 7, R7-F3;
+    /// round 9, R9-F9). Two hops in a row could each drop it with the full bundle green: the
+    /// popover's `onStart` closure passing `title: nil` to `controller.start` (mutation B01, round
+    /// 7), and a picker button wrapping `onStart` as `{ d, _ in onStart(d, nil) }` (mutation CPv,
+    /// round 8). This test used to call `focusPicker.onStart` directly with the title the picker
+    /// "would pass", so it saw the first hop only. The model now captures `onStart` in
+    /// `FocusPickerView.init` and the buttons call parameterless actions, so typing into the model
+    /// the view built and starting through it covers model → view initializer → popover closure →
+    /// controller — every hop that can see the title.
+    @Test("a title typed into the popover's picker reaches the running focus (AC-01, R7-F3, R9-F9)")
+    func popoverStartActionCarriesTheTitle() {
+        let controller = SessionController(clock: TestClock())
+        let picker = PopoverView(controller: controller).focusPicker
+
+        picker.model.title = "write the report"
+        picker.model.startQuickPick(.seconds(1500))
+
+        #expect(controller.state == .focus(remaining: .seconds(1500)), "sanity: the start itself happened")
+        #expect(
+            controller.displayedIntent == "write the report",
+            "the title typed into the picker must reach the running focus — nil here means the picker's model, FocusPickerView.init's construction of it, or PopoverView's onStart dropped it on the way to controller.start"
+        )
     }
 
     @Test("with no rhythm ever seeded, the stored-duration action is absent rather than showing a bogus value")
@@ -94,6 +132,381 @@ struct PopoverViewTests {
         let withPrimaryAction = withButton.fittingSize.height
 
         #expect(withPrimaryAction > baseline, "the stored-duration primary button must actually render, not just be reachable in code")
+    }
+
+    @Test("the injected enrichmentStore reaches the embedded focus picker, not the NoOp fallback (review F1 — AC-03 was dead-wired in production)")
+    func injectedEnrichmentStoreReachesTheFocusPicker() {
+        let controller = SessionController(clock: TestClock())
+        let store = StubEnrichmentStoring()
+        let popover = PopoverView(controller: controller, enrichmentStore: store)
+
+        #expect(popover.focusPicker.enrichmentStore is StubEnrichmentStoring, "PopoverView.focusPicker must forward the real store, not fall back to NoOpSessionEnrichmentStoring")
+    }
+
+    @Test("with no enrichmentStore supplied, the focus picker falls back to the NoOp store — never a crash")
+    func noEnrichmentStoreFallsBackToNoOp() {
+        let controller = SessionController(clock: TestClock())
+        let popover = PopoverView(controller: controller)
+
+        #expect(popover.focusPicker.enrichmentStore is NoOpSessionEnrichmentStoring)
+    }
+
+    /// `persistenceAware` makes omitting an input at `wirePersistence`'s two swaps a compile error
+    /// (review round 8, R8-F2), but its own body is one memberwise call — the one place an input
+    /// could still be dropped silently. This pins that each one arrives.
+    @Test("PopoverView.persistenceAware forwards every input it requires onto the view (review round 8, R8-F2)")
+    func persistenceAwareForwardsEveryInput() async throws {
+        let controller = SessionController(clock: TestClock())
+        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring())
+        let notePrompt = NotePromptModel.forTesting(
+            sessionStore: SpySessionStoring(), enrichmentStore: FakeNotePromptEnrichmentStoring(),
+            boundaryStore: FakeNotePromptBoundaryStoring()
+        )
+        var opened = 0
+        let popoverOpens = PopoverOpenSignal()
+
+        let popover = PopoverView.persistenceAware(
+            controller: controller, persistence: coordinator, notePrompt: notePrompt,
+            enrichmentStore: StubEnrichmentStoring(), onOpenSettings: { opened += 1 }, popoverOpens: popoverOpens
+        )
+
+        #expect(popover.persistence === coordinator)
+        #expect(popover.notePrompt === notePrompt)
+        #expect(popover.focusPicker.enrichmentStore is StubEnrichmentStoring)
+        // The picker's name reload is keyed on the signal's count (review round 19, R19-S1).
+        #expect(popover.popoverOpens === popoverOpens)
+        popoverOpens.bump()
+        popoverOpens.bump()
+        #expect(popover.focusPicker.namesReloadID == 2, "the picker must key its name reload on the signal's count")
+        let onOpenSettings = try #require(popover.onOpenSettings)
+        onOpenSettings()
+        #expect(opened == 1)
+    }
+
+    /// review round 2, R2-F7 — closed the render gap for `SuggestionListView` in isolation
+    /// (`SuggestionListViewTests.rendersTallerWhenNamesArePresent`) and for `FocusPickerModel.suggestions`
+    /// computing correctly (`FocusPickerAutocompleteTests`), but nothing joined the two THROUGH the
+    /// real render site: the condition in `FocusPickerView.body` that shows `SuggestionListView`
+    /// (since review round 20 also gated on the reload id; cited by symbol, not quoted — review round
+    /// 21, R21-Q1), or the `.task` (since review round 19, `.task(id:)`) that
+    /// calls `model.loadRecentTaskNames(from:forReloadID:)` in the first place, could be deleted and every other test stayed
+    /// green (review round 3, R3-F5/T-F2). This drives the REAL, hosted "Task (optional)" field —
+    /// not `FocusPickerModel` directly — so a regression on either join point turns this red.
+    @Test("typing a matching prefix into the real, hosted 'Task (optional)' field renders the suggestion list (review round 2 R2-F7, round 3 R3-F5/T-F2)")
+    func typingIntoHostedTaskFieldRendersSuggestions() async throws {
+        let store = ImmediateStubEnrichmentStoring(stubbedNames: ["deep-work block", "deep dive", "review PRs"])
+        let controller = SessionController(clock: TestClock())
+        let hostingView = NSHostingView(rootView: PopoverView(controller: controller, enrichmentStore: store))
+        hostingView.layout()
+        // Lets the view's own `.task` actually run and populate `FocusPickerModel.recentTaskNames`
+        // from the injected store, mirroring this suite's own async setup elsewhere.
+        try await Task.sleep(for: .milliseconds(50))
+        hostingView.layout()
+        let baseline = hostingView.fittingSize.height
+
+        let fields = findAllTextFields(in: hostingView)
+        let taskField = try #require(
+            fields.first { $0.placeholderString == "Task (optional)" },
+            "sanity: the real hosted 'Task (optional)' field must be findable in the rendered tree"
+        )
+
+        // The same technique `SettingsViewTests`' rhythm-field tests use for the WRITE direction:
+        // `stringValue =` alone does not propagate into a SwiftUI binding — `controlTextDidChange`
+        // is the actual AppKit delegate callback a genuine keystroke triggers.
+        taskField.stringValue = "deep"
+        taskField.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: taskField))
+        hostingView.layout()
+        let withSuggestions = hostingView.fittingSize.height
+
+        #expect(
+            withSuggestions > baseline,
+            "typing a matching prefix into the REAL hosted field must render the suggestion list — deleting FocusPickerView.body's join to SuggestionListView, or the .task that loads the names, must turn this test red"
+        )
+    }
+}
+
+/// Review round 3, T-F12: `NotePromptModelTests.failedSubmitLeavesThePromptOpen` proves
+/// `model.pendingSession != nil` after a failed write, but the Engineer's TYPED TEXT is not part of
+/// the model at all — it lives in `NotePromptView`'s own `@State private var text`. A future change
+/// that reset that `@State` on a failed submit, or re-identified the view so SwiftUI discarded it,
+/// would lose the note with the model-level test still green — spec §7's "Note-loss incidents:
+/// target 0" is a claim about what the Engineer SEES, not about `pendingSession`'s optionality.
+@MainActor
+@Suite("NotePromptView — typed text survives a failed save (spec §7 KPI, review round 3, T-F12)")
+struct NotePromptViewTextSurvivalTests {
+
+    /// Proves the binding ROUND-TRIPS, which is what round 3's version did not (review round 4,
+    /// R4-F6). That version set `noteField.stringValue` itself, invoked its OWN `onSubmit` closure,
+    /// then asserted the value it had just written — reading back an `NSTextField` nothing else had
+    /// touched. Round 4 measured the consequence: severing the field binding to `.constant("")` AND
+    /// deleting the whole Save button left it green.
+    ///
+    /// The lever here is the 200-character cap in `NotePromptView.body`'s `.onChange(of: text)`,
+    /// which WRITES BACK through the binding. Typing 250 characters and observing the rendered field
+    /// come back holding exactly 200 is only possible if the typed text reached SwiftUI's `@State`
+    /// and SwiftUI's correction reached AppKit — i.e. the join the old test never exercised. With
+    /// `text: .constant("")` the field would still read 250.
+    @Test("the hosted note field is genuinely bound to the view's own state — the 200-char cap writes back through it")
+    func hostedNoteFieldIsGenuinelyBound() throws {
+        let session = FocusSession(id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero, title: "deep-work block")
+        let hostingView = NSHostingView(rootView: NotePromptView(
+            session: session, onSubmit: { _ in }, onSkip: {}
+        ))
+        hostingView.layout()
+
+        let noteField = try #require(
+            findAllTextFields(in: hostingView).first { $0.placeholderString == "What did you work on?" },
+            "sanity: the real hosted note field must be findable in the rendered tree"
+        )
+
+        let overlong = String(repeating: "x", count: 250)
+        noteField.stringValue = overlong
+        noteField.delegate?.controlTextDidChange?(
+            Notification(name: NSControl.textDidChangeNotification, object: noteField)
+        )
+        hostingView.layout()
+
+        #expect(
+            noteField.stringValue.count == NotePromptModel.maxNoteLength,
+            "the rendered field must come back holding exactly \(NotePromptModel.maxNoteLength) characters — that correction happens in the view's @State and can only reach AppKit through a live two-way binding, so a severed binding (or a deleted cap) fails here"
+        )
+    }
+
+    // DELETED (review round 5, R5-F4): `typedTextSurvivesAFailedSave`.
+    //
+    // It supplied `onSubmit` itself, invoked `onSubmit(noteField.stringValue)` itself, then asserted
+    // `submittedTexts` — a value it had just written. Round 4 (R4-F6) identified that shape and its
+    // resolution was explicit: if the Save action cannot be clicked headlessly, DELETE the test and
+    // record the gap honestly rather than ship one that pins nothing. It was kept instead, and round
+    // 5 measured the consequence: deleting `NotePromptView`'s entire `Button("Save")` left the FULL
+    // app bundle green.
+    //
+    // Its one non-tautological assertion — that the rendered field still holds the typed text — is
+    // subsumed by `hostedNoteFieldIsGenuinelyBound` above, which severing the binding does turn red.
+    //
+    // The gap this leaves is real and is recorded in `sad.md` §11: the Save button's wiring to
+    // `onSubmit` is covered by NO test, because `.borderedProminent` does not bridge to a
+    // discoverable `NSButton` headlessly (only the `.borderless` Skip does). If a future SwiftUI
+    // release makes it discoverable, `findAllButtons(in:)` on this view will return 2 instead of 1 —
+    // at which point click the real Save button and close the debt.
+
+    /// The other half of AC-12's "type up to 200 characters OR skip it in one action" — round 6,
+    /// R6-F7 (§11's debt named only Save; Skip and `PopoverView`'s own `onSubmit`/`onSkip` closures
+    /// were pinned by nothing, so deleting Skip, or swapping the two closures at the `PopoverView`
+    /// call site, shipped green). Drives a REAL `performClick(nil)` on the hosted button, the same
+    /// technique `SettingsViewTests` uses, not a bare closure invocation. Also arms the debt's own
+    /// exit condition: `findAllButtons` returning exactly 1 here is what makes Save's absence
+    /// legible rather than a silent miscount.
+    @Test("the hosted Skip button is genuinely wired to onSkip — a real performClick, not a closure invoked by the test itself")
+    func hostedSkipButtonInvokesOnSkip() throws {
+        let session = FocusSession(id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero, title: "deep-work block")
+        var skipped = false
+        let hostingView = NSHostingView(rootView: NotePromptView(
+            session: session, onSubmit: { _ in }, onSkip: { skipped = true }
+        ))
+        hostingView.layout()
+
+        let buttons = findAllButtons(in: hostingView)
+        #expect(buttons.count == 1, "sanity, and the debt's own exit condition (sad.md §11): only Skip bridges to a discoverable NSButton — 2 here means Save started bridging too and the debt can be closed")
+        // `#require`, not `buttons[0]` (review round 7, R7-F8): with Skip deleted, indexing an empty
+        // array after the non-fatal `#expect` above crashed the test HOST — executed, the launch's
+        // summary read "0 tests … passed" and every other result from that launch was lost.
+        let skip = try #require(buttons.first)
+        skip.performClick(nil)
+
+        #expect(skipped, "the rendered Skip button must actually invoke the onSkip closure it was given, not merely exist")
+    }
+}
+
+/// review F2 (AC-01/AC-14): the running focus's typed-or-inherited intent must actually render in
+/// the popover, not just be tracked on `SessionController.displayedIntent`.
+@MainActor
+@Suite("PopoverView — displayed intent (AC-01/AC-14, review F2)")
+struct PopoverViewDisplayedIntentTests {
+
+    @Test("a running focus with an intent renders taller than one without — the intent actually shows")
+    func displayedIntentRendersWhenPresent() {
+        let withoutIntent = SessionController(clock: TestClock())
+        withoutIntent.start(focusDuration: .seconds(1500), title: nil)
+        let withoutIntentView = NSHostingView(rootView: PopoverView(controller: withoutIntent))
+        withoutIntentView.layout()
+        let baseline = withoutIntentView.fittingSize.height
+
+        let withIntent = SessionController(clock: TestClock())
+        withIntent.start(focusDuration: .seconds(1500), title: "deep-work block")
+        let withIntentView = NSHostingView(rootView: PopoverView(controller: withIntent))
+        withIntentView.layout()
+        let withIntentHeight = withIntentView.fittingSize.height
+
+        #expect(withIntentHeight > baseline, "the running focus's intent must actually render, not just be reachable in code")
+    }
+
+    @Test("a PAUSED titled focus still renders its intent — pausing must not blank it on screen (review round 3, R3-F4)")
+    func displayedIntentRendersWhilePaused() {
+        let withoutIntent = SessionController(clock: TestClock())
+        withoutIntent.start(focusDuration: .seconds(1500), title: nil)
+        withoutIntent.pause()
+        let withoutIntentView = NSHostingView(rootView: PopoverView(controller: withoutIntent))
+        withoutIntentView.layout()
+        let baseline = withoutIntentView.fittingSize.height
+
+        let withIntent = SessionController(clock: TestClock())
+        withIntent.start(focusDuration: .seconds(1500), title: "deep-work block")
+        withIntent.pause()
+        let withIntentView = NSHostingView(rootView: PopoverView(controller: withIntent))
+        withIntentView.layout()
+        let withIntentHeight = withIntentView.fittingSize.height
+
+        #expect(withIntentHeight > baseline, "the paused focus's intent must still render on screen, not just survive at the SessionController.displayedIntent level")
+    }
+
+    /// The pixels of a running focus's popover, drawn in an offscreen window at a fixed size.
+    private func renderedPixels(intent: String, size: NSSize) throws -> Data {
+        let controller = SessionController(clock: TestClock())
+        controller.start(focusDuration: .seconds(1500), title: intent)
+        let view = NSHostingView(rootView: PopoverView(controller: controller))
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .aqua)
+        window.contentView = view
+        view.frame = NSRect(origin: .zero, size: size)
+        view.layoutSubtreeIfNeeded()
+        let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds), "sanity: the hosting view can cache its display")
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let bytes = try #require(rep.bitmapData, "sanity: the cached display has pixel data")
+        return Data(bytes: bytes, count: rep.bytesPerRow * rep.pixelsHigh)
+    }
+
+    /// The intent's TEXT, not just its line (review round 11, R11-F2). The two tests above compare
+    /// heights, and an empty `.headline` `Text` keeps its line height, so rendering
+    /// `Text("")` in place of the intent in `ControlsView.body` (mutation CV-noIntentText) passed the
+    /// full bundle — a blank line where the name should be. Two different names of equal length, at
+    /// one fixed size, must draw different pixels; two renders of the same name must draw identical
+    /// ones, or the difference would prove nothing.
+    @Test("a running focus's intent draws its own text — different names draw different pixels, the same name the same (AC-01, review round 11 R11-F2)")
+    func displayedIntentDrawsItsText() throws {
+        let sizing = SessionController(clock: TestClock())
+        sizing.start(focusDuration: .seconds(1500), title: "deep-work block")
+        let sizingView = NSHostingView(rootView: PopoverView(controller: sizing))
+        sizingView.layout()
+        let size = sizingView.fittingSize
+
+        let first = try renderedPixels(intent: "deep-work block", size: size)
+        let again = try renderedPixels(intent: "deep-work block", size: size)
+        let other = try renderedPixels(intent: "write the specs", size: size)
+
+        try #require(first == again, "sanity: the same popover must render identically twice — otherwise a difference below proves nothing")
+        try #require(first.contains { $0 != first.first }, "sanity: the popover must render something, not a uniform bitmap")
+        #expect(first != other, "two different intents must draw different pixels — identical output means the intent's text is not drawn")
+
+        // Through its LAST character, not only its first glyph (review round 12, R12-F3): the pair
+        // above differs at its first character, so drawing only `prefix(1)` (mutation CV-firstChar),
+        // or a frame that tail-truncates the name to about "de…" (CV-narrowFrame), still differed and
+        // passed. This shows the name's end is drawn, not that every character is: dropping its first
+        // character, or head/middle truncation, still passes (review round 13 — AC-01 names no
+        // truncation mode, and no edit short of those mutants produces one).
+        let lastCharacterChanged = try renderedPixels(intent: "deep-work blocs", size: size)
+        #expect(first != lastCharacterChanged, "names differing only in their LAST character must draw differently — identical output means the name's end is not drawn (e.g. tail-truncated or only its first glyph)")
+    }
+}
+
+/// review round 2, R2-F6 — a rendered `NotePromptView` was reachable by no test: the whole
+/// `if let notePrompt, let session = notePrompt.pendingSession { NotePromptView(...) }` block in
+/// `PopoverView.body` could be deleted with the whole gate green, since every AC-12 test up to this
+/// point drove `NotePromptModel` directly, never the popover that actually shows it.
+@MainActor
+@Suite("PopoverView — note prompt (AC-12, review round 2 R2-F6)")
+struct PopoverViewNotePromptTests {
+
+    @Test("with a pending note prompt, the popover renders taller than with none — the prompt actually shows")
+    func notePromptRendersWhenPending() async {
+        let controller = SessionController(clock: TestClock())
+        let withoutPrompt = NSHostingView(rootView: PopoverView(controller: controller))
+        withoutPrompt.layout()
+        let baseline = withoutPrompt.fittingSize.height
+
+        let sessionStore = SpySessionStoring()
+        let session = FocusSession(id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero, title: "deep work")
+        await sessionStore.setStubbedHistory(HistoryLoadResult(sessions: [session], hadDamagedRecords: false))
+        let notePromptModel = NotePromptModel.forTesting(
+            sessionStore: sessionStore, enrichmentStore: FakeNotePromptEnrichmentStoring(),
+            boundaryStore: FakeNotePromptBoundaryStoring()
+        )
+        await notePromptModel.refresh()
+
+        let withPrompt = NSHostingView(rootView: PopoverView(controller: controller, notePrompt: notePromptModel))
+        withPrompt.layout()
+        let withPromptHeight = withPrompt.fittingSize.height
+
+        #expect(withPromptHeight > baseline, "the note prompt must actually render when a session is pending, not just be reachable in code")
+    }
+
+    @Test("with no pending note prompt (nil pendingSession), the popover renders exactly as without one at all")
+    func noPendingPromptRendersNothingExtra() async {
+        let controller = SessionController(clock: TestClock())
+        let sessionStore = SpySessionStoring()
+        await sessionStore.setStubbedHistory(HistoryLoadResult(sessions: [], hadDamagedRecords: false))
+        let notePromptModel = NotePromptModel.forTesting(
+            sessionStore: sessionStore, enrichmentStore: FakeNotePromptEnrichmentStoring(),
+            boundaryStore: FakeNotePromptBoundaryStoring()
+        )
+        await notePromptModel.refresh()
+        #expect(notePromptModel.pendingSession == nil, "sanity: nothing pending")
+
+        let withoutPrompt = NSHostingView(rootView: PopoverView(controller: controller))
+        withoutPrompt.layout()
+        let baseline = withoutPrompt.fittingSize.height
+
+        let withEmptyModel = NSHostingView(rootView: PopoverView(controller: controller, notePrompt: notePromptModel))
+        withEmptyModel.layout()
+        let heightWithEmptyModel = withEmptyModel.fittingSize.height
+
+        #expect(heightWithEmptyModel == baseline)
+    }
+
+    /// `PopoverView.body`'s `NotePromptView(session:onSubmit:onSkip:)` call was pinned by nothing
+    /// (review round 6, R6-F7): no test constructed `PopoverView` itself with a pending prompt and
+    /// drove a REAL click through it — only `NotePromptModel.skip()` directly, or `NotePromptView`'s
+    /// own `onSkip` as a bare closure (`hostedSkipButtonInvokesOnSkip` above). Deleting the whole
+    /// `if let notePrompt, let session = notePrompt.pendingSession { NotePromptView(...) }` block,
+    /// or wiring `onSkip` to a no-op, both left the gate green until this. (`onSkip`'s own type,
+    /// `() -> Void`, has no access to the typed note text, so this cannot additionally distinguish
+    /// `skip()` from a same-call-site `submit("")` — those two are genuinely behaviourally identical
+    /// for an untyped note; NOT claiming otherwise here, unlike an earlier draft of this test.)
+    @Test("clicking the popover's real hosted Skip button reaches the note-prompt model and clears the pending slot (AC-12, review round 6 R6-F7)")
+    func hostedSkipButtonThroughPopoverViewReachesTheModel() async throws {
+        let controller = SessionController(clock: TestClock())
+        let sessionStore = SpySessionStoring()
+        let session = FocusSession(id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero, title: "deep work")
+        await sessionStore.setStubbedHistory(HistoryLoadResult(sessions: [session], hadDamagedRecords: false))
+        let enrichmentStore = FakeNotePromptEnrichmentStoring()
+        let notePromptModel = NotePromptModel.forTesting(
+            sessionStore: sessionStore, enrichmentStore: enrichmentStore,
+            boundaryStore: FakeNotePromptBoundaryStoring()
+        )
+        await notePromptModel.refresh()
+        #expect(notePromptModel.pendingSession?.id == session.id, "sanity")
+
+        let hostingView = NSHostingView(rootView: PopoverView(controller: controller, notePrompt: notePromptModel))
+        hostingView.layout()
+
+        // Corrected (review round 7, R7-F7): this used to filter on `$0.title.isEmpty` — a no-op,
+        // since `findAllButtons`' own doc says no SwiftUI button sets AppKit's `.title` — and claim
+        // the note prompt was "the only content on screen". It is not: the controller is idle, so
+        // `PopoverView.body` renders `focusPicker` below the prompt too. What holds, and is
+        // asserted, is that exactly one button in this whole tree bridges to a discoverable
+        // `NSButton`: the picker's buttons do not, for the same bridging limit `sad.md` §11 records
+        // for Save. If that ever changes, this count moves and the test says so.
+        let noteButtons = findAllButtons(in: hostingView)
+        #expect(noteButtons.count == 1, "sanity: exactly one discoverable button in this tree — the note prompt's Skip. More means another control started bridging and this test can no longer tell which one it clicks")
+        // `#require`, not `[0]` — see `hostedSkipButtonInvokesOnSkip` (R7-F8).
+        let skip = try #require(noteButtons.first)
+        skip.performClick(nil)
+
+        await eventually { notePromptModel.pendingSession == nil }
+        #expect(notePromptModel.pendingSession == nil, "clicking the rendered Skip button must reach the model and clear the pending slot — a deleted or no-op wiring would leave this stuck")
+
+        let attached = await enrichmentStore.attachedNotes
+        #expect(attached.first?.1 == nil, "sanity: a skip (as opposed to a submit) resolves with no note text")
     }
 }
 

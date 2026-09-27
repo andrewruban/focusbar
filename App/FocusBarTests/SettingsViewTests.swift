@@ -679,8 +679,10 @@ struct SettingsViewRenderingTests {
         // 5, not 3: `.borderless` bridges the three preset buttons to real `NSButton`s (the point
         // of round 14's style change), and `findAllButtons` walks the WHOLE tree depth-first, so
         // it also picks up the two `Toggle` checkboxes rendered later in `body` — all five come
-        // back together, in render order.
-        #expect(buttons.count == 5, "sanity: the three preset buttons AND the two toggle checkboxes must all be found")
+        // back together, in render order. `#require`, not `#expect`, before `buttons[index]` below
+        // (review round 9, R9-F6 — R7-F8's class, missed by round 8's sweep): with fewer buttons the
+        // index trapped, the host restarted, and the summary understated the run (mutation SV-preset).
+        try #require(buttons.count == 5, "sanity: the three preset buttons AND the two toggle checkboxes must all be found")
         #expect(
             settingsController.activeRhythm != .preset(target),
             "sanity: must not already be on the preset this iteration clicks, or the click below cannot prove anything (review round 16's own undetected .classic vacuity)"
@@ -892,7 +894,7 @@ struct SettingsViewRenderingTests {
         let settingsController = makeSettingsController(loaded: stored)
         let model = SettingsFormModel(controller: settingsController)
         let windowController = SettingsWindowController(settingsController: settingsController) {
-            AnyView(SettingsView(model: model, sessionController: sessionController, storedRhythmAtLaunch: stored))
+            AnyView(SettingsView(model: model, sessionController: sessionController, storedRhythmAtLaunch: stored, persistence: nil, notificationSoundModel: nil))
         }
         defer { windowController.window?.close() }
         windowController.show()
@@ -900,7 +902,8 @@ struct SettingsViewRenderingTests {
         contentView.layoutSubtreeIfNeeded()
 
         let fields = findAllTextFields(in: contentView)
-        #expect(fields.count == 4, "sanity: exactly the four rhythm fields must be found")
+        // `#require`, not `#expect`, before the index (review round 9, R9-F6 — R7-F8's class).
+        try #require(fields.count == 4, "sanity: exactly the four rhythm fields must be found")
         let target = fields[field.index]
 
         // Set through the SAME model `body`'s TextField binds `text` to, then trigger the REAL,
@@ -982,7 +985,8 @@ struct SettingsViewRenderingTests {
         // renders first (`presetPicker` before the `Toggle`s). `suffix(2)`, not a hardcoded
         // `[3]`/`[4]` (review round 15, test-adequacy): survives a reorder of unrelated content
         // elsewhere in the form, since nothing button-shaped renders after the two `Toggle`s.
-        #expect(buttons.count == 5, "sanity: the three preset buttons AND the two toggle checkboxes must all be found")
+        // `#require` before the force-unwraps below (review round 8, R8-F8 — R7-F8's class).
+        try #require(buttons.count == 5, "sanity: the three preset buttons AND the two toggle checkboxes must all be found")
         let toggleCheckboxes = buttons.suffix(2)
         let overtimeCheckbox = toggleCheckboxes.first!
         let autoStartCheckbox = toggleCheckboxes.last!
@@ -1163,7 +1167,8 @@ struct SettingsViewRenderingTests {
         validModel.commitFocusText()
         #expect(validModel.focusError == nil)
         let hostingValid = NSHostingView(rootView: SettingsView(
-            model: validModel, sessionController: sessionController, storedRhythmAtLaunch: stored
+            model: validModel, sessionController: sessionController, storedRhythmAtLaunch: stored,
+            persistence: nil, notificationSoundModel: nil
         ))
         hostingValid.layout()
         let validHeight = hostingValid.fittingSize.height
@@ -1173,7 +1178,8 @@ struct SettingsViewRenderingTests {
         invalidModel.commitFocusText()
         #expect(invalidModel.focusError != nil, "the model itself must have refused the value")
         let hostingInvalid = NSHostingView(rootView: SettingsView(
-            model: invalidModel, sessionController: sessionController, storedRhythmAtLaunch: stored
+            model: invalidModel, sessionController: sessionController, storedRhythmAtLaunch: stored,
+            persistence: nil, notificationSoundModel: nil
         ))
         hostingInvalid.layout()
         let invalidHeight = hostingInvalid.fittingSize.height
@@ -1191,7 +1197,8 @@ struct SettingsViewRenderingTests {
 
         let validModel = SettingsFormModel(controller: makeSettingsController(loaded: stored))
         let hostingValid = NSHostingView(rootView: SettingsView(
-            model: validModel, sessionController: sessionController, storedRhythmAtLaunch: stored
+            model: validModel, sessionController: sessionController, storedRhythmAtLaunch: stored,
+            persistence: nil, notificationSoundModel: nil
         ))
         hostingValid.layout()
         let validHeight = hostingValid.fittingSize.height
@@ -1201,7 +1208,8 @@ struct SettingsViewRenderingTests {
         invalidModel.commitThresholdText()
         #expect(invalidModel.thresholdError != nil, "the model itself must have refused the value")
         let hostingInvalid = NSHostingView(rootView: SettingsView(
-            model: invalidModel, sessionController: sessionController, storedRhythmAtLaunch: stored
+            model: invalidModel, sessionController: sessionController, storedRhythmAtLaunch: stored,
+            persistence: nil, notificationSoundModel: nil
         ))
         hostingInvalid.layout()
         let invalidHeight = hostingInvalid.fittingSize.height
@@ -1242,7 +1250,8 @@ struct SettingsViewRenderingTests {
 
         let validModel = SettingsFormModel(controller: makeSettingsController(loaded: stored))
         let hostingValid = NSHostingView(rootView: SettingsView(
-            model: validModel, sessionController: sessionController, storedRhythmAtLaunch: stored
+            model: validModel, sessionController: sessionController, storedRhythmAtLaunch: stored,
+            persistence: nil, notificationSoundModel: nil
         ))
         hostingValid.layout()
         let validHeight = hostingValid.fittingSize.height
@@ -1260,7 +1269,8 @@ struct SettingsViewRenderingTests {
             "this field's OWN error property must carry its OWN plain-language message — silently swallowing it (round 16's own undetected mutation) would leave this nil"
         )
         let hostingInvalid = NSHostingView(rootView: SettingsView(
-            model: invalidModel, sessionController: sessionController, storedRhythmAtLaunch: stored
+            model: invalidModel, sessionController: sessionController, storedRhythmAtLaunch: stored,
+            persistence: nil, notificationSoundModel: nil
         ))
         hostingInvalid.layout()
         let invalidHeight = hostingInvalid.fittingSize.height
@@ -1430,4 +1440,212 @@ struct SettingsViewRenderingTests {
     // deferred, none dismissed" — this remains a manual VoiceOver check, tracked alongside spec
     // §6's other still-`unmeasured` accessibility row (`tasks/tracker.md`'s known-incomplete list,
     // owner Andrii R) rather than claimed as automatically verified.
+}
+
+/// review round 2, R2-F6 — the whole "Notifications & Sound" section (`NotificationSoundSectionView`
+/// + `RecentTaskHistoryView`) was reachable by no test: `NotificationSoundSettingsModel`,
+/// `NotificationSoundSettingsMuteTests`, and `NotificationSoundSettingsHistoryTests` all drove the
+/// MODEL directly — `SettingsView`'s own `if let notificationSoundModel { ... }` block, and the
+/// `.task { await notificationSoundModel?.refresh() }` that loads it, could be deleted with the
+/// whole gate green, silently making AC-10's declined-permission guidance and AC-05's removal
+/// affordance both unreachable in the real Settings window.
+@MainActor
+@Suite("SettingsView — Notifications & Sound section (AC-05/AC-10/AC-11, review round 2 R2-F6)")
+struct SettingsViewNotificationSoundSectionTests {
+
+
+    private func makeStoredRhythm() -> AppSettings {
+        AppSettings(
+            focusDuration: .seconds(1500), shortBreakDuration: .seconds(300),
+            longBreakDuration: .seconds(900), focusesBeforeLongBreak: 4,
+            overtimeEnabled: true, autoStartEnabled: false
+        )
+    }
+
+    @Test("with a notificationSoundModel supplied, the settings window renders taller than with none — the whole section actually shows")
+    func sectionRendersWhenModelSupplied() {
+        let stored = makeStoredRhythm()
+        let sessionController = SessionController(clock: TestClock())
+
+        let withoutSection = NSHostingView(rootView: SettingsView(
+            settingsController: SettingsController(loaded: stored), sessionController: sessionController,
+            storedRhythmAtLaunch: stored
+        ))
+        withoutSection.layout()
+        let baseline = withoutSection.fittingSize.height
+
+        let model = NotificationSoundSettingsModel.forTesting(enrichmentStore: FakeMuteEnrichmentStoring())
+        let withSection = NSHostingView(rootView: SettingsView(
+            settingsController: SettingsController(loaded: stored), sessionController: sessionController,
+            storedRhythmAtLaunch: stored, notificationSoundModel: model
+        ))
+        withSection.layout()
+        let withSectionHeight = withSection.fittingSize.height
+
+        #expect(withSectionHeight > baseline, "the Notifications & Sound section must actually render when a model is supplied, not just be reachable in code")
+    }
+
+    @Test("with a declined notification permission, the guidance text renders (AC-10) — the window is taller than with an authorized one")
+
+    func declinedPermissionGuidanceRenders() async {
+        let stored = makeStoredRhythm()
+        let sessionController = SessionController(clock: TestClock())
+
+        let authorizedCenter = FakeMuteNotificationCentering()
+        authorizedCenter.stubbedStatus = .authorized
+        let authorizedModel = NotificationSoundSettingsModel.forTesting(enrichmentStore: FakeMuteEnrichmentStoring(), notificationCenter: authorizedCenter)
+        await authorizedModel.refresh()
+        let authorizedView = NSHostingView(rootView: SettingsView(
+            settingsController: SettingsController(loaded: stored), sessionController: sessionController,
+            storedRhythmAtLaunch: stored, notificationSoundModel: authorizedModel
+        ))
+        authorizedView.layout()
+        let baseline = authorizedView.fittingSize.height
+
+        let deniedCenter = FakeMuteNotificationCentering()
+        deniedCenter.stubbedStatus = .denied
+        let deniedModel = NotificationSoundSettingsModel.forTesting(enrichmentStore: FakeMuteEnrichmentStoring(), notificationCenter: deniedCenter)
+        await deniedModel.refresh()
+        let deniedView = NSHostingView(rootView: SettingsView(
+            settingsController: SettingsController(loaded: stored), sessionController: sessionController,
+            storedRhythmAtLaunch: stored, notificationSoundModel: deniedModel
+        ))
+        deniedView.layout()
+        let deniedHeight = deniedView.fittingSize.height
+
+        // review round 3, T-F11 / round 4, R4-F5. Round 3 asked this test to assert the guidance
+        // STRING renders, not merely that the view got taller. Round 3's fix put that check inside
+        // `if deniedFields.contains(where: …)` — a conditional on the very fact it had to assert —
+        // so deleting the guidance `Text` outright left the test green (round 4 measured exactly
+        // that, substituting three `Divider()`s).
+        //
+        // The string check is NOT achievable here, and that is now MEASURED rather than assumed.
+        // A plain SwiftUI `Text` does not bridge to a discoverable `NSTextField` at all: dumping
+        // every `NSTextField` in this form — hosted in a REAL `SettingsWindowController` window,
+        // not just an unhosted `NSHostingView` — yields exactly four, the editable rhythm fields
+        // ("25", "5", "15", "4"). No `Text` view appears, with or without a window. The same dump
+        // found SwiftUI's buttons carry no `title`, `toolTip` or `accessibilityIdentifier` either
+        // (see `ViewTreeSearch.swift`). So there is no headless seam for a static label's content.
+        //
+        // What IS available is the layout delta. Round 4 made it a hardcoded `>= 14` floor and
+        // justified it with "the filler views that defeated the old assertion are ~1 pt
+        // (`Divider()`)". That arithmetic was WRONG, and round 5 (R5-F3) measured it: the enclosing
+        // `VStack(spacing: 4)` charges 4 pt per added row, so three `Divider()`s cost
+        // 3×1 + 4×3 ≈ 15 pt, not 3 pt — clearing a 14 pt floor. The exact substitution round 4 ran
+        // to demonstrate the bug still passed round 4's own fix.
+        //
+        // MEASURED THIS ROUND, so the next reader does not re-derive it (all from a real run):
+        //   - one caption line, measured standalone:                    13.0 pt
+        //   - the same line's contribution inside this form:            17.0 pt  (13 + 4 pt VStack spacing)
+        //   - three `Divider()`s substituted for it:                    15.0 pt  (3×1 + 3×4 spacing)
+        //   - the accessibility tree of the hosted denied form:         ["25", "5", "15", "4"]
+        //     i.e. ONLY the four editable rhythm fields. A static `Text` is invisible to AppKit
+        //     accessibility here just as it is to `NSTextField` discovery, so asserting the STRING
+        //     is not possible headlessly by either route. That is now measured twice over.
+        //
+        // Note what those numbers mean: three dividers (15.0) are TALLER than one caption line's own
+        // height (13.0). No threshold on the raw line height can separate them — the discriminator
+        // is the per-ROW spacing, not the text. So the floor is derived from the runtime-measured
+        // line PLUS one row's spacing (`+ 3` = 4 pt spacing less 1 pt rounding tolerance), which
+        // keeps the font-metric-drift resistance a hardcoded constant lacks while landing above 15.
+        //
+        // RESIDUAL, stated rather than hedged: the margin between reject (15.0) and accept (17.0) is
+        // 2 pt. This test proves a full row of real text renders in the denied branch and nothing in
+        // the authorized one; it does NOT prove WHICH string. If a future OS changes caption metrics
+        // enough to close that 2 pt window, this test should be deleted rather than re-tuned a third
+        // time — see `sad.md` §11, where the limit is recorded as a known debt.
+        let referenceLine = NSHostingView(
+            rootView: Text(NotificationSoundSettingsModel.declinedPermissionGuidance).font(.caption)
+        )
+        referenceLine.layout()
+        let oneLineOfGuidance = referenceLine.fittingSize.height
+
+        // `- 1` absorbs sub-point rounding between the standalone measurement and the same text laid
+        // out inside the form; it is NOT slack for filler. Measured margin: one caption line is
+        // 17.0 pt and the three-Divider substitution 15.0 pt, so the threshold lands at 16.0 and
+        // rejects it. Wrapping to two lines in a narrower form only increases the real delta.
+        #expect(
+            deniedHeight - baseline >= oneLineOfGuidance + 3,
+            "the denied branch must grow by a full rendered ROW of guidance text — measured this run: one caption line is \(oneLineOfGuidance) pt standalone, so the threshold is \(oneLineOfGuidance + 3) pt. Three Divider()s measure 15.0 pt and must NOT satisfy this; they DID satisfy round 4's hardcoded 14 pt floor"
+        )
+    }
+
+    /// Every row is exercised, not just one (review round 4, R4-F8). Round 3's T-F15 asked for
+    /// selection by `accessibilityIdentifier` instead of `buttons.suffix(3)[1]`; that was tried and
+    /// measured impossible in a headless host — see `ViewTreeSearch.swift` for the dump showing the
+    /// three buttons carry no AppKit-visible identity whatsoever.
+    ///
+    /// Exercising all three positions recovers what the identifier would have bought. The defect
+    /// positional selection risks is that the buttons and `model.recentTaskNames` disagree about
+    /// order; with one row clicked, any consistent permutation still passes. With EVERY row clicked
+    /// and each asserted to remove its OWN name, no permutation but the identity survives.
+    @Test(
+        "each recent task's real, hosted removal button removes exactly its OWN entry (AC-05)",
+        arguments: [
+            (index: 0, name: "alpha", remaining: ["beta", "gamma"]),
+            (index: 1, name: "beta", remaining: ["alpha", "gamma"]),
+            (index: 2, name: "gamma", remaining: ["alpha", "beta"]),
+        ]
+    )
+    func hostedRemovalButtonRemovesExactlyThatEntry(
+        index: Int, name: String, remaining: [String]
+    ) async throws {
+        let stored = makeStoredRhythm()
+        let sessionController = SessionController(clock: TestClock())
+        let store = FakeHistoryEnrichmentStoring()
+        await store.setStubbedNames(["alpha", "beta", "gamma"])
+        let model = NotificationSoundSettingsModel.forTesting(enrichmentStore: store)
+        await model.refresh()
+
+        let settingsController = SettingsController(loaded: stored)
+        let windowController = SettingsWindowController(settingsController: settingsController) {
+            AnyView(SettingsView(
+                settingsController: settingsController, sessionController: sessionController,
+                storedRhythmAtLaunch: stored, notificationSoundModel: model
+            ))
+        }
+        defer { windowController.window?.close() }
+        windowController.show()
+        let contentView = try #require(windowController.window?.contentView)
+        contentView.layoutSubtreeIfNeeded()
+
+        let buttons = findAllButtons(in: contentView)
+        // review round 3, T-F15: exact count (matching this suite's own sibling assertions at
+        // `buttons.count == 5` elsewhere), not `>= 3` — a loose lower bound would not notice an
+        // extra or missing button anywhere else in the tree. This configuration renders 9: the
+        // three preset buttons + the two rhythm toggle checkboxes (the base settings form, same as
+        // the `== 5` sibling tests) + the ONE mute toggle checkbox (`NotificationSoundSectionView`)
+        // + the THREE `.borderless` "×" removal buttons (`RecentTaskHistoryView`, one per
+        // `model.recentTaskNames` entry) — the removal buttons render LAST, after every other
+        // button in `body`.
+        // `#require` before `removalButtons[index]` below (review round 9, R9-F6 — R7-F8's class).
+        try #require(buttons.count == 9, "sanity: exactly 9 buttons must be found in this configuration")
+
+        // The three `.borderless` removal buttons render LAST, after every other button in `body`.
+        // Positional selection is forced here (no AppKit-visible per-row identity exists headlessly
+        // — see ViewTreeSearch.swift); the parameterization over all three rows is what makes it
+        // sound.
+        let removalButtons = Array(buttons.suffix(3))
+        removalButtons[index].performClick(nil)
+
+        // Bounded poll, not a fixed sleep — the button's action runs in its own Task (review round
+        // 4, R4-F9; this test was one of the two measured flaking).
+        //
+        // Poll on the SECOND assertion's own condition, not the first's (review round 5, R5-F9).
+        // Round 4 polled `store.removedNames`, which `FakeHistoryEnrichmentStoring.removeTaskName`
+        // appends BEFORE returning — while `model.recentTaskNames` is only assigned two further
+        // actor round-trips later, after `removeTaskName`'s own `await refresh()`. So the poll could
+        // satisfy itself while the state actually being asserted was still stale: a narrower version
+        // of the flake it was introduced to remove. `model.recentTaskNames` settling implies
+        // `removedNames` already did, so this waits for both.
+        let settled = await eventually { model.recentTaskNames == remaining }
+        #expect(
+            settled,
+            "removing '\(name)' must leave exactly \(remaining) — a row/button order swap would show up here as the wrong survivor (last seen: \(model.recentTaskNames))"
+        )
+        #expect(
+            await store.removedNames == [name],
+            "the removal button at position \(index) must remove '\(name)' — its own row's name, not a neighbour's"
+        )
+    }
 }

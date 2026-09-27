@@ -143,7 +143,8 @@ struct SettingsWindowControllerTests {
         let sut = SettingsWindowController(settingsController: settingsController) {
             AnyView(SettingsView(
                 model: model, sessionController: SessionController(clock: TestClock()),
-                storedRhythmAtLaunch: settingsController.stagedSettings
+                storedRhythmAtLaunch: settingsController.stagedSettings,
+                persistence: nil, notificationSoundModel: nil
             ))
         }
         defer { sut.window?.close() } // review round 9, R9-10
@@ -179,7 +180,8 @@ struct SettingsWindowControllerTests {
         let sut = SettingsWindowController(settingsController: settingsController) {
             AnyView(SettingsView(
                 model: model, sessionController: SessionController(clock: TestClock()),
-                storedRhythmAtLaunch: settingsController.stagedSettings
+                storedRhythmAtLaunch: settingsController.stagedSettings,
+                persistence: nil, notificationSoundModel: nil
             ))
         }
         defer { sut.window?.close() } // review round 8, R8-10
@@ -208,7 +210,8 @@ struct SettingsWindowControllerTests {
         let sut = SettingsWindowController(settingsController: settingsController) {
             AnyView(SettingsView(
                 model: model, sessionController: SessionController(clock: TestClock()),
-                storedRhythmAtLaunch: settingsController.stagedSettings
+                storedRhythmAtLaunch: settingsController.stagedSettings,
+                persistence: nil, notificationSoundModel: nil
             ))
         }
         sut.resyncContent = { model.resyncFromController() }

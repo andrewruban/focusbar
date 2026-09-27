@@ -7,7 +7,7 @@ import FocusCore
 /// per-case overrides, non-PII literals, matching the Packages/FocusCore/Tests convention.
 
 func makeTestStoreContainer() throws -> ModelContainer {
-    let config = ModelConfiguration(schema: Schema(versionedSchema: SchemaV2.self), isStoredInMemoryOnly: true)
+    let config = ModelConfiguration(schema: Schema(versionedSchema: SchemaV3.self), isStoredInMemoryOnly: true)
     return try makeContainer(configurations: config)
 }
 
@@ -15,7 +15,7 @@ func makeTestStoreContainer() throws -> ModelContainer {
 /// thing (storage growth, write latency; review round 21, F174).
 func makeStoreContainer(at url: URL) throws -> ModelContainer {
     try makeContainer(configurations: ModelConfiguration(
-        schema: Schema(versionedSchema: SchemaV2.self), url: url
+        schema: Schema(versionedSchema: SchemaV3.self), url: url
     ))
 }
 
@@ -32,7 +32,7 @@ private func makeContainer(configurations config: ModelConfiguration) throws -> 
     containerCreationLock.lock()
     defer { containerCreationLock.unlock() }
     return try ModelContainer(
-        for: Schema(versionedSchema: SchemaV2.self),
+        for: Schema(versionedSchema: SchemaV3.self),
         migrationPlan: SessionSchemaMigrationPlan.self,
         configurations: config
     )

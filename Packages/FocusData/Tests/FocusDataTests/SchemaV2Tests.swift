@@ -19,11 +19,11 @@ struct SchemaV2Tests {
         #expect(names == ["StoredLiveSnapshot", "StoredFocusSession"])
     }
 
-    @Test("the migration plan covers both schema versions with one lightweight stage")
-    func migrationPlanCoversBothVersions() {
+    @Test("the migration plan's SchemaV1 → SchemaV2 stage is present as a lightweight stage")
+    func migrationPlanCoversSchemaV2() {
         let versionIdentifiers = SessionSchemaMigrationPlan.schemas.map { $0.versionIdentifier }
-        #expect(versionIdentifiers == [SchemaV1.versionIdentifier, SchemaV2.versionIdentifier])
-        #expect(SessionSchemaMigrationPlan.stages.count == 1)
+        #expect(versionIdentifiers.starts(with: [SchemaV1.versionIdentifier, SchemaV2.versionIdentifier]))
+        #expect(SessionSchemaMigrationPlan.stages.count >= 1)
     }
 
     @Test("an in-memory ModelContainer builds from SchemaV2 via the migration plan")
