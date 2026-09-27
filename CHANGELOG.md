@@ -10,7 +10,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 The timer talks back: the Month 4 roadmap milestone, plus the focus-intent scope deferred from
 v0.3.0. Spec at `docs/features/session-flow/`, full changelog at
 `docs/features/session-flow/changelog.md`, technical report at `reports/part8/`. Merged via PR #6 (`f915f0a`);
-not yet tagged.
+tagged at `5e8065c`.
 
 **What:** a focus or break that ends while FocusBar is tracking it sends an actionable notification
 matching the moment (Start Break / Start Next / Finish / Convert to Break). The notification is

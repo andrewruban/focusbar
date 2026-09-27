@@ -1,6 +1,6 @@
 # FocusBar — Technical Report — Part 8
 
-> **Milestone:** `v0.4.0` — **"Session flow"** · **Status:** merged to `main` via PR #6 at `f915f0a` (2026-09-27), untagged (see §9)
+> **Milestone:** `v0.4.0` — **"Session flow"** · **Status:** merged to `main` via PR #6 at `f915f0a` (2026-09-27), tagged `v0.4.0` at `5e8065c` (see §9)
 > **Feature:** `session-flow` · **Size:** M · **Surface:** `desktop-app`
 > **Head:** `90262f6` — the feature's source as one committed step, squashed from `sdd/session-flow`
 > at `d568700` (113 commits, 21 review rounds) onto `8b3a98c` · **Feature range:** `HEAD^..HEAD`
@@ -924,7 +924,7 @@ by Andrii R):
 
 ---
 
-## 9. Release status — **merged, untagged**
+## 9. Release status — **merged and tagged**
 
 | Step | State |
 |---|---|
@@ -934,7 +934,7 @@ by Andrii R):
 | Changelog | ✅ `docs/features/session-flow/changelog.md` + root `CHANGELOG.md` `[v0.4.0]` |
 | PR | ✅ **PR #6**, `andrewruban/sdd/session-flow` → `main` |
 | Merge to `main` | ✅ done: `f915f0a`, 2026-09-27, merged by Andrii R |
-| Tag `v0.4.0` | ⏳ **not done**: held, since spec §7's 14-day dogfood KPIs have not run (§11) |
+| Tag `v0.4.0` | ✅ annotated tag on `5e8065c` (main after PR #7), pushed 2026-09-27. Cut **without** the spec §7 dogfood window: the owner's decision; the KPIs are now checked after release (§11) |
 
 - **Migration:** `SchemaV2` → `SchemaV3` is one additive `.lightweight` stage in
   `SessionSchemaMigrationPlan`, adding `StoredSessionNote`, `StoredRecentTask` and
@@ -961,7 +961,7 @@ by Andrii R):
 
 | Item | Value |
 |------|-------|
-| Milestone | `v0.4.0`: Session flow (**merged via PR #6 at `f915f0a`, untagged**, §9) |
+| Milestone | `v0.4.0`: Session flow (**merged via PR #6 at `f915f0a`, tagged at `5e8065c`**, §9) |
 | Feature branch | `sdd/session-flow` at `d568700`: 113 commits over `main` (`e9f07ab`), 16 `SDD-Task` trailers |
 | This part's commit | `90262f6` (squash, base `8b3a98c`), 63 files, +9,065 / −357 |
 | **Archived patch** | [`../patches/part8.patch`](../patches/part8.patch) · [`../diffs/code.diff`](../diffs/code.diff) (App, Packages, project.yml, Makefile: 11,293 lines) · [`../15-patch.md`](../15-patch.md) |
@@ -997,8 +997,9 @@ by Andrii R):
   next launch, but this is the one place spec §7's zero note-loss KPI is not structurally guaranteed.
 - **A failed automatic `recordTaskName` pins the enrichment banner** until dismissed or relaunched.
   Nothing retries it. This is intended, since something really is unsaved, but it is recorded.
-- **Spec §7 KPIs need a 14-day dogfood window before ship.** They cover missed notifications, intent
-  adoption ≥50%, note loss and stale misfires. **That window has not run.**
+- **Spec §7 KPIs needed a 14-day dogfood window before ship.** They cover missed notifications,
+  intent adoption ≥50%, note loss and stale misfires. **That window has not run**, and `v0.4.0` was
+  tagged without it. The KPIs are now owed as a post-release check.
 - **Real-app coverage gaps:** AC-08's sleep/wake and relaunch path and AC-10's permission prompt
   were not reproduced by hand (§8).
 
@@ -1014,7 +1015,7 @@ by Andrii R):
 - **AC-12 (settings-presets) residency test residuals** (round 15): three named gaps, unchanged.
 - **Settings-window first paint and the accessibility pass are unmeasured.**
 - **The `v0.2.0` dogfood KPI is unmet.** Tags `v0.2.0` and `v0.3.0` do not exist either: only
-  `v0.1.0` is tagged.
+  `v0.1.0` and `v0.4.0` are tagged.
 - **`session-persistence` spec §8 open questions** (F18, F19, F20/F63, F161): still open.
 - **Two FocusBar instances at once remains undefined** (spec §3 non-goal).
 
