@@ -1,6 +1,6 @@
 # FocusBar — Technical Report — Part 8
 
-> **Milestone:** `v0.4.0` — **"Session flow"** · **Status:** REVIEWED, READY TO SHIP — not yet merged
+> **Milestone:** `v0.4.0` — **"Session flow"** · **Status:** merged to `main` via PR #6 at `f915f0a` (2026-09-27), untagged (see §9)
 > **Feature:** `session-flow` · **Size:** M · **Surface:** `desktop-app`
 > **Head:** `90262f6` — the feature's source as one committed step, squashed from `sdd/session-flow`
 > at `d568700` (113 commits, 21 review rounds) onto `8b3a98c` · **Feature range:** `HEAD^..HEAD`
@@ -924,7 +924,7 @@ by Andrii R):
 
 ---
 
-## 9. Release status
+## 9. Release status — **merged, untagged**
 
 | Step | State |
 |---|---|
@@ -932,9 +932,9 @@ by Andrii R):
 | Review | ✅ PASS at round 21 (`_review/review-2026-09-27-round21.md`) |
 | Gate (`make vet && make test`) | ✅ exit 0 at `d568700`, re-run fresh for this report; ✅ the patch chain `verify-report-series` (part1 → part8, every gate) → `patch-series: PASS` (part8 applied after part7; its `make test` ran green on the applied tree, no test-host restart) |
 | Changelog | ✅ `docs/features/session-flow/changelog.md` + root `CHANGELOG.md` `[v0.4.0]` |
-| PR | ⏳ **not opened**: branch `sdd/session-flow` → `main` is prepared, not pushed |
-| Merge to `main` | ⏳ not done (a human decision) |
-| Tag `v0.4.0` | ⏳ not done |
+| PR | ✅ **PR #6**, `andrewruban/sdd/session-flow` → `main` |
+| Merge to `main` | ✅ done: `f915f0a`, 2026-09-27, merged by Andrii R |
+| Tag `v0.4.0` | ⏳ **not done**: held, since spec §7's 14-day dogfood KPIs have not run (§11) |
 
 - **Migration:** `SchemaV2` → `SchemaV3` is one additive `.lightweight` stage in
   `SessionSchemaMigrationPlan`, adding `StoredSessionNote`, `StoredRecentTask` and
@@ -961,7 +961,7 @@ by Andrii R):
 
 | Item | Value |
 |------|-------|
-| Milestone | `v0.4.0`: Session flow (**not merged, not tagged**, §9) |
+| Milestone | `v0.4.0`: Session flow (**merged via PR #6 at `f915f0a`, untagged**, §9) |
 | Feature branch | `sdd/session-flow` at `d568700`: 113 commits over `main` (`e9f07ab`), 16 `SDD-Task` trailers |
 | This part's commit | `90262f6` (squash, base `8b3a98c`), 63 files, +9,065 / −357 |
 | **Archived patch** | [`../patches/part8.patch`](../patches/part8.patch) · [`../diffs/code.diff`](../diffs/code.diff) (App, Packages, project.yml, Makefile: 11,293 lines) · [`../15-patch.md`](../15-patch.md) |
