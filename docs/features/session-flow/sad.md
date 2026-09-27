@@ -509,6 +509,14 @@ sequenceDiagram
     DataStore-->>UI: Every other entry is unaffected; already-recorded sessions keep their own titles unchanged
 ```
 
+"Never appears in autocomplete again" also covers a popover already open once: its hosted content
+outlives each open, and the picker used to load the names only on its first appearance, so a name
+removed in Settings stayed suggested until the picker was rebuilt (review round 19, R19-S1). The
+pre-open hook now bumps a `PopoverOpenSignal`, and `FocusPickerView` reloads the names on each
+bump (`CompositionEnrichmentSurfaceTests.removedNameIsNoLongerSuggestedAfterTheNextPopoverOpen`,
+through the wired popover and the real hook). That SwiftUI re-runs the reload inside a reopened
+`NSPopover` is reasoned, not run against the app.
+
 ### Flow I (US-07): notification permission declined — the rest keeps working (AC-10)
 
 ```mermaid

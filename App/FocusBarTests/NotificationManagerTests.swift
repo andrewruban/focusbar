@@ -179,8 +179,10 @@ struct NotificationManagerTests {
     /// A failed post is swallowed, not fatal (review round 18, R18-T1). The real `add` can fail —
     /// e.g. permission revoked in System Settings between the authorization check and the post — and
     /// no fake's `add` ever failed, so `try!` in its place (mutation ADD-tryBang) left the full bundle
-    /// green: a crash that would take the timer down with it. With `scripts/check-test-run.sh` in the
-    /// gate (R18-G1), a crash here fails `make test` even when xcodebuild reports success.
+    /// green: a crash that would take the timer down with it. A crash here fails `make test`: in
+    /// round 19's runs of ADD-tryBang, xcodebuild itself exited 65 every time (4 of 4), and
+    /// `scripts/check-test-run.sh` (R18-G1) flagged the restart as well — it is what catches the
+    /// exit-0 case xcodebuild can produce for a crashed case (see its header for what it does not).
     @Test("a failed notification post neither crashes nor blocks the next completion's delivery (AC-07, AC-10)")
     func failedPostIsSwallowedAndTheNextCompletionStillPosts() async throws {
         let fake = FakeUserNotificationCentering()
@@ -269,12 +271,14 @@ struct NotificationManagerTests {
         // event through the `.timer` path as the barrier. No generation is shared, so nothing can
         // downgrade or mask the sut's delivery, and the assertion is emptiness, not a count.
         //
-        // THE PREMISE, stated because the barrier rests on it (R7-F8): the control's delivery proves
-        // the sut's Task already ran if both run the same pipeline without ever leaving the main
-        // actor (`handleLiveCompletion`'s two awaits against a fake that never suspends). That both
-        // are main-actor Tasks created in this order, at the same priority, which the main executor
-        // starts FIFO, is SUFFICIENT — not shown necessary (corrected, review round 18, R18-Q1: this
-        // said "only because" of that order). The one barrier in this bundle that was run reordered,
+        // THE PREMISE, stated because the barrier rests on it (R7-F8): for the control's delivery
+        // to prove the sut's Task already ran, the barrier REQUIRES both to run the same pipeline
+        // without ever leaving the main actor (`handleLiveCompletion`'s two awaits against a fake
+        // that never suspends) — and then either of two things is sufficient: both being main-actor
+        // Tasks created in this order, at the same priority, which the main executor starts FIFO,
+        // or the wait's own suspension draining every queued main-actor Task. Neither is shown
+        // necessary (corrected, review round 18, R18-Q1: this said "only because" of that order;
+        // and round 19, R19-Q1: round 18's rewrite made the main-actor pipeline alone sufficient). The one barrier in this bundle that was run reordered,
         // and replaced by a single `Task.yield()`, still caught its mutant both ways, because the
         // wait's own suspension lets every queued main-actor Task run
         // (`NotificationManagerStalenessTests.secondManualStartDuringAHeldPermissionRequestDoesNotRequestAgain`,
@@ -374,13 +378,15 @@ struct NotificationManagerTests {
         // the control requesting proves the window was long enough without the chained sut's own
         // assertion being able to hide behind it.
         //
-        // PREMISE (stated in review round 7, R7-F8 — round 6 wrote "proves" without it): the
-        // control's request proves the sut's Task has already run if a regressed sut would take the
-        // same main-actor path to the request the control does. That both are main-actor Tasks
-        // created in this order from the same context at the same priority, which the main executor
-        // starts FIFO, is sufficient — not shown necessary (corrected, review round 18, R18-Q1: this
-        // said "only because"; see `observeIgnoresCommandOrigin`'s premise for the run that showed a
-        // barrier resting on the wait instead). `NotificationManager`'s
+        // PREMISE (stated in review round 7, R7-F8 — round 6 wrote "proves" without it): for the
+        // control's request to prove the sut's Task has already run, the barrier REQUIRES a
+        // regressed sut to take the same main-actor path to the request the control does; then
+        // both being main-actor Tasks created in this order from the same context at the same
+        // priority, which the main executor starts FIFO — or the wait's own suspension — is
+        // sufficient, neither shown necessary (corrected, review round 18, R18-Q1: this said "only
+        // because"; round 19, R19-Q1: round 18's rewrite made the shared path alone sufficient; see
+        // `observeIgnoresCommandOrigin`'s premise for the run that showed a barrier resting on the
+        // wait). `NotificationManager`'s
         // `observationGeneration` doc declines to rely on that start order for production
         // correctness; this test relies on it deliberately, and says so.
         let controlFake = FakeUserNotificationCentering()

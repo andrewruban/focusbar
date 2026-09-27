@@ -71,9 +71,10 @@ test-packages:
 # The result bundle and `scripts/check-test-run.sh` close a hole in the gate itself (session-flow
 # review round 18, R18-G1): a test case that crashes the test host makes xcodebuild restart the
 # runner and carry on, and it can still exit 0 with the bundle saying "Passed" — the crashed case
-# is just missing. A mutation run did exactly that in 1 of 4 attempts (601 of 602 cases). The
-# script fails the gate on the restart the action log records. The bundle is removed first
-# because xcodebuild refuses to overwrite one; `.build/` is gitignored.
+# is just missing. A mutation run did exactly that in 1 of 4 attempts (601 of 602 cases), and in
+# 6 of 7 in round 19. The script fails the gate on the restart the action log records; what that
+# does and does not catch (a crash at test-host teardown, for one) is in its header. The bundle is
+# removed first because xcodebuild refuses to overwrite one; `.build/` is gitignored.
 APP_TEST_RESULTS := .build/app-tests.xcresult
 
 test-app:

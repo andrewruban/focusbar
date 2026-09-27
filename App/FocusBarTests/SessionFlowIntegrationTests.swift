@@ -291,8 +291,10 @@ struct SessionFlowIntegrationTests {
     /// must notify. Its delivery proves the command's observer Tasks already ran, on the premise
     /// `observeIgnoresCommandOrigin` states (the fakes never suspend off the main actor; FIFO start
     /// order is sufficient, not shown necessary — review round 18, R18-Q1); a leaked delivery would
-    /// therefore already be in the list. The player's Task for the break's boundary is enqueued in that same fan-out right behind
-    /// the notifier's, so one further drained main-actor Task puts its play in the list too.
+    /// therefore already be in the list. The player's Task for the break's boundary is enqueued in
+    /// that same fan-out right behind the notifier's; one further drained main-actor Task puts its
+    /// play in the list too — the same PREMISE, sufficient, not shown necessary (labelled, review
+    /// round 19, R19-Q2).
     @Test(
         "Finish / Convert to Break after an overtime notification deliver no notification or sound of their own — only the next timer boundary does (AC-07/AC-11, review round 8 R8-F4, round 9 R9-F4)",
         arguments: ["finishOvertime", "convertToBreak"]
@@ -412,8 +414,10 @@ struct SessionFlowIntegrationTests {
     /// fan-out can observe it. `restore()`'s own realignment is the sibling, covered by `.relaunch`.
     ///
     /// Barrier for "nothing fired": a later live boundary that MUST notify and sound (the break's
-    /// end), then one drained main-actor Task — observer Tasks start in fan-out order from the
-    /// coordinator's serialized fan-out, and a spurious post-reconcile fan-out would come first.
+    /// end), then one drained main-actor Task. PREMISE (labelled, review round 19, R19-Q2 — this
+    /// stated it as fact): observer Tasks start in fan-out order from the coordinator's serialized
+    /// fan-out, so a spurious post-reconcile fan-out would come first — sufficient, not shown
+    /// necessary, as `NotificationManagerTests.observeIgnoresCommandOrigin`'s premise explains.
     @Test("the first tick after a reconcile into overtime neither notifies nor sounds — wake and relaunch (AC-08, review round 10 R10-F3)", arguments: ReconcilePath.allCases)
     func firstTickAfterReconcileIntoOvertimeIsSilent(path: ReconcilePath) async throws {
         let clock = TestClock(now: Date(timeIntervalSince1970: 1_700_010_000))
