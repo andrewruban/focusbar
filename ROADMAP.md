@@ -160,7 +160,7 @@ Legend for per-month blocks: **Core** = `FocusCore` engine; **App** = SwiftUI/Ap
 
 ### Month 4 — `v0.4.0` — Notifications, sound, session flow
 
-- **Status:** 🟡 reviewed, PR prepared: `sdd/session-flow` (review PASS at round 21, 2026-09-27; gate green; AC-03/05/07/11/12 run against the real app). Not merged, not tagged. Includes the focus-intent scope carried in from Month 3. See `docs/features/session-flow/` + `docs/features/session-flow/changelog.md`; report `reports/part8/`.
+- **Status:** ✅ merged: PR #6 merged at `f915f0a` (2026-09-27), review PASS at round 21, AC-03/05/07/11/12 run against the real app. `v0.4.0` **not tagged**: spec §7's 14-day dogfood KPIs have not run. Includes the focus-intent scope carried in from Month 3. See `docs/features/session-flow/` + `docs/features/session-flow/changelog.md`; report `reports/part8/`.
 - **Goal:** the timer talks to you and closes the loop.
 - **Features:** actionable `UNUserNotification`s (Start Break / Continue Focus / Start Next / Finish) matched to state; calm session/break sounds + global mute; post-session one-line note prompt (skippable).
 - **App:** `NotificationManager`, sound player, note-capture sheet.
