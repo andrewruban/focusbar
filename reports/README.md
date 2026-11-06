@@ -13,8 +13,8 @@ plain-text sentences) for a scan without opening the full report.
 | [part2](part2/) | Session persistence | `v0.2.0` | Standalone legacy patch | ✅ Sent | — |
 | [part3](part3/) | Settings presets | `v0.3.0` | Foundation patch + original full report | ✅ Sent | 2026-08-31 |
 | [part4](part4/) | Settings presets | `v0.3.0` | Production integration patch | ✅ Sent | 2026-09-13 |
-| [part5](part5/) | Settings presets | `v0.3.0` | Render-site verification patch | ⬜ Not sent | — |
-| [part6](part6/) | Settings presets | `v0.3.0` | Controller/composition verification patch | ⬜ Not sent | — |
+| [part5](part5/) | Settings presets | `v0.3.0` | Render-site verification patch | ✅ Sent | — |
+| [part6](part6/) | Settings presets | `v0.3.0` | Controller/composition verification patch | ✅ Sent | 2026-11-05 |
 | [part7](part7/) | Settings presets | `v0.3.0` | Remaining focused verification patch | ⬜ Not sent | — |
 | [part8](part8/) | Session flow | `v0.4.0` | Notifications, sound, focus intent, post-session note: one squashed feature patch | ⬜ Not sent | — |
 
