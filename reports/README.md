@@ -15,8 +15,8 @@ plain-text sentences) for a scan without opening the full report.
 | [part4](part4/) | Settings presets | `v0.3.0` | Production integration patch | ✅ Sent | 2026-09-13 |
 | [part5](part5/) | Settings presets | `v0.3.0` | Render-site verification patch | ✅ Sent | — |
 | [part6](part6/) | Settings presets | `v0.3.0` | Controller/composition verification patch | ✅ Sent | 2026-11-05 |
-| [part7](part7/) | Settings presets | `v0.3.0` | Remaining focused verification patch | ⬜ Not sent | — |
-| [part8](part8/) | Session flow | `v0.4.0` | Notifications, sound, focus intent, post-session note: one squashed feature patch | ⬜ Not sent | — |
+| [part7](part7/) | Settings presets | `v0.3.0` | Remaining focused verification patch | ✅ Sent | — |
+| [part8](part8/) | Session flow | `v0.4.0` | Notifications, sound, focus intent, post-session note: one squashed feature patch | ✅ Sent | 2026-12-07 |
 
 **Sent** column: fill in the date you actually sent it (`2026-08-31`, etc.) when you flip a row to
 ✅. Left blank above for part1/part2 since the exact date isn't tracked yet — fill in if it matters.
