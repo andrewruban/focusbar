@@ -1755,7 +1755,16 @@ struct CompositionEnrichmentSurfaceTests {
     ///
     /// Positional, as `hostedRemovalButtonRemovesExactlyThatEntry` explains (no AppKit-visible
     /// identity headlessly): the form renders the three preset buttons and two rhythm checkboxes,
-    /// then the mute checkbox, then one "×" per recent task — 7 with one seeded name, 6 with none.
+    /// then the mute checkbox, then one "×" per recent task — 7 with one seeded name, 6 with none,
+    /// on a host where a checkbox `Toggle` is an `NSButton`.
+    ///
+    /// Where it is not (`HostedToggleBridging`; macOS 27.2.1 is one), the three checkboxes are
+    /// absent from the AppKit tree: 4 with one seeded name, 3 with none. The history half still
+    /// tells a real store from a NoOp one there, so NSM-noop is still caught. The mute half is
+    /// NOT asserted on such a host — there is no checkbox `state` to read — so a window whose
+    /// history reads the real store while its mute toggle reads something else would pass there.
+    /// Recorded with the other toggle render-site debt in
+    /// `docs/features/settings-presets/sad.md` §11.
     @Test("the wired settings window's Notifications & Sound section reads this launch's enrichment store — seeded history and mute both show (AC-05/AC-11, review round 9 R9-F2)")
     func wiredSettingsWindowReadsTheRealEnrichmentStore() async throws {
         let dir = try makeTempDir()
@@ -1772,18 +1781,26 @@ struct CompositionEnrichmentSurfaceTests {
         // Polled on BOTH conditions: the section's model loads on the window's own refresh hop, and
         // `NotificationSoundSettingsModel.refresh()` assigns the names and the mute value across
         // two separate awaits — a poll on the names alone can end between them.
+        let checkboxesBridge = HostedToggleBridging.checkboxToggleIsAnNSButton
+        let expectedButtonCount = 3 + HostedToggleBridging.checkboxButtons(for: 3) + 1
         let loaded = await eventually {
             content.layoutSubtreeIfNeeded()
             let buttons = findAllButtons(in: content)
-            return buttons.count == 7 && buttons[5].state == .on
+            guard buttons.count == expectedButtonCount else { return false }
+            return !checkboxesBridge || buttons[5].state == .on
         }
         let buttons = findAllButtons(in: content)
         #expect(
             loaded,
-            "the section's model must read the launch's real enrichment store, not a NoOp one — the seeded recent task renders its removal button and the mute checkbox reads the seeded muted value (buttons: \(buttons.count), states: \(buttons.map(\.state.rawValue)))"
+            "the section's model must read the launch's real enrichment store, not a NoOp one — the seeded recent task renders its removal button and, where this host bridges checkboxes, the mute checkbox reads the seeded muted value (buttons: \(buttons.count), expected \(expectedButtonCount), states: \(buttons.map(\.state.rawValue)))"
         )
-        try #require(buttons.count == 7, "presets ×3, rhythm checkboxes ×2, mute ×1, one removal button for the seeded task")
-        #expect(buttons[5].state == .on, "the mute checkbox must read the seeded muted value back from the launch's real enrichment store")
+        try #require(
+            buttons.count == expectedButtonCount,
+            "presets ×3, one removal button for the seeded task, and — where this host bridges checkboxes — rhythm checkboxes ×2 and mute ×1"
+        )
+        if checkboxesBridge {
+            #expect(buttons[5].state == .on, "the mute checkbox must read the seeded muted value back from the launch's real enrichment store")
+        }
     }
 
     @Test("a settings notice raised while the wired settings window is open renders its banner there (AC-10, R8-F1)")

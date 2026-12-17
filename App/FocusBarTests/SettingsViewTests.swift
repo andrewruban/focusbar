@@ -676,13 +676,19 @@ struct SettingsViewRenderingTests {
         contentView.layoutSubtreeIfNeeded()
 
         let buttons = findAllButtons(in: contentView)
-        // 5, not 3: `.borderless` bridges the three preset buttons to real `NSButton`s (the point
-        // of round 14's style change), and `findAllButtons` walks the WHOLE tree depth-first, so
-        // it also picks up the two `Toggle` checkboxes rendered later in `body` — all five come
-        // back together, in render order. `#require`, not `#expect`, before `buttons[index]` below
-        // (review round 9, R9-F6 — R7-F8's class, missed by round 8's sweep): with fewer buttons the
-        // index trapped, the host restarted, and the summary understated the run (mutation SV-preset).
-        try #require(buttons.count == 5, "sanity: the three preset buttons AND the two toggle checkboxes must all be found")
+        // `.borderless` bridges the three preset buttons to real `NSButton`s (the point of round
+        // 14's style change), and `findAllButtons` walks the WHOLE tree depth-first, so on a host
+        // where a checkbox `Toggle` is an `NSButton` it also picks up the two rendered later in
+        // `body` — five, in render order. On a host where it is not (`HostedToggleBridging`), the
+        // three preset buttons are all there is. Either way the count is exact, and the preset
+        // buttons come first. `#require`, not `#expect`, before `buttons[index]` below (review
+        // round 9, R9-F6 — R7-F8's class, missed by round 8's sweep): with fewer buttons the index
+        // trapped, the host restarted, and the summary understated the run (mutation SV-preset).
+        let expectedButtonCount = 3 + HostedToggleBridging.checkboxButtons(for: 2)
+        try #require(
+            buttons.count == expectedButtonCount,
+            "sanity: the three preset buttons, and the two toggle checkboxes where this host bridges them, must all be found — expected \(expectedButtonCount)"
+        )
         #expect(
             settingsController.activeRhythm != .preset(target),
             "sanity: must not already be on the preset this iteration clicks, or the click below cannot prove anything (review round 16's own undetected .classic vacuity)"
@@ -953,8 +959,17 @@ struct SettingsViewRenderingTests {
     /// unrelated reorder of other content — `body` renders nothing button-shaped after the two
     /// `Toggle`s, so they are always the last two found, in declared order (overtime then
     /// auto-start).
+    ///
+    /// Enabled only where there is a checkbox to read (`HostedToggleBridging`): on macOS 27.2.1 a
+    /// hosted `Toggle` is no `NSButton` and exposes no `state`, so on such a host NOTHING proves
+    /// the rendered checkbox reflects its own binding — the binding tests below still prove the
+    /// `Binding` values, not that `body` hands each one to the right `Toggle`. Recorded as open
+    /// debt in `docs/features/settings-presets/sad.md` §11, with its exit condition.
     @Test(
         "each toggle's real, hosted NSButton checkbox reflects the controller's OWN value at its position — not a placeholder shared with its sibling (AC-01/AC-07/US-08, review round 14 R14-3; round 15)",
+        .enabled("this host renders a checkbox Toggle as an NSButton, so its state can be read") {
+            await HostedToggleBridging.checkboxToggleIsAnNSButton
+        },
         arguments: [
             (overtimeEnabled: true, autoStartEnabled: false),
             (overtimeEnabled: false, autoStartEnabled: true),
@@ -1611,15 +1626,20 @@ struct SettingsViewNotificationSoundSectionTests {
 
         let buttons = findAllButtons(in: contentView)
         // review round 3, T-F15: exact count (matching this suite's own sibling assertions at
-        // `buttons.count == 5` elsewhere), not `>= 3` — a loose lower bound would not notice an
-        // extra or missing button anywhere else in the tree. This configuration renders 9: the
-        // three preset buttons + the two rhythm toggle checkboxes (the base settings form, same as
-        // the `== 5` sibling tests) + the ONE mute toggle checkbox (`NotificationSoundSectionView`)
-        // + the THREE `.borderless` "×" removal buttons (`RecentTaskHistoryView`, one per
-        // `model.recentTaskNames` entry) — the removal buttons render LAST, after every other
-        // button in `body`.
+        // the base settings form's sibling assertions elsewhere), not `>= 3` — a loose lower bound
+        // would not notice an extra or missing button anywhere else in the tree. This configuration
+        // renders the three preset buttons + the THREE `.borderless` "×" removal buttons
+        // (`RecentTaskHistoryView`, one per `model.recentTaskNames` entry), and between them, on a
+        // host where a checkbox `Toggle` is an `NSButton` (`HostedToggleBridging`), three
+        // checkboxes: the two rhythm toggles and the ONE mute toggle
+        // (`NotificationSoundSectionView`). That is 9 where checkboxes bridge and 6 where they do
+        // not — the removal buttons render LAST, after every other button in `body`, either way.
         // `#require` before `removalButtons[index]` below (review round 9, R9-F6 — R7-F8's class).
-        try #require(buttons.count == 9, "sanity: exactly 9 buttons must be found in this configuration")
+        let expectedButtonCount = 3 + HostedToggleBridging.checkboxButtons(for: 3) + 3
+        try #require(
+            buttons.count == expectedButtonCount,
+            "sanity: exactly \(expectedButtonCount) buttons must be found in this configuration on this host"
+        )
 
         // The three `.borderless` removal buttons render LAST, after every other button in `body`.
         // Positional selection is forced here (no AppKit-visible per-row identity exists headlessly
