@@ -7,7 +7,7 @@ acs: ["AC-02", "AC-13"]
 files_hint: ["Packages/FocusData/Sources/FocusData/WorklogReading.swift", "Packages/FocusData/Sources/FocusData/WorklogStore.swift", "Packages/FocusData/Tests/FocusDataTests/WorklogStoreDayReadTests.swift", "Packages/FocusData/Tests/FocusDataTests/Support/Builders.swift"]
 owner: "Andrii R"
 estimate: "M"
-status: "todo"
+status: "done"
 ---
 
 # T2 — Add the WorklogReading port and the WorklogStore day read
