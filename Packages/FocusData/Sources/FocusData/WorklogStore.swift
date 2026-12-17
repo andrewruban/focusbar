@@ -5,7 +5,7 @@ import SwiftData
 /// like the other stores. Every call opens a fresh `ModelContext`, so a read always sees what the
 /// other stores have saved since the previous one — the Today view's live refresh depends on that
 /// (`WorklogStoreDayReadTests.freshDataAfterEnrichment`).
-public actor WorklogStore: WorklogReading {
+public actor WorklogStore: WorklogReading, WorklogPreferenceStoring {
     private let container: ModelContainer
 
     public init(container: ModelContainer) {
@@ -53,5 +53,31 @@ public actor WorklogStore: WorklogReading {
             ))
         }
         return WorklogDayRead(entries: entries, damagedCount: damagedCount)
+    }
+
+    // MARK: Overtime-as-focus preference
+
+    public func loadOvertimeCountsAsFocus() async throws -> Bool {
+        let context = ModelContext(container)
+        // No row means the Engineer never changed the setting, and the default is to count
+        // overtime (spec AC-14). The row is not created here: a read never writes.
+        return try fetchPreferenceRow(in: context)?.overtimeCountsAsFocus ?? true
+    }
+
+    public func saveOvertimeCountsAsFocus(_ value: Bool) async throws {
+        let context = ModelContext(container)
+        if let existing = try fetchPreferenceRow(in: context) {
+            existing.overtimeCountsAsFocus = value
+        } else {
+            context.insert(StoredWorklogPreference(overtimeCountsAsFocus: value))
+        }
+        try context.save()
+    }
+
+    private func fetchPreferenceRow(in context: ModelContext) throws -> StoredWorklogPreference? {
+        let id = WorklogStoreIdentifiers.worklogPreference
+        var descriptor = FetchDescriptor<StoredWorklogPreference>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        return try context.fetch(descriptor).first
     }
 }

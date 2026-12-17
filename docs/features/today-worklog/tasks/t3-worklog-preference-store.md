@@ -7,7 +7,7 @@ acs: ["AC-14", "AC-16"]
 files_hint: ["Packages/FocusData/Sources/FocusData/WorklogPreferenceStoring.swift", "Packages/FocusData/Sources/FocusData/WorklogStore.swift", "Packages/FocusData/Tests/FocusDataTests/WorklogStorePreferenceTests.swift", "Packages/FocusData/Tests/FocusDataTests/WorklogPreferenceWriteLatencyBenchmarkTests.swift"]
 owner: "Andrii R"
 estimate: "S"
-status: "todo"
+status: "done"
 ---
 
 # T3 — Add the WorklogPreferenceStoring port and its WorklogStore implementation

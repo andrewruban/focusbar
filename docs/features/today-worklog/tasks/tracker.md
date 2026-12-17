@@ -7,7 +7,7 @@
 |---|---|---|---|---|---|---|
 | T1 | Promote SchemaV4 with StoredWorklogPreference | migration | Andrii R | S | — | done |
 | T2 | Add the WorklogReading port and the WorklogStore day read | infra | Andrii R | M | T1 | done |
-| T3 | Add the WorklogPreferenceStoring port and its WorklogStore implementation | infra | Andrii R | S | T2 | todo |
+| T3 | Add the WorklogPreferenceStoring port and its WorklogStore implementation | infra | Andrii R | S | T2 | done |
 | T4 | Add DayWindow: today's half-open interval and the next boundary | domain | Andrii R | S | — | todo |
 | T5 | Add WorklogDay values and WorklogAggregator | domain | Andrii R | M | T2 | todo |
 | T6 | Add WorklogFormatter with the fixed Markdown grammar and escaping | domain | Andrii R | M | T5 | todo |
