@@ -1,0 +1,83 @@
+---
+status: Accepted
+owner: "Andrii R"
+reviewers: []
+updated_at: "2026-12-17"
+feature_size: "M"
+ticket: "today-worklog"
+---
+
+# 0002 — Let the coordinator read the day and judge its completeness
+
+- **Status:** Accepted
+- **Date:** 2026-12-17
+- **Deciders:** the SAD's author, under the owner's standing instruction of 2026-12-17 to take the
+  recommended option. Not individually reviewed by the owner (Andrii R).
+
+## Context
+
+Spec AC-13 names three conditions under which today's record is known to be incomplete: a damaged
+row recorded today, a store that could not be opened at launch (the app is running on an in-memory
+fallback), and a focus that completed during this launch but whose record failed to save. AC-12 is a
+fourth, different outcome: the read itself fails. The first condition is known to the read; the
+second and third are known only to `SessionPersistenceCoordinator` (`markStoreNotDurable()`,
+and the `catch` in `performTransitionWrite(emitting:)`, which today counts the failure and drops the
+record — nothing retries it). Today the coordinator wraps writes only; `NotePromptModel` reads the
+stores directly.
+
+## Decision drivers
+
+- Quality goal 1: the incompleteness statement must not depend on a notice banner, which the
+  Engineer can dismiss (spec AC-13).
+- `CLAUDE.md`: the coordinator is the only path to the store.
+- The Today model should be testable with one double, not three.
+
+## Considered options
+
+1. **The coordinator exposes `readWorklogDay(from:before:)`** and returns either the entries with a
+   set of incompleteness reasons, or a failure.
+2. **The Today model reads `WorklogReading` directly**, as `NotePromptModel` reads its stores, and
+   asks the coordinator separately for durability and failure state.
+3. **Derive incompleteness from `allPendingNotices`** — reuse the banner state as the signal.
+
+## Decision outcome
+
+**Chosen:** Option 1. The three conditions are combined in the one type that knows all of them, and
+the result is independent of banner state, which option 3 cannot offer because a dismissed notice is
+gone.
+
+The coordinator gains:
+
+- `readWorklogDay(from:before:) async -> WorklogDayOutcome`, where the outcome is
+  `.loaded(WorklogDayRead, incomplete: Set<WorklogIncompleteness>)` or `.failed`.
+- `WorklogIncompleteness` — `damagedRecord` (the read's `damagedCount` is above zero),
+  `storeNotDurable` (the store was marked not durable this launch), `unsavedCompletion` (a
+  completed-focus write failed during this launch at a moment inside the requested interval).
+- A record of the last failed completed-focus write's time, stamped from the injected `Clock` in
+  `performTransitionWrite(emitting:)`'s failure path, only when a session was being recorded.
+- `worklogStore` as a dependency that `makePersistence` requires, not a defaulted optional.
+
+## Consequences
+
+**Positive**
+- AC-12 and AC-13 are distinguishable by construction: `.failed` against `.loaded` with reasons.
+- A store that could not be opened still yields this launch's sessions (the fallback container is
+  read like any other), marked `storeNotDurable` — the behaviour spec AC-13 asks for.
+
+**Negative**
+- The knowledge that a completion was lost lives in memory. After a relaunch the day reads as
+  complete although a session is missing; the spec's wording ("during this launch") accepts this,
+  and SAD §11 records it.
+- The coordinator, already the largest type in the app, grows a read responsibility.
+
+**Neutral**
+- Spec AC-13 says a failed save stops raising the statement "once the record is saved". No retry
+  exists, so in practice the condition lasts until the day ends or the app quits. If a retry is
+  added later the clause starts to matter; nothing here blocks it.
+
+## Links
+
+- Spec: [[../spec.md]] US-05; AC-03b, AC-04, AC-12, AC-13
+- SAD: [[../sad.md]] §4
+- Related ADR: [[0001-read-the-day-through-a-dedicated-worklog-reading-port]],
+  [[0003-publish-a-store-revision-counter-for-live-refresh]]
