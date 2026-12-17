@@ -472,9 +472,12 @@ or report "not run" in the part report rather than a target met.
   **resolved in `design` (2026-12-17):** a fixed-id row added by an additive `SchemaV4` stage,
   behind its own two-method port rather than beside the sound-mute preference's port (`adr/0004`).
   The exact model and the migration files are `data-model`'s output.
-- [ ] Does the day fetch need an index on the recording time to meet §6's 100 ms row at 1 500
-  stored sessions? Default now: no index, decided by measuring the fetch on an on-disk store of
-  that size (`sad.md` §11). — owner: Tech Lead, due: before `sdd:data-model` completes.
+- [x] ~~Does the day fetch need an index on the recording time to meet §6's 100 ms row at 1 500
+  stored sessions?~~ — **resolved in `data-model` (2026-12-17): no index.** The fetch of the day's
+  sessions and their notes measured 0.98 ms at the 95th percentile on an on-disk store of 1 500
+  sessions with 50 in the day, and the platform's index declaration needs a newer system than the
+  app's minimum (`data-model.md`, Indexes). Resolved by the draft's author on that measurement,
+  under the owner's standing instruction — not an owner decision.
 - [x] ~~Should the copied text be marked so that clipboard-history tools and the shared clipboard
   between devices skip it?~~ — **resolved in `clarify` (2026-12-17): no special marking.** The
   worklog is copied as ordinary plain text that pastes everywhere; the exposure is named in the

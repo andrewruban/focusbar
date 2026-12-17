@@ -706,7 +706,7 @@ Numbers are quoted from spec §6 without change.
 | The clipboard is a new egress: clipboard-history tools and a clipboard shared between devices can read the worklog | Low | Explicit action only; no marking (spec §8, resolved). Named in the user guide | Andrii R |
 | All four KPIs rest on a 14-day dogfood window, and the equivalent window for `v0.4.0` was never run | Medium | The part report states "not run" rather than a met target if the window does not happen (spec §7) | Andrii R |
 | The worklog grammar is fixed, but recording a start time later would change the session line | Low | Stated in ADR-0006. A format change would be deliberate and visible in the snapshot test | Andrii R |
-| Open architectural decision: whether the day fetch needs an index on the recording time to meet the ≤ 100 ms row at 1 500 sessions | Open question | Resolve before `sdd:data-model` completes; default is no index, decided by measuring the fetch on an on-disk store of that size | Tech Lead |
+| Resolved 2026-12-17 in `data-model`: the day fetch needs no index on the recording time. Measured 0.98 ms p95 for the fetch on an on-disk store of 1 500 sessions against the ≤ 100 ms row, and `#Index` needs macOS 15 | Closed | `data-model.md`, Indexes. The permanent budget test is added in `implement` | Tech Lead |
 
 **Accepted debt (acceptable in `v0.5.0`, plan to fix later):**
 - The damaged-row validation is applied by two stores. They share one function; a third reader
