@@ -162,3 +162,194 @@ grammar with defined escaping (§8, ADR-0006).
 
 Each tactical decision in later sections traces to one of these seeds. Tactical decisions that
 contradict a strategic choice are red flags and belong in §11.
+
+## 5. Building block view
+
+The app keeps its existing shape — a thin SwiftUI and AppKit surface over ports, with the engine and
+the storage adapter in their own packages. This feature adds one read-only adapter to `FocusData`
+and one folder of app-layer types. The types that compute and format are pure values and functions:
+they take entries, a setting and a calendar and return figures and text, with no store, no clock
+and no view inside them (ADR-0005). That is where the spec's aggregation, day-attribution and
+determinism rows are proven, without hosting a view.
+
+**Internal decomposition:**
+
+```
+Packages/FocusData/Sources/FocusData/
+├── WorklogReading.swift          WorklogEntry, WorklogDayRead, the WorklogReading port
+├── WorklogStore.swift            actor over the shared ModelContainer; the day fetch and note join
+├── SessionEnrichmentStoring.swift  + loadOvertimeCountsAsFocus / saveOvertimeCountsAsFocus
+└── Schema/SchemaV4.swift         + StoredWorklogPreference; a lightweight stage in the migration plan
+
+App/FocusBar/
+├── Today/
+│   ├── DayWindow.swift           today's half-open interval and the next boundary, from Clock + Calendar
+│   ├── WorklogDay.swift          WorklogLine, WorklogSummary, WorklogDay — whole-minute display values
+│   ├── WorklogAggregator.swift   entries + setting + incompleteness → WorklogDay (rounding, counts, totals)
+│   ├── WorklogFormatter.swift    WorklogDay → Markdown text; the fixed date, time and duration strings
+│   ├── Pasteboarding.swift       protocol + SystemPasteboard (NSPasteboard.general)
+│   ├── TodayModel.swift          @MainActor @Observable: load, live refresh, day change, copy
+│   └── TodayView.swift           summary, scrolling session list, copy action, statements
+├── Popover/PopoverView.swift     + PopoverSide (timer | today) and the two-segment switch
+├── Session/SessionPersistenceCoordinator.swift
+│                                 + readWorklogDay, storeRevision, saveOvertimeCountsAsFocus
+├── Settings/                     + WorklogSettingsModel and a Worklog section with one toggle
+└── FocusBarApp.swift             composition: WorklogStore, TodayModel, WorklogSettingsModel
+```
+
+**Responsibilities and rules.**
+
+- `DayWindow` is the only place that turns "now" into a day. It asks the calendar for the day
+  interval containing `Clock.now`, so daylight-saving days of 23 or 25 hours and a changed time zone
+  are handled by the calendar rather than by adding 24 hours. Every read and every copy computes a
+  fresh window; none is cached across a suspension point.
+- `WorklogAggregator` decides everything numeric. Counts use exact stored durations — a session is
+  a pomodoro when `actual ≥ planned`. Display values are whole minutes, rounded half up, and each
+  total is the sum of the displayed line values (spec §8, rounding). Blank-only intent and note
+  become absent; surrounding blank space is trimmed (spec AC-07).
+- `WorklogFormatter` produces every string the Today view and the worklog share — the date, the
+  time of day, the durations — so the view cannot drift from the copied text (spec AC-06).
+- `TodayModel` holds one of three states — not loaded, loaded with a `WorklogDay`, failed — and a
+  copy status. It reads only while the Today side is showing. `copy()` re-reads first, so the text
+  describes the day and the notes as they stand at that moment (spec AC-05, AC-08), then formats and
+  writes through `Pasteboarding`, reporting success only if the pasteboard accepted the string.
+- `PopoverView` owns the side. It resets to the Timer side each time `PopoverOpenSignal` fires
+  (spec AC-17). The notice banner and the note prompt stay above the switch, outside either side,
+  which is what keeps them visible on both.
+- The session list scrolls inside a fixed maximum height; the summary and the copy action sit
+  outside the scroll region (spec AC-06). List text is not selectable (spec AC-10).
+
+**C4 Container (L2):**
+
+```mermaid
+C4Container
+    title today-worklog — Containers
+
+    Person(engineer, "Engineer")
+
+    Container_Boundary(app, "FocusBar (desktop-app)") {
+        Container(popover, "PopoverView + TodayView", "SwiftUI in NSPopover", "Timer | Today switch; summary, session list, copy action")
+        Container(settings, "Settings window", "SwiftUI in NSWindow", "Worklog section with the overtime-as-focus toggle")
+        Container(todayModel, "TodayModel", "Swift, @Observable, main actor", "Loads the day, refreshes on store revision and day change, copies")
+        Container(core, "Worklog core", "Swift, pure values and functions", "DayWindow, WorklogAggregator, WorklogFormatter")
+        Container(coordinator, "SessionPersistenceCoordinator", "Swift, @Observable, main actor", "Only path to the store: day read with completeness, revision counter, preference write")
+        Container(worklogStore, "WorklogStore", "Swift actor, FocusData", "Read-only day fetch: sessions in an interval joined with their notes")
+        Container(enrichment, "SessionEnrichmentStore", "Swift actor, FocusData", "Notes, task history, sound mute and the overtime-as-focus preference")
+        ContainerDb(store, "SwiftData store", "SwiftData, SchemaV4", "Sessions, notes, settings and preferences, on device")
+    }
+
+    System_Ext(pasteboard, "macOS general pasteboard", "Holds the copied worklog")
+    System_Ext(calendar, "macOS calendar and time zone", "Local day boundary and change notices")
+
+    Rel(engineer, popover, "Switches to Today, copies")
+    Rel(engineer, settings, "Changes the overtime-as-focus setting")
+    Rel(popover, todayModel, "Observes state, sends show, hide and copy")
+    Rel(todayModel, coordinator, "Asks for the day; observes storeRevision")
+    Rel(todayModel, core, "Computes the window, aggregates, formats")
+    Rel(todayModel, pasteboard, "Writes the worklog text", "NSPasteboard via Pasteboarding")
+    Rel(calendar, todayModel, "Day boundary; day, clock and time-zone notices", "Foundation")
+    Rel(settings, coordinator, "Saves the preference")
+    Rel(coordinator, worklogStore, "Reads the day", "WorklogReading")
+    Rel(coordinator, enrichment, "Writes the preference", "SessionEnrichmentStoring")
+    Rel(todayModel, enrichment, "Reads the preference", "SessionEnrichmentStoring")
+    Rel(worklogStore, store, "Fetches", "ModelContext")
+    Rel(enrichment, store, "Reads and writes", "ModelContext")
+```
+
+## 6. Runtime view
+
+Two seed flows. The `sequences` stage covers every acceptance criterion; these fix the participants
+and the order of the two flows everything else varies.
+
+**Critical flow 1: the Engineer switches to Today**
+
+```mermaid
+sequenceDiagram
+    actor Engineer
+    participant Popover as PopoverView + TodayView
+    participant Model as TodayModel
+    participant Core as Worklog core
+    participant Coordinator as SessionPersistenceCoordinator
+    participant WorklogStore
+    participant Enrichment as SessionEnrichmentStore
+
+    Engineer->>Popover: switches to the Today side
+    Popover->>Model: the Today side is showing
+    Model->>Core: what is today's window?
+    Core-->>Model: start of day, start of next day
+    Model->>Enrichment: is overtime counted as focus time?
+    Enrichment-->>Model: yes (the default when never saved)
+    Model->>Coordinator: read the day in this window
+    Coordinator->>WorklogStore: entries recorded in the window
+    alt the read succeeds
+        WorklogStore-->>Coordinator: entries and damaged-row count
+        Coordinator-->>Model: loaded, with incompleteness reasons if any
+        Model->>Core: aggregate entries under the setting
+        Core-->>Model: the day — lines, figures, statements
+        Model-->>Popover: loaded
+        Popover-->>Engineer: figures, session list, copy action
+    else the read fails
+        WorklogStore-->>Coordinator: error
+        Coordinator-->>Model: failed
+        Model-->>Popover: failed
+        Popover-->>Engineer: today's sessions could not be loaded, copy unavailable
+    end
+    Note over Model,Coordinator: while the Today side shows, a change of storeRevision or the day boundary repeats this flow
+```
+
+**Critical flow 2: the Engineer copies the worklog**
+
+```mermaid
+sequenceDiagram
+    actor Engineer
+    participant Popover as PopoverView + TodayView
+    participant Model as TodayModel
+    participant Core as Worklog core
+    participant Coordinator as SessionPersistenceCoordinator
+    participant Pasteboard as macOS general pasteboard
+
+    Engineer->>Popover: uses the copy action
+    Popover->>Model: copy
+    Model->>Core: what is today's window now?
+    Core-->>Model: the window at this moment
+    Model->>Coordinator: read the day in this window
+    Coordinator-->>Model: loaded, with incompleteness reasons if any
+    Model->>Core: aggregate, then format as Markdown
+    Core-->>Model: the worklog text
+    Model->>Pasteboard: replace contents with the text
+    alt the pasteboard holds the text
+        Pasteboard-->>Model: accepted
+        Model-->>Popover: copied
+        Popover-->>Engineer: confirmation for two seconds
+    else the write is refused
+        Pasteboard-->>Model: refused
+        Model-->>Popover: copy failed
+        Popover-->>Engineer: copying failed
+    end
+```
+
+## 7. Deployment view
+
+<!-- N/A: the feature ships inside the existing app bundle — no new process, service or
+     infrastructure. -->
+
+One deployment-relevant fact: the first launch of a build containing this feature migrates the
+on-disk store from `SchemaV3` to `SchemaV4` in place (ADR-0004). The stage is additive and
+lightweight, like the two before it. A build older than this feature cannot open the migrated store,
+so a downgrade loses access to it — the same property every earlier schema stage had.
+
+## 8. Crosscutting concepts
+
+| Concept | Convention | Where defined |
+|---|---|---|
+| Time | "Now" comes from the `Clock` port; the day from `DayWindow` using the autoupdating current calendar. No `Date()` in the worklog core | `FocusCore/Ports/Clock.swift`; here |
+| Store access | Reads and writes go through `SessionPersistenceCoordinator`. The one exception that already exists — a settings model reading its own preference directly, as `NotificationSoundSettingsModel.refresh()` does — is followed for the overtime-as-focus preference and for nothing else | `CLAUDE.md`; ADR-0002 |
+| Failure handling | A read that fails is a distinct state, never an empty day. A write failure is counted by the coordinator and raises the existing notice. No `fatalError` on a recoverable path | ADR-0002; `session-persistence` ADR-0004 |
+| Incompleteness | Derived by the coordinator from the read and its own state, never from banner state | ADR-0002 |
+| Text format | One fixed grammar, independent of language and region, with defined escaping; the view and the clipboard share the formatter's strings | ADR-0006 |
+| Rounding | Whole minutes, half up; totals are sums of displayed values; counts use exact durations | spec §8; `WorklogAggregator` |
+| Concurrency | Models and the coordinator are main-actor; stores are actors; a window or a setting read before an `await` is re-read after it rather than trusted | Swift 6 strict concurrency; here |
+| Privacy | Session text leaves the app only through `TodayModel.copy()`. Nothing is logged: the feature adds no log statement that contains an intent or a note | spec AC-10; here |
+| Internationalisation | Interface strings are English, as in the rest of the app. Worklog text is not localised by design | ADR-0006 |
+| Accessibility | Standard SwiftUI controls with their default labels; the copy confirmation and the two statements are text, not colour alone | here |
+| Testing | Pure core in unit tests with an injected clock and calendar; `TodayModel` against a coordinator over doubles and a `Pasteboarding` double; no new test counts AppKit controls in a hosted tree | SAD §2 Conventions |
