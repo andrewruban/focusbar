@@ -7,7 +7,7 @@ acs: ["AC-15", "AC-16"]
 files_hint: ["App/FocusBar/Settings/WorklogSettingsModel.swift", "App/FocusBar/Settings/WorklogSectionView.swift", "App/FocusBar/Settings/SettingsView.swift", "App/FocusBar/FocusBarApp.swift", "App/FocusBarTests/WorklogSettingsTests.swift"]
 owner: "Andrii R"
 estimate: "S"
-status: "todo"
+status: "done"
 ---
 
 # T13 — Add the Worklog settings section with the overtime-as-focus toggle

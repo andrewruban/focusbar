@@ -7,7 +7,7 @@ acs: ["AC-17", "AC-18"]
 files_hint: ["App/FocusBar/Popover/PopoverView.swift", "App/FocusBar/FocusBarApp.swift", "App/FocusBarTests/PopoverSideSwitchTests.swift", "App/FocusBarTests/CompositionTests.swift"]
 owner: "Andrii R"
 estimate: "M"
-status: "todo"
+status: "done"
 ---
 
 # T12 — Add the Timer | Today switch to PopoverView and wire TodayModel

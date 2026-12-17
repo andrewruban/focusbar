@@ -7,7 +7,7 @@ acs: ["AC-01", "AC-03", "AC-03b", "AC-06", "AC-10", "AC-12", "AC-13"]
 files_hint: ["App/FocusBar/Today/TodayView.swift", "App/FocusBarTests/TodayViewTests.swift"]
 owner: "Andrii R"
 estimate: "M"
-status: "todo"
+status: "done"
 ---
 
 # T11 — Add TodayView: summary, session list, statements and copy control
