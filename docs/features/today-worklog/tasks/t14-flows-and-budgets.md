@@ -7,7 +7,7 @@ acs: ["AC-01", "AC-04", "AC-09", "AC-10", "AC-16", "AC-17"]
 files_hint: ["App/FocusBarTests/TodayWorklogFlowTests.swift", "App/FocusBarTests/TodayWorklogBudgetTests.swift", "App/FocusBarTests/TodayWorklogEgressTests.swift"]
 owner: "Andrii R"
 estimate: "M"
-status: "todo"
+status: "done"
 ---
 
 # T14 — Prove the flows through the hosted popover and the spec §6 budgets

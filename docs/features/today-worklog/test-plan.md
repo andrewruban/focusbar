@@ -48,7 +48,7 @@ visual-regression is web-only and is dropped.
 | AC-05 | a day, clock or time-zone change notice triggers a re-read | integration | Each of the three notices causes one re-read with a fresh window |
 | AC-05 | copy describes the day current at the moment of copying | integration | With the clock moved past midnight after loading, the copied text carries the new date or nothing is written — never yesterday's sessions under today's date |
 | AC-06 — one line per session | lines are oldest first with time, focus portion, separate overtime, intent and note | unit | Order by recording time; overtime shown only when it rounds to at least one minute; focus portion always shown |
-| AC-06 | the view's times and durations are the worklog's strings | unit + component | The view renders exactly the formatter's strings under three region settings |
+| AC-06 | the view's times and durations are the worklog's strings | unit + component | The view renders exactly the formatter's strings; region independence as in the AC-09 row below |
 | AC-06 | a long list scrolls while figures and copy stay in view | component | With more sessions than fit, the summary and the copy control remain inside the visible area |
 | AC-07 — missing intent and note | a session without intent or note is named Untitled and shows no note | unit | Blank-only intent and note read as absent; surrounding blank space trimmed; the line reads "Untitled" with no note separator |
 | AC-07 | a session shown as zero minutes is still listed and counted | unit | The line is present, the session count includes it |
@@ -56,7 +56,7 @@ visual-regression is web-only and is dropped.
 | AC-08 | an inherited intent stored later appears on its line | integration | Same, for the title write |
 | AC-08 | a worklog copied earlier is not changed | integration | The text first given to the pasteboard double is unchanged after the later note |
 | AC-09 — copy as Markdown | the worklog text matches the fixed grammar | unit | Byte-for-byte equality with the stored snapshot: heading with the date, three summary lines, a blank line, one line per session, one trailing line feed |
-| AC-09 | the same day copied twice under three region settings is identical | unit | 0 differing bytes |
+| AC-09 | the same day copied twice is identical, whatever the region settings | unit | 0 differing bytes between two copies; **as built** the region half is proven by construction, not by running under three regions: the formatter takes no locale, and a source check (`WorklogFormatterTests`, "the formatter source consults no locale, current calendar or current zone") fails if it starts to |
 | AC-09 | copy confirms only when the pasteboard holds the text | integration + component | Confirmation shown and cleared after two seconds (injected sleeper) when the write is accepted |
 | AC-09 | a refused pasteboard write says copying failed | integration + component | Failure statement shown, no confirmation |
 | AC-09 | copying through the hosted popover puts the day on the pasteboard | e2e-through-UI | The real copy control, clicked, delivers the snapshot text for the seeded day |
@@ -150,6 +150,20 @@ reported as such and does not close a row.
 
 The fetch alone was measured once during `data-model` at 0.98 ms p95 on a developer machine; that
 figure informed the index decision and closes none of the rows above.
+
+**Measured, developer machine (2026-12-17; Apple M4 Pro, macOS 27.2.1, debug build) — reported, not
+closing:** `TodayWorklogBudgetTests`, on-disk store of 1 500 sessions with 50 today, one warm-up then
+30 iterations (31 for the write).
+
+| Row | p50 | p95 | max | Budget (p95) |
+|---|---|---|---|---|
+| Today view ready | 1.79 ms | 2.27 ms | 2.55 ms | 100 ms |
+| Copy to clipboard filled | 1.90 ms | 2.11 ms | 4.56 ms | 100 ms |
+| Setting write through the coordinator | 0.38 ms | 0.58 ms | 0.63 ms | 50 ms |
+
+"Ready" ends when the model holds the aggregated day; SwiftUI drawing time is not in the figure. The
+copy figure is against the pasteboard double; the real `NSPasteboard` write is not in it. The rows
+close when the same suite runs on the CI runner.
 
 ## CI placement
 

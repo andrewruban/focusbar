@@ -80,6 +80,22 @@ The coordinator gains:
   exists, so in practice the condition lasts until the day ends or the app quits. If a retry is
   added later the clause starts to matter; nothing here blocks it.
 
+## As built (amended during implementation, 2026-12-17)
+
+The decision stands. Two details of "The coordinator gains" above were written before the code and
+are corrected here rather than edited in place:
+
+- **Where the failure time is stamped.** Not only in `performTransitionWrite(emitting:)`. A
+  completed focus can also be recorded by a reconcile — in `restore()` (both its preview branch and
+  its main branch) and in `performWakeRealignment()` — and a failure there loses a session of today
+  just as a live one does. All of them call `noteUnsavedCompletion()`, each only when a session was
+  being recorded. Pinned by `SessionPersistenceWorklogReconcileTests`.
+- **Which parameters are required.** `AppComposition.makePersistence` requires both the worklog
+  store and the `Clock`, as stated. `SessionPersistenceCoordinator.init` defaults them
+  (`worklogStore: nil`, `clock: SystemClock()`), like its other optional stores, so the several
+  hundred existing coordinator tests that have no worklog did not have to change. A coordinator
+  built without a worklog store answers `readWorklogDay` with `.failed`, never with an empty day.
+
 ## Links
 
 - Spec: [[../spec.md]] US-05; AC-03b, AC-04, AC-12, AC-13

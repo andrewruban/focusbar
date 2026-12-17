@@ -7,7 +7,7 @@ acs: []
 files_hint: ["README.md", "ROADMAP.md", "docs/features/today-worklog/tasks/tracker.md"]
 owner: "Andrii R"
 estimate: "S"
-status: "todo"
+status: "done"
 ---
 
 # T15 — Update the README and roadmap for the Today view and worklog

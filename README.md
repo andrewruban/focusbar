@@ -53,7 +53,7 @@ make test-app        # App/FocusBarTests only      (~10 s)
 make vet             # compile-check, no tests
 ```
 
-Current: **263 tests** — 86 `FocusCore` + 24 `FocusData` + 153 app-level, across 51 suites.
+As of `today-worklog` (2026-12-17): **920 tests** — 89 `FocusCore` + 83 `FocusData` + 748 app-level.
 
 ### Running one suite or one test
 
@@ -104,6 +104,18 @@ Finish (in overtime), Convert to Break, Start Next, Stop.
 
 To quit: **⌘Q** with the popover focused, or `pkill -x FocusBar`.
 
+### Today and the worklog
+
+The popover has a **Timer | Today** switch and always opens on Timer. Today shows the current
+calendar day — focus time, sessions, pomodoros, overtime, and one line per completed focus — and
+follows the store while it is open. **Copy as Markdown** puts that day on the clipboard in a fixed,
+locale-independent format; it is the only way worklog data leaves the app. **Settings → Worklog →
+Count overtime as focus time** (on by default) changes how the focus total is added up, not what is
+stored. Switching sides never touches a running session.
+
+User guide: [`docs/user-guide/worklog.md`](docs/user-guide/worklog.md). Design and decisions:
+[`docs/features/today-worklog/`](docs/features/today-worklog/).
+
 ### Verifying persistence by hand
 
 The interesting behaviour is that a session survives quitting. Start a focus, quit, relaunch — the
@@ -149,9 +161,9 @@ Full evidence and method: [`reports/part2/ac-08-sandbox-container-evidence.md`](
 
 ```
 App/FocusBar/          menu-bar surface, composition root, persistence coordinator
-App/FocusBarTests/     app-level unit + integration tests (153)
+App/FocusBarTests/     app-level unit + integration tests
 Packages/FocusCore/    headless engine — state machine, reconcile, ports. No AppKit, no SwiftData.
-Packages/FocusData/    SwiftData adapter — SchemaV1, SessionStore
+Packages/FocusData/    SwiftData adapter — versioned schema (SchemaV1…V4), SessionStore, WorklogStore
 docs/features/<slug>/  per-feature SDD artifacts: spec, sad, ADRs, data-model, tasks, reviews
 docs/architecture-map.md
 reports/part<N>/       release-part technical reports (see below) — one per shipped feature

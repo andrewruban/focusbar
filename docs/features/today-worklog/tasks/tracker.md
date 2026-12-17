@@ -18,7 +18,7 @@
 | T11 | Add TodayView: summary, session list, statements and copy control | ui | Andrii R | M | T9 | done |
 | T12 | Add the Timer | Today switch to PopoverView and wire TodayModel | ui | Andrii R | M | T10, T11 | done |
 | T13 | Add the Worklog settings section with the overtime-as-focus toggle | ui | Andrii R | S | T7 | done |
-| T14 | Prove the flows through the hosted popover and the spec §6 budgets | tests | Andrii R | M | T12, T13 | todo |
-| T15 | Update the README and roadmap for the Today view and worklog | docs | Andrii R | S | T14 | todo |
+| T14 | Prove the flows through the hosted popover and the spec §6 budgets | tests | Andrii R | M | T12, T13 | done |
+| T15 | Update the README and roadmap for the Today view and worklog | docs | Andrii R | S | T14 | done |
 
 **Total:** 15 tasks, ~12 person-days.

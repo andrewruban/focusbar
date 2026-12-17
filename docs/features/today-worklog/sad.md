@@ -195,10 +195,13 @@ App/FocusBar/
 │   ├── Pasteboarding.swift       protocol + SystemPasteboard (NSPasteboard.general)
 │   ├── TodayModel.swift          @MainActor @Observable: load, live refresh, day change, copy
 │   └── TodayView.swift           summary, scrolling session list, copy action, statements
-├── Popover/PopoverView.swift     + PopoverSide (timer | today) and the two-segment switch
+├── Popover/PopoverView.swift     + PopoverSide (timer | today), PopoverSideModel and the two-segment switch
+├── MenuBar/MenuBarController.swift
+│                                 + onDidClosePopover, fired from the popover's did-close notification
 ├── Session/SessionPersistenceCoordinator.swift
 │                                 + readWorklogDay, storeRevision, load/saveOvertimeCountsAsFocus;
-│                                   two new required dependencies: the worklog store and the Clock
+│                                   two new dependencies, the worklog store and the Clock — required
+│                                   at AppComposition.makePersistence, defaulted on the initializer
 ├── Settings/                     + WorklogSettingsModel and a Worklog section with one toggle
 └── FocusBarApp.swift             composition: WorklogStore, TodayModel, WorklogSettingsModel
 ```
