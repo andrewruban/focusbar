@@ -688,9 +688,32 @@ final class SessionPersistenceCoordinator {
     /// Called from every path that tried to record a completed focus and failed: the live
     /// transition write, and the restore and wake writes when `reconcile` emitted a session.
     /// Never from a snapshot-only write — losing a snapshot loses no session.
+    ///
+    /// Advances `storeRevision` as well, although nothing was stored: a visible Today view has to
+    /// re-read to learn that the day is now incomplete (today-worklog ADR-0003).
     private func noteUnsavedCompletion() {
         lastUnsavedCompletionAt = clock.now
+        storeRevision += 1
     }
+
+    /// Advances by one after each write that changes what the Today view shows (today-worklog T8,
+    /// ADR-0003), so a visible view re-reads exactly when the stored day changed — and not on a
+    /// tick, a pause or any other transition that stores a snapshot only. The same shape as
+    /// `PopoverOpenSignal.count`: the value means nothing, a change means "read again".
+    ///
+    /// Deliberately observed (no `@ObservationIgnored`, unlike the counters above): `TodayModel`
+    /// tracks it. Nothing else may read it inside a view body, or that view would re-render on
+    /// every completed focus.
+    ///
+    /// The sites, each pinned by a test in `SessionPersistenceStoreRevisionTests` unless marked:
+    /// - a completed-focus record that landed — `performTransitionWrite`, and the restore and wake
+    ///   writes when `reconcile` emitted a session (restore and wake: not pinned by a test);
+    /// - a title write that landed — `performTitleWrite`;
+    /// - a note or an overtime-preference write that saved — `performEnrichmentWrite`;
+    /// - a completed-focus record that FAILED — `noteUnsavedCompletion()`.
+    /// A write path added later that changes a session, a note or the preference must advance it
+    /// too, or the view goes silently stale; that is the risk sad.md §11 names.
+    private(set) var storeRevision = 0
 
     /// Whether overtime counts towards the focus-time total. Read through the coordinator so that
     /// no model holds a store (CLAUDE.md). A failed read, or no worklog store, answers `true` —
@@ -788,6 +811,10 @@ final class SessionPersistenceCoordinator {
         }
         do {
             try await operation()
+            // Only the two kinds the Today view shows; a mute, a history removal or a task-name
+            // record changes nothing on it. Past the nil-store guard above, so a no-op "success"
+            // against a missing store never counts as a change.
+            if kind == .note || kind == .worklogPreference { storeRevision += 1 }
             failingEnrichmentWriteKinds.remove(kind)
             // S2-F6: only once EVERY producer has recovered, not merely this one — see
             // `failingEnrichmentWriteKinds`'s own doc.
@@ -905,6 +932,7 @@ final class SessionPersistenceCoordinator {
         do {
             if let session {
                 try await store.recordCompletedFocus(session, advancingTo: snapshot)
+                storeRevision += 1
             } else {
                 try await store.saveLiveSnapshot(snapshot)
             }
@@ -967,6 +995,7 @@ final class SessionPersistenceCoordinator {
     private func performTitleWrite(_ name: String, for sessionID: UUID) async {
         do {
             try await store.updateSessionTitle(name, for: sessionID)
+            storeRevision += 1
             consecutiveFailures = 0
         } catch {
             await recordWriteFailure()
@@ -1033,6 +1062,7 @@ final class SessionPersistenceCoordinator {
                         try await chainedThrowing {
                             try await self.store.recordCompletedFocus(emitted, advancingTo: advanced)
                         }
+                        storeRevision += 1
                         consecutiveFailures = 0
                     } catch {
                         noteUnsavedCompletion()
@@ -1132,6 +1162,7 @@ final class SessionPersistenceCoordinator {
                         try await self.store.saveLiveSnapshot(advanced, markingPending: noticeOwed)
                     }
                 }
+                if emitted != nil { storeRevision += 1 }
                 consecutiveFailures = 0
                 // R2-F4: only once the session write above has actually landed — mirrors the live
                 // path's own ordering (write, then the two enrichment writes).
@@ -1292,6 +1323,7 @@ final class SessionPersistenceCoordinator {
                     try await self.store.saveLiveSnapshot(advanced)
                 }
             }
+            if isRecordingCompletedFocus { storeRevision += 1 }
             isRecordingCompletedFocus = false
             consecutiveFailures = 0
             if let emitted {

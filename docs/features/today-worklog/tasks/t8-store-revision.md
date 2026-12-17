@@ -7,7 +7,7 @@ acs: ["AC-04", "AC-08"]
 files_hint: ["App/FocusBar/Session/SessionPersistenceCoordinator.swift", "App/FocusBarTests/SessionPersistenceStoreRevisionTests.swift"]
 owner: "Andrii R"
 estimate: "S"
-status: "todo"
+status: "done"
 ---
 
 # T8 — Publish storeRevision from the coordinator

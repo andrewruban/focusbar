@@ -12,7 +12,7 @@
 | T5 | Add WorklogDay values and WorklogAggregator | domain | Andrii R | M | T2 | done |
 | T6 | Add WorklogFormatter with the fixed Markdown grammar and escaping | domain | Andrii R | M | T5 | done |
 | T7 | Give the coordinator the day read, its completeness judgement and the preference read and write | app | Andrii R | L | T2, T3 | done |
-| T8 | Publish storeRevision from the coordinator | app | Andrii R | S | T7 | todo |
+| T8 | Publish storeRevision from the coordinator | app | Andrii R | S | T7 | done |
 | T9 | Add Pasteboarding and TodayModel: load states and copy | app | Andrii R | M | T4, T6, T7 | todo |
 | T10 | Make TodayModel follow the store and the day boundary | app | Andrii R | M | T8, T9 | todo |
 | T11 | Add TodayView: summary, session list, statements and copy control | ui | Andrii R | M | T9 | todo |
