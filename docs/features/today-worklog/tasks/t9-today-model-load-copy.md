@@ -7,7 +7,7 @@ acs: ["AC-03", "AC-03b", "AC-05", "AC-09", "AC-10", "AC-12", "AC-13"]
 files_hint: ["App/FocusBar/Today/Pasteboarding.swift", "App/FocusBar/Today/TodayModel.swift", "App/FocusBarTests/TodayModelLoadTests.swift", "App/FocusBarTests/TodayModelCopyTests.swift", "App/FocusBarTests/Support/"]
 owner: "Andrii R"
 estimate: "M"
-status: "todo"
+status: "done"
 ---
 
 # T9 — Add Pasteboarding and TodayModel: load states and copy

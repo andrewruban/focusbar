@@ -31,6 +31,8 @@ final class ScriptedWorklogStore: WorklogStoring, @unchecked Sendable {
     private var _readCalls = 0
     private var _saveCalls = 0
     private var _lastReadInterval: (start: Date, end: Date)?
+    private var _holdsRemaining = 0
+    private var _held: [CheckedContinuation<Void, Never>] = []
 
     var dayRead: WorklogDayRead {
         get { locked { _dayRead } }
@@ -60,6 +62,28 @@ final class ScriptedWorklogStore: WorklogStoring, @unchecked Sendable {
     var saveCalls: Int { locked { _saveCalls } }
     var lastReadInterval: (start: Date, end: Date)? { locked { _lastReadInterval } }
 
+    /// Makes the next `count` `entries` calls park, AFTER they have taken their answer, until the
+    /// test releases them — so a read can finish later than a read that started after it, and still
+    /// return what the store held when it started. Reads past `count` are unaffected, and so is
+    /// everything else about this double.
+    func holdNextReads(_ count: Int) { locked { _holdsRemaining = count } }
+    /// How many reads are parked right now.
+    var heldReadCount: Int { locked { _held.count } }
+    /// Releases the parked read that arrived `index`-th (0 = the oldest still parked).
+    func releaseHeldRead(at index: Int = 0) {
+        let continuation: CheckedContinuation<Void, Never>? = locked {
+            _held.indices.contains(index) ? _held.remove(at: index) : nil
+        }
+        continuation?.resume()
+    }
+    func releaseAllHeldReads() {
+        let all: [CheckedContinuation<Void, Never>] = locked {
+            defer { _held = []; _holdsRemaining = 0 }
+            return _held
+        }
+        for continuation in all { continuation.resume() }
+    }
+
     private func locked<T>(_ body: () -> T) -> T {
         lock.lock()
         defer { lock.unlock() }
@@ -67,10 +91,19 @@ final class ScriptedWorklogStore: WorklogStoring, @unchecked Sendable {
     }
 
     func entries(recordedFrom start: Date, before end: Date) async throws -> WorklogDayRead {
-        let (error, read): (Error?, WorklogDayRead) = locked {
+        let (error, read, parks): (Error?, WorklogDayRead, Bool) = locked {
             _readCalls += 1
             _lastReadInterval = (start, end)
-            return (_readError, _dayRead)
+            let parks = _holdsRemaining > 0
+            if parks { _holdsRemaining -= 1 }
+            return (_readError, _dayRead, parks)
+        }
+        if parks {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                lock.lock()
+                _held.append(continuation)
+                lock.unlock()
+            }
         }
         if let error { throw error }
         return read
@@ -200,5 +233,290 @@ final class WorklogCoordinatorRig {
     func completeOneFocus(title: String? = nil) async {
         await startFocus(title: title)
         await finishRunningPhase()
+    }
+}
+
+// MARK: - Today model doubles (today-worklog T9/T10)
+
+/// Records every string handed to it, including the ones it refuses. `accepts` is what `setString`
+/// answers. Stands in for `NSPasteboard.general`, which no test may touch.
+@MainActor
+final class RecordingPasteboard: Pasteboarding {
+    private(set) var strings: [String] = []
+    var accepts = true
+
+    func setString(_ string: String) -> Bool {
+        strings.append(string)
+        return accepts
+    }
+}
+
+/// A `TodaySleeper` the test drives by hand: every call records the requested `Duration` and then
+/// suspends until `fireNext` / `fireAll` resumes it, or until its task is cancelled — in which case
+/// it throws `CancellationError`, as the real `Task.sleep` does. Nothing here waits on a wall clock.
+///
+/// `fireNext(duration:)` exists because two waits can be pending at once (the day-boundary wait and
+/// the copy confirmation), and "the oldest" would then be the wrong one to release.
+final class ManualSleeper: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _requested: [Duration] = []
+    private var waiters: [(id: Int, duration: Duration, continuation: CheckedContinuation<Void, Error>)] = []
+    private var cancelledBeforeParking: Set<Int> = []
+    private var nextID = 0
+
+    var sleeper: TodaySleeper {
+        { [self] duration in try await self.sleep(duration) }
+    }
+
+    /// Every duration ever asked for, in order, including waits that were cancelled.
+    var requested: [Duration] { locked { _requested } }
+    /// Waits that have been asked for and neither fired nor cancelled.
+    var pendingCount: Int { locked { waiters.count } }
+    /// Pending waits that asked for exactly `duration`.
+    func pendingCount(duration: Duration) -> Int { locked { waiters.filter { $0.duration == duration }.count } }
+
+    /// Resumes the oldest pending wait, normally.
+    func fireNext() {
+        let waiter: CheckedContinuation<Void, Error>? = locked {
+            waiters.isEmpty ? nil : waiters.removeFirst().continuation
+        }
+        waiter?.resume()
+    }
+
+    /// Resumes the oldest pending wait that asked for exactly `duration`.
+    func fireNext(duration: Duration) {
+        let waiter: CheckedContinuation<Void, Error>? = locked {
+            guard let index = waiters.firstIndex(where: { $0.duration == duration }) else { return nil }
+            return waiters.remove(at: index).continuation
+        }
+        waiter?.resume()
+    }
+
+    func fireAll() {
+        let all: [CheckedContinuation<Void, Error>] = locked {
+            defer { waiters = [] }
+            return waiters.map(\.continuation)
+        }
+        for waiter in all { waiter.resume() }
+    }
+
+    private func locked<T>(_ body: () -> T) -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return body()
+    }
+
+    private func sleep(_ duration: Duration) async throws {
+        let id: Int = locked {
+            nextID += 1
+            return nextID
+        }
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                lock.lock()
+                _requested.append(duration)
+                if cancelledBeforeParking.remove(id) != nil || Task.isCancelled {
+                    lock.unlock()
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                waiters.append((id, duration, continuation))
+                lock.unlock()
+            }
+        } onCancel: {
+            let waiter: CheckedContinuation<Void, Error>? = locked {
+                if let index = waiters.firstIndex(where: { $0.id == id }) {
+                    return waiters.remove(at: index).continuation
+                }
+                cancelledBeforeParking.insert(id)
+                return nil
+            }
+            waiter?.resume(throwing: CancellationError())
+        }
+    }
+}
+
+/// A `SessionStoring` that records completed focuses as real `StoredFocusSession` rows in the
+/// container a real `WorklogStore` reads — stamped with the TEST clock, because the shipping
+/// `SessionStore` stamps `Date()` and a test may not depend on the machine's clock. Can be told to
+/// fail its record writes. Writes nothing else.
+actor WorklogBackedSessionStoring: SessionStoring {
+    private let container: ModelContainer
+    private let clock: TestClock
+    private(set) var failsRecordWrites = false
+
+    init(container: ModelContainer, clock: TestClock) {
+        self.container = container
+        self.clock = clock
+    }
+
+    func setFailsRecordWrites(_ value: Bool) { failsRecordWrites = value }
+
+    func loadLiveSnapshot() async throws -> Snapshot? { nil }
+    func saveLiveSnapshot(_ snapshot: Snapshot, markingPending notice: PendingNotice?) async throws {}
+
+    func recordCompletedFocus(
+        _ session: FocusSession, advancingTo snapshot: Snapshot, markingPending notice: PendingNotice?
+    ) async throws {
+        if failsRecordWrites { throw WorklogTestFailure() }
+        let context = ModelContext(container)
+        context.insert(StoredFocusSession(
+            id: session.id, plannedSeconds: session.planned.timeInterval,
+            actualSeconds: session.actual.timeInterval, overtimeSeconds: session.overtime.timeInterval,
+            title: session.title, completedAt: clock.now
+        ))
+        try context.save()
+    }
+
+    func updateSessionTitle(_ title: String, for sessionID: UUID) async throws {
+        let context = ModelContext(container)
+        let descriptor = FetchDescriptor<StoredFocusSession>(predicate: #Predicate { $0.id == sessionID })
+        guard let row = try context.fetch(descriptor).first else { return }
+        row.title = title
+        try context.save()
+    }
+
+    func loadHistory() async throws -> HistoryLoadResult { HistoryLoadResult(sessions: [], hadDamagedRecords: false) }
+    func setNoticePending(_ notice: PendingNotice, _ isPending: Bool) async throws {}
+    func pendingNotices() async throws -> Set<PendingNotice> { [] }
+}
+
+/// The calendar the model asks for afresh on every load and copy. A box so a test can change the
+/// zone after the model exists.
+@MainActor
+final class CalendarBox {
+    var calendar = WorklogFixtures.calendar
+}
+
+/// A `TodayModel` over a real `SessionPersistenceCoordinator`, a `SessionController` on the same
+/// `TestClock` (one-second phases, so a focus completes in one tick), fixed calendar, a private
+/// `NotificationCenter`, and the pasteboard and sleeper doubles. Two storage modes:
+/// - `.scripted`: a `ScriptedWorklogStore` — for failing or ordering a read and counting reads. It
+///   returns its scripted day whatever interval it is asked for, so it cannot answer "which day".
+/// - `.real`: a real `WorklogStore` over `makeWorklogTestContainer()`, with completed focuses
+///   written into it by `WorklogBackedSessionStoring` and notes by a real `SessionEnrichmentStore`.
+///
+/// The clock starts at noon on `WorklogFixtures`' day in its zone.
+@MainActor
+final class TodayModelRig {
+    enum Storage { case scripted, real }
+
+    let clock: TestClock
+    let calendarBox = CalendarBox()
+    let controller: SessionController
+    let coordinator: SessionPersistenceCoordinator
+    let pasteboard = RecordingPasteboard()
+    let sleeper = ManualSleeper()
+    let notifications = NotificationCenter()
+    let model: TodayModel
+
+    private let scriptedStore: ScriptedWorklogStore?
+    private let spyStore: SpySessionStoring?
+    private let backedStore: WorklogBackedSessionStoring?
+    let container: ModelContainer?
+
+    var scripted: ScriptedWorklogStore { scriptedStore! }
+    /// The session store of `.scripted` mode — its writes can be failed.
+    var spy: SpySessionStoring { spyStore! }
+    /// The session store of `.real` mode — its record writes can be failed.
+    var backed: WorklogBackedSessionStoring { backedStore! }
+
+    var calendar: Calendar {
+        get { calendarBox.calendar }
+        set { calendarBox.calendar = newValue }
+    }
+
+    init(_ storage: Storage, now: Date = WorklogFixtures.at(hour: 12, minute: 0)) throws {
+        let clock = TestClock(now: now)
+        self.clock = clock
+        controller = SessionController(clock: clock)
+        controller.applyCommittedSettings(
+            AppSettings(
+                focusDuration: .seconds(1), shortBreakDuration: .seconds(1),
+                longBreakDuration: .seconds(1), focusesBeforeLongBreak: 4,
+                overtimeEnabled: false, autoStartEnabled: false
+            ),
+            isLaunchSeed: true
+        )
+        switch storage {
+        case .scripted:
+            let scripted = ScriptedWorklogStore()
+            let spy = SpySessionStoring()
+            scriptedStore = scripted
+            spyStore = spy
+            backedStore = nil
+            container = nil
+            coordinator = SessionPersistenceCoordinator(store: spy, worklogStore: scripted, clock: clock)
+        case .real:
+            let container = try makeWorklogTestContainer()
+            let backed = WorklogBackedSessionStoring(container: container, clock: clock)
+            self.container = container
+            backedStore = backed
+            scriptedStore = nil
+            spyStore = nil
+            coordinator = SessionPersistenceCoordinator(
+                store: backed, enrichmentStore: SessionEnrichmentStore(container: container),
+                worklogStore: WorklogStore(container: container), clock: clock)
+        }
+        coordinator.attach(to: controller)
+        let box = calendarBox
+        model = TodayModel(
+            coordinator: coordinator, clock: clock, calendar: { box.calendar },
+            pasteboard: pasteboard, sleeper: sleeper.sleeper, notificationCenter: notifications)
+    }
+
+    /// Shows the model and waits for the first load to land (any state but `.notLoaded`).
+    @discardableResult
+    func showAndWaitForLoad() async -> Bool {
+        model.show()
+        return await eventually { model.state != .notLoaded }
+    }
+
+    /// Gives work that SHOULD NOT happen a chance to happen, so a test can assert it did not. A
+    /// negative cannot be polled for; this is a fixed grace period, so such an assertion proves
+    /// "nothing within 50 ms of the main actor being free", not "never".
+    func settle() async {
+        try? await Task.sleep(for: .milliseconds(50))
+    }
+
+    /// Runs `model.copy()` in a task of its own and returns it. Whether `copy()` returns once the
+    /// confirmation is shown or only after the confirmation wait is not part of the contract, so a
+    /// test that fires the sleeper by hand must not `await` the copy itself before doing so.
+    func startCopy() -> Task<Void, Never> {
+        Task { @MainActor in await model.copy() }
+    }
+
+    /// The day window of the rig's clock in the rig's current calendar.
+    var todayWindow: DayWindow { DayWindow(containing: clock.now, calendar: calendar) }
+
+    // MARK: Driving a real focus through the controller
+
+    func startFocus(title: String? = nil) async {
+        controller.start(focusDuration: .seconds(1), title: title)
+        await coordinator.drainPendingOperations()
+    }
+
+    func finishRunningPhase() async {
+        clock.advance(by: .seconds(1))
+        _ = controller.tick()
+        await coordinator.drainPendingOperations()
+    }
+
+    func startNext() async {
+        controller.startNext()
+        await coordinator.drainPendingOperations()
+    }
+
+    func completeOneFocus(title: String? = nil) async {
+        await startFocus(title: title)
+        await finishRunningPhase()
+    }
+}
+
+extension TodayModel.State {
+    /// The day of a `.loaded` state; `nil` for `.notLoaded` and `.failed`.
+    var loadedDay: WorklogDay? {
+        if case .loaded(let day) = self { return day }
+        return nil
     }
 }

@@ -7,7 +7,7 @@ acs: ["AC-04", "AC-05", "AC-08", "AC-16"]
 files_hint: ["App/FocusBar/Today/TodayModel.swift", "App/FocusBarTests/TodayModelRefreshTests.swift"]
 owner: "Andrii R"
 estimate: "M"
-status: "todo"
+status: "done"
 ---
 
 # T10 — Make TodayModel follow the store and the day boundary
