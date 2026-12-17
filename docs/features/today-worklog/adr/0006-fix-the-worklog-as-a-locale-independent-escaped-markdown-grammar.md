@@ -98,19 +98,22 @@ The grammar above stands except for the two rules on user text, which the review
 showed did not deliver spec AC-11. The amended rules are what `WorklogFormatter.escape` does and
 what `WorklogEscapingTests` and the snapshot fixture pin.
 
-- **Escaping is per Unicode scalar.** Each of the ten characters is preceded by a backslash wherever
+- **Everything is decided per Unicode scalar** — folding white space, splitting the text into
+  words, and escaping. Each of the ten characters is preceded by a backslash wherever
   its scalar occurs. The first implementation compared whole Swift `Character`s, and Swift joins
   `*` with a following variation selector, joiner or combining mark into one `Character` — so the
   keycap emoji `*️⃣`, or a `*` followed by an invisible joiner, went out unescaped and rendered as
-  emphasis.
+  emphasis. Round 2 of the same review found the same class in white-space folding: a "prepend"
+  character (U+0600) is joined with the space after it, the space was not folded or split on, and
+  it ended up inside an address's brackets.
 - **A plain web address is written between angle brackets: `<https://…>`.** Not unchanged, as
   "Web addresses" above says. A bare address reads as typed only where the renderer links bare
   addresses; elsewhere `…/blob/main/__init__.py` renders "init" in bold. Between angle brackets
-  nothing inside is parsed, nothing inside is changed (the address stays usable when the text is
+  no emphasis and no backslash escape is read, nothing inside is changed (the address stays usable when the text is
   pasted as plain text), and the link's target is its visible text. The decision driver "a plain
   web address stays as typed" is met for the rendered text; spec AC-11 was reworded accordingly.
-- **What counts as a plain address** gained two exclusions besides `` \ ` * [ ] < > ``: a control
-  character, and anything shaped like a character reference (`&copy;`, `&#42;`, `&#x2A;`), which a
+- **What counts as a plain address** gained three exclusions besides `` \ ` * [ ] < > ``: a control
+  character, white space (which word-splitting already rules out), and anything shaped like a character reference (`&copy;`, `&#42;`, `&#x2A;`), which a
   renderer decodes even inside a link. A token with either is escaped like any other text.
 - **Trailing sentence punctuation** — a run of `. , ; : ! ?` at the end of the token — is written
   after the closing bracket, so "see https://a.test/x." links to the address.

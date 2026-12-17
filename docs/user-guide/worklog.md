@@ -71,6 +71,9 @@ connection for the worklog, and nothing reaches the clipboard until you press th
 10 minutes over adds 35 minutes to focus time. Turn it off and it adds 25; the Overtime figure still
 shows the 10 minutes, marked *not included in focus time*.
 
+The toggle is greyed out until FocusBar has read the stored setting; if it cannot be read, it stays
+greyed out and is read again the next time you open Settings.
+
 The setting changes how the totals are **added up**, not what is stored. Turning it back on restores
 the earlier total exactly, for today's sessions and for every earlier one.
 

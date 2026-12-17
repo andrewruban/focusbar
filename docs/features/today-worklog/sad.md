@@ -211,7 +211,8 @@ App/FocusBar/
 - `DayWindow` is the only place that turns "now" into a day. It asks the calendar for the day
   interval containing `Clock.now`, so daylight-saving days of 23 or 25 hours and a changed time zone
   are handled by the calendar rather than by adding 24 hours. Every read and every copy computes a
-  fresh window; none is cached across a suspension point.
+  fresh window and no window is reused for a later read. The boundary wait keeps the window a read
+  used only to sleep until that window's end, and re-reads at once if a read outlived its day.
 - `WorklogAggregator` decides everything numeric. Counts use exact stored durations — a session is
   a pomodoro when `actual ≥ planned`. Display values are whole minutes, rounded half up, and each
   total is the sum of the displayed line values (spec §8, rounding). Blank-only intent and note

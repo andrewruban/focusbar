@@ -98,8 +98,9 @@ are corrected here rather than edited in place:
 - **A preference that cannot be read (amended in review, 2026-12-17).** Not "`true`, the default",
   as stated above. `loadOvertimeCountsAsFocus()` returns `Bool?`: `nil` when the read threw or
   there is no worklog store, `true` only when the store has no saved preference. The Today model
-  treats `nil` as a failed read of the day (spec AC-12) and the settings model keeps the value it
-  shows. Answering the default made a stored "off" silently read as "on", with the total shown and
+  treats `nil` as a failed read of the day (spec AC-12). The settings model keeps the value it
+  shows, and until a read or a save has succeeded once (`WorklogSettingsModel.isKnown`) the toggle
+  is disabled, because the value shown before the first successful read is only a placeholder. Answering the default made a stored "off" silently read as "on", with the total shown and
   copied as fact. Pinned by `SessionPersistenceWorklogPreferenceTests`, `TodayModelLoadTests`
   (`failedPreferenceReadIsFailed`) and `WorklogSettingsTests` (`failedRefreshKeepsTheShownValue`).
 

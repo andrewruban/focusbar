@@ -482,8 +482,8 @@ or report "not run" in the part report rather than a target met.
 - [x] ~~Does "a plain web address stays as typed" (AC-11) mean the raw text or the rendered text?~~
   — **resolved in `review` (2026-12-17): the rendered text.** A bare address containing `__` or `~~`
   becomes emphasis or strike-through where bare addresses are not linked, which breaks AC-11's own
-  "reads exactly as typed"; the address is therefore written between angle brackets, where nothing
-  inside is parsed and nothing inside is changed (`adr/0006`, "As built"). The cost is two visible
+  "reads exactly as typed"; the address is therefore written between angle brackets, where no
+  emphasis is read and nothing inside is changed (`adr/0006`, "As built"). The cost is two visible
   brackets where the worklog is pasted as plain text. Resolved by the author under the owner's
   standing instruction — not an owner decision; AC-11's sentence was reworded to say so.
 - [x] ~~What does the Today view show when the overtime setting cannot be read?~~ — **resolved in

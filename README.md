@@ -53,7 +53,7 @@ make test-app        # App/FocusBarTests only      (~10 s)
 make vet             # compile-check, no tests
 ```
 
-As of `today-worklog` (2026-12-17): **943 tests** — 89 `FocusCore` + 83 `FocusData` + 771 app-level.
+As of `today-worklog` (2026-12-17): **950 tests** — 89 `FocusCore` + 83 `FocusData` + 778 app-level.
 
 ### Running one suite or one test
 
