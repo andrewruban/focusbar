@@ -617,7 +617,7 @@ enum AppComposition {
     /// unsandboxed test host, i.e. outside any container and in a user-visible, shared-by-default
     /// location — the exact thing AC-08 forbids (review 2026-08-05 round 2, F27).
     static func makeStoreContainer(url: URL? = nil) throws -> ResolvedStore {
-        let schema = Schema(versionedSchema: SchemaV3.self)
+        let schema = Schema(versionedSchema: SchemaV4.self)
         let onDisk: ModelContainer? = if let url {
             try? ModelContainer(
                 for: schema,

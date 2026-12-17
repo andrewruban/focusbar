@@ -7,7 +7,7 @@ acs: ["AC-16"]
 files_hint: ["docs/features/today-worklog/migrations/01_add_worklogpreference.up.swift", "Packages/FocusData/Sources/FocusData/Schema/SchemaV4.swift", "Packages/FocusData/Sources/FocusData/Schema/SchemaV1.swift", "Packages/FocusData/Tests/FocusDataTests/Support/Builders.swift", "Packages/FocusData/Tests/FocusDataTests/SchemaV4Tests.swift"]
 owner: "Andrii R"
 estimate: "S"
-status: "todo"
+status: "done"
 ---
 
 # T1 — Promote SchemaV4 with StoredWorklogPreference
