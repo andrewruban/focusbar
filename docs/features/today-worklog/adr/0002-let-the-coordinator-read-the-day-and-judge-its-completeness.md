@@ -30,7 +30,7 @@ stores directly.
 - Quality goal 1: the incompleteness statement must not depend on a notice banner, which the
   Engineer can dismiss (spec AC-13).
 - `CLAUDE.md`: the coordinator is the only path to the store.
-- The Today model should be testable with one double, not three.
+- The Today model should need one collaborator for everything it reads, not three.
 
 ## Considered options
 
@@ -53,9 +53,14 @@ The coordinator gains:
 - `WorklogIncompleteness` — `damagedRecord` (the read's `damagedCount` is above zero),
   `storeNotDurable` (the store was marked not durable this launch), `unsavedCompletion` (a
   completed-focus write failed during this launch at a moment inside the requested interval).
-- A record of the last failed completed-focus write's time, stamped from the injected `Clock` in
+- A record of the last failed completed-focus write's time, stamped in
   `performTransitionWrite(emitting:)`'s failure path, only when a session was being recorded.
-- `worklogStore` as a dependency that `makePersistence` requires, not a defaulted optional.
+- `loadOvertimeCountsAsFocus() async -> Bool`, so that the Today model and the settings model read
+  the preference through the coordinator too; a failed read answers `true`, the default.
+- Two new dependencies. The coordinator takes no `Clock` today — neither
+  `SessionPersistenceCoordinator.init` nor `AppComposition.makePersistence` has one — so stamping
+  the failure time means adding it. Both the worklog store and the `Clock` are parameters that
+  `makePersistence` requires, not defaulted optionals.
 
 ## Consequences
 

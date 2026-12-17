@@ -83,7 +83,8 @@ interpretation:
 
 Decisions taken by the author of this draft without asking, under the owner's standing instruction
 of 2026-12-17 to take the recommended option. They are recorded here so that none of them reads as
-an owner decision; any of them can be reopened in `clarify`:
+an owner decision; any of them can be reopened. The architecture decisions taken the same way are
+in `sad.md` and its six ADRs:
 
 - A pomodoro is a completed focus that ran at least its planned duration; a session is every
   completed focus of the day (AC-01).
@@ -459,20 +460,21 @@ or report "not run" in the part report rather than a target met.
   stored sum by at most half a minute per value. The session and pomodoro counts are decided by the
   exact stored durations, never by rounded ones. §6's aggregation row is stated before rounding and
   holds either way. Resolved by the draft's author under the same standing instruction.
-- [ ] What is the read path for "today's sessions with their recorded time, intent and note"?
-  `SessionStoring.loadHistory()` returns every session without a timestamp, and
-  `SessionEnrichmentStoring` can say whether a note was resolved but cannot return its text. Default
-  now: a new read-only capability beside the existing ones in the persistence adapter, reached
-  through `SessionPersistenceCoordinator` like every other store access, leaving the frozen engine
-  ports untouched. — owner: Tech Lead, due: before `sdd:design`.
-- [ ] Does that read path also close `session-flow`'s carried debt R2-F16 (`NotePromptModel.refresh`
-  reads the whole history and asks about each session separately on every popover open)? Default
-  now: in scope only if the new read capability closes it without a second design; otherwise it
-  stays a carried debt and the popover-open budget in §6 is met some other way. — owner: Tech Lead,
-  due: before `sdd:tasks`.
-- [ ] Where is the overtime-as-focus setting stored, and does it need a new schema stage? Default
-  now: stored beside the sound-mute preference by the same pattern, as an additive schema stage. —
-  owner: Tech Lead, due: before `sdd:data-model`.
+- [x] ~~What is the read path for "today's sessions with their recorded time, intent and note"?~~
+  — **resolved in `design` (2026-12-17):** a read-only `WorklogReading` port in the persistence
+  adapter (`adr/0001`), read by `SessionPersistenceCoordinator`, which also judges whether the day
+  is complete (`adr/0002`). The frozen engine ports are untouched.
+- [x] ~~Does that read path also close `session-flow`'s carried debt R2-F16?~~ — **resolved in
+  `design` (2026-12-17): no.** The new port answers a different question than
+  `NotePromptModel.refresh` asks, so closing the debt would need a second design. It stays a carried
+  debt (`sad.md` §11); this feature adds no read to that path, which §6's zero-reads row pins.
+- [x] ~~Where is the overtime-as-focus setting stored, and does it need a new schema stage?~~ —
+  **resolved in `design` (2026-12-17):** a fixed-id row added by an additive `SchemaV4` stage,
+  behind its own two-method port rather than beside the sound-mute preference's port (`adr/0004`).
+  The exact model and the migration files are `data-model`'s output.
+- [ ] Does the day fetch need an index on the recording time to meet §6's 100 ms row at 1 500
+  stored sessions? Default now: no index, decided by measuring the fetch on an on-disk store of
+  that size (`sad.md` §11). — owner: Tech Lead, due: before `sdd:data-model` completes.
 - [x] ~~Should the copied text be marked so that clipboard-history tools and the shared clipboard
   between devices skip it?~~ — **resolved in `clarify` (2026-12-17): no special marking.** The
   worklog is copied as ordinary plain text that pastes everywhere; the exposure is named in the

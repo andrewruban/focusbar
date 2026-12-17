@@ -120,7 +120,7 @@ C4Context
     Rel(focusbar, pasteboard, "Writes the worklog on the copy action", "NSPasteboard")
     Rel(engineer, target, "Pastes the worklog", "system paste")
     Rel(pasteboard, target, "Supplies the text", "system paste")
-    Rel(calendar, focusbar, "Day boundary; day, clock and time-zone change notices", "Foundation")
+    Rel(calendar, focusbar, "Day boundary and notices of day, clock and time-zone changes", "Foundation")
 ```
 
 ## 4. Solution strategy
@@ -143,18 +143,23 @@ runnable unit. **UI architecture:** native SwiftUI inside the existing `NSPopove
    (quality goal 1) need three facts that only `SessionPersistenceCoordinator` holds together:
    whether the store is durable this launch, whether a completed focus failed to save, and what the
    read itself skipped. The Today model asks the coordinator for the day and receives the entries
-   together with the reasons, if any, that they may be incomplete. It never reads a store directly.
-   → ADR-0002.
-3. **A store-revision counter drives live refresh.** Nothing today tells the UI that a session or a
-   note has been saved — the coordinator's observers fire on state transitions, before and
-   regardless of the write. The coordinator publishes one observable integer that it increments
-   after every write the Today view can show; a visible Today view re-reads when it changes. The day
+   together with the reasons, if any, that they may be incomplete. It never reads a store directly
+   — the overtime-as-focus preference reaches it through the coordinator as well. → ADR-0002.
+3. **A store-revision counter drives live refresh.** Nothing today tells the UI that a note, an
+   inherited intent or a preference has been saved. The coordinator's observers do run after a
+   transition's write returns (`attach(to:)` fans out after `performTransitionWrite(emitting:)`),
+   but they run whether or not that write landed, and not at all for the other three writes. The
+   coordinator publishes one observable integer that it increments after every write the Today view
+   can show, and after a completed-focus write that failed; a visible Today view re-reads when it
+   changes. The day
    boundary is handled separately, by a timer the model owns, because Foundation's day-change
    notification promises no timeliness. → ADR-0003.
-4. **The overtime-as-focus preference is one more row in the store, behind the existing enrichment
-   port.** It follows the sound-mute preference exactly — a fixed-id row added by a lightweight
-   `SchemaV4` stage, written through the coordinator's enrichment-write path so that a failed write
-   is counted and shown like any other. → ADR-0004.
+4. **The overtime-as-focus preference is one more row in the store, behind a narrow port of its
+   own.** It follows the sound-mute preference's storage shape — a fixed-id row added by a
+   lightweight `SchemaV4` stage — and is written through the coordinator's enrichment-write path so
+   that a failed write is counted and shown like any other. It gets its own two-method port instead
+   of two more methods on `SessionEnrichmentStoring`, which has 18 conformers, 17 of them outside
+   the adapter. → ADR-0004.
 
 Two further choices are made where they apply: aggregation and formatting are pure app-layer types
 rather than engine services (§5, ADR-0005), and the worklog text is a fixed, locale-independent
@@ -177,8 +182,8 @@ determinism rows are proven, without hosting a view.
 ```
 Packages/FocusData/Sources/FocusData/
 ├── WorklogReading.swift          WorklogEntry, WorklogDayRead, the WorklogReading port
-├── WorklogStore.swift            actor over the shared ModelContainer; the day fetch and note join
-├── SessionEnrichmentStoring.swift  + loadOvertimeCountsAsFocus / saveOvertimeCountsAsFocus
+├── WorklogPreferenceStoring.swift  the two-method port for the overtime-as-focus preference
+├── WorklogStore.swift            actor over the shared ModelContainer; implements both ports
 └── Schema/SchemaV4.swift         + StoredWorklogPreference; a lightweight stage in the migration plan
 
 App/FocusBar/
@@ -192,7 +197,8 @@ App/FocusBar/
 │   └── TodayView.swift           summary, scrolling session list, copy action, statements
 ├── Popover/PopoverView.swift     + PopoverSide (timer | today) and the two-segment switch
 ├── Session/SessionPersistenceCoordinator.swift
-│                                 + readWorklogDay, storeRevision, saveOvertimeCountsAsFocus
+│                                 + readWorklogDay, storeRevision, load/saveOvertimeCountsAsFocus;
+│                                   two new required dependencies: the worklog store and the Clock
 ├── Settings/                     + WorklogSettingsModel and a Worklog section with one toggle
 └── FocusBarApp.swift             composition: WorklogStore, TodayModel, WorklogSettingsModel
 ```
@@ -211,11 +217,19 @@ App/FocusBar/
   time of day, the durations — so the view cannot drift from the copied text (spec AC-06).
 - `TodayModel` holds one of three states — not loaded, loaded with a `WorklogDay`, failed — and a
   copy status. It reads only while the Today side is showing. `copy()` re-reads first, so the text
-  describes the day and the notes as they stand at that moment (spec AC-05, AC-08), then formats and
+  describes the day and the notes as they stand at that moment (spec AC-05, AC-08). If that read
+  fails, or returns no session — the day changed, say — it writes nothing, leaves the pasteboard as
+  it was and shows the failed or the empty state (spec AC-03, AC-12). Otherwise it formats and
   writes through `Pasteboarding`, reporting success only if the pasteboard accepted the string.
+  Its only dependencies are the coordinator, the worklog core, the `Clock`, a `Pasteboarding` and a
+  sleeper; it holds no store and no `SessionController`.
 - `PopoverView` owns the side. It resets to the Timer side each time `PopoverOpenSignal` fires
   (spec AC-17). The notice banner and the note prompt stay above the switch, outside either side,
   which is what keeps them visible on both.
+- The side is view state and nothing else. Switching it sends no command to `SessionController`,
+  and nothing on the Today side can reach the controller, so a running focus or break and the
+  menu-bar title are untouched by construction (spec AC-18). A test switches sides during a running
+  session and asserts that the controller's state and the title text did not change.
 - The session list scrolls inside a fixed maximum height; the summary and the copy action sit
   outside the scroll region (spec AC-06). List text is not selectable (spec AC-10).
 
@@ -228,13 +242,12 @@ C4Container
     Person(engineer, "Engineer")
 
     Container_Boundary(app, "FocusBar (desktop-app)") {
-        Container(popover, "PopoverView + TodayView", "SwiftUI in NSPopover", "Timer | Today switch; summary, session list, copy action")
+        Container(popover, "PopoverView + TodayView", "SwiftUI in NSPopover", "Two-segment switch between Timer and Today, with the summary, session list and copy action")
         Container(settings, "Settings window", "SwiftUI in NSWindow", "Worklog section with the overtime-as-focus toggle")
         Container(todayModel, "TodayModel", "Swift, @Observable, main actor", "Loads the day, refreshes on store revision and day change, copies")
         Container(core, "Worklog core", "Swift, pure values and functions", "DayWindow, WorklogAggregator, WorklogFormatter")
-        Container(coordinator, "SessionPersistenceCoordinator", "Swift, @Observable, main actor", "Only path to the store: day read with completeness, revision counter, preference write")
-        Container(worklogStore, "WorklogStore", "Swift actor, FocusData", "Read-only day fetch: sessions in an interval joined with their notes")
-        Container(enrichment, "SessionEnrichmentStore", "Swift actor, FocusData", "Notes, task history, sound mute and the overtime-as-focus preference")
+        Container(coordinator, "SessionPersistenceCoordinator", "Swift, @Observable, main actor", "Only path to the store, with the day read and its completeness, the revision counter and the preference read and write")
+        Container(worklogStore, "WorklogStore", "Swift actor, FocusData", "Day fetch of the sessions in an interval joined with their notes, and the overtime-as-focus preference")
         ContainerDb(store, "SwiftData store", "SwiftData, SchemaV4", "Sessions, notes, settings and preferences, on device")
     }
 
@@ -247,13 +260,11 @@ C4Container
     Rel(todayModel, coordinator, "Asks for the day; observes storeRevision")
     Rel(todayModel, core, "Computes the window, aggregates, formats")
     Rel(todayModel, pasteboard, "Writes the worklog text", "NSPasteboard via Pasteboarding")
-    Rel(calendar, todayModel, "Day boundary; day, clock and time-zone notices", "Foundation")
-    Rel(settings, coordinator, "Saves the preference")
+    Rel(calendar, todayModel, "Day boundary and notices of day, clock and time-zone changes", "Foundation")
+    Rel(settings, coordinator, "Reads and saves the preference")
     Rel(coordinator, worklogStore, "Reads the day", "WorklogReading")
-    Rel(coordinator, enrichment, "Writes the preference", "SessionEnrichmentStoring")
-    Rel(todayModel, enrichment, "Reads the preference", "SessionEnrichmentStoring")
-    Rel(worklogStore, store, "Fetches", "ModelContext")
-    Rel(enrichment, store, "Reads and writes", "ModelContext")
+    Rel(coordinator, worklogStore, "Reads and writes the preference", "WorklogPreferenceStoring")
+    Rel(worklogStore, store, "Fetches and saves", "ModelContext")
 ```
 
 ## 6. Runtime view
@@ -271,14 +282,15 @@ sequenceDiagram
     participant Core as Worklog core
     participant Coordinator as SessionPersistenceCoordinator
     participant WorklogStore
-    participant Enrichment as SessionEnrichmentStore
 
     Engineer->>Popover: switches to the Today side
     Popover->>Model: the Today side is showing
     Model->>Core: what is today's window?
     Core-->>Model: start of day, start of next day
-    Model->>Enrichment: is overtime counted as focus time?
-    Enrichment-->>Model: yes (the default when never saved)
+    Model->>Coordinator: is overtime counted as focus time?
+    Coordinator->>WorklogStore: load the preference
+    WorklogStore-->>Coordinator: yes (the default when never saved)
+    Coordinator-->>Model: yes
     Model->>Coordinator: read the day in this window
     Coordinator->>WorklogStore: entries recorded in the window
     alt the read succeeds
@@ -313,18 +325,28 @@ sequenceDiagram
     Model->>Core: what is today's window now?
     Core-->>Model: the window at this moment
     Model->>Coordinator: read the day in this window
-    Coordinator-->>Model: loaded, with incompleteness reasons if any
-    Model->>Core: aggregate, then format as Markdown
-    Core-->>Model: the worklog text
-    Model->>Pasteboard: replace contents with the text
-    alt the pasteboard holds the text
-        Pasteboard-->>Model: accepted
-        Model-->>Popover: copied
-        Popover-->>Engineer: confirmation for two seconds
-    else the write is refused
-        Pasteboard-->>Model: refused
-        Model-->>Popover: copy failed
-        Popover-->>Engineer: copying failed
+    alt the read returns at least one session
+        Coordinator-->>Model: loaded, with incompleteness reasons if any
+        Model->>Core: aggregate, then format as Markdown
+        Core-->>Model: the worklog text
+        Model->>Pasteboard: replace contents with the text
+        alt the pasteboard holds the text
+            Pasteboard-->>Model: accepted
+            Model-->>Popover: copied
+            Popover-->>Engineer: confirmation for two seconds
+        else the write is refused
+            Pasteboard-->>Model: refused
+            Model-->>Popover: copy failed
+            Popover-->>Engineer: copying failed
+        end
+    else the read returns no session
+        Coordinator-->>Model: loaded, empty
+        Model-->>Popover: empty day, nothing written to the pasteboard
+        Popover-->>Engineer: no sessions today, copy unavailable
+    else the read fails
+        Coordinator-->>Model: failed
+        Model-->>Popover: failed, nothing written to the pasteboard
+        Popover-->>Engineer: today's sessions could not be loaded, copy unavailable
     end
 ```
 
@@ -343,7 +365,7 @@ so a downgrade loses access to it — the same property every earlier schema sta
 | Concept | Convention | Where defined |
 |---|---|---|
 | Time | "Now" comes from the `Clock` port; the day from `DayWindow` using the autoupdating current calendar. No `Date()` in the worklog core | `FocusCore/Ports/Clock.swift`; here |
-| Store access | Reads and writes go through `SessionPersistenceCoordinator`. The one exception that already exists — a settings model reading its own preference directly, as `NotificationSoundSettingsModel.refresh()` does — is followed for the overtime-as-focus preference and for nothing else | `CLAUDE.md`; ADR-0002 |
+| Store access | Every write goes through `SessionPersistenceCoordinator`, and so does every read this feature adds — the day and the preference. Three older reads go to a store directly and are left as they are: `NotePromptModel.refresh()`, the focus picker's recent-task names, and `NotificationSoundSettingsModel.refresh()`. This feature adds no fourth | `CLAUDE.md`; ADR-0002 |
 | Failure handling | A read that fails is a distinct state, never an empty day. A write failure is counted by the coordinator and raises the existing notice. No `fatalError` on a recoverable path | ADR-0002; `session-persistence` ADR-0004 |
 | Incompleteness | Derived by the coordinator from the read and its own state, never from banner state | ADR-0002 |
 | Text format | One fixed grammar, independent of language and region, with defined escaping; the view and the clipboard share the formatter's strings | ADR-0006 |
@@ -361,7 +383,7 @@ so a downgrade loses access to it — the same property every earlier schema sta
 | 0001 | Read the day through a dedicated WorklogReading port in FocusData | Accepted | §4 |
 | 0002 | Let the coordinator read the day and judge its completeness | Accepted | §4 |
 | 0003 | Publish a store-revision counter from the coordinator for live refresh | Accepted | §4 |
-| 0004 | Store the overtime-as-focus preference as a SchemaV4 row behind SessionEnrichmentStoring | Accepted | §4 |
+| 0004 | Store the overtime-as-focus preference as a SchemaV4 row behind its own WorklogPreferenceStoring port | Accepted | §4 |
 | 0005 | Keep aggregation and formatting as pure app-layer types | Accepted | §5 |
 | 0006 | Fix the worklog as a locale-independent, escaped Markdown grammar | Accepted | §8 |
 
@@ -429,8 +451,8 @@ Numbers are quoted from spec §6 without change.
 **Accepted debt (acceptable in `v0.5.0`, plan to fix later):**
 - The damaged-row validation is applied by two stores. They share one function; a third reader
   should prompt moving it out of `SessionStore`'s file.
-- `SessionEnrichmentStoring` now carries a preference that has nothing to do with session
-  enrichment. Renaming the port is a mechanical change deferred until it gains another.
+- `WorklogStore` implements both the read port and the preference port. The ports stay separate, so
+  the Today read path cannot write; if the actor grows a third job it should be split.
 - `docs/architecture-map.md` describes a `StatsService` in `FocusCore` that will not exist. The map
   was already stale before this feature; re-running `survey` is the fix.
 
@@ -447,12 +469,12 @@ document leans on them. The last five rows are technical terms introduced by thi
 | Focus portion | A session's actual duration minus its overtime |
 | Focus-time total | The headline duration: the focus portions, plus the overtime total when the overtime-as-focus setting is on |
 | Day attribution | Each session belongs to exactly one local calendar day, the day it was recorded in |
-| Today view | The Today side of the popover's Timer | Today switch |
+| Today view | The Today side of the popover's two-segment switch between Timer and Today |
 | Worklog | The Markdown text the copy action places on the clipboard |
 | Worklog line | One session's line: recording time, focus portion, overtime if any, intent, note |
 | Overtime-as-focus setting | The persisted preference, on by default, that decides whether overtime is in the focus-time total |
 | Worklog entry | `WorklogEntry` — one stored session as the read port returns it: id, recording time, three durations, title, note |
 | Day window | `DayWindow` — the half-open interval from the start of the local day to the start of the next, computed from the clock and the calendar |
 | Incompleteness reason | One of `damagedRecord`, `storeNotDurable`, `unsavedCompletion` — why today's record may be missing a session (ADR-0002) |
-| Store revision | `storeRevision` — the coordinator's observable counter, incremented after each write the Today view can show (ADR-0003) |
+| Store revision | `storeRevision` — the coordinator's observable counter, incremented after each write the Today view can show and after a completed-focus write that failed (ADR-0003) |
 | Worklog core | The pure types `DayWindow`, `WorklogAggregator` and `WorklogFormatter` (ADR-0005) |

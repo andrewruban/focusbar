@@ -66,7 +66,7 @@ The contract:
 - `FocusCore` and both existing ports are unchanged; no existing conformer or test double changes.
 
 **Negative**
-- A third store type shares the container, and the damaged-row rule is now applied in two places
+- A fourth store actor shares the container, and the damaged-row rule is now applied in two places
   (`SessionStore.loadHistory` and `WorklogStore`); both must call the same validation, not copy it.
 - The port does not serve `NotePromptModel.refresh()`, so `session-flow`'s debt R2-F16 stays open
   (SAD §11).

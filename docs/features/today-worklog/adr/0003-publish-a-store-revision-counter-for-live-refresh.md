@@ -17,9 +17,11 @@ ticket: "today-worklog"
 ## Context
 
 Spec AC-04 and AC-08 require a visible Today view to show a newly saved session, note or inherited
-intent within one second, without reopening the popover. Nothing announces those saves today. The
-coordinator's `addObserver` callback fires on engine state transitions — before the record write and
-whether or not it lands — and `attachNote` returns its outcome to its caller only. The popover's
+intent within one second, without reopening the popover. Nothing announces all of those saves today. The
+coordinator's `addObserver` callbacks run after a transition's write has returned — `attach(to:)`
+fans out after `performTransitionWrite(emitting:)` — but they run whether or not that write landed,
+and they do not run for a note, a title or a preference write: `attachNote` returns its outcome to
+its caller only. The popover's
 other models refresh on `PopoverOpenSignal`, that is, only when the popover opens.
 
 ## Decision drivers
@@ -34,7 +36,8 @@ other models refresh on `PopoverOpenSignal`, that is, only when the popover open
 1. **An observable `storeRevision` integer on the coordinator**, incremented after each write the
    Today view can show. The same shape as `PopoverOpenSignal.count`.
 2. **Register the Today model as a coordinator observer** and re-read on every state transition —
-   fires too early for a session and never for a note.
+   covers a saved session, but never a note, an inherited intent or the preference, so a second
+   mechanism would still be needed for those.
 3. **Re-read on a timer** while the Today view is visible, piggybacking on the one-second tick.
 
 ## Decision outcome
