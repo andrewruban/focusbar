@@ -51,8 +51,8 @@ apart — the tools found either export files or are generic time trackers. The 
 sharpest finding was that a single implausible stored value reaches the headline number unchecked —
 an ordinary lid-close during a focus is recorded as hours of overtime (`TimerEngine.reconcile`
 accrues it without a cap) and, with overtime counted as focus time, lands in today's total — so the
-spec keeps overtime visible as its own figure on every line and in the summary, and carries the
-question of guarding the headline as an open question rather than silently trusting it. And R14's own bar — a format that is "stable and
+spec keeps overtime visible as its own figure on every line and in the summary, and records in §8
+the decision not to guard the headline — a decision, with its reason, rather than silent trust. And R14's own bar — a format that is "stable and
 human-readable" — is read here as a worklog the Engineer can paste without editing, which is why
 the format is fixed, independent of the Mac's region settings, and immune to whatever characters a
 task name or note contains.
@@ -97,6 +97,13 @@ an owner decision; any of them can be reopened in `clarify`:
   first; remembering the last side shown would soften that and is the alternative to weigh.
 - Each line shows the focus portion and the overtime as two separate values, so the lines add up to
   the total whichever way the setting is switched (AC-06, AC-15).
+- Every tightening made in `clarify` (2026-12-17) — 17 findings and three of §8's questions — was
+  resolved the same way, by the author taking the recommended reading. The ones that change what
+  the Engineer sees: a store that cannot be opened shows this launch's sessions with a statement
+  that the figures may be incomplete, while a failed read shows an error (AC-12, AC-13); a visible
+  Today view updates by itself when a session or a note is saved and when the day changes (AC-04,
+  AC-05, AC-08); text the Engineer typed is escaped rather than stripped (AC-11); the session list
+  is written in the worklog's fixed format and cannot be selected piecemeal (AC-06, AC-10).
 
 ## 2. Goals
 
@@ -118,8 +125,8 @@ an owner decision; any of them can be reopened in `clarify`:
   change that would also leave every earlier session without it.
 - **No correction of recorded values.** The feature does not edit, delete, cap or re-attribute a
   stored session: a reconciled completion keeps its recording time, and a session whose overtime was
-  inflated by sleep keeps its overtime. Whether the headline should be guarded against such a value
-  is §8's first open question; changing what gets recorded is outside this feature.
+  inflated by sleep keeps its overtime. §8's first entry records why the headline is not guarded
+  against such a value; changing what gets recorded is outside this feature.
 - **No days other than today.** No history browser, no yesterday, no weekly or monthly totals, no
   streaks, no goals. `v0.5.0` is one day's view; a history view is a separate feature.
 - **No export other than the clipboard.** No file is written, nothing is shared or transmitted (N4),
@@ -203,19 +210,31 @@ between two days
 **Then** they see that there are no sessions yet today, with every figure at zero, and the copy
 action is unavailable so that nothing replaces what is already on the clipboard
 
+### AC-03b (US-05) — cross-context, empty and incomplete
+
+**Given** an Engineer with no readable session attributed to today, while today's record is known
+to be incomplete in the sense of AC-13
+**When** they switch to the Today view
+**Then** the view shows the figures at zero together with the statement that today's figures may be
+incomplete, and does not claim that there are no sessions today — the copy action is unavailable,
+as on any day with nothing to copy
+
 ### AC-04 (US-01) — cross-context
 
 **Given** an Engineer looking at the Today view while a focus is running
-**When** that focus completes and is recorded
-**Then** the figures and the session list include it without the popover being closed and reopened —
-and until that moment the running session contributes nothing to any figure
+**When** that focus completes and its record is saved to the store
+**Then** the figures and the session list include it within one second, without the popover being
+closed and reopened — until that moment the running session contributes nothing to any figure, and
+a completed focus whose record could not be saved is not shown as a session: the Today view reports
+only what the store holds, and AC-13 covers what the Engineer is told meanwhile
 
 ### AC-05 (US-01) — domain invariant
 
 **Given** an Engineer whose popover has stayed open across local midnight
-**When** they next see the Today view or use the copy action
-**Then** both describe the day that is current at that moment — yesterday's sessions are never shown
-or copied under today's date
+**When** the day changes
+**Then** a Today view that is visible at that moment switches to the new day by itself within one
+minute, and the copy action always describes the day that is current at the moment it is used —
+yesterday's sessions are never shown or copied under today's date
 
 ### AC-06 (US-02) — happy path
 
@@ -224,23 +243,28 @@ or copied under today's date
 **Then** they see one line per session, oldest first, each showing the time the session was
 recorded, its focus portion (its duration without overtime), its overtime as a separate value when
 there is any, its focus intent and its post-session note — so that an unusually large contribution
-to a total can always be traced to its own line
+to a total can always be traced to its own line. The times and durations are written exactly as the
+copied worklog writes them, whatever language or region the Mac is set to. When the sessions do not
+all fit, the list scrolls while the figures and the copy action stay in view; the view may shorten
+a long line to fit, and the copied worklog always carries the full text
 
 ### AC-07 (US-02) — domain invariant
 
-**Given** an Engineer with a session that has no focus intent and no post-session note
+**Given** an Engineer with a session that has no focus intent and no post-session note — an intent
+or a note made only of blank space counts as missing, and blank space around either is not shown
 **When** they look at its line in the Today view or in the copied worklog
 **Then** the line names the session "Untitled" instead of leaving the task blank, and shows nothing
 at all where a note would be — a session is never dropped from the list or from a count for lacking
-either
+either, nor for being so short that its duration is shown as zero minutes
 
 ### AC-08 (US-02) — cross-context
 
 **Given** an Engineer whose session was recorded earlier today and whose post-session note, or whose
 inherited focus intent, was stored only afterwards
-**When** they next see the Today view or use the copy action
-**Then** the line shows the note and the intent as they stand at that moment — a worklog copied
-earlier is a snapshot and is not changed by it
+**When** the note or the intent is saved
+**Then** a Today view that is visible at that moment shows it on the session's line within one
+second, without switching sides or reopening the popover, and any later view or copy shows the note
+and the intent as they then stand — a worklog copied earlier is a snapshot and is not changed by it
 
 ### AC-09 (US-03) — happy path
 
@@ -248,29 +272,36 @@ earlier is a snapshot and is not changed by it
 **When** they use the copy action in the Today view
 **Then** the clipboard holds the worklog as Markdown text — a heading carrying today's date, the
 same summary figures the Today view shows, and one worklog line per session in the same order — the
-Today view confirms that the copy happened, and copying again with nothing changed yields exactly
-the same text, whatever language or region the Mac is set to
+Today view shows a confirmation for two seconds once the clipboard really holds the text, and says
+instead that copying failed if it does not; copying again with nothing changed yields exactly the
+same text, whatever language or region the Mac is set to
 
 ### AC-10 (US-03) — authorization
 
 **Given** an Engineer using the app in any state
 **When** they have not used the copy action
-**Then** nothing about their sessions leaves the app: session text reaches the clipboard only as the
-direct result of the Engineer's own copy action, and the feature never writes it to a file and never
-transmits it
+**Then** nothing about their sessions leaves the app: the copy action — its button, and a keyboard
+equivalent for that same button if one is offered — is the only way session text reaches the
+clipboard; the text of the session list cannot be selected and copied piecemeal, and the feature
+never writes session text to a file and never transmits it
 
 ### AC-11 (US-07) — domain invariant
 
 **Given** an Engineer whose focus intent or post-session note contains a line break or characters
 that carry meaning in Markdown
 **When** they copy the worklog and paste it where Markdown is rendered
-**Then** that session still occupies exactly one line and its text reads literally — text the
-Engineer typed never becomes a heading, a list item, a table, a code block or a link, and never
-changes how the lines around it are rendered
+**Then** that session still occupies exactly one line and, once rendered, its text reads exactly as
+typed: every line break has become a single space, and characters that would otherwise be read as
+Markdown are escaped, so that text the Engineer typed never becomes a heading, a list item, a table,
+a code block or a link with hidden target, and never changes how the lines around it are rendered.
+A plain web address the Engineer typed stays as typed. The escaping is visible as extra backslashes
+where the worklog is pasted as plain text; that cost is accepted, because Markdown is the format
+this feature promises
 
 ### AC-12 (US-05) — error
 
-**Given** an Engineer whose stored sessions cannot be read at the moment
+**Given** an Engineer whose store is in use but whose attempt to read today's sessions from it
+fails
 **When** they switch to the Today view
 **Then** the view says, in plain language, that today's sessions could not be loaded — it does not
 show zeros as though the day were empty — and the copy action is unavailable, leaving the clipboard
@@ -278,12 +309,16 @@ as it was
 
 ### AC-13 (US-05) — cross-context
 
-**Given** an Engineer whose history is known to be incomplete — some stored sessions were unreadable
-and were skipped, or sessions are not being kept durably during this launch
+**Given** an Engineer whose record of today is known to be incomplete, which means any of three
+things: a stored session recorded today is damaged and was skipped; the store could not be opened at
+launch, so only the sessions of this launch are held and they are not kept durably; or a focus
+completed during this launch and its record could not be saved
 **When** they look at the Today view or copy the worklog
-**Then** the view states that today's figures may be incomplete and the copied worklog carries the
-same statement as a line of its own — and this stays true after the corresponding notice banner has
-been dismissed
+**Then** the view shows the sessions it does hold, states that today's figures may be incomplete,
+and the copied worklog carries the same statement as a line of its own — this stays true after the
+corresponding notice banner has been dismissed and lasts as long as the condition does: a damaged
+session of an earlier day does not raise it, a failed save stops raising it once the record is
+saved, and the day's end clears it
 
 ### AC-14 (US-04) — happy path
 
@@ -291,7 +326,9 @@ been dismissed
 ran into overtime
 **When** they look at the Today view or copy the worklog
 **Then** the focus-time total includes that overtime, the overtime total is still shown as its own
-figure, and the summary says that overtime is included in the focus time
+figure, and the summary says that overtime is included in the focus time — the summary always says
+which way the setting stands, on a day without any overtime as well, so that the worklog's shape
+does not depend on the day's content
 
 ### AC-15 (US-04) — domain invariant
 
@@ -344,11 +381,18 @@ The exact grammar is fixed in `design` and pinned by a snapshot test; this shows
 |---|---|---|
 | Today view ready after switching to it | ≤ 100 ms p95 with 1 500 stored sessions, 50 of them today | in-process benchmark from the switch to figures and list available |
 | Copy action to clipboard filled | ≤ 100 ms p95 on the same data | in-process benchmark |
-| Cost added to opening the popover on the Timer side | ≤ 10 ms p95 on the same data | in-process benchmark of the popover-open path, before and after |
+| Work added to opening the popover on the Timer side | 0 additional reads of stored sessions | test with a counting store double around the popover-open path |
 | Overtime-as-focus setting write | ≤ 50 ms p95 | in-process benchmark, the existing settings-write budget convention |
+| Live update of a visible Today view (AC-04, AC-08) | ≤ 1 s from the save to the view showing it | test with an injected clock |
+| Day change of a visible Today view (AC-05) | ≤ 60 s after local midnight | test with an injected clock |
 | Worklog determinism | 0 differing bytes between two copies of the same sessions under the same setting, across 3 region settings | snapshot test of the formatter on a fixed fixture |
 | Day attribution | 0 misattributed sessions over a fixture covering local midnight, both DST transitions and a time-zone change | unit tests with an injected clock and calendar |
 | Aggregation | 0 discrepancies between each figure, taken before display rounding, and the stored durations over a fixture mixing early-ended, exact and overtime sessions, in both settings; display rounding is governed separately by §8's second question | unit tests |
+
+> **How the latency rows are measured.** Each benchmark runs inside the test suite that the gate
+> (`make test`) runs, on the CI runner, against an on-disk store: one unmeasured warm-up iteration,
+> then p95 over at least 20 iterations. A figure taken on a developer machine is reported as such
+> and does not close the row.
 
 ## 6.1 Security / privacy
 
@@ -397,19 +441,24 @@ or report "not run" in the part report rather than a target met.
 
 ## 8. Open questions
 
-- [ ] Should the focus-time total be guarded against overtime inflated by sleep? A focus left
-  running when the lid closes is recorded with the whole sleep as overtime (`TimerEngine.reconcile`
-  has no cap), and with the overtime-as-focus setting on by default it lands in today's headline.
-  Default now: report stored values unchanged; the session's own line shows its overtime, so the
-  source of an outsized total is visible (AC-06), and turning the setting off removes it from the
-  headline. — owner: Andrii R, due: before `sdd:design`.
-- [ ] How are durations rounded for display, given that every line and every total is shown in whole
-  minutes? Default now: each line value is rounded to a whole minute and each total is the sum of
-  the values shown, so the worklog always adds up, at the cost of a total differing from the exact
-  stored sum by under a minute per session. AC-15's "equals the sum of the focus portions shown on
-  the lines" is written against this default and must be reworded if the answer changes; §6's
-  aggregation row is deliberately stated before rounding so that it holds either way. — owner:
-  Andrii R, due: before `sdd:design`.
+- [x] ~~Should the focus-time total be guarded against overtime inflated by sleep?~~ — **resolved
+  in `clarify` (2026-12-17): no guard.** A focus left running when the lid closes is recorded with
+  the whole sleep as overtime (`TimerEngine.reconcile` has no cap), and with the overtime-as-focus
+  setting on by default it lands in today's headline. The feature reports stored values unchanged
+  (§3, "No correction of recorded values"): the session's own line shows its overtime, so the source
+  of an outsized total is visible (AC-06), and turning the setting off removes it from the headline
+  (AC-15). The cause is on the recording side and stays a named debt for the part report, sized by
+  §7's "Disputed totals". Resolved by the draft's author under the owner's standing instruction to
+  take the recommended option — not an owner decision; reopen it if the headline matters more than
+  the read-only scope.
+- [x] ~~How are durations rounded for display?~~ — **resolved in `clarify` (2026-12-17).** Every
+  duration is shown in whole minutes, rounded to the nearest minute with a half minute rounding up.
+  A line shows its overtime only when the rounded overtime is at least one minute; its focus portion
+  is always shown, as zero minutes if need be. Each total is the sum of the values shown on the
+  lines, so the worklog always adds up (AC-15), at the cost of a total differing from the exact
+  stored sum by at most half a minute per value. The session and pomodoro counts are decided by the
+  exact stored durations, never by rounded ones. §6's aggregation row is stated before rounding and
+  holds either way. Resolved by the draft's author under the same standing instruction.
 - [ ] What is the read path for "today's sessions with their recorded time, intent and note"?
   `SessionStoring.loadHistory()` returns every session without a timestamp, and
   `SessionEnrichmentStoring` can say whether a note was resolved but cannot return its text. Default
@@ -424,6 +473,7 @@ or report "not run" in the part report rather than a target met.
 - [ ] Where is the overtime-as-focus setting stored, and does it need a new schema stage? Default
   now: stored beside the sound-mute preference by the same pattern, as an additive schema stage. —
   owner: Tech Lead, due: before `sdd:data-model`.
-- [ ] Should the copied text be marked so that clipboard-history tools and the shared clipboard
-  between devices skip it? Default now: no special marking — plain text that pastes everywhere,
-  with the exposure named in the user guide. — owner: Andrii R, due: before `sdd:design`.
+- [x] ~~Should the copied text be marked so that clipboard-history tools and the shared clipboard
+  between devices skip it?~~ — **resolved in `clarify` (2026-12-17): no special marking.** The
+  worklog is copied as ordinary plain text that pastes everywhere; the exposure is named in the
+  user guide and in §6.1. Resolved by the draft's author under the same standing instruction.
