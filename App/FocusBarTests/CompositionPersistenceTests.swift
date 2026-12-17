@@ -57,7 +57,7 @@ struct CompositionPersistenceTests {
         ))
 
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: SystemClock())
-        let coordinator = AppComposition.makePersistence(controller: controller, store: store, settingsStore: nil, enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true)
+        let coordinator = AppComposition.makePersistence(controller: controller, store: store, settingsStore: nil, enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: true)
 
         #expect(menuBar.statusItem.button?.attributedTitle.string.contains("Ready") == true, "starts idle before restore runs")
 
@@ -376,7 +376,7 @@ struct CompositionPersistenceTests {
         // BEFORE any `await`.
         let preBuilt = AppComposition.makePersistence(
             controller: controller, store: store, settingsStore: nil,
-            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true
+            enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: true
         )
         let launchRestore = AppComposition.makeLaunchRestoreTask(
             coordinator: preBuilt, sessionStore: store, enrichmentStore: NoOpSessionEnrichmentStoring(),
@@ -412,7 +412,7 @@ struct CompositionPersistenceTests {
         let notificationCenter = NotificationCenter()
         let preBuiltCoordinator = AppComposition.makePersistence(
             controller: controller, store: store, settingsStore: nil,
-            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true
+            enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: true
         )
 
         // Mirrors what `applicationDidFinishLaunching` now does: build + publish the restore task
@@ -560,7 +560,7 @@ struct CompositionPersistenceTests {
         // it [weak self]; discarding the only strong reference deallocates it immediately and
         // silently no-ops every subsequent write, exactly as it would in production if
         // AppDelegate didn't retain it (this is why AppDelegate stores it in a property).
-        let coordinator = AppComposition.makePersistence(controller: controller, store: store, settingsStore: nil, enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true)
+        let coordinator = AppComposition.makePersistence(controller: controller, store: store, settingsStore: nil, enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: true)
         _ = coordinator
 
         controller.start(focusDuration: .seconds(1500), title: nil)
@@ -691,7 +691,7 @@ struct CompositionSettingsWiringTests {
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
         let coordinator = AppComposition.makePersistence(
             controller: controller, store: SessionStore(container: container),
-            settingsStore: settingsStore, enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true
+            settingsStore: settingsStore, enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: true
         )
         // Forces the exact ordering `wirePersistence`'s own structure allows but does not
         // guarantee (review round 10, R10-4): the restore fully completes — the segment is
@@ -1077,7 +1077,7 @@ struct CompositionSettingsWiringTests {
         // by type inference, aliasing, or any other syntactic bypass, because it never reads
         // source at all — only whether the write actually round-trips through one physical file.
         let (controller, _) = AppComposition.makeMenuBar(clock: TestClock())
-        guard let (_, stores, _) = AppComposition.resolveLaunchStores(controller: controller, url: url) else {
+        guard let (_, stores, _) = AppComposition.resolveLaunchStores(controller: controller, clock: SystemClock(), url: url) else {
             Issue.record("resolveLaunchStores must succeed against a writable scratch URL")
             return
         }
@@ -1113,7 +1113,7 @@ struct CompositionSettingsWiringTests {
     /// found): it discards `resolveLaunchStores`' third return value (the coordinator) entirely, so
     /// nothing exercises whether `storeIsDurable: resolved.isDurable` and `settingsStore:
     /// stores.settings` at `resolveLaunchStores`' own `makePersistence(controller:store:settingsStore:
-    /// storeIsDurable:)` call are threaded through correctly, rather than a hardcoded `true`
+    /// worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable:)` call are threaded through correctly, rather than a hardcoded `true`
     /// or a dropped/`nil` settings store — both mutation-proven this round to leave `make test`
     /// green through the OTHER test alone. Both are exactly the F02 class of defect (AC-10/AC-11):
     /// a hardcoded `storeIsDurable: true` means a genuinely degraded launch never warns the
@@ -1139,7 +1139,7 @@ struct CompositionSettingsWiringTests {
         let url = blockingFile.appendingPathComponent("store.sqlite")
 
         let (controller, _) = AppComposition.makeMenuBar(clock: TestClock())
-        let launch = try #require(AppComposition.resolveLaunchStores(controller: controller, url: url))
+        let launch = try #require(AppComposition.resolveLaunchStores(controller: controller, clock: SystemClock(), url: url))
         #expect(!launch.resolved.isDurable, "sanity: this URL must genuinely force the in-memory fallback, or this test proves nothing about the durability half below")
 
         await launch.coordinator.refreshPendingNotice()
@@ -1190,7 +1190,7 @@ struct CompositionSettingsWiringTests {
         let url = dir.appendingPathComponent("store.sqlite")
 
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
-        let launch = try #require(AppComposition.resolveLaunchStores(controller: controller, url: url))
+        let launch = try #require(AppComposition.resolveLaunchStores(controller: controller, clock: SystemClock(), url: url))
         // review round 4, R4-F10: a fake, never `UserDefaults.standard` — otherwise this test writes
         // the boundary keys into the SHIPPED app's own `com.focusbar.app` defaults.
         let boundaryStore = FakeNotePromptBoundaryStoring()

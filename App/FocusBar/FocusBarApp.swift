@@ -50,15 +50,26 @@ enum AppComposition {
     /// `SessionFlowIntegrationTests.enrichmentStoreSharesOnePhysicalContainer` and
     /// `CompositionSettingsWiringTests.launchProductionStoreWiringThreadsDurabilityAndSettingsStoreIntoTheCoordinator`
     /// (each red when its argument is dropped — mutations B1, B2, executed round 8).
+    ///
+    /// `worklogStore` and `clock` (today-worklog T7) are required here for the same reason, and
+    /// with the same limit: the coordinator's own `init` defaults both. A dropped `worklogStore`
+    /// would not be silent on the read side — `readWorklogDay` answers `.failed` without one — but
+    /// a dropped preference save would report success while writing nothing, and a dropped `clock`
+    /// would stamp an unsaved completion from the system clock instead of the engine's.
     @MainActor
     static func makePersistence(
         controller: SessionController,
         store: any SessionStoring,
         settingsStore: (any SettingsStoring)?,
         enrichmentStore: any SessionEnrichmentStoring,
+        worklogStore: any WorklogStoring,
+        clock: any Clock,
         storeIsDurable: Bool
     ) -> SessionPersistenceCoordinator {
-        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore, enrichmentStore: enrichmentStore)
+        let coordinator = SessionPersistenceCoordinator(
+            store: store, settingsStore: settingsStore, enrichmentStore: enrichmentStore,
+            worklogStore: worklogStore, clock: clock
+        )
         coordinator.attach(to: controller)
         if !storeIsDurable { coordinator.markStoreNotDurable() }
         return coordinator
@@ -653,12 +664,18 @@ enum AppComposition {
     /// `CompositionSettingsWiringTests.launchProductionStoreWiringSharesOnePhysicalContainer`
     /// (renamed round 14; this citation itself went stale for one round — R14's own comment still
     /// named the pre-rename `makeStoresSharesOnePhysicalContainer`, review round 15, stage-2).
-    static func makeStores(from resolved: ResolvedStore) -> (session: SessionStore, settings: SettingsStore, enrichment: SessionEnrichmentStore) {
-        (
-            SessionStore(container: resolved.container), SettingsStore(container: resolved.container),
-            SessionEnrichmentStore(container: resolved.container)
+    static func makeStores(from resolved: ResolvedStore) -> LaunchStores {
+        LaunchStores(
+            session: SessionStore(container: resolved.container), settings: SettingsStore(container: resolved.container),
+            enrichment: SessionEnrichmentStore(container: resolved.container),
+            worklog: WorklogStore(container: resolved.container)
         )
     }
+
+    /// The adapters `makeStores(from:)` builds over the one resolved container. A named tuple
+    /// alias rather than a struct so existing call sites that read `.session` / `.settings` /
+    /// `.enrichment` are unchanged by the fourth member (today-worklog T7).
+    typealias LaunchStores = (session: SessionStore, settings: SettingsStore, enrichment: SessionEnrichmentStore, worklog: WorklogStore)
 
     /// Resolves the physical store and builds both storage adapters + the coordinator from it —
     /// the ONE place `applicationDidFinishLaunching` constructs anything store-related, so there is
@@ -715,16 +732,17 @@ enum AppComposition {
     ///    different property.
     @MainActor
     static func resolveLaunchStores(
-        controller: SessionController, url: URL? = nil
+        controller: SessionController, clock: any Clock, url: URL? = nil
     ) -> (
-        resolved: ResolvedStore, stores: (session: SessionStore, settings: SettingsStore, enrichment: SessionEnrichmentStore),
+        resolved: ResolvedStore, stores: LaunchStores,
         coordinator: SessionPersistenceCoordinator
     )? {
         guard let resolved = try? makeStoreContainer(url: url) else { return nil }
         let stores = makeStores(from: resolved)
         let coordinator = makePersistence(
             controller: controller, store: stores.session, settingsStore: stores.settings,
-            enrichmentStore: stores.enrichment, storeIsDurable: resolved.isDurable
+            enrichmentStore: stores.enrichment, worklogStore: stores.worklog, clock: clock,
+            storeIsDurable: resolved.isDurable
         )
         return (resolved, stores, coordinator)
     }
@@ -847,7 +865,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let (controller, menuBar) = AppComposition.makeMenuBar(clock: SystemClock())
+        // One clock for the engine and for the coordinator's unsaved-completion stamp.
+        let clock = SystemClock()
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
         self.controller = controller
         self.menuBar = menuBar
 
@@ -869,7 +889,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // physical file; a sibling test in the same suite proves it threads `storeIsDurable`/
         // `settingsStore` into the coordinator it returns too (review round 15). See that
         // function's own doc for the three residuals this still doesn't cover.
-        guard let (_, stores, coordinator) = AppComposition.resolveLaunchStores(controller: controller) else { return }
+        guard let (_, stores, coordinator) = AppComposition.resolveLaunchStores(controller: controller, clock: clock) else { return }
         // T14: `wirePersistence` is now `async` (the settings load must complete before
         // `SettingsController` exists), so the rest of launch wiring runs inside a Task — the menu
         // bar above is already up, and this still lands before the Engineer can plausibly act (the

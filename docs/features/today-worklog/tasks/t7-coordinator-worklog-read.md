@@ -7,7 +7,7 @@ acs: ["AC-12", "AC-13", "AC-16"]
 files_hint: ["App/FocusBar/Session/SessionPersistenceCoordinator.swift", "App/FocusBar/FocusBarApp.swift", "App/FocusBarTests/SessionPersistenceWorklogReadTests.swift", "App/FocusBarTests/SessionPersistenceWorklogPreferenceTests.swift", "App/FocusBarTests/Support/"]
 owner: "Andrii R"
 estimate: "L"
-status: "todo"
+status: "done"
 ---
 
 # T7 — Give the coordinator the day read, its completeness judgement and the preference read and write
