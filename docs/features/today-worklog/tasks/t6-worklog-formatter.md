@@ -7,7 +7,7 @@ acs: ["AC-06", "AC-09", "AC-11", "AC-13", "AC-14"]
 files_hint: ["App/FocusBar/Today/WorklogFormatter.swift", "App/FocusBarTests/WorklogFormatterTests.swift", "App/FocusBarTests/WorklogEscapingTests.swift"]
 owner: "Andrii R"
 estimate: "M"
-status: "todo"
+status: "done"
 ---
 
 # T6 — Add WorklogFormatter with the fixed Markdown grammar and escaping
