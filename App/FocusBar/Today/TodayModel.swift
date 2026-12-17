@@ -179,7 +179,8 @@ final class TodayModel {
     }
 
     /// One read of today. The window is computed here, from the clock and the calendar as they
-    /// are now, and is used for this read only (see `DayWindow`'s doc).
+    /// are now, and is never reused for a later read. It is returned with the result so that
+    /// `reloadAndWaitForBoundary()` can sleep to its end (see `DayWindow`'s doc).
     ///
     /// A preference that could not be read fails the whole read, like an unreadable day (spec
     /// AC-12): without it the focus total cannot be stated either way, and a guess would be shown

@@ -102,7 +102,8 @@ are corrected here rather than edited in place:
   shows, and until a read or a save has succeeded once (`WorklogSettingsModel.isKnown`) the toggle
   is disabled, because the value shown before the first successful read is only a placeholder. Answering the default made a stored "off" silently read as "on", with the total shown and
   copied as fact. Pinned by `SessionPersistenceWorklogPreferenceTests`, `TodayModelLoadTests`
-  (`failedPreferenceReadIsFailed`) and `WorklogSettingsTests` (`failedRefreshKeepsTheShownValue`).
+  (`failedPreferenceReadIsFailed`) and `WorklogSettingsTests` (`failedRefreshKeepsTheShownValue`,
+  `toggleIsDisabledUntilTheValueIsKnown`, `saveMakesTheValueKnown`).
 
 ## Links
 

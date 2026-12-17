@@ -114,7 +114,7 @@ what `WorklogEscapingTests` and the snapshot fixture pin.
   web address stays as typed" is met for the rendered text; spec AC-11 was reworded accordingly.
 - **What counts as a plain address** gained three exclusions besides `` \ ` * [ ] < > ``: a control
   character, white space (which word-splitting already rules out), and anything shaped like a character reference (`&copy;`, `&#42;`, `&#x2A;`), which a
-  renderer decodes even inside a link. A token with either is escaped like any other text.
+  renderer decodes even inside a link. A token with any of them is escaped like any other text.
 - **Trailing sentence punctuation** — a run of `. , ; : ! ?` at the end of the token — is written
   after the closing bracket, so "see https://a.test/x." links to the address.
 

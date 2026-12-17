@@ -129,7 +129,9 @@ import FocusData
 
     @Test("folding white space works on scalars: a run is one space whatever precedes it, and a mark after a space is kept")
     func singleLineFoldsPerScalar() {
-        #expect(Array(WorklogFormatter.singleLine("a\u{0600}\t\n b").unicodeScalars) == Array("a\u{0600} b".unicodeScalars))
+        // The space directly after U+0600 is the one Unicode joins to it; the tab and space that
+        // follow are an ordinary run. Folding by `Character` left two spaces here.
+        #expect(Array(WorklogFormatter.singleLine("a\u{0600} \t b").unicodeScalars) == Array("a\u{0600} b".unicodeScalars))
         #expect(Array(WorklogFormatter.singleLine("a \u{301}b").unicodeScalars) == Array("a \u{301}b".unicodeScalars))
         #expect(Array(WorklogFormatter.singleLine("a\r\n\u{0600} b").unicodeScalars) == Array("a \u{0600} b".unicodeScalars))
     }
