@@ -16,7 +16,8 @@
 #          scripts/reports/collect-evidence.sh; that script runs its own tests by hand and never
 #          downloads it.) Both jobs fail a run whose test host crashed and was restarted
 #          (`scripts/check-test-run.sh`, review round 18, R18-G1), which xcodebuild alone can
-#          report as passed — never yet run on this runner's Xcode (see the script's header).
+#          report as passed. On this runner it has only seen a clean run (see the script's
+#          header).
 #          Code signing is disabled in project.yml, so no certificates are needed.
 #
 # Both jobs run on `macos-26`, whose default Xcode is the 26.x line the app is developed with.
