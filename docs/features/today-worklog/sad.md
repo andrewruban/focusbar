@@ -353,3 +353,106 @@ so a downgrade loses access to it — the same property every earlier schema sta
 | Internationalisation | Interface strings are English, as in the rest of the app. Worklog text is not localised by design | ADR-0006 |
 | Accessibility | Standard SwiftUI controls with their default labels; the copy confirmation and the two statements are text, not colour alone | here |
 | Testing | Pure core in unit tests with an injected clock and calendar; `TodayModel` against a coordinator over doubles and a `Pasteboarding` double; no new test counts AppKit controls in a hosted tree | SAD §2 Conventions |
+
+## 9. Architecture decisions
+
+| # | Title | Status | Section |
+|---|---|---|---|
+| 0001 | Read the day through a dedicated WorklogReading port in FocusData | Accepted | §4 |
+| 0002 | Let the coordinator read the day and judge its completeness | Accepted | §4 |
+| 0003 | Publish a store-revision counter from the coordinator for live refresh | Accepted | §4 |
+| 0004 | Store the overtime-as-focus preference as a SchemaV4 row behind SessionEnrichmentStoring | Accepted | §4 |
+| 0005 | Keep aggregation and formatting as pure app-layer types | Accepted | §5 |
+| 0006 | Fix the worklog as a locale-independent, escaped Markdown grammar | Accepted | §8 |
+
+ADR files live under `docs/features/today-worklog/adr/NNNN-<title>.md`.
+
+Decided inline, below the ADR gate: the target surface and UI architecture (§4 — no live
+alternative); `Pasteboarding` as an app-layer protocol over `NSPasteboard` (the precedent is
+`session-flow` ADR-0003); the popover resetting to the Timer side on every open (spec AC-17 fixes the
+behaviour); `session-flow`'s debt R2-F16 staying open (§11).
+
+## 10. Quality requirements
+
+Numbers are quoted from spec §6 without change.
+
+**QG-1. Truthful figures**
+- **When:** the day holds a mix of early-ended, exact and overtime sessions, under either value of
+  the overtime-as-focus setting; sessions fall on both sides of local midnight, of both DST
+  transitions and of a time-zone change; and the record is incomplete in each of the three ways
+  ADR-0002 names.
+- **Then:** 0 discrepancies between each figure, taken before display rounding, and the stored
+  durations; 0 misattributed sessions; and the incompleteness statement is present in the view and
+  in the worklog for each of the three reasons, and absent when none applies.
+- **How verify:** unit tests of `WorklogAggregator` and `DayWindow` with an injected clock and
+  calendar over fixed fixtures; `SessionPersistenceCoordinator` tests driving `readWorklogDay` with
+  a store double for each reason and for a failed read; a `FocusData` test of
+  `WorklogStore` against an on-disk container holding a damaged row inside and outside the interval.
+
+**QG-2. A stable worklog**
+- **When:** the same sessions are formatted twice under the same setting, under 3 region settings,
+  with intents and notes containing line breaks and each of the escaped characters.
+- **Then:** 0 differing bytes between the two copies and across the 3 region settings; every
+  session occupies exactly one line.
+- **How verify:** a snapshot test of `WorklogFormatter` on a fixed fixture, run under three
+  locales; a table-driven test of the escaping function, one case per escaped character and per
+  web-address rule in ADR-0006.
+
+**QG-3. No cost to the timer**
+- **When:** the store holds 1 500 sessions, 50 of them today.
+- **Then:** the Today view is ready ≤ 100 ms p95 after switching to it; the copy action fills the
+  clipboard ≤ 100 ms p95; opening the popover on the Timer side makes 0 additional reads of stored
+  sessions; the overtime-as-focus setting write completes ≤ 50 ms p95; a visible Today view shows a
+  save ≤ 1 s after it and changes day ≤ 60 s after local midnight.
+- **How verify:** in-process benchmarks inside the test suite the gate runs, on the CI runner,
+  against an on-disk store — one unmeasured warm-up iteration, then p95 over at least 20 (spec §6's
+  measurement note); a counting double around the popover-open path for the zero-reads row; an
+  injected clock and sleeper for the two refresh rows.
+
+## 11. Risks and technical debt
+
+| Risk / debt | Severity | Mitigation | Owner |
+|---|---|---|---|
+| Overtime inflated by sleep reaches the headline total: a focus left running when the lid closes is recorded with the whole sleep as overtime (`TimerEngine.reconcile` accrues it without a cap), and the setting counts it by default | Medium | Not corrected here (spec §3, §8). Each line shows its own overtime, so the source is visible; turning the setting off removes it from the total. The cause is on the recording side and needs its own feature | Andrii R |
+| A reconciled completion carries the time it was recorded, not the time the focus ended, and can land in the next day | Low | Accepted by the owner in the interview (spec §1). Named in the user guide | Andrii R |
+| A completed focus whose record failed to save is remembered only in memory. After a relaunch the day reads as complete although a session is missing | Medium | The durable `writeFailure` notice still tells the Engineer a write failed. Persisting the fact would be a second schema change; not taken | Andrii R |
+| The first in-place migration to `SchemaV4` runs on the Engineer's real store | Medium | Additive lightweight stage, the shape that shipped twice. A migration test opens a `SchemaV3` on-disk store with the `SchemaV4` plan and checks that every earlier row survives. Staged by `data-model` | Tech Lead |
+| The popover's height is computed from the hosted view's fitting size (`MenuBarController.popoverContentHeight`). Switching sides changes the content's height while the popover is open; whether it resizes cleanly is unknown | Medium | Give the session list a fixed maximum height so the Today side has a bounded size. Verify by running the app — a test cannot show it | Tech Lead |
+| Hosted-view tests that count AppKit controls broke on macOS 27 (the reason `HostedToggleBridging` exists). A new settings toggle raises the checkbox count those tests expect, and a segmented switch is a control whose bridging is unverified on any host | Medium | New UI is tested through its models. The existing settings tests' expected counts are updated through `HostedToggleBridging`, not with literals. The new toggle inherits `settings-presets`' open debt: on a host that does not bridge checkboxes, nothing proves the rendered toggle reflects its binding | Tech Lead |
+| `session-flow`'s debt R2-F16 stays open: `NotePromptModel.refresh()` still loads the whole history and asks about each session on every popover open | Low | `WorklogReading` answers a different question and does not close it (ADR-0001). The feature adds no read to that path, which the zero-reads row in §10 pins. Carried forward | Andrii R |
+| `storeRevision` depends on every relevant write path remembering to increment it; a missed one is a silently stale view | Low | One test per increment site (ADR-0003) | Tech Lead |
+| The clipboard is a new egress: clipboard-history tools and a clipboard shared between devices can read the worklog | Low | Explicit action only; no marking (spec §8, resolved). Named in the user guide | Andrii R |
+| All four KPIs rest on a 14-day dogfood window, and the equivalent window for `v0.4.0` was never run | Medium | The part report states "not run" rather than a met target if the window does not happen (spec §7) | Andrii R |
+| The worklog grammar is fixed, but recording a start time later would change the session line | Low | Stated in ADR-0006. A format change would be deliberate and visible in the snapshot test | Andrii R |
+| Open architectural decision: whether the day fetch needs an index on the recording time to meet the ≤ 100 ms row at 1 500 sessions | Open question | Resolve before `sdd:data-model` completes; default is no index, decided by measuring the fetch on an on-disk store of that size | Tech Lead |
+
+**Accepted debt (acceptable in `v0.5.0`, plan to fix later):**
+- The damaged-row validation is applied by two stores. They share one function; a third reader
+  should prompt moving it out of `SessionStore`'s file.
+- `SessionEnrichmentStoring` now carries a preference that has nothing to do with session
+  enrichment. Renaming the port is a mechanical change deferred until it gains another.
+- `docs/architecture-map.md` describes a `StatsService` in `FocusCore` that will not exist. The map
+  was already stale before this feature; re-running `survey` is the fix.
+
+## 12. Glossary
+
+Domain terms are canonical in [`CONTEXT.md`](./CONTEXT.md); they are repeated here only where this
+document leans on them. The last five rows are technical terms introduced by this design.
+
+| Term | Meaning |
+|---|---|
+| Engineer | The single local user of FocusBar |
+| Session | One completed-session record attributed to today |
+| Pomodoro | A completed focus that ran at least its planned duration |
+| Focus portion | A session's actual duration minus its overtime |
+| Focus-time total | The headline duration: the focus portions, plus the overtime total when the overtime-as-focus setting is on |
+| Day attribution | Each session belongs to exactly one local calendar day, the day it was recorded in |
+| Today view | The Today side of the popover's Timer | Today switch |
+| Worklog | The Markdown text the copy action places on the clipboard |
+| Worklog line | One session's line: recording time, focus portion, overtime if any, intent, note |
+| Overtime-as-focus setting | The persisted preference, on by default, that decides whether overtime is in the focus-time total |
+| Worklog entry | `WorklogEntry` — one stored session as the read port returns it: id, recording time, three durations, title, note |
+| Day window | `DayWindow` — the half-open interval from the start of the local day to the start of the next, computed from the clock and the calendar |
+| Incompleteness reason | One of `damagedRecord`, `storeNotDurable`, `unsavedCompletion` — why today's record may be missing a session (ADR-0002) |
+| Store revision | `storeRevision` — the coordinator's observable counter, incremented after each write the Today view can show (ADR-0003) |
+| Worklog core | The pure types `DayWindow`, `WorklogAggregator` and `WorklogFormatter` (ADR-0005) |
