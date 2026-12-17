@@ -43,21 +43,27 @@ enum WorklogFormatter {
     /// Folds every run of white space — line breaks, tabs, non-breaking and Unicode separators
     /// included — into one space, so the text occupies one line. No escaping: this is what the
     /// view shows, as plain text.
+    ///
+    /// Works on Unicode scalars, like everything else here that decides what a character is.
+    /// Unicode joins some characters to their neighbours into one `Character` — a "prepend"
+    /// character such as U+0600 takes the space after it, a space takes a combining mark after it —
+    /// and a `Character` is judged by its first scalar only. Folding by `Character` therefore left
+    /// the first kind of space unfolded and dropped the mark of the second
+    /// (review round 2 of 2026-12-17; `WorklogEscapingTests.singleLineFoldsPerScalar`).
     static func singleLine(_ text: String) -> String {
-        var result = ""
-        result.reserveCapacity(text.count)
+        var result = String.UnicodeScalarView()
         var pendingSpace = false
-        for character in text {
-            if character.isWhitespace || character.isNewline {
+        for scalar in text.unicodeScalars {
+            if scalar.properties.isWhitespace {
                 pendingSpace = true
             } else {
                 if pendingSpace { result.append(" ") }
                 pendingSpace = false
-                result.append(character)
+                result.append(scalar)
             }
         }
         if pendingSpace { result.append(" ") }
-        return result
+        return String(result)
     }
 
     // MARK: Markdown
@@ -75,11 +81,17 @@ enum WorklogFormatter {
     /// `singleLine`, then each of the ten characters is preceded by a backslash so the text
     /// renders exactly as typed (spec AC-11). A plain web address is written as a link instead —
     /// see `autolink(_:)`.
+    ///
+    /// The text is split into words at the single spaces `singleLine` left, scalar by scalar — so
+    /// a word, and with it an address, can never contain white space.
     static func escape(_ text: String) -> String {
-        singleLine(text)
-            .split(separator: " ", omittingEmptySubsequences: false)
-            .map { token in autolink(token) ?? escapedText(token) }
-            .joined(separator: " ")
+        var escaped = String.UnicodeScalarView()
+        let words = Array(singleLine(text).unicodeScalars).split(separator: " ", omittingEmptySubsequences: false)
+        for (index, word) in words.enumerated() {
+            if index > 0 { escaped.append(" ") }
+            escaped.append(contentsOf: autolink(word) ?? escapedText(word))
+        }
+        return String(escaped)
     }
 
     /// Walks Unicode scalars, not `Character`s. Swift joins `*` with a following variation
@@ -87,46 +99,45 @@ enum WorklogFormatter {
     /// per-`Character` check let the keycap emoji `*️⃣` and `*` + an invisible joiner through
     /// unescaped — and a Markdown renderer reads the scalar, not Swift's grouping (review of
     /// 2026-12-17; `WorklogEscapingTests.escapesPerScalar`).
-    private static func escapedText(_ token: Substring) -> String {
-        var escaped = String.UnicodeScalarView()
-        for scalar in token.unicodeScalars {
+    private static func escapedText(_ word: ArraySlice<Unicode.Scalar>) -> [Unicode.Scalar] {
+        var escaped: [Unicode.Scalar] = []
+        escaped.reserveCapacity(word.count)
+        for scalar in word {
             if escapedScalars.contains(scalar) { escaped.append("\\") }
             escaped.append(scalar)
         }
-        return String(escaped)
+        return escaped
     }
 
-    /// `<address>` for a token that is a plain web address, `nil` for anything else.
+    /// `<address>` for a word that is a plain web address, `nil` for anything else.
     ///
     /// The angle-bracket form is used rather than the bare address because only it reads as typed
-    /// in every CommonMark renderer: inside it nothing is parsed, so the underscores, tildes and
+    /// in every CommonMark renderer: inside it no emphasis and no backslash is read, so the underscores, tildes and
     /// ampersands of an address need no backslash (which would corrupt the address wherever the
     /// text is pasted as plain text) and cannot become emphasis — a bare
     /// `…/blob/main/__init__.py` renders "init" in bold where bare addresses are not linked. The
     /// link's target is its visible text, so it cannot hide where it leads.
-    private static func autolink(_ token: Substring) -> String? {
-        let scalars = Array(token.unicodeScalars)
+    private static func autolink(_ word: ArraySlice<Unicode.Scalar>) -> [Unicode.Scalar]? {
+        let scalars = Array(word)
         guard isPlainWebAddress(scalars) else { return nil }
         var end = scalars.count
         while end > 0, trailingPunctuation.contains(scalars[end - 1]) { end -= 1 }
-        var link = String.UnicodeScalarView()
-        link.append("<")
-        link.append(contentsOf: scalars[..<end])
-        link.append(">")
-        link.append(contentsOf: scalars[end...])
-        return String(link)
+        return ["<"] + scalars[..<end] + [">"] + scalars[end...]
     }
 
     /// Starts with `http://` or `https://`, and holds nothing that would end the link early, be
     /// interpreted inside it, or make it not a link at all: none of `addressBreakers`, no control
-    /// character, and nothing shaped like a character reference (`&copy;`, `&#42;`) — a renderer
-    /// decodes those even inside a link, so the text would not read as typed.
+    /// character, no white space, and nothing shaped like a character reference (`&copy;`,
+    /// `&#42;`) — a renderer decodes those even inside a link, so the text would not read as typed.
+    /// `escape` never hands this a word with white space in it; the check is here so that the
+    /// rule "no space inside the brackets" does not rest on how the caller split the text.
     private static func isPlainWebAddress(_ scalars: [Unicode.Scalar]) -> Bool {
         guard scalars.starts(with: "http://".unicodeScalars) || scalars.starts(with: "https://".unicodeScalars) else {
             return false
         }
         for (index, scalar) in scalars.enumerated() {
             if addressBreakers.contains(scalar) || scalar.properties.generalCategory == .control { return false }
+            if scalar.properties.isWhitespace { return false }
             if scalar == "&", startsCharacterReference(scalars[(index + 1)...]) { return false }
         }
         return true

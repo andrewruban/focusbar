@@ -6,10 +6,11 @@ import Foundation
 /// The interval comes from the calendar, never from adding 24 hours: a daylight-saving day is 23
 /// or 25 hours long, and a changed time zone moves both edges
 /// (`DayWindowTests` covers both transition days and two zones for one instant). Callers build a
-/// fresh window for every read and every copy and keep it only for that one read. A read is
-/// asynchronous, so local midnight can pass while it runs; `TodayModel`'s boundary wait therefore
-/// sleeps until the end of the window the read used, and re-reads at once if that has already
-/// passed (`TodayModelRefreshTests.readSpanningMidnightIsRepeatedForTheNewDay`).
+/// fresh window for every read and every copy; no window is reused for a later read. A read is
+/// asynchronous, so local midnight can pass while it runs. `TodayModel`'s boundary wait therefore
+/// keeps the window a read used for one purpose only — to sleep until that window's end, or to
+/// re-read at once if the end has already passed
+/// (`TodayModelRefreshTests.readSpanningMidnightIsRepeatedForTheNewDay`).
 struct DayWindow: Equatable, Sendable {
     /// Start of the local day containing the instant. Inclusive.
     let start: Date

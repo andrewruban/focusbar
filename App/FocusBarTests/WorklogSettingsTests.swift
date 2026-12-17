@@ -110,6 +110,43 @@ struct WorklogSettingsTests {
         #expect(model.overtimeCountsAsFocus == false, "a failed read must not flip the toggle to the default")
     }
 
+    /// Review round 2: `failedRefreshKeepsTheShownValue` covers a model that already knows the
+    /// value. Before the first successful read there is no shown value to keep — only the
+    /// placeholder `true` — so the toggle must not be offered as if it were the stored choice.
+    @Test("until the stored value has been read the toggle is disabled; a failed first read leaves it disabled, a later successful one enables it")
+    func toggleIsDisabledUntilTheValueIsKnown() async {
+        let worklog = ScriptedWorklogStore()
+        worklog.preference = false
+        let model = WorklogSettingsModel(coordinator: scriptedCoordinator(worklog))
+        let section = WorklogSectionView(model: model)
+        #expect(model.isKnown == false)
+        #expect(section.isToggleDisabled)
+
+        worklog.loadError = WorklogTestFailure()
+        await model.refresh()
+        #expect(model.isKnown == false, "a failed read is not knowledge of the stored value")
+        #expect(section.isToggleDisabled)
+
+        worklog.loadError = nil
+        await model.refresh()
+        #expect(model.isKnown)
+        #expect(model.overtimeCountsAsFocus == false)
+        #expect(section.isToggleDisabled == false)
+    }
+
+    @Test("a successful save makes the value known; a failed one does not")
+    func saveMakesTheValueKnown() async {
+        let failing = ScriptedWorklogStore()
+        failing.saveError = WorklogTestFailure()
+        let unsaved = WorklogSettingsModel(coordinator: scriptedCoordinator(failing))
+        await unsaved.setOvertimeCountsAsFocus(false)
+        #expect(unsaved.isKnown == false)
+
+        let saved = WorklogSettingsModel(coordinator: scriptedCoordinator())
+        await saved.setOvertimeCountsAsFocus(false)
+        #expect(saved.isKnown)
+    }
+
     @Test("on a non-durable store the model keeps the old value and nothing is written (AC-16)")
     func nonDurableStoreKeepsTheOldValue() async {
         let worklog = ScriptedWorklogStore()

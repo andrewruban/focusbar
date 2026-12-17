@@ -14,8 +14,14 @@ struct WorklogSectionView: View {
             Text(Self.heading)
                 .font(.subheadline)
             Toggle(Self.overtimeToggleLabel, isOn: overtimeBinding)
+                .disabled(isToggleDisabled)
         }
     }
+
+    /// The toggle is unavailable until the stored value has been read (`WorklogSettingsModel.isKnown`).
+    /// A property so a test can read what `body` passes to `.disabled`: the hosted checkbox is not
+    /// reachable from a test on this host.
+    var isToggleDisabled: Bool { !model.isKnown }
 
     /// Not `private`, so a test can drive the binding the toggle is given: on this host a hosted
     /// checkbox `Toggle` is not an `NSButton` (see `HostedToggleBridging`), so the control itself

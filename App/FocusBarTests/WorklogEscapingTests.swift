@@ -104,6 +104,36 @@ import FocusData
         #expect(!escaped.hasPrefix("<"))
     }
 
+    /// Review round 2. Unicode joins a "prepend" character (U+0600 here) with the space after it
+    /// into one `Character`, whose first scalar is not white space. Folding and splitting by
+    /// `Character` therefore left that space inside the token — inside the angle brackets, where a
+    /// space makes the link not a link, so the brackets showed and the text after it was parsed.
+    @Test("a space joined to the character before it still ends the address and still separates words")
+    func spaceJoinedToAPrependCharacter() {
+        let escaped = WorklogFormatter.escape("https://a.test/x\u{0600} _y_ ~~z~~")
+        let expected = "<https://a.test/x\u{0600}> \\_y\\_ \\~\\~z\\~\\~"
+        #expect(Array(escaped.unicodeScalars) == Array(expected.unicodeScalars))
+    }
+
+    @Test("no white-space scalar ever lies between the angle brackets of an address", arguments: [
+        "https://a.test/x\u{0600} y", "https://a.test/x\u{0600}\ty", "https://a.test/x\u{0600}\u{00A0}y",
+        "https://a.test/x\u{0600}\u{2028}y", "https://a.test/x\u{110BD} y",
+    ])
+    func noWhiteSpaceInsideAnAddress(input: String) throws {
+        let scalars = Array(WorklogFormatter.escape(input).unicodeScalars)
+        let open = try #require(scalars.firstIndex(of: "<"))
+        let close = try #require(scalars.firstIndex(of: ">"))
+        #expect(!scalars[open...close].contains { $0.properties.isWhitespace })
+        #expect(scalars.filter { $0.properties.isWhitespace } == [" "], "every white-space run is one plain space")
+    }
+
+    @Test("folding white space works on scalars: a run is one space whatever precedes it, and a mark after a space is kept")
+    func singleLineFoldsPerScalar() {
+        #expect(Array(WorklogFormatter.singleLine("a\u{0600}\t\n b").unicodeScalars) == Array("a\u{0600} b".unicodeScalars))
+        #expect(Array(WorklogFormatter.singleLine("a \u{301}b").unicodeScalars) == Array("a \u{301}b".unicodeScalars))
+        #expect(Array(WorklogFormatter.singleLine("a\r\n\u{0600} b").unicodeScalars) == Array("a \u{0600} b".unicodeScalars))
+    }
+
     @Test("an ampersand that is not a character reference does not disqualify the address")
     func bareAmpersandIsFine() {
         #expect(WorklogFormatter.escape("https://x.test/a?b=1&c=2;d") == "<https://x.test/a?b=1&c=2;d>")

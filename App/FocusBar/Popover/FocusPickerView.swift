@@ -122,10 +122,13 @@ final class FocusPickerModel {
     /// took an `onStart` argument, and a button passing `{ d, _ in onStart(d, nil) }` instead of
     /// `onStart` passed the full bundle (mutation CPv) — those buttons do not bridge to a clickable
     /// `NSButton` headlessly (measured, round 9: the idle popover renders none), so no test can
-    /// press them. Captured once here, the only place a title can be dropped is this model or
-    /// `FocusPickerView.init`'s one construction of it, and both are reachable without a click:
-    /// `FocusPickerTests` drives the model, and `PopoverViewTests.popoverStartActionCarriesTheTitle`
-    /// drives the model the view built.
+    /// press them. Captured once here, the only place a title can be dropped is this model or one
+    /// of the two places that construct it — `FocusPickerView.init`, and (today-worklog)
+    /// `PopoverView.focusPicker`, which builds the draft `PopoverSideModel` keeps, the one the
+    /// production popover shows. All are reachable without a click: `FocusPickerTests` drives the
+    /// model, `PopoverViewTests.popoverStartActionCarriesTheTitle` drives the model the view built,
+    /// and `PopoverTimerDraftTests` (`validCommitDiscardsTheDraft`,
+    /// `quickPickThroughTheDraftCarriesTheTitle`) drives the draft through both start paths.
     private let onStart: (Duration, String?) -> Void
 
     init(onStart: @escaping (Duration, String?) -> Void) {
@@ -186,8 +189,8 @@ struct FocusPickerView: View {
     /// Not defaulted, so a construction that forgets it does not compile.
     let namesReloadID: Int
 
-    /// Not `private` (review round 9, R9-F9): a test reads the model this initializer built and
-    /// drives a start through it, which is the only headless route through the view's own wiring
+    /// Not `private` (review round 9, R9-F9): a test reads the model this view holds — built by
+    /// `init`, or adopted from `PopoverSideModel.timerDraft(orMake:)` — and drives a start through it, which is the only headless route through the view's own wiring
     /// — its buttons cannot be clicked (see `FocusPickerModel.onStart`). Read outside an installed
     /// view, `@State` returns its initial value, which is this reference.
     @State var model: FocusPickerModel

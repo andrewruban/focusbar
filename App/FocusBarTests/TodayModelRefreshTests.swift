@@ -146,10 +146,13 @@ struct TodayModelRefreshTests {
         #expect(rig.coordinator.pendingNotice == nil)
         #expect(rig.model.state.loadedDay?.isIncomplete == true, "dismissing the banner removed the statement")
 
-        let reads = rig.scripted.readCalls
+        // The further reload must be seen to have been APPLIED before the statement is checked: the
+        // stored day is changed first, so "reloaded and still incomplete" cannot be confused with
+        // "not reloaded yet" (review round 2).
+        rig.scripted.dayRead = WorklogDayRead(entries: WorklogFixtures.mixedDay, damagedCount: 0)
         await bumpRevision(rig)
-        try #require(await eventually { rig.scripted.readCalls > reads }, "sanity: a further reload happened")
-        await rig.settle()
+        try #require(await eventually { rig.model.state.loadedDay?.lines.count == WorklogFixtures.mixedDay.count },
+                     "sanity: the further reload was applied; state = \(rig.model.state)")
         #expect(rig.model.state.loadedDay?.isIncomplete == true, "a reload after the dismissal lost the statement")
     }
 

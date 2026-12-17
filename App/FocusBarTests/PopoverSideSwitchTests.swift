@@ -749,6 +749,38 @@ struct PopoverTimerDraftTests {
         #expect(next.customMinutes.isEmpty)
     }
 
+    /// The production popover always has a side model, so the model the picker shows is the one
+    /// `PopoverView.focusPicker` builds for `PopoverSideModel.timerDraft(orMake:)` — a second
+    /// construction site beside `FocusPickerView.init`. A quick pick through it must carry the
+    /// title too (review round 2).
+    @Test("a quick pick through the draft model starts the focus with the typed title")
+    func quickPickThroughTheDraftCarriesTheTitle() throws {
+        let rig = try TodayModelRig(.scripted)
+        let sides = PopoverSideModel(today: rig.model)
+        let view = PopoverView(controller: rig.controller, sides: sides)
+        let model = view.focusPicker.model
+        model.title = "review"
+
+        model.startQuickPick(.seconds(15 * 60))
+
+        #expect(rig.controller.state == .focus(remaining: .seconds(15 * 60)))
+        #expect(rig.controller.displayedIntent == "review")
+        rig.controller.cancel()
+        #expect(view.focusPicker.model !== model, "the started draft is discarded")
+    }
+
+    @Test("the side model does not keep itself alive through its draft")
+    func draftDoesNotRetainTheSideModel() throws {
+        let rig = try TodayModelRig(.scripted)
+        weak var weakSides: PopoverSideModel?
+        do {
+            let sides = PopoverSideModel(today: rig.model)
+            weakSides = sides
+            _ = PopoverView(controller: rig.controller, sides: sides).focusPicker.model
+        }
+        #expect(weakSides == nil, "PopoverSideModel -> draft -> start closure -> PopoverSideModel is a cycle")
+    }
+
     @Test("an invalid commit leaves the timer idle and keeps the draft, its text and its error message")
     func invalidCommitKeepsTheDraft() throws {
         let rig = try TodayModelRig(.scripted)

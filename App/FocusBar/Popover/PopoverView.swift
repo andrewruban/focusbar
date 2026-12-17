@@ -124,7 +124,9 @@ struct PopoverView: View {
     /// a visit to the Today side (`PopoverSideModel.timerDraft(orMake:)`), and a start that left
     /// idle discards it. A start the controller did not act on leaves the draft in place.
     var focusPicker: FocusPickerView {
-        let start: (Duration, String?) -> Void = { [controller, sides] duration, title in
+        // `sides` is held weakly: the draft model keeps this closure, and the side model keeps the
+        // draft, so a strong capture would be a cycle that lasts until a start discards the draft.
+        let start: (Duration, String?) -> Void = { [controller, weak sides] duration, title in
             controller.start(focusDuration: duration, title: title)
             if case .idle = controller.state { return }
             sides?.discardTimerDraft()

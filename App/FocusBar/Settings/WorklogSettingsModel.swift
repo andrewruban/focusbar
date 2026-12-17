@@ -12,7 +12,15 @@ final class WorklogSettingsModel {
     private let coordinator: SessionPersistenceCoordinator
 
     /// `true` until `refresh()` — the value a store that never saved the preference reads as.
+    /// Only meaningful once `isKnown`.
     private(set) var overtimeCountsAsFocus = true
+
+    /// Whether `overtimeCountsAsFocus` is the stored value: a read or a save has succeeded. Until
+    /// then the value above is a placeholder, and `WorklogSectionView` disables the toggle rather
+    /// than show it as the Engineer's choice — a first read that fails would otherwise present a
+    /// stored "off" as "on" (review round 2 of 2026-12-17). Every opening of the settings window
+    /// reads again.
+    private(set) var isKnown = false
 
     init(coordinator: SessionPersistenceCoordinator) {
         self.coordinator = coordinator
@@ -24,6 +32,7 @@ final class WorklogSettingsModel {
     func refresh() async {
         guard let stored = await coordinator.loadOvertimeCountsAsFocus() else { return }
         overtimeCountsAsFocus = stored
+        isKnown = true
     }
 
     /// Assigns the displayed value only when the save succeeded — the rule
@@ -31,6 +40,8 @@ final class WorklogSettingsModel {
     /// after a failed write tells the Engineer a choice is in effect that the next read will not
     /// find. The coordinator has already counted the failure and raised its notice.
     func setOvertimeCountsAsFocus(_ value: Bool) async {
-        if await coordinator.saveOvertimeCountsAsFocus(value) { overtimeCountsAsFocus = value }
+        guard await coordinator.saveOvertimeCountsAsFocus(value) else { return }
+        overtimeCountsAsFocus = value
+        isKnown = true
     }
 }
