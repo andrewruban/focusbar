@@ -7,7 +7,7 @@ acs: ["AC-02", "AC-05"]
 files_hint: ["App/FocusBar/Today/DayWindow.swift", "App/FocusBarTests/DayWindowTests.swift"]
 owner: "Andrii R"
 estimate: "S"
-status: "todo"
+status: "done"
 ---
 
 # T4 — Add DayWindow: today's half-open interval and the next boundary
