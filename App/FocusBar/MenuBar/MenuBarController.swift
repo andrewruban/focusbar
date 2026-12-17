@@ -30,7 +30,16 @@ final class MenuBarController {
     /// close, because the test host cannot show a popover — that AppKit posts the notification when
     /// one closes is taken from its documentation.
     var onDidClosePopover: (() -> Void)?
-    private var didCloseObserver: NSObjectProtocol?
+    private var didCloseObserver: ObserverToken?
+
+    /// Removes its observer when it is released, which is when this controller is. A separate
+    /// object because this class is main-actor isolated and its own `deinit` is not, so the
+    /// `deinit` cannot read the token to remove it.
+    private final class ObserverToken {
+        private let token: NSObjectProtocol
+        init(_ token: NSObjectProtocol) { self.token = token }
+        deinit { NotificationCenter.default.removeObserver(token) }
+    }
 
     /// The object AppKit posts this controller's popover notifications with. Exposed, like
     /// `popoverContentView`, so a test can post `NSPopover.didCloseNotification` exactly as AppKit
@@ -42,11 +51,11 @@ final class MenuBarController {
         self.statusItem = statusBar.statusItem(withLength: NSStatusItem.variableLength)
         self.popover = NSPopover()
         popover.behavior = .transient
-        didCloseObserver = NotificationCenter.default.addObserver(
+        didCloseObserver = ObserverToken(NotificationCenter.default.addObserver(
             forName: NSPopover.didCloseNotification, object: popover, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.onDidClosePopover?() }
-        }
+        })
 
         configureButton()
         syncTitle()

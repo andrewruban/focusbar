@@ -202,16 +202,22 @@ struct FocusPickerView: View {
     /// re-evaluated parent is not adopted — the typed title and minutes survive a re-render only
     /// because of that. `PopoverView.focusPicker`'s closure captures its `controller`, the one
     /// `SessionController` for the popover's whole life, so every closure it passes is equivalent.
+    ///
+    /// `model`, when given, is adopted instead of building one: `PopoverView.focusPicker` passes
+    /// the draft `PopoverSideModel` keeps, so a picker re-inserted after a visit to the Today side
+    /// starts from what was typed. `onStart` is then already inside that model and the argument
+    /// here is unused.
     init(
         storedFocusDuration: Duration?,
         onStart: @escaping (Duration, String?) -> Void,
         enrichmentStore: any SessionEnrichmentStoring,
-        namesReloadID: Int
+        namesReloadID: Int,
+        model: FocusPickerModel? = nil
     ) {
         self.storedFocusDuration = storedFocusDuration
         self.enrichmentStore = enrichmentStore
         self.namesReloadID = namesReloadID
-        _model = State(initialValue: FocusPickerModel(onStart: onStart))
+        _model = State(initialValue: model ?? FocusPickerModel(onStart: onStart))
     }
 
     var body: some View {

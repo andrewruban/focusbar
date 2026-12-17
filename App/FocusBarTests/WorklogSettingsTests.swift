@@ -97,6 +97,19 @@ struct WorklogSettingsTests {
         #expect(worklog.preference == false, "the stored value is unchanged too")
     }
 
+    @Test("a refresh whose preference read fails keeps the value the model already shows, not the default true")
+    func failedRefreshKeepsTheShownValue() async {
+        let worklog = ScriptedWorklogStore()
+        let model = WorklogSettingsModel(coordinator: scriptedCoordinator(worklog))
+        await model.setOvertimeCountsAsFocus(false)
+        #expect(model.overtimeCountsAsFocus == false, "sanity: the successful save did not reach the model")
+        worklog.loadError = WorklogTestFailure()
+
+        await model.refresh()
+
+        #expect(model.overtimeCountsAsFocus == false, "a failed read must not flip the toggle to the default")
+    }
+
     @Test("on a non-durable store the model keeps the old value and nothing is written (AC-16)")
     func nonDurableStoreKeepsTheOldValue() async {
         let worklog = ScriptedWorklogStore()

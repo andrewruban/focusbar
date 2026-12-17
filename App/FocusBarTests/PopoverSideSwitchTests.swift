@@ -388,29 +388,37 @@ struct PopoverSideSwitchViewTests {
     // MARK: AC-18 — the timer is untouched
 
     /// Switches timer -> today -> timer through the view's own binding and compares the controller
-    /// and the status-item title text before, during and after. `TimerState` is compared whole, so a
-    /// pause, a stop or a restart on the way would show; the snapshot count shows that no command
-    /// reached the persistence path either. A TestClock that is never advanced keeps the remaining
-    /// time fixed, so equality means "no command", not "no time passed".
+    /// and the status item's REAL button title before, during and after. `TimerState` is compared
+    /// whole, so a pause, a stop or a restart on the way would show; the snapshot count shows that no
+    /// command reached the persistence path either. A TestClock that is never advanced keeps the
+    /// remaining time fixed, so equality means "no command", not "no time passed".
+    ///
+    /// The title is read off a real `MenuBarController`'s status-item button, not recomputed from
+    /// the state: `TitleFormatter.timeText(for: controller.state)` on both sides of a comparison
+    /// can never differ. The menu bar is built after the timer is running (its initializer pushes
+    /// the title), so the "before" title is what the Engineer sees.
     private func switchingLeavesTheTimerAlone(_ rig: TodayModelRig, expecting isExpectedState: (TimerState) -> Bool) async throws {
+        let menuBar = MenuBarController(controller: rig.controller, statusBar: NSStatusBar())
+        func shownTitle() -> String? { menuBar.statusItem.button?.attributedTitle.string }
         let sides = PopoverSideModel(today: rig.model)
         let view = PopoverView(controller: rig.controller, persistence: rig.coordinator, sides: sides)
         defer { rig.model.hide() }
         let before = rig.controller.state
         try #require(isExpectedState(before), "sanity: the controller is in the state under test, not \(before)")
-        let beforeText = TitleFormatter.timeText(for: before)
+        let beforeTitle = try #require(shownTitle(), "the status item has no button")
+        try #require(!beforeTitle.isEmpty && !beforeTitle.contains("Ready"), "sanity: the status item shows a running timer, not '\(beforeTitle)'")
         let snapshots = await rig.spy.savedSnapshots.count
 
         view.sideBinding.wrappedValue = .today
         try #require(await eventually { rig.model.state != .notLoaded })
         await rig.coordinator.drainPendingOperations()
         #expect(rig.controller.state == before, "the timer changed while Today was showing")
-        #expect(TitleFormatter.timeText(for: rig.controller.state) == beforeText)
+        #expect(shownTitle() == beforeTitle, "the menu-bar title changed while Today was showing")
 
         view.sideBinding.wrappedValue = .timer
         await rig.coordinator.drainPendingOperations()
         #expect(rig.controller.state == before, "the timer changed after switching back")
-        #expect(TitleFormatter.timeText(for: rig.controller.state) == beforeText)
+        #expect(shownTitle() == beforeTitle, "the menu-bar title changed after switching back")
         #expect(await rig.spy.savedSnapshots.count == snapshots, "switching sides must not store a snapshot: no command reached the controller")
     }
 
@@ -580,26 +588,39 @@ struct PopoverSideSwitchViewTests {
         await wiring.restored.value
         defer { wiring.todayModel.hide() }
 
-        func open() async {
-            menuBar.onWillShowPopover?()
-            await wiring.coordinator.drainPendingOperations()
-            try? await Task.sleep(for: .milliseconds(80))
+        /// The history-read count once it has stopped moving: sampled every 25 ms until four
+        /// samples in a row (100 ms of quiet) agree. A single sample after a fixed sleep flaked
+        /// under load, when the open's reads were still in flight; waiting for quiet needs no
+        /// guess about how long they take. The negative check below (Today adds none) can only
+        /// show "nothing within the quiet window", so that 100 ms is its fixed grace period.
+        func settledHistoryReads() async -> Int {
+            var last = await counting.loadHistoryCalls
+            var quietSamples = 0
+            await eventually(timeout: .seconds(5), pollInterval: .milliseconds(25)) {
+                let now = await counting.loadHistoryCalls
+                if now == last { quietSamples += 1 } else { last = now; quietSamples = 0 }
+                return quietSamples >= 4
+            }
+            return last
         }
 
-        await open()
-        let afterFirstOpen = await counting.loadHistoryCalls
-        await open()
-        let afterSecondOpen = await counting.loadHistoryCalls
+        func open() async -> Int {
+            menuBar.onWillShowPopover?()
+            await wiring.coordinator.drainPendingOperations()
+            return await settledHistoryReads()
+        }
+
+        let afterFirstOpen = await open()
+        let afterSecondOpen = await open()
         let perOpen = afterSecondOpen - afterFirstOpen
         #expect(perOpen >= 1, "sanity: an open does read history today (the note prompt's), so the counter is live")
 
         try await showToday(wiring.popoverSides)
-        try? await Task.sleep(for: .milliseconds(80))
-        #expect(await counting.loadHistoryCalls == afterSecondOpen, "showing Today must not read history")
+        #expect(await settledHistoryReads() == afterSecondOpen, "showing Today must not read history")
 
         try fire(menuBar.onDidClosePopover)
-        await open()
-        #expect(await counting.loadHistoryCalls - afterSecondOpen == perOpen,
+        let afterThirdOpen = await open()
+        #expect(afterThirdOpen - afterSecondOpen == perOpen,
                 "an open after Today was used must cost exactly what an open costs without it")
     }
 
@@ -626,4 +647,169 @@ struct PopoverSideSwitchViewTests {
 private func fire(_ hook: (() -> Void)?, sourceLocation: SourceLocation = #_sourceLocation) throws {
     let hook = try #require(hook, sourceLocation: sourceLocation)
     hook()
+}
+
+/// today-worklog review fix: the focus picker's draft (a typed task title, custom minutes, an
+/// inline error) survives a Timer -> Today -> Timer switch.
+///
+/// `PopoverView.body` removes the Timer side from the hierarchy while Today shows, and
+/// `FocusPickerView` keeps its `FocusPickerModel` in `@State`, so the model used to be rebuilt on
+/// every return to Timer. The draft now lives in `PopoverSideModel` (`timerDraft(orMake:)`) and is
+/// dropped only when a start actually leaves idle (`discardTimerDraft`).
+@MainActor
+@Suite("Popover side switch: the focus picker's draft (AC-18)", .timeLimit(.minutes(2)))
+struct PopoverTimerDraftTests {
+
+    private func makeModel() -> FocusPickerModel { FocusPickerModel(onStart: { _, _ in }) }
+
+    @Test("timerDraft(orMake:) returns the same model on every call and builds it once")
+    func draftIsBuiltOnce() throws {
+        let rig = try TodayModelRig(.scripted)
+        let sides = PopoverSideModel(today: rig.model)
+        var made = 0
+
+        let first = sides.timerDraft { made += 1; return makeModel() }
+        let second = sides.timerDraft { made += 1; return makeModel() }
+
+        #expect(first === second)
+        #expect(made == 1, "the factory must not run while a draft exists")
+    }
+
+    @Test("after discardTimerDraft the next call builds a new model")
+    func discardMakesANewDraft() throws {
+        let rig = try TodayModelRig(.scripted)
+        let sides = PopoverSideModel(today: rig.model)
+        let first = sides.timerDraft(orMake: makeModel)
+        first.title = "typed"
+
+        sides.discardTimerDraft()
+        let second = sides.timerDraft(orMake: makeModel)
+
+        #expect(second !== first)
+        #expect(second.title.isEmpty)
+        #expect(sides.timerDraft(orMake: makeModel) === second, "the new draft is kept in turn")
+    }
+
+    @Test("a title and custom minutes typed on the Timer side are still there after Today and back")
+    func draftSurvivesASideSwitch() throws {
+        let rig = try TodayModelRig(.scripted)
+        let sides = PopoverSideModel(today: rig.model)
+        let view = PopoverView(controller: rig.controller, sides: sides)
+        defer { rig.model.hide() }
+        let model = view.focusPicker.model
+        #expect(view.focusPicker.model === model, "the same draft is offered each time the view is evaluated")
+        model.title = "write the report"
+        model.customMinutes = "37"
+
+        sides.select(.today)
+        sides.select(.timer)
+
+        let after = view.focusPicker.model
+        #expect(after === model, "the picker's model was rebuilt across the side switch")
+        #expect(after.title == "write the report")
+        #expect(after.customMinutes == "37")
+    }
+
+    @Test("the draft also survives resetToTimer, which a popover close and reopen performs while idle")
+    func draftSurvivesResetToTimer() throws {
+        let rig = try TodayModelRig(.scripted)
+        let sides = PopoverSideModel(today: rig.model)
+        let view = PopoverView(controller: rig.controller, sides: sides)
+        defer { rig.model.hide() }
+        let model = view.focusPicker.model
+        model.title = "keep me"
+        sides.select(.today)
+
+        sides.resetToTimer()
+
+        #expect(view.focusPicker.model === model)
+        #expect(view.focusPicker.model.title == "keep me")
+        sides.resetToTimer()
+        #expect(view.focusPicker.model.title == "keep me", "a reset while already on Timer changes nothing")
+    }
+
+    @Test("a valid commit starts the focus with the title and discards the draft once the timer is idle again")
+    func validCommitDiscardsTheDraft() throws {
+        let rig = try TodayModelRig(.scripted)
+        let sides = PopoverSideModel(today: rig.model)
+        let view = PopoverView(controller: rig.controller, sides: sides)
+        let model = view.focusPicker.model
+        model.title = "ship it"
+        model.customMinutes = "25"
+
+        model.commit()
+
+        #expect(rig.controller.state == .focus(remaining: .seconds(25 * 60)), "sanity: the start happened")
+        #expect(rig.controller.displayedIntent == "ship it")
+        rig.controller.cancel()
+        try #require(rig.controller.state == .idle, "sanity: the timer is idle again")
+        let next = view.focusPicker.model
+        #expect(next !== model, "a started focus must not leave its title in the next idle picker")
+        #expect(next.title.isEmpty)
+        #expect(next.customMinutes.isEmpty)
+    }
+
+    @Test("an invalid commit leaves the timer idle and keeps the draft, its text and its error message")
+    func invalidCommitKeepsTheDraft() throws {
+        let rig = try TodayModelRig(.scripted)
+        let sides = PopoverSideModel(today: rig.model)
+        let view = PopoverView(controller: rig.controller, sides: sides)
+        let model = view.focusPicker.model
+        model.title = "still typing"
+        model.customMinutes = "not a number"
+
+        model.commit()
+
+        #expect(rig.controller.state == .idle)
+        #expect(model.errorMessage == FocusDurationValidator.errorMessage)
+        let again = view.focusPicker.model
+        #expect(again === model, "a rejected start must not throw the draft away")
+        #expect(again.title == "still typing")
+        #expect(again.customMinutes == "not a number")
+        #expect(again.errorMessage == FocusDurationValidator.errorMessage)
+    }
+
+    @Test("without sides every focusPicker builds its own model, so nothing leaks between placeholder popovers")
+    func withoutSidesNothingIsShared() {
+        let controller = SessionController(clock: TestClock())
+        let view = PopoverView(controller: controller)
+
+        let first = view.focusPicker.model
+        first.title = "typed"
+
+        #expect(view.focusPicker.model !== first)
+        #expect(view.focusPicker.model.title.isEmpty)
+        #expect(PopoverView(controller: controller).focusPicker.model !== first)
+    }
+
+    // MARK: Hosted
+
+    private func taskField(in host: NSView) -> NSTextField? {
+        host.layoutSubtreeIfNeeded()
+        return findAllTextFields(in: host).first { $0.placeholderString == "Task (optional)" }
+    }
+
+    /// Text fields DO bridge to `NSTextField` on this host (`PopoverViewTests` types into the
+    /// 'Task (optional)' field the same way), so the rendered field itself can be checked.
+    @Test("hosted: the rendered task field shows the typed title again after Today and back")
+    func hostedFieldKeepsItsTitle() async throws {
+        let rig = try TodayModelRig(.scripted)
+        let sides = PopoverSideModel(today: rig.model)
+        let host = NSHostingView(rootView: PopoverView(controller: rig.controller, sides: sides))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close(); rig.model.hide() }
+        try #require(await eventually { taskField(in: host) != nil }, "sanity: the idle Timer side must render the task field")
+        let field = try #require(taskField(in: host))
+        field.stringValue = "deep"
+        field.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))
+
+        sides.select(.today)
+        try #require(await eventually { taskField(in: host) == nil }, "sanity: the Timer side is out of the hierarchy while Today shows")
+        sides.select(.timer)
+
+        try #require(await eventually { taskField(in: host) != nil }, "the task field never came back")
+        #expect(taskField(in: host)?.stringValue == "deep", "the field came back empty: the draft was lost on the side switch")
+    }
 }

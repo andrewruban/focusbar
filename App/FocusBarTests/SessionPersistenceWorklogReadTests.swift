@@ -205,6 +205,64 @@ struct SessionPersistenceWorklogReadTests {
         #expect(outcome.incompleteness == [.damagedRecord, .storeNotDurable, .unsavedCompletion])
     }
 
+    // MARK: Incompleteness does not depend on the banner (AC-13)
+
+    @Test("dismissing the write-failure notice does not make an unsaved completion's day read as complete")
+    func dismissingTheWriteFailureNoticeKeepsTheDayIncomplete() async throws {
+        let rig = WorklogCoordinatorRig()
+        await rig.sessionStore.setShouldThrowOnWrite(true)
+        await rig.startFocus()               // snapshot write fails: first consecutive failure
+        await rig.finishRunningPhase()       // completion record fails: second, which raises the notice
+        try #require(rig.coordinator.pendingNotice == .writeFailure, "sanity: the write-failure notice is raised")
+        let now = rig.clock.now
+
+        await rig.coordinator.dismissNotice()
+
+        #expect(rig.coordinator.pendingNotice == nil)
+        let outcome = await rig.coordinator.readWorklogDay(
+            from: now.addingTimeInterval(-60), before: now.addingTimeInterval(60))
+        #expect(outcome.incompleteness == [.unsavedCompletion], "the banner and the statement are independent")
+    }
+
+    @Test("dismissing the history-unavailable notice that markStoreNotDurable raises does not make a day read as complete")
+    func dismissingTheNotDurableNoticeKeepsTheDayIncomplete() async throws {
+        let coordinator = SessionPersistenceCoordinator(
+            store: SpySessionStoring(), worklogStore: ScriptedWorklogStore(), clock: TestClock())
+        coordinator.markStoreNotDurable()
+        try #require(coordinator.pendingNotice == .historyUnavailable, "sanity: markStoreNotDurable raises its notice")
+
+        await coordinator.dismissNotice()
+
+        #expect(coordinator.pendingNotice == nil)
+        let outcome = await coordinator.readWorklogDay(from: windowStart, before: windowEnd)
+        #expect(outcome.incompleteness == [.storeNotDurable])
+    }
+
+    // MARK: Known limitation: the unsaved completion lives in memory only
+
+    /// Pins a KNOWN LIMITATION, not desired behaviour (today-worklog ADR-0002 "Negative", sad §11):
+    /// after a relaunch the day reads as complete although a session is missing from it. This test
+    /// exists so that changing that is a deliberate decision that updates it, not an accident.
+    @Test("a relaunch forgets the unsaved completion: a second coordinator over the same stores reads the day as complete (known limitation)")
+    func relaunchForgetsTheUnsavedCompletion() async throws {
+        let worklog = ScriptedWorklogStore()
+        let rig = WorklogCoordinatorRig(worklogStore: worklog)
+        await rig.startFocus()
+        await rig.sessionStore.setShouldThrowOnWrite(true)
+        await rig.finishRunningPhase()
+        let failedAt = rig.clock.now
+        let from = failedAt.addingTimeInterval(-60), before = failedAt.addingTimeInterval(60)
+        let first = await rig.coordinator.readWorklogDay(from: from, before: before)
+        try #require(first.incompleteness == [.unsavedCompletion], "sanity: the first launch knows")
+
+        let relaunched = SessionPersistenceCoordinator(
+            store: rig.sessionStore, worklogStore: worklog, clock: rig.clock)
+        let second = await relaunched.readWorklogDay(from: from, before: before)
+
+        #expect(second.loadedRead != nil, "expected .loaded, got \(second)")
+        #expect(second.incompleteness == [], "the fact lives in memory only (ADR-0002, sad §11)")
+    }
+
     // MARK: Failure is not an empty day
 
     @Test("a throwing read is .failed, never an empty loaded day")

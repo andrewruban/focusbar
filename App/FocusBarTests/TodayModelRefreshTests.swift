@@ -41,7 +41,8 @@ struct TodayModelRefreshTests {
 
         await rig.completeOneFocus(title: "write the report")
 
-        #expect(await eventually { lineCount(rig) == 1 }, "the completed focus never appeared; state = \(rig.model.state)")
+        // The one-second bound is the spec's (AC-04), not the helper's default.
+        #expect(await eventually(timeout: .seconds(1)) { lineCount(rig) == 1 }, "the completed focus never appeared; state = \(rig.model.state)")
         #expect(rig.model.state.loadedDay?.lines.first?.title == "write the report")
         #expect(rig.model.canCopy == true)
     }
@@ -76,7 +77,8 @@ struct TodayModelRefreshTests {
         let outcome = await rig.coordinator.attachNote("merged after two fixes", to: id)
 
         try #require(outcome == .saved, "sanity: the note saved")
-        #expect(await eventually { rig.model.state.loadedDay?.lines.first?.note == "merged after two fixes" },
+        // The one-second bound is the spec's (AC-08), not the helper's default.
+        #expect(await eventually(timeout: .seconds(1)) { rig.model.state.loadedDay?.lines.first?.note == "merged after two fixes" },
                 "the note never appeared; state = \(rig.model.state)")
     }
 
@@ -91,7 +93,8 @@ struct TodayModelRefreshTests {
 
         await rig.finishRunningPhase() // record lands, then the inherited title is written onto it
 
-        #expect(await eventually { rig.model.state.loadedDay?.lines.map(\.title) == ["write the report", "write the report"] },
+        // The one-second bound is the spec's (AC-04), not the helper's default.
+        #expect(await eventually(timeout: .seconds(1)) { rig.model.state.loadedDay?.lines.map(\.title) == ["write the report", "write the report"] },
                 "the inherited title never appeared; titles = \(String(describing: rig.model.state.loadedDay?.lines.map(\.title)))")
     }
 
@@ -126,6 +129,49 @@ struct TodayModelRefreshTests {
         #expect(await eventually { rig.model.state.loadedDay?.isIncomplete == true },
                 "the statement never appeared; state = \(rig.model.state)")
         #expect(rig.model.state.loadedDay?.isEmpty == true, "nothing was stored, so no line")
+    }
+
+    @Test("a visible day stays incomplete after the write-failure notice is dismissed and after a further reload (AC-13)")
+    func dismissingTheNoticeKeepsTheStatement() async throws {
+        let rig = try TodayModelRig(.scripted)
+        try #require(await rig.showAndWaitForLoad())
+        await rig.spy.setShouldThrowOnWrite(true)
+        await rig.startFocus()          // snapshot write fails
+        await rig.finishRunningPhase()  // record write fails: the notice is raised
+        try #require(rig.coordinator.pendingNotice == .writeFailure, "sanity: the notice is raised")
+        try #require(await eventually { rig.model.state.loadedDay?.isIncomplete == true },
+                     "sanity: the statement shows; state = \(rig.model.state)")
+
+        await rig.coordinator.dismissNotice()
+        #expect(rig.coordinator.pendingNotice == nil)
+        #expect(rig.model.state.loadedDay?.isIncomplete == true, "dismissing the banner removed the statement")
+
+        let reads = rig.scripted.readCalls
+        await bumpRevision(rig)
+        try #require(await eventually { rig.scripted.readCalls > reads }, "sanity: a further reload happened")
+        await rig.settle()
+        #expect(rig.model.state.loadedDay?.isIncomplete == true, "a reload after the dismissal lost the statement")
+    }
+
+    @Test("a day on a store that is not durable stays incomplete after the history-unavailable notice is dismissed and after a reload (AC-13)")
+    func dismissingTheNotDurableNoticeKeepsTheStatement() async throws {
+        let rig = try TodayModelRig(.scripted)
+        rig.coordinator.markStoreNotDurable()
+        try #require(rig.coordinator.pendingNotice == .historyUnavailable, "sanity: the notice is raised")
+        try #require(await rig.showAndWaitForLoad())
+        try #require(rig.model.state.loadedDay?.isIncomplete == true, "sanity: incomplete before")
+
+        await rig.coordinator.dismissNotice()
+        // A preference write is refused on a non-durable store and moves no revision, so the
+        // further reload is a hide and a show.
+        rig.model.hide()
+        let reads = rig.scripted.readCalls
+        rig.model.show()
+        try #require(await eventually { rig.scripted.readCalls > reads && rig.model.state != .notLoaded },
+                     "sanity: a further reload happened")
+
+        #expect(rig.coordinator.pendingNotice == nil)
+        #expect(rig.model.state.loadedDay?.isIncomplete == true)
     }
 
     // MARK: Failure on refresh
@@ -249,6 +295,42 @@ struct TodayModelRefreshTests {
         let window = rig.todayWindow
         #expect(rig.sleeper.requested == [.seconds(window.end.timeIntervalSince(rig.clock.now))])
         #expect(rig.sleeper.requested == [.seconds(12 * 3600)], "sanity: noon to midnight")
+    }
+
+    @Test("a read that straddles midnight is followed at once by a read of the new day, and the next wait runs to the end of the new day")
+    func readSpanningMidnightIsRepeatedForTheNewDay() async throws {
+        let calendar = WorklogFixtures.calendar
+        let lastSecond = calendar.date(from: DateComponents(year: 2026, month: 12, day: 17, hour: 23, minute: 59, second: 59))!
+        let rig = try TodayModelRig(.scripted, now: lastSecond)
+        let oldWindow = rig.todayWindow
+        rig.scripted.holdNextReads(1)
+        rig.model.show()
+        try #require(await eventually { rig.scripted.heldReadCount == 1 }, "the first read never started")
+
+        // Midnight passes while the read is in flight. The test fires no sleeper wait.
+        rig.clock.set(nextDay(hour: 0, minute: 0, second: 1))
+        let newWindow = rig.todayWindow
+        try #require(newWindow.start == nextDay(hour: 0, minute: 0), "sanity: the 18th")
+        rig.scripted.releaseHeldRead()
+
+        #expect(await eventually { rig.scripted.readIntervals.count >= 2 },
+                "the read of yesterday's window was applied and nothing re-read the new day")
+        let intervals = rig.scripted.readIntervals
+        #expect(intervals.first?.start == oldWindow.start, "sanity: the first read used the 17th's window")
+        #expect(intervals.first?.end == oldWindow.end)
+        if intervals.count >= 2 {
+            #expect(intervals[1].start == newWindow.start, "the second read must ask for the new day")
+            #expect(intervals[1].end == newWindow.end)
+        }
+        #expect(await eventually { rig.model.state.loadedDay?.dayStart == newWindow.start },
+                "the view stays on yesterday; state = \(rig.model.state)")
+
+        #expect(await eventually { !rig.sleeper.requested.isEmpty }, "the model never waited for the next boundary")
+        let expectedWait = Duration.seconds(newWindow.end.timeIntervalSince(rig.clock.now))
+        #expect(rig.sleeper.requested.last == expectedWait, "the wait must run to the end of the new day")
+        #expect(rig.sleeper.requested.allSatisfy { $0 > .zero }, "a wait computed for a day already over is not a wait")
+        #expect(rig.sleeper.requested.allSatisfy { $0 == expectedWait })
+        rig.model.hide()
     }
 
     @Test("past the boundary the sleeper's return re-reads the new day's window and waits for the next boundary")

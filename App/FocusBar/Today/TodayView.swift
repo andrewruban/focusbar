@@ -26,6 +26,8 @@ struct TodayView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            // Figures only for a day that was read, zeros included. A failed read shows none: zeros
+            // there would read as an empty day (spec AC-12).
             if case .loaded(let day) = model.state {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(Self.summaryRows(for: day.summary), id: \.self) { row in
@@ -126,13 +128,6 @@ struct TodayView: View {
             if day.isIncomplete { return [incompleteStatement] }
             return day.isEmpty ? [emptyStatement] : []
         }
-    }
-
-    /// Figures are shown for a day that was read, zeros included. A failed read shows none — zeros
-    /// there would read as an empty day (spec AC-12).
-    static func showsFigures(for state: TodayModel.State) -> Bool {
-        if case .loaded = state { return true }
-        return false
     }
 
     /// One session's texts, as plain text: folded to one line, not Markdown-escaped.

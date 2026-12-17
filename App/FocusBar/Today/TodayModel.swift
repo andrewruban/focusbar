@@ -174,17 +174,25 @@ final class TodayModel {
         /// `nil` when the read failed.
         let day: WorklogDay?
         let timeZone: TimeZone
+        /// The day this read asked for. The boundary wait runs to its end.
+        let window: DayWindow
     }
 
     /// One read of today. The window is computed here, from the clock and the calendar as they
-    /// are now, and is never kept: `DayWindow`'s doc gives the reason.
+    /// are now, and is used for this read only (see `DayWindow`'s doc).
+    ///
+    /// A preference that could not be read fails the whole read, like an unreadable day (spec
+    /// AC-12): without it the focus total cannot be stated either way, and a guess would be shown
+    /// and copied as fact. `SessionPersistenceCoordinator.loadOvertimeCountsAsFocus()` has the
+    /// history.
     private func loadDay() async -> LoadedDay {
         let calendar = calendar()
         let window = DayWindow(containing: clock.now, calendar: calendar)
-        let overtimeCountsAsFocus = await coordinator.loadOvertimeCountsAsFocus()
+        let failed = LoadedDay(day: nil, timeZone: calendar.timeZone, window: window)
+        guard let overtimeCountsAsFocus = await coordinator.loadOvertimeCountsAsFocus() else { return failed }
         switch await coordinator.readWorklogDay(from: window.start, before: window.end) {
         case .failed:
-            return LoadedDay(day: nil, timeZone: calendar.timeZone)
+            return failed
         case .loaded(let read, let incomplete):
             let day = WorklogAggregator.day(
                 entries: read.entries,
@@ -192,7 +200,7 @@ final class TodayModel {
                 overtimeCountsAsFocus: overtimeCountsAsFocus,
                 isIncomplete: !incomplete.isEmpty
             )
-            return LoadedDay(day: day, timeZone: calendar.timeZone)
+            return LoadedDay(day: day, timeZone: calendar.timeZone, window: window)
         }
     }
 
@@ -201,14 +209,18 @@ final class TodayModel {
         state = loaded.day.map(State.loaded) ?? .failed
     }
 
-    private func reload() async {
-        guard isShowing else { return }
+    /// Returns the window the read asked for — whether or not its result was applied — so the
+    /// boundary wait can run to the end of the day that was actually read. `nil` when hidden.
+    @discardableResult
+    private func reload() async -> DayWindow? {
+        guard isShowing else { return nil }
         let shownAt = showGeneration
         loadGeneration += 1
         let thisLoad = loadGeneration
         let loaded = await loadDay()
-        guard isShowing, showGeneration == shownAt, thisLoad == loadGeneration else { return }
+        guard isShowing, showGeneration == shownAt, thisLoad == loadGeneration else { return loaded.window }
         apply(loaded)
+        return loaded.window
     }
 
     // MARK: Following
@@ -240,17 +252,22 @@ final class TodayModel {
         let shownAt = showGeneration
         boundaryTask?.cancel()
         boundaryTask = Task { [weak self] in
-            await self?.reload()
+            var readWindow = await self?.reload()
             while true {
                 guard let self, self.isShowing, self.showGeneration == shownAt, !Task.isCancelled else { return }
-                // A window is half-open, so its end is always after now and the wait is positive.
+                // The wait runs to the end of the day that was READ, not of the day it is now. A
+                // read is asynchronous: if local midnight passed while it ran, the day on screen
+                // is already yesterday, and a wait computed from the clock as it is now would
+                // sleep through the whole new day with yesterday still showing. In that case the
+                // end is not after now, there is nothing to wait for, and the read is repeated at
+                // once — for a window computed after midnight, whose end is ahead again.
                 let now = self.clock.now
-                let window = DayWindow(containing: now, calendar: self.calendar())
-                let wait = Duration.seconds(window.end.timeIntervalSince(now))
-                let sleeper = self.sleeper
-                do { try await sleeper(wait) } catch { return }
-                guard self.isShowing, self.showGeneration == shownAt, !Task.isCancelled else { return }
-                await self.reload()
+                if let end = readWindow?.end, end > now {
+                    let sleeper = self.sleeper
+                    do { try await sleeper(.seconds(end.timeIntervalSince(now))) } catch { return }
+                    guard self.isShowing, self.showGeneration == shownAt, !Task.isCancelled else { return }
+                }
+                readWindow = await self.reload()
             }
         }
     }

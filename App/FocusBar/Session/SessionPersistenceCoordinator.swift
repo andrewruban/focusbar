@@ -176,8 +176,8 @@ final class SessionPersistenceCoordinator {
     ///
     /// SCOPE OF THIS LIST (round 5, R5-F16): it enumerates writes to **`store`** — the
     /// `SessionStoring` port — and nothing else. It is not a list of every durable write this
-    /// coordinator makes. `performEnrichmentWrite`'s four producers (`.note`, `.taskNameRecord`,
-    /// `.historyRemoval`, `.soundMute`) and `commitSettings`' `settingsStore.saveSettings` are also
+    /// coordinator makes. `performEnrichmentWrite`'s producers (the note, task-name, history-removal,
+    /// sound-mute and worklog-preference writes — `EnrichmentWriteKind`) and `commitSettings`' `settingsStore.saveSettings` are also
     /// off this chain, deliberately: they target different stores with no ordering relationship to
     /// the session chain. `flushBeforeExit()` does not await them either, so a ⌘Q landing inside an
     /// in-flight `attachNote` can lose that note — narrower than it sounds, since the prompt is
@@ -600,8 +600,9 @@ final class SessionPersistenceCoordinator {
     }
 
     /// Consecutive failed enrichment writes — note-attach, sound-mute, recent-task-history removal
-    /// (review session-flow F7), and, since round 2 (R2-F8), recording a manually-typed name into
-    /// that same history on a genuine completion — fully independent of `consecutiveFailures` and
+    /// (review session-flow F7), since round 2 (R2-F8) recording a manually-typed name into that
+    /// same history on a genuine completion, and (today-worklog) the overtime-as-focus preference
+    /// save — fully independent of `consecutiveFailures` and
     /// `consecutiveSettingsWriteFailures` above, for the same reason those two are independent of
     /// each other: a broken enrichment write must never mask, or be masked by, either. Reset to
     /// zero on any successful enrichment write.
@@ -717,11 +718,20 @@ final class SessionPersistenceCoordinator {
     private(set) var storeRevision = 0
 
     /// Whether overtime counts towards the focus-time total. Read through the coordinator so that
-    /// no model holds a store (CLAUDE.md). A failed read, or no worklog store, answers `true` —
-    /// the value a store that never saved the preference reads as (spec AC-14).
-    func loadOvertimeCountsAsFocus() async -> Bool {
-        guard let worklogStore else { return true }
-        return (try? await worklogStore.loadOvertimeCountsAsFocus()) ?? true
+    /// no model holds a store (CLAUDE.md).
+    ///
+    /// `nil` when the preference could not be read — the read threw, or there is no worklog store.
+    /// It used to answer `true` there, the never-saved default (spec AC-14), and that was wrong:
+    /// "never saved" and "could not read" are different facts. An Engineer who had turned the
+    /// setting off would have been shown, and would have copied, a focus total that includes
+    /// overtime, labelled as including it, with nothing saying so (review of 2026-12-17). The
+    /// caller decides what an unknown preference means: `TodayModel` shows the day as not loaded,
+    /// `WorklogSettingsModel` keeps the value it shows. A store with no preference row still
+    /// answers `true` — that IS the never-saved case. A failed read is not a write failure: it
+    /// raises no notice and moves no counter.
+    func loadOvertimeCountsAsFocus() async -> Bool? {
+        guard let worklogStore else { return nil }
+        return try? await worklogStore.loadOvertimeCountsAsFocus()
     }
 
     /// Saves the overtime-as-focus preference through the same counted path as the note, mute and
@@ -734,7 +744,7 @@ final class SessionPersistenceCoordinator {
         }.isSaved
     }
 
-    /// The four writes `performEnrichmentWrite` guards, tracked individually since review round 3
+    /// The writes `performEnrichmentWrite` guards, tracked individually since review round 3
     /// (S2-F6): before this, ANY one producer's success cleared the single shared
     /// `.enrichmentWriteFailure` notice/counter, even while a DIFFERENT producer's write was still
     /// failing — e.g. an automatic, Engineer-invisible `recordTaskName` succeeding on the very next
@@ -746,7 +756,7 @@ final class SessionPersistenceCoordinator {
         case worklogPreference
     }
 
-    /// Which of the four kinds above are CURRENTLY failing — the shared notice/counter clear only
+    /// Which of the kinds above are CURRENTLY failing — the shared notice/counter clear only
     /// once this is empty (S2-F6). `@ObservationIgnored` — no view reads it; see `lastCase`'s doc
     /// above for the rule.
     ///

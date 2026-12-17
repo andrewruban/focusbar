@@ -154,6 +154,19 @@ struct TodayModelCopyTests {
         #expect(rig.model.canCopy == false)
     }
 
+    @Test("copy after the preference read starts failing writes nothing and moves a loaded day to failed")
+    func copyAfterAPreferenceReadFailureWritesNothing() async throws {
+        let rig = try await mixedRig()
+        rig.scripted.loadError = WorklogTestFailure()
+
+        await rig.startCopy().value
+
+        #expect(rig.pasteboard.strings.isEmpty, "a worklog under a guessed overtime setting must not reach the clipboard")
+        #expect(rig.model.state == .failed, "the stale day must not stay on screen as if current")
+        #expect(rig.model.copyStatus == .idle)
+        #expect(rig.model.canCopy == false)
+    }
+
     @Test("copy when the day was emptied behind the model's back writes nothing and shows the empty day")
     func copyWhenTheDayBecameEmptyWritesNothing() async throws {
         let rig = try await mixedRig()

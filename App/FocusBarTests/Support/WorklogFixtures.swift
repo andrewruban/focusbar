@@ -86,7 +86,7 @@ enum WorklogFixtures {
         - 11:10 · 25m +10m overtime — Draft the migration plan
         - 14:02 · 12m — Untitled
         - 15:30 · 50m — Deep work block
-        - 16:00 · 0m — x\\_y — see https://example.test/a_b?c=1&d=2 \\*now\\*
+        - 16:00 · 0m — x\\_y — see <https://example.test/a_b?c=1&d=2> \\*now\\*
 
         """
 

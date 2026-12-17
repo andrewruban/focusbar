@@ -4,7 +4,8 @@ import FocusData
 @testable import FocusBar
 
 /// T6 — escaping of typed text (AC-11, ADR-0006): ten characters escaped with one backslash, every
-/// run of white space folded to one space, and plain web addresses left as typed.
+/// run of white space folded to one space (escaping is per Unicode scalar), and plain web addresses
+/// written as CommonMark autolinks.
 @Suite struct WorklogEscapingTests {
 
     private typealias F = WorklogFixtures
@@ -50,29 +51,62 @@ import FocusData
 
     // MARK: web addresses
 
-    @Test("a plain http or https address is written as typed, underscore, tilde and ampersand included")
+    @Test("a plain http or https address is written as an autolink, underscore, tilde and ampersand included")
     func plainAddresses() {
         for url in ["http://a.test/x_y", "https://a.test/~me?a=1&b=2", "https://a.test/a_b_c"] {
-            #expect(WorklogFormatter.escape(url) == url)
+            #expect(WorklogFormatter.escape(url) == "<\(url)>")
         }
+        #expect(WorklogFormatter.escape("https://github.com/o/r/blob/main/__init__.py")
+            == "<https://github.com/o/r/blob/main/__init__.py>")
+        #expect(WorklogFormatter.escape("https://x.test/~user") == "<https://x.test/~user>")
     }
 
-    @Test("an address between ordinary words stays; the words around it are escaped")
+    @Test("an address between ordinary words becomes an autolink; the words around it are escaped")
     func addressMidSentence() {
         #expect(WorklogFormatter.escape("see_this https://a.test/a_b~c&d now_ok")
-            == "see\\_this https://a.test/a_b~c&d now\\_ok")
+            == "see\\_this <https://a.test/a_b~c&d> now\\_ok")
+        #expect(WorklogFormatter.escape("see https://example.test/a_b?c=1&d=2 now")
+            == "see <https://example.test/a_b?c=1&d=2> now")
     }
 
-    @Test("an address with a forbidden character is escaped like any text", arguments: [
-        ("https://a.test/[x]", "https://a.test/\\[x\\]"),
-        ("https://a.test/<b>", "https://a.test/\\<b\\>"),
-        ("https://a.test/*x", "https://a.test/\\*x"),
-        ("https://a.test/`x`", "https://a.test/\\`x\\`"),
-        ("https://a.test/a\\b", "https://a.test/a\\\\b"),
-        ("http://a.test/x_[y]", "http://a.test/x\\_\\[y\\]"),
+    @Test("trailing sentence punctuation is written after the closing bracket", arguments: [
+        ("read https://x.test/a.", "read <https://x.test/a>."),
+        ("https://x.test/a,", "<https://x.test/a>,"),
+        ("https://x.test/a;", "<https://x.test/a>;"),
+        ("https://x.test/a:", "<https://x.test/a>:"),
+        ("https://x.test/a!", "<https://x.test/a>!"),
+        ("https://x.test/a?", "<https://x.test/a>?"),
+        ("https://x.test/a?!", "<https://x.test/a>?!"),
+        ("https://x.test/a.,;:!?", "<https://x.test/a>.,;:!?"),
     ])
-    func disguisedAddress(input: String, expected: String) {
+    func trailingPunctuation(input: String, expected: String) {
         #expect(WorklogFormatter.escape(input) == expected)
+    }
+
+    @Test("punctuation inside an address, not trailing, stays inside the autolink")
+    func innerPunctuationStays() {
+        #expect(WorklogFormatter.escape("https://x.test/a?b=1") == "<https://x.test/a?b=1>")
+        #expect(WorklogFormatter.escape("https://x.test/a.b,c;d:e!f") == "<https://x.test/a.b,c;d:e!f>")
+    }
+
+    @Test("a token that is not a plain address is escaped as text, never wrapped", arguments: [
+        ("https://x.test/a&copy;b", "https://x.test/a\\&copy;b"),
+        ("https://x.test/a&#42;b", "https://x.test/a\\&#42;b"),
+        ("https://x.test/a&#x2A;b", "https://x.test/a\\&#x2A;b"),
+        ("https://x.test/[a](b)", "https://x.test/\\[a\\](b)"),
+        ("https://x.test/<b>", "https://x.test/\\<b\\>"),
+        ("https://x.test/a\u{7}b", "https://x.test/a\u{7}b"),
+        ("https://x.test/*\u{FE0F}", "https://x.test/\\*\u{FE0F}"),
+    ])
+    func notPlainAddress(input: String, expected: String) {
+        let escaped = WorklogFormatter.escape(input)
+        #expect(Array(escaped.unicodeScalars) == Array(expected.unicodeScalars))
+        #expect(!escaped.hasPrefix("<"))
+    }
+
+    @Test("an ampersand that is not a character reference does not disqualify the address")
+    func bareAmpersandIsFine() {
+        #expect(WorklogFormatter.escape("https://x.test/a?b=1&c=2;d") == "<https://x.test/a?b=1&c=2;d>")
     }
 
     @Test("a Markdown link is escaped whole, so no link forms")
@@ -83,6 +117,65 @@ import FocusData
     @Test("an upper-case scheme is not an address and is escaped normally")
     func upperCaseScheme() {
         #expect(WorklogFormatter.escape("HTTPS://a.test/a_b") == "HTTPS://a.test/a\\_b")
+    }
+
+    // MARK: per Unicode scalar (ADR-0006)
+
+    /// Each case joins a Markdown character to a following combining or joining scalar. Compared
+    /// as scalar arrays so a grapheme-cluster-level implementation cannot pass by coincidence.
+    @Test("a Markdown scalar followed by a combining or joining scalar is still escaped", arguments: [
+        ("*\u{FE0F}\u{20E3}urgent*\u{FE0F}\u{20E3}", "\\*\u{FE0F}\u{20E3}urgent\\*\u{FE0F}\u{20E3}"),
+        ("`\u{200D}x`\u{200D}", "\\`\u{200D}x\\`\u{200D}"),
+        ("_\u{301}a_\u{301}", "\\_\u{301}a\\_\u{301}"),
+        ("~\u{200D}~\u{200D}x~\u{200D}~\u{200D}", "\\~\u{200D}\\~\u{200D}x\\~\u{200D}\\~\u{200D}"),
+        ("[\u{200D}x]\u{200D}(https://evil.test)", "\\[\u{200D}x\\]\u{200D}(https://evil.test)"),
+    ])
+    func escapesPerScalar(input: String, expected: String) {
+        #expect(Array(WorklogFormatter.escape(input).unicodeScalars) == Array(expected.unicodeScalars))
+    }
+
+    private static let escapedScalars: Set<Unicode.Scalar> = ["\\", "`", "*", "_", "[", "]", "<", ">", "~", "&"]
+
+    /// Reads the output back: a backslash must introduce a set scalar (the inserted escape), and
+    /// every other scalar must not be in the set. Dropping the inserted backslashes must give
+    /// back the single-lined input.
+    @Test("every scalar of the set in the output is preceded by an inserted backslash", arguments: [
+        "plain", "a*b_c", "*\u{FE0F}\u{20E3}x", "\\\\", "`\u{200D}`\u{301}", "~\u{200D}[\u{200D}]&\u{301}<\u{200D}>",
+        "line\n*two*", "\\*", "x&y\u{301}",
+    ])
+    func everySetScalarIsEscaped(input: String) {
+        let output = Array(WorklogFormatter.escape(input).unicodeScalars)
+        var decoded = String.UnicodeScalarView()
+        var index = 0
+        while index < output.count {
+            let scalar = output[index]
+            if scalar == "\\" {
+                #expect(index + 1 < output.count, "dangling backslash")
+                guard index + 1 < output.count else { break }
+                #expect(Self.escapedScalars.contains(output[index + 1]), "backslash before a non-set scalar")
+                decoded.append(output[index + 1])
+                index += 2
+            } else {
+                #expect(!Self.escapedScalars.contains(scalar), "unescaped \(scalar.escaped(asASCII: true))")
+                decoded.append(scalar)
+                index += 1
+            }
+        }
+        #expect(String(decoded) == WorklogFormatter.singleLine(input))
+    }
+
+    // MARK: display text is not Markdown
+
+    @Test("the Today view's line texts carry neither backslashes nor autolink brackets, the Markdown does")
+    func displayTextVersusMarkdown() {
+        let entry = F.entry(title: "x_y", note: "see https://example.test/a_b?c=1&d=2 *now*")
+        let day = WorklogAggregator.day(
+            entries: [entry], dayStart: F.dayStart, overtimeCountsAsFocus: true, isIncomplete: false)
+        let texts = TodayView.lineTexts(for: day.lines[0], timeZone: F.timeZone)
+        #expect(texts.note == "see https://example.test/a_b?c=1&d=2 *now*")
+        #expect(texts.title == "x_y")
+        let markdown = WorklogFormatter.markdown(for: day, timeZone: F.timeZone)
+        #expect(markdown.contains("x\\_y — see <https://example.test/a_b?c=1&d=2> \\*now\\*"))
     }
 
     // MARK: structure cannot be typed in (AC-11)

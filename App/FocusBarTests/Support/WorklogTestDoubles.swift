@@ -31,6 +31,7 @@ final class ScriptedWorklogStore: WorklogStoring, @unchecked Sendable {
     private var _readCalls = 0
     private var _saveCalls = 0
     private var _lastReadInterval: (start: Date, end: Date)?
+    private var _readIntervals: [(start: Date, end: Date)] = []
     private var _holdsRemaining = 0
     private var _held: [CheckedContinuation<Void, Never>] = []
 
@@ -61,6 +62,9 @@ final class ScriptedWorklogStore: WorklogStoring, @unchecked Sendable {
     /// prove a save never reached the store at all (`== 0`) as well as that one did.
     var saveCalls: Int { locked { _saveCalls } }
     var lastReadInterval: (start: Date, end: Date)? { locked { _lastReadInterval } }
+    /// The `recordedFrom` / `before` arguments of every `entries` call, in call order — for a test
+    /// that must tell which day each of several reads asked for.
+    var readIntervals: [(start: Date, end: Date)] { locked { _readIntervals } }
 
     /// Makes the next `count` `entries` calls park, AFTER they have taken their answer, until the
     /// test releases them — so a read can finish later than a read that started after it, and still
@@ -94,6 +98,7 @@ final class ScriptedWorklogStore: WorklogStoring, @unchecked Sendable {
         let (error, read, parks): (Error?, WorklogDayRead, Bool) = locked {
             _readCalls += 1
             _lastReadInterval = (start, end)
+            _readIntervals.append((start, end))
             let parks = _holdsRemaining > 0
             if parks { _holdsRemaining -= 1 }
             return (_readError, _dayRead, parks)

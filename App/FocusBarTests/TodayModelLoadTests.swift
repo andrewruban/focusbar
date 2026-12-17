@@ -154,6 +154,40 @@ struct TodayModelLoadTests {
         #expect(rig.model.canCopy == false)
     }
 
+    @Test("a failed preference read with a readable day is .failed — not the day under a guessed setting — and cannot be copied")
+    func failedPreferenceReadIsFailed() async throws {
+        let rig = try TodayModelRig(.scripted)
+        rig.scripted.dayRead = WorklogDayRead(entries: WorklogFixtures.mixedDay, damagedCount: 0)
+        rig.scripted.preference = false
+        rig.scripted.loadError = WorklogTestFailure()
+
+        await rig.showAndWaitForLoad()
+
+        // The day itself is readable here (no `readError`); `recoveredPreferenceReadShowsTheDay`
+        // shows it loading once the preference can be read. Whether the model reads the day at all
+        // after the preference failed is not asserted: it need not.
+        #expect(rig.model.state == .failed, "figures under a guessed overtime setting would be wrong")
+        #expect(rig.model.canCopy == false)
+        #expect(rig.pasteboard.strings.isEmpty)
+    }
+
+    @Test("when the preference read recovers, the next load shows the day under the stored setting")
+    func recoveredPreferenceReadShowsTheDay() async throws {
+        let rig = try TodayModelRig(.scripted)
+        rig.scripted.dayRead = WorklogDayRead(entries: WorklogFixtures.mixedDay, damagedCount: 0)
+        rig.scripted.preference = false
+        rig.scripted.loadError = WorklogTestFailure()
+        await rig.showAndWaitForLoad()
+        try #require(rig.model.state == .failed, "sanity: the failing preference read did not fail the load")
+
+        rig.scripted.loadError = nil
+        rig.model.hide()
+        rig.model.show()
+
+        #expect(await eventually { rig.model.state != .failed && rig.model.state != .notLoaded })
+        #expect(rig.model.state == .loaded(day(WorklogFixtures.mixedDay, overtimeCountsAsFocus: false)))
+    }
+
     // MARK: The window
 
     @Test("the store is asked for exactly today's day window for the clock and calendar")

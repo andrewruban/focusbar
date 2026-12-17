@@ -18,9 +18,12 @@ final class WorklogSettingsModel {
         self.coordinator = coordinator
     }
 
-    /// Called when the settings window opens.
+    /// Called when the settings window opens. A preference that could not be read leaves the
+    /// shown value alone: replacing it with the default would show a choice the Engineer did not
+    /// make.
     func refresh() async {
-        overtimeCountsAsFocus = await coordinator.loadOvertimeCountsAsFocus()
+        guard let stored = await coordinator.loadOvertimeCountsAsFocus() else { return }
+        overtimeCountsAsFocus = stored
     }
 
     /// Assigns the displayed value only when the save succeeded — the rule

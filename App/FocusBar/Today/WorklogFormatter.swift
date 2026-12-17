@@ -63,33 +63,93 @@ enum WorklogFormatter {
     // MARK: Markdown
 
     /// The ten characters that could start or close an inline Markdown construct.
-    private static let escapedCharacters: Set<Character> = ["\\", "`", "*", "_", "[", "]", "<", ">", "~", "&"]
-    /// A web address containing any of these is not passed through unchanged: they are what a
-    /// link with a hidden target, an inline code span or an HTML tag would be built from.
-    private static let addressBreakers: Set<Character> = ["\\", "`", "*", "[", "]", "<", ">"]
+    private static let escapedScalars: Set<Unicode.Scalar> = ["\\", "`", "*", "_", "[", "]", "<", ">", "~", "&"]
+    /// A web address containing any of these is not written as a link: they are what a link with
+    /// a hidden target, an inline code span or an HTML tag would be built from, and the last two
+    /// would end the link early.
+    private static let addressBreakers: Set<Unicode.Scalar> = ["\\", "`", "*", "[", "]", "<", ">"]
+    /// Sentence punctuation that ends a token is written after the link, not inside it, so
+    /// "see https://a.test/x." links to the address and not to the address plus a full stop.
+    private static let trailingPunctuation: Set<Unicode.Scalar> = [".", ",", ";", ":", "!", "?"]
 
     /// `singleLine`, then each of the ten characters is preceded by a backslash so the text
-    /// renders exactly as typed. A plain web address stays as typed — its underscores, tildes and
-    /// ampersands are part of the address, and a bare address cannot hide its target.
+    /// renders exactly as typed (spec AC-11). A plain web address is written as a link instead —
+    /// see `autolink(_:)`.
     static func escape(_ text: String) -> String {
         singleLine(text)
             .split(separator: " ", omittingEmptySubsequences: false)
-            .map { token -> String in
-                if isPlainWebAddress(token) { return String(token) }
-                var escaped = ""
-                escaped.reserveCapacity(token.count)
-                for character in token {
-                    if escapedCharacters.contains(character) { escaped.append("\\") }
-                    escaped.append(character)
-                }
-                return escaped
-            }
+            .map { token in autolink(token) ?? escapedText(token) }
             .joined(separator: " ")
     }
 
-    private static func isPlainWebAddress(_ token: Substring) -> Bool {
-        guard token.hasPrefix("http://") || token.hasPrefix("https://") else { return false }
-        return !token.contains(where: addressBreakers.contains)
+    /// Walks Unicode scalars, not `Character`s. Swift joins `*` with a following variation
+    /// selector, joiner or combining mark into one `Character`, which is not equal to `"*"`, so a
+    /// per-`Character` check let the keycap emoji `*️⃣` and `*` + an invisible joiner through
+    /// unescaped — and a Markdown renderer reads the scalar, not Swift's grouping (review of
+    /// 2026-12-17; `WorklogEscapingTests.escapesPerScalar`).
+    private static func escapedText(_ token: Substring) -> String {
+        var escaped = String.UnicodeScalarView()
+        for scalar in token.unicodeScalars {
+            if escapedScalars.contains(scalar) { escaped.append("\\") }
+            escaped.append(scalar)
+        }
+        return String(escaped)
+    }
+
+    /// `<address>` for a token that is a plain web address, `nil` for anything else.
+    ///
+    /// The angle-bracket form is used rather than the bare address because only it reads as typed
+    /// in every CommonMark renderer: inside it nothing is parsed, so the underscores, tildes and
+    /// ampersands of an address need no backslash (which would corrupt the address wherever the
+    /// text is pasted as plain text) and cannot become emphasis — a bare
+    /// `…/blob/main/__init__.py` renders "init" in bold where bare addresses are not linked. The
+    /// link's target is its visible text, so it cannot hide where it leads.
+    private static func autolink(_ token: Substring) -> String? {
+        let scalars = Array(token.unicodeScalars)
+        guard isPlainWebAddress(scalars) else { return nil }
+        var end = scalars.count
+        while end > 0, trailingPunctuation.contains(scalars[end - 1]) { end -= 1 }
+        var link = String.UnicodeScalarView()
+        link.append("<")
+        link.append(contentsOf: scalars[..<end])
+        link.append(">")
+        link.append(contentsOf: scalars[end...])
+        return String(link)
+    }
+
+    /// Starts with `http://` or `https://`, and holds nothing that would end the link early, be
+    /// interpreted inside it, or make it not a link at all: none of `addressBreakers`, no control
+    /// character, and nothing shaped like a character reference (`&copy;`, `&#42;`) — a renderer
+    /// decodes those even inside a link, so the text would not read as typed.
+    private static func isPlainWebAddress(_ scalars: [Unicode.Scalar]) -> Bool {
+        guard scalars.starts(with: "http://".unicodeScalars) || scalars.starts(with: "https://".unicodeScalars) else {
+            return false
+        }
+        for (index, scalar) in scalars.enumerated() {
+            if addressBreakers.contains(scalar) || scalar.properties.generalCategory == .control { return false }
+            if scalar == "&", startsCharacterReference(scalars[(index + 1)...]) { return false }
+        }
+        return true
+    }
+
+    /// Whether the scalars after an `&` complete a character reference: a name of ASCII letters
+    /// and digits, or `#` and decimal digits, or `#x` and hexadecimal digits — then `;`.
+    private static func startsCharacterReference(_ rest: ArraySlice<Unicode.Scalar>) -> Bool {
+        var body = rest
+        let isAllowed: (Unicode.Scalar) -> Bool
+        if body.first == "#" {
+            body = body.dropFirst()
+            if body.first == "x" || body.first == "X" {
+                body = body.dropFirst()
+                isAllowed = { $0.isASCII && $0.properties.isASCIIHexDigit }
+            } else {
+                isAllowed = { ("0"..."9").contains($0) }
+            }
+        } else {
+            isAllowed = { $0.isASCII && ($0.properties.isAlphabetic || ("0"..."9").contains($0)) }
+        }
+        let name = body.prefix(while: isAllowed)
+        return !name.isEmpty && body.dropFirst(name.count).first == ";"
     }
 
     /// The whole worklog. Line feeds only, and exactly one at the end.

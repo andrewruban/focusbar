@@ -119,12 +119,22 @@ struct PopoverView: View {
     /// `controller.lastAppliedSettings?.focusDuration`, not just that `SessionController.start`
     /// accepts an override duration when called directly (the pre-existing AC-08 test proved only
     /// that, tautologically, per its own flagged comment — the picker itself never called it).
+    ///
+    /// With a `PopoverSideModel` the picker is given that model's draft, so what was typed survives
+    /// a visit to the Today side (`PopoverSideModel.timerDraft(orMake:)`), and a start that left
+    /// idle discards it. A start the controller did not act on leaves the draft in place.
     var focusPicker: FocusPickerView {
-        FocusPickerView(
+        let start: (Duration, String?) -> Void = { [controller, sides] duration, title in
+            controller.start(focusDuration: duration, title: title)
+            if case .idle = controller.state { return }
+            sides?.discardTimerDraft()
+        }
+        return FocusPickerView(
             storedFocusDuration: controller.lastAppliedSettings?.focusDuration,
-            onStart: { duration, title in controller.start(focusDuration: duration, title: title) },
+            onStart: start,
             enrichmentStore: enrichmentStore ?? NoOpSessionEnrichmentStoring(),
-            namesReloadID: popoverOpens?.count ?? 0
+            namesReloadID: popoverOpens?.count ?? 0,
+            model: sides?.timerDraft { FocusPickerModel(onStart: start) }
         )
     }
 }
@@ -208,5 +218,32 @@ final class PopoverSideModel {
     /// model reading for a popover nobody is looking at.
     func resetToTimer() {
         select(.timer)
+    }
+
+    /// What the Engineer has typed into the focus picker and not yet started: the picker's model,
+    /// kept here for as long as the draft is live.
+    ///
+    /// `FocusPickerView` holds its model in `@State`, and `PopoverView.body` takes the Timer side
+    /// out of the hierarchy while Today shows — so Timer → Today → Timer used to rebuild the model
+    /// and drop a typed task name and custom minutes (review of 2026-12-17). Handing the picker
+    /// the same model on every construction makes the re-inserted view adopt the draft, the way
+    /// its `@State` already keeps it across a popover close and reopen.
+    ///
+    /// `@ObservationIgnored`: `PopoverView.focusPicker` fills this while a view body is being
+    /// evaluated, and nothing is drawn from the reference itself.
+    @ObservationIgnored private var draft: FocusPickerModel?
+
+    /// The live draft, built with `make` if there is none.
+    func timerDraft(orMake make: () -> FocusPickerModel) -> FocusPickerModel {
+        if let draft { return draft }
+        let made = make()
+        draft = made
+        return made
+    }
+
+    /// The draft became a session. The next idle picker starts empty, as it did when leaving idle
+    /// removed the picker view and its state with it.
+    func discardTimerDraft() {
+        draft = nil
     }
 }

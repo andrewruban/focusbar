@@ -36,15 +36,15 @@ struct SessionPersistenceWorklogPreferenceTests {
         #expect(await coordinator.loadOvertimeCountsAsFocus() == true)
     }
 
-    @Test("a failed read answers true, the default, and counts nothing")
-    func failedLoadAnswersTrue() async {
+    @Test("a failed read answers nil — not the default true — and counts nothing")
+    func failedLoadAnswersNil() async {
         let worklog = ScriptedWorklogStore()
         worklog.preference = false
         worklog.loadError = WorklogTestFailure()
         let coordinator = SessionPersistenceCoordinator(
             store: SpySessionStoring(), worklogStore: worklog, clock: TestClock())
 
-        #expect(await coordinator.loadOvertimeCountsAsFocus() == true)
+        #expect(await coordinator.loadOvertimeCountsAsFocus() == nil, "a failed read must not pass for the default")
         #expect(coordinator.consecutiveEnrichmentWriteFailures == 0, "a read failure is not a write failure")
         #expect(coordinator.pendingNotice == nil)
     }
@@ -113,12 +113,12 @@ struct SessionPersistenceWorklogPreferenceTests {
 
     // MARK: No worklog store
 
-    @Test("with no worklog store a save is a no-op success and a load answers true")
-    func nilStoreSaveSucceedsAndLoadAnswersTrue() async {
+    @Test("with no worklog store a save is a no-op success and a load answers nil: there is nothing to read")
+    func nilStoreSaveSucceedsAndLoadAnswersNil() async {
         let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), clock: TestClock())
 
         #expect(await coordinator.saveOvertimeCountsAsFocus(false) == true)
-        #expect(await coordinator.loadOvertimeCountsAsFocus() == true)
+        #expect(await coordinator.loadOvertimeCountsAsFocus() == nil)
         #expect(coordinator.consecutiveEnrichmentWriteFailures == 0)
         #expect(coordinator.pendingNotice == nil)
     }

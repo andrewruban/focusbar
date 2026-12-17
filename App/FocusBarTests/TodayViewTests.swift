@@ -9,7 +9,7 @@ import FocusData
 ///
 /// Two layers, and the line between them is the point of this file.
 ///
-/// - The pure statics (`summaryRows`, `statements`, `showsFigures`, `lineTexts`, `copyStatusText`)
+/// - The pure statics (`summaryRows`, `statements`, `lineTexts`, `copyStatusText`)
 ///   carry every WORDING and every which-statement-when decision, and are asserted exactly.
 /// - The hosted tests prove what a headless `NSHostingView` can show: a SwiftUI `Button` bridges to
 ///   a real `NSButton` (so its enabled state and a real `performClick` are observable), a segmented
@@ -120,7 +120,7 @@ struct TodayViewTests {
         #expect(TodayView.summaryRows(for: incomplete.summary).count == 3)
     }
 
-    // MARK: statements and showsFigures
+    // MARK: statements
 
     @Test("statements: a state that has not loaded says it is loading")
     func statementsNotLoaded() {
@@ -166,14 +166,6 @@ struct TodayViewTests {
         #expect(TodayView.copiedText == "Copied")
         #expect(TodayView.copyFailedText == "Couldn't copy")
         #expect(TodayView.listMaxHeight == 220)
-    }
-
-    @Test("showsFigures: zeros are shown for a loaded empty day, never for a failed or unloaded one (AC-12)")
-    func showsFigures() {
-        #expect(TodayView.showsFigures(for: .loaded(day([]))))
-        #expect(TodayView.showsFigures(for: .loaded(day(WorklogFixtures.mixedDay))))
-        #expect(!TodayView.showsFigures(for: .failed), "a failed read must never show zeros as if they were the day")
-        #expect(!TodayView.showsFigures(for: .notLoaded))
     }
 
     // MARK: lineTexts
@@ -439,8 +431,9 @@ struct TodayViewTests {
 
         // A failed read shows a statement and no figures; an empty day shows the three summary rows
         // AND a statement. So the empty day is taller than the failed one only if the figures
-        // render for it (`showsFigures`) -- and its own statement is what keeps it from being the
-        // bare summary. (Which sentence is drawn is R-TEXT.)
+        // render for it -- this hosted height comparison is the check that a loaded empty day shows
+        // figures and a failed one does not -- and its own statement is what keeps it from being
+        // the bare summary. (Which sentence is drawn is R-TEXT.)
         let failed = try TodayModelRig(.scripted)
         failed.scripted.readError = WorklogTestFailure()
         try #require(await failed.showAndWaitForLoad())
