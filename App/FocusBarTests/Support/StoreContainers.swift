@@ -53,3 +53,17 @@ func makeWorklogTestContainer() throws -> ModelContainer {
         configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
     )
 }
+
+/// A real on-disk container at `url` on the SHIPPED schema (`SchemaV4`) — for the today-worklog
+/// budgets, where an in-memory store would measure the wrong thing (spec §6: "against an on-disk
+/// store"). Shares the construction lock with the other builders in this file.
+func makeWorklogTestContainer(at url: URL) throws -> ModelContainer {
+    containerCreationLock.lock()
+    defer { containerCreationLock.unlock() }
+    let schema = Schema(versionedSchema: SchemaV4.self)
+    return try ModelContainer(
+        for: schema,
+        migrationPlan: SessionSchemaMigrationPlan.self,
+        configurations: ModelConfiguration(schema: schema, url: url)
+    )
+}
