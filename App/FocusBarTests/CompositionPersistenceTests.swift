@@ -386,6 +386,7 @@ struct CompositionPersistenceTests {
         let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar, coordinator: preBuilt,
             launchRestore: launchRestore, enrichmentStore: NoOpSessionEnrichmentStoring(),
+            todayModel: AppComposition.makeTodayModelForTesting(coordinator: preBuilt),
             notificationCenter: notificationCenter
         )
 
@@ -426,6 +427,7 @@ struct CompositionPersistenceTests {
         let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar, coordinator: preBuiltCoordinator,
             launchRestore: launchRestore, enrichmentStore: NoOpSessionEnrichmentStoring(),
+            todayModel: AppComposition.makeTodayModelForTesting(coordinator: preBuiltCoordinator),
             notificationCenter: notificationCenter
         )
 
@@ -1201,7 +1203,8 @@ struct CompositionSettingsWiringTests {
 
         let tail = await AppComposition.completeLaunchWiring(
             controller: controller, menuBar: menuBar, coordinator: launch.coordinator,
-            launchRestore: launchRestore, enrichmentStore: launch.stores.enrichment
+            launchRestore: launchRestore, enrichmentStore: launch.stores.enrichment,
+            todayModel: AppComposition.makeTodayModelForTesting(coordinator: launch.coordinator)
         )
         defer { tail.settingsWindowController.window?.close() }
 
@@ -1438,7 +1441,8 @@ struct LaunchRestoreBoundaryOrderingTests {
         )
         let tail = await AppComposition.completeLaunchWiring(
             controller: controller, menuBar: menuBar, coordinator: coordinator,
-            launchRestore: launchRestore, enrichmentStore: enrichmentStore
+            launchRestore: launchRestore, enrichmentStore: enrichmentStore,
+            todayModel: AppComposition.makeTodayModelForTesting(coordinator: coordinator)
         )
         defer { tail.settingsWindowController.window?.close() }
         await launchRestore.task.value
@@ -1731,7 +1735,7 @@ struct CompositionEnrichmentSurfaceTests {
         let withoutSection = NSHostingView(rootView: SettingsView(
             model: SettingsFormModel(controller: app.wiring.settingsController),
             sessionController: app.controller, storedRhythmAtLaunch: rhythm,
-            persistence: app.wiring.coordinator, notificationSoundModel: nil
+            persistence: app.wiring.coordinator, notificationSoundModel: nil, worklogModel: nil
         ))
         withoutSection.layout()
 

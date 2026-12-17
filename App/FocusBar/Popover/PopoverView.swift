@@ -36,6 +36,10 @@ struct PopoverView: View {
     /// reload, the behaviour before this existed (reworded, review round 21, R21-Q2: this said "a
     /// single load", which is what a plain `.task` does in a reopened `NSPopover` only by reasoning).
     var popoverOpens: PopoverOpenSignal?
+    /// The Timer | Today switch and the Today side behind it (today-worklog T12). `nil` — the
+    /// placeholder and partial test popovers — renders no switch and the Timer side only, which is
+    /// what this view was before the Today side existed.
+    var sides: PopoverSideModel?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -51,10 +55,26 @@ struct PopoverView: View {
                     onSkip: { Task { await notePrompt.skip() } }
                 )
             }
-            if case .idle = controller.state {
-                focusPicker
+            // The banner and the note prompt above are outside either side on purpose: that is what
+            // keeps them visible and usable on both (spec AC-17). Nothing below this line can
+            // hide, dismiss or answer them.
+            if let sides {
+                Picker("", selection: sideBinding) {
+                    ForEach(PopoverSide.allCases, id: \.self) { side in
+                        Text(side.title).tag(side)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .padding(.horizontal, 12)
+                .padding(.top, 10)
+                if sides.side == .today {
+                    TodayView(model: sides.today)
+                } else {
+                    timerSide
+                }
             } else {
-                ControlsView(controller: controller)
+                timerSide
             }
             if let onOpenSettings {
                 Divider()
@@ -69,6 +89,28 @@ struct PopoverView: View {
             }
         }
         .frame(minWidth: 260)
+    }
+
+    /// The Timer side: the picker when idle, the state-valid controls otherwise — the whole of this
+    /// popover's content before the Today side existed.
+    @ViewBuilder
+    private var timerSide: some View {
+        if case .idle = controller.state {
+            focusPicker
+        } else {
+            ControlsView(controller: controller)
+        }
+    }
+
+    /// What the switch is bound to. Not `private`, so a test can drive the same binding the
+    /// rendered control is given. Setting it goes through `PopoverSideModel.select`, which is
+    /// where the Today model is shown or hidden — the switch changes view state and that model
+    /// only, and sends nothing to `controller` (spec AC-18).
+    var sideBinding: Binding<PopoverSide> {
+        Binding(
+            get: { sides?.side ?? .timer },
+            set: { sides?.select($0) }
+        )
     }
 
     /// Extracted from `body` for testability (review round 3, H8): a plain, non-`private`
@@ -111,11 +153,60 @@ extension PopoverView {
         notePrompt: NotePromptModel,
         enrichmentStore: any SessionEnrichmentStoring,
         onOpenSettings: (() -> Void)?,
-        popoverOpens: PopoverOpenSignal
+        popoverOpens: PopoverOpenSignal,
+        sides: PopoverSideModel
     ) -> PopoverView {
         PopoverView(
             controller: controller, persistence: persistence, notePrompt: notePrompt,
-            enrichmentStore: enrichmentStore, onOpenSettings: onOpenSettings, popoverOpens: popoverOpens
+            enrichmentStore: enrichmentStore, onOpenSettings: onOpenSettings, popoverOpens: popoverOpens,
+            sides: sides
         )
+    }
+}
+
+/// The two sides of the popover (today-worklog spec US-06).
+enum PopoverSide: Hashable, CaseIterable {
+    case timer, today
+
+    var title: String {
+        switch self {
+        case .timer: return "Timer"
+        case .today: return "Today"
+        }
+    }
+}
+
+/// Which side the popover shows, and the one place the Today model is told whether it is visible.
+///
+/// A model rather than `@State` in `PopoverView` for two reasons. `NSPopover` keeps its hosted
+/// content alive across opens, so view-local state would survive a close and the popover would
+/// reopen on whichever side it was left on; `wirePersistence`'s pre-open hook calls
+/// `resetToTimer()` instead, which makes "always opens on the Timer side" (spec AC-17) a call
+/// rather than a hope about view lifecycle. And `.onAppear` / `.onDisappear` on the Today view are
+/// not reliable signals inside a reused popover (`MenuBarController.onWillShowPopover`'s doc), so
+/// showing and hiding the Today model is done here, on the selection itself.
+@MainActor
+@Observable
+final class PopoverSideModel {
+    let today: TodayModel
+    private(set) var side: PopoverSide = .timer
+
+    init(today: TodayModel) {
+        self.today = today
+    }
+
+    func select(_ side: PopoverSide) {
+        guard side != self.side else { return }
+        self.side = side
+        switch side {
+        case .today: today.show()
+        case .timer: today.hide()
+        }
+    }
+
+    /// Called before every popover open and after every close. After a close it stops the Today
+    /// model reading for a popover nobody is looking at.
+    func resetToTimer() {
+        select(.timer)
     }
 }

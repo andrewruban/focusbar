@@ -520,3 +520,35 @@ extension TodayModel.State {
         return nil
     }
 }
+
+// MARK: - Popover side switch and worklog settings doubles (today-worklog T12/T13)
+
+/// A `SessionStoring` that forwards everything to a `SpySessionStoring` and counts `loadHistory`
+/// calls. `SpySessionStoring` has no such counter; this one exists to prove that opening the popover,
+/// or showing the Today side, adds no history read (sad.md §6, "The popover opens and the Engineer
+/// switches sides"). It counts reads; it does not say who made them.
+actor CountingSessionStoring: SessionStoring {
+    let inner = SpySessionStoring()
+    private(set) var loadHistoryCalls = 0
+
+    func loadLiveSnapshot() async throws -> Snapshot? { try await inner.loadLiveSnapshot() }
+    func saveLiveSnapshot(_ snapshot: Snapshot, markingPending notice: PendingNotice?) async throws {
+        try await inner.saveLiveSnapshot(snapshot, markingPending: notice)
+    }
+    func recordCompletedFocus(
+        _ session: FocusSession, advancingTo snapshot: Snapshot, markingPending notice: PendingNotice?
+    ) async throws {
+        try await inner.recordCompletedFocus(session, advancingTo: snapshot, markingPending: notice)
+    }
+    func updateSessionTitle(_ title: String, for sessionID: UUID) async throws {
+        try await inner.updateSessionTitle(title, for: sessionID)
+    }
+    func loadHistory() async throws -> HistoryLoadResult {
+        loadHistoryCalls += 1
+        return try await inner.loadHistory()
+    }
+    func setNoticePending(_ notice: PendingNotice, _ isPending: Bool) async throws {
+        try await inner.setNoticePending(notice, isPending)
+    }
+    func pendingNotices() async throws -> Set<PendingNotice> { try await inner.pendingNotices() }
+}

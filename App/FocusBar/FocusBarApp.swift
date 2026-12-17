@@ -144,6 +144,27 @@ enum AppComposition {
         /// would (review round 4, F6: the wiring that connects the popover's affordance to
         /// `settingsWindowController.show()` was previously executed by no test at all).
         let openSettingsAction: () -> Void
+        /// today-worklog T12/T13: the Today model, the side model the popover and both popover
+        /// hooks share (`popoverSides.today` is `todayModel`), and the "Worklog" settings model the
+        /// settings window renders — exposed so a test can drive exactly what the launch wired.
+        let todayModel: TodayModel
+        let popoverSides: PopoverSideModel
+        let worklogSettingsModel: WorklogSettingsModel
+    }
+
+    /// The production Today model (today-worklog T12): the system pasteboard, the autoupdating
+    /// calendar (so a time-zone or calendar change is seen at the next read without a relaunch),
+    /// and a continuous-clock sleeper for the wait until the day boundary. Separate from
+    /// `wirePersistence` so that function can take the model as a required argument and tests can
+    /// pass one built on doubles — nothing reachable from a test constructs `SystemPasteboard`.
+    @MainActor
+    static func makeTodayModel(coordinator: SessionPersistenceCoordinator, clock: any Clock) -> TodayModel {
+        TodayModel(
+            coordinator: coordinator, clock: clock,
+            calendar: { Calendar.autoupdatingCurrent },
+            pasteboard: SystemPasteboard(),
+            sleeper: { try await Task.sleep(for: $0) }
+        )
     }
 
     /// The whole launch wiring: coordinator, wake observer, the notice-aware popover swap, the
@@ -183,6 +204,11 @@ enum AppComposition {
         coordinator: SessionPersistenceCoordinator,
         launchRestore: LaunchRestore,
         enrichmentStore: any SessionEnrichmentStoring,
+        /// The Today side's model (today-worklog T12). Required and built by the caller — production
+        /// passes `makeTodayModel(coordinator:clock:)` — rather than built here from defaulted
+        /// parts: a default would hand every test that reaches a copy the system pasteboard, and
+        /// the Engineer's real clipboard with it.
+        todayModel: TodayModel,
         notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
         notificationAuthorizationCenter: any UserNotificationCentering = UNUserNotificationCenter.current(),
         /// Threaded into `SettingsWindowController`'s own `commitTimeout` (review round 8, R8-1) —
@@ -225,15 +251,26 @@ enum AppComposition {
         // Shared by both popover swaps, so the one the Engineer sees keys its reload on the same
         // count the hook below bumps (review round 19, R19-S1).
         let popoverOpens = PopoverOpenSignal()
+        // One instance for both popover swaps and both hooks below, for the reason `popoverOpens`
+        // is shared: the side the Engineer sees must be the side the hooks reset.
+        let popoverSides = PopoverSideModel(today: todayModel)
+        let worklogSettingsModel = WorklogSettingsModel(coordinator: coordinator)
         menuBar.setPopoverContent(PopoverView.persistenceAware(
             controller: controller, persistence: coordinator, notePrompt: notePrompt,
-            enrichmentStore: enrichmentStore, onOpenSettings: nil, popoverOpens: popoverOpens
+            enrichmentStore: enrichmentStore, onOpenSettings: nil, popoverOpens: popoverOpens,
+            sides: popoverSides
         ))
+        // today-worklog AC-17: a closed popover stops reading, and (below) every open starts on the
+        // Timer side. Both go through the same call; the pre-open one is what the guarantee rests
+        // on, since it does not depend on the close having been observed.
+        menuBar.onDidClosePopover = { popoverSides.resetToTimer() }
         menuBar.onWillShowPopover = { [weak coordinator] in
             // AC-05: the picker re-reads the recent-task names on every open, so a name removed in
             // Settings since the last one is no longer suggested (review round 19, R19-S1). Bumped
             // synchronously, before the popover shows.
             popoverOpens.bump()
+            // Synchronously too, so the popover is never shown on the Today side even for a frame.
+            popoverSides.resetToTimer()
             guard let coordinator else { return }
             Task { @MainActor in
                 await coordinator.refreshPendingNotice()
@@ -290,7 +327,8 @@ enum AppComposition {
                 sessionController: controller,
                 storedRhythmAtLaunch: loadedRhythm,
                 persistence: coordinator,
-                notificationSoundModel: notificationSoundModel
+                notificationSoundModel: notificationSoundModel,
+                worklogModel: worklogSettingsModel
             ))
         }
         // review round 4, F15: without this, a notice that became pending while the window was
@@ -300,6 +338,7 @@ enum AppComposition {
             Task { @MainActor in
                 await coordinator?.refreshPendingNotice()
                 await notificationSoundModel.refresh()
+                await worklogSettingsModel.refresh()
             }
         }
         // round 6, RD6-11: a rejected value left in a field from a PRIOR visit (never validly
@@ -316,13 +355,15 @@ enum AppComposition {
         let openSettingsAction: () -> Void = { [weak settingsWindowController] in settingsWindowController?.show() }
         menuBar.setPopoverContent(PopoverView.persistenceAware(
             controller: controller, persistence: coordinator, notePrompt: notePrompt,
-            enrichmentStore: enrichmentStore, onOpenSettings: openSettingsAction, popoverOpens: popoverOpens
+            enrichmentStore: enrichmentStore, onOpenSettings: openSettingsAction, popoverOpens: popoverOpens,
+            sides: popoverSides
         ))
 
         return PersistenceWiring(
             coordinator: coordinator, lifecycleObserver: observer, restored: restored,
             settingsController: settingsController, settingsWindowController: settingsWindowController,
-            settingsFormModel: settingsFormModel, openSettingsAction: openSettingsAction
+            settingsFormModel: settingsFormModel, openSettingsAction: openSettingsAction,
+            todayModel: todayModel, popoverSides: popoverSides, worklogSettingsModel: worklogSettingsModel
         )
     }
 
@@ -383,11 +424,12 @@ enum AppComposition {
         /// The launch restore task AND the note-prompt model it established the boundary through,
         /// taken together (review round 5, R5-F1; round 6, R6-F2).
         launchRestore: LaunchRestore,
-        enrichmentStore: any SessionEnrichmentStoring
+        enrichmentStore: any SessionEnrichmentStoring,
+        todayModel: TodayModel
     ) async -> LaunchTail {
         let wiring = await wirePersistence(
             controller: controller, menuBar: menuBar, coordinator: coordinator,
-            launchRestore: launchRestore, enrichmentStore: enrichmentStore
+            launchRestore: launchRestore, enrichmentStore: enrichmentStore, todayModel: todayModel
         )
         let target = installAppMenu(windowController: wiring.settingsWindowController)
         return LaunchTail(
@@ -948,7 +990,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 menuBar: menuBar,
                 coordinator: coordinator,
                 launchRestore: launchRestore,
-                enrichmentStore: stores.enrichment
+                enrichmentStore: stores.enrichment,
+                todayModel: AppComposition.makeTodayModel(coordinator: coordinator, clock: clock)
             )
         }
     }
