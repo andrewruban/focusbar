@@ -295,7 +295,8 @@ that carry meaning in Markdown
 typed: every line break has become a single space, and characters that would otherwise be read as
 Markdown are escaped, so that text the Engineer typed never becomes a heading, a list item, a table,
 a code block or a link with hidden target, and never changes how the lines around it are rendered.
-A plain web address the Engineer typed stays as typed. The escaping is visible as extra backslashes
+A plain web address the Engineer typed reads as typed once rendered and is not altered inside; in
+the raw text it is enclosed in angle brackets (ADR-0006, "As built"). The escaping is visible as extra backslashes
 where the worklog is pasted as plain text; that cost is accepted, because Markdown is the format
 this feature promises
 
@@ -478,6 +479,18 @@ or report "not run" in the part report rather than a target met.
   sessions with 50 in the day, and the platform's index declaration needs a newer system than the
   app's minimum (`data-model.md`, Indexes). Resolved by the draft's author on that measurement,
   under the owner's standing instruction — not an owner decision.
+- [x] ~~Does "a plain web address stays as typed" (AC-11) mean the raw text or the rendered text?~~
+  — **resolved in `review` (2026-12-17): the rendered text.** A bare address containing `__` or `~~`
+  becomes emphasis or strike-through where bare addresses are not linked, which breaks AC-11's own
+  "reads exactly as typed"; the address is therefore written between angle brackets, where nothing
+  inside is parsed and nothing inside is changed (`adr/0006`, "As built"). The cost is two visible
+  brackets where the worklog is pasted as plain text. Resolved by the author under the owner's
+  standing instruction — not an owner decision; AC-11's sentence was reworded to say so.
+- [x] ~~What does the Today view show when the overtime setting cannot be read?~~ — **resolved in
+  `review` (2026-12-17): the could-not-load state of AC-12, not the default.** AC-14's default is
+  for a setting that was never changed; a setting that could not be read is unknown, and a total
+  computed under a guess would be shown and copied as fact (`adr/0002`, "As built"). Resolved by
+  the author under the same standing instruction — not an owner decision.
 - [x] ~~Should the copied text be marked so that clipboard-history tools and the shared clipboard
   between devices skip it?~~ — **resolved in `clarify` (2026-12-17): no special marking.** The
   worklog is copied as ordinary plain text that pastes everywhere; the exposure is named in the

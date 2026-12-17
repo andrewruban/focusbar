@@ -92,6 +92,36 @@ shape and leaves the grammar to design.
   extensions. A renderer with other inline syntax could still interpret something; the set can be
   extended, and extending it is a format change that the snapshot test will make visible.
 
+## As built (amended in review, 2026-12-17)
+
+The grammar above stands except for the two rules on user text, which the review of 2026-12-17
+showed did not deliver spec AC-11. The amended rules are what `WorklogFormatter.escape` does and
+what `WorklogEscapingTests` and the snapshot fixture pin.
+
+- **Escaping is per Unicode scalar.** Each of the ten characters is preceded by a backslash wherever
+  its scalar occurs. The first implementation compared whole Swift `Character`s, and Swift joins
+  `*` with a following variation selector, joiner or combining mark into one `Character` — so the
+  keycap emoji `*️⃣`, or a `*` followed by an invisible joiner, went out unescaped and rendered as
+  emphasis.
+- **A plain web address is written between angle brackets: `<https://…>`.** Not unchanged, as
+  "Web addresses" above says. A bare address reads as typed only where the renderer links bare
+  addresses; elsewhere `…/blob/main/__init__.py` renders "init" in bold. Between angle brackets
+  nothing inside is parsed, nothing inside is changed (the address stays usable when the text is
+  pasted as plain text), and the link's target is its visible text. The decision driver "a plain
+  web address stays as typed" is met for the rendered text; spec AC-11 was reworded accordingly.
+- **What counts as a plain address** gained two exclusions besides `` \ ` * [ ] < > ``: a control
+  character, and anything shaped like a character reference (`&copy;`, `&#42;`, `&#x2A;`), which a
+  renderer decodes even inside a link. A token with either is escaped like any other text.
+- **Trailing sentence punctuation** — a run of `. , ; : ! ?` at the end of the token — is written
+  after the closing bracket, so "see https://a.test/x." links to the address.
+
+The "Neutral" note above, that the ten characters cover CommonMark's inline constructs, held only
+with these amendments. This is a format change made before the first release of the format; the
+snapshot fixture changed with it.
+
+Not checked: the output was not run through a Markdown renderer. The rules follow from the
+CommonMark specification's definitions of backslash escapes and autolinks.
+
 ## Links
 
 - Spec: [[../spec.md]] US-03, US-07; AC-06, AC-07, AC-09, AC-11, AC-13, AC-14; §8 (rounding)

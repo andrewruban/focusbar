@@ -16,12 +16,14 @@ Four figures for the current calendar day, in your Mac's time zone:
 - **Pomodoros** — the sessions that ran their full planned length.
 - **Overtime** — the time you kept working past zero, and whether it is counted in focus time.
 
-Below them, one line per session, in the order they finished: the time it ended, how long it ran,
-any overtime, the task name you gave it (or *Untitled*), and its note if you left one. A long line
-is shortened to fit; the copied text always carries it in full.
+Below them, one line per session, in the order they were recorded: the time it was recorded, how
+long it ran, any overtime, the task name you gave it (or *Untitled*), and its note if you left one.
+A long line is shortened to fit; the copied text always carries it in full.
 
-A session belongs to the day it **finished** in. One that starts before midnight and ends after it
-appears on the new day. Breaks are not listed and are not counted.
+A session is recorded the moment it finishes, and belongs to the day it was **recorded** in. One
+that starts before midnight and finishes after it appears on the new day (see also *Known limits*
+below for a session that finishes while the Mac is asleep). Breaks are not listed and are not
+counted.
 
 Durations are shown in whole minutes, rounded to the nearest minute (30 seconds rounds up), so a
 session of under 30 seconds reads as `0m`. Each total is the sum of the minutes shown on the lines,
@@ -47,12 +49,14 @@ overtime setting updates it without reopening the popover. At midnight it moves 
 - 11:10 · 25m +10m overtime — Draft the migration plan
 - 14:02 · 12m — Untitled
 - 15:30 · 50m — Deep work block
+- 16:00 · 0m — Quick check
 ```
 
 The format is the same whatever your Mac's language and region settings: the date is
 `year-month-day`, times are 24-hour. Characters in a task name or note that Markdown would treat as
-formatting are escaped, so the text reads as you typed it wherever you paste it. A plain web address
-you typed is left as it is.
+formatting are escaped with a backslash, so the text reads as you typed it wherever Markdown is
+rendered. A plain web address you typed is not altered; it is written between angle brackets
+(`<https://example.com/a_b>`), which is how Markdown marks a link whose text is its address.
 
 The button reads the day again at the moment you press it, so the text is never older than the
 click. It briefly shows **Copied** when the clipboard took the text. On a day with no sessions, or
@@ -82,10 +86,16 @@ when FocusBar knows the day's record may be missing something:
 In the last case the statement lasts until the day ends or you quit FocusBar; after a relaunch the
 day reads as complete although that session is missing.
 
-If the day cannot be read at all, Today says **"Today's sessions couldn't be loaded."** and shows no
+If the day — or the overtime setting it is added up under — cannot be read at all, Today says **"Today's sessions couldn't be loaded."** and shows no
 figures — zeros there would look like an empty day.
 
-## A known limit
+## Known limits
 
-Overtime is measured by the clock. If your Mac sleeps while a focus is in overtime, the time asleep
-counts as overtime when it wakes, and that is what Today reports.
+- **Overtime across sleep.** Overtime is measured by the clock. If your Mac sleeps while a focus is
+  in overtime, the time asleep counts as overtime when it wakes, and that is what Today reports.
+- **A session that finishes while the Mac sleeps or FocusBar is closed** is recorded when the Mac
+  wakes or the app is next opened, and is listed at that time, on that day. A focus that ran out at
+  23:50 while the lid was shut appears on the next day if you open it after midnight.
+- **The clipboard is shared.** Once copied, the text is on the system clipboard like anything else
+  you copy: clipboard-history tools can keep it, and Universal Clipboard can carry it to your other
+  devices. FocusBar does not mark it as private.

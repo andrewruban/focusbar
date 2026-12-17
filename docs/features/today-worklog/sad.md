@@ -226,9 +226,12 @@ App/FocusBar/
   writes through `Pasteboarding`, reporting success only if the pasteboard accepted the string.
   Its only dependencies are the coordinator, the worklog core, the `Clock`, a `Pasteboarding` and a
   sleeper; it holds no store and no `SessionController`.
-- `PopoverView` owns the side. It resets to the Timer side each time `PopoverOpenSignal` fires
-  (spec AC-17). The notice banner and the note prompt stay above the switch, outside either side,
-  which is what keeps them visible on both.
+- `PopoverSideModel` owns the side — not `PopoverView`, because `NSPopover` keeps its hosted content
+  alive across opens and view-local state would survive a close. `AppComposition.wirePersistence`
+  calls `PopoverSideModel.resetToTimer()` from `MenuBarController.onWillShowPopover` before every
+  open and from `onDidClosePopover` after every close (spec AC-17); selecting a side is also the one
+  place the Today model is shown or hidden. The notice banner and the note prompt stay above the
+  switch, outside either side, which is what keeps them visible on both.
 - The side is view state and nothing else. Switching it sends no command to `SessionController`,
   and nothing on the Today side can reach the controller, so a running focus or break and the
   menu-bar title are untouched by construction (spec AC-18). A test switches sides during a running
@@ -633,7 +636,7 @@ so a downgrade loses access to it — the same property every earlier schema sta
 | Incompleteness | Derived by the coordinator from the read and its own state, never from banner state | ADR-0002 |
 | Text format | One fixed grammar, independent of language and region, with defined escaping; the view and the clipboard share the formatter's strings | ADR-0006 |
 | Rounding | Whole minutes, half up; totals are sums of displayed values; counts use exact durations | spec §8; `WorklogAggregator` |
-| Concurrency | Models and the coordinator are main-actor; stores are actors; a window or a setting read before an `await` is re-read after it rather than trusted | Swift 6 strict concurrency; here |
+| Concurrency | Models and the coordinator are main-actor; stores are actors; a day window is computed per read and used for that read only — a read that outlives its day is followed at once by a read of the new day, and a load applies only if it is still the latest (`TodayModel.reloadAndWaitForBoundary`, the model's generations) | Swift 6 strict concurrency; here |
 | Privacy | Session text leaves the app only through `TodayModel.copy()`. Nothing is logged: the feature adds no log statement that contains an intent or a note | spec AC-10; here |
 | Internationalisation | Interface strings are English, as in the rest of the app. Worklog text is not localised by design | ADR-0006 |
 | Accessibility | Standard SwiftUI controls with their default labels; the copy confirmation and the two statements are text, not colour alone | here |

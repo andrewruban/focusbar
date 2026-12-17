@@ -17,9 +17,12 @@ over-claimed "no new public signature" and were corrected four times — `sessio
   `WorklogStoreIdentifiers`. `SessionSchemaMigrationPlan` gains a schema and a stage. No existing
   `public` declaration of `FocusData` changes its signature; in particular
   `SessionEnrichmentStoring` gains no requirement (`adr/0004`).
-- `App/FocusBar` — `SessionPersistenceCoordinator`'s initialiser gains two required parameters (the
-  worklog store and the `Clock`), and `AppComposition.makePersistence` changes with it. Both are
-  internal to the app target; every call site is in this repository.
+- `App/FocusBar` — `SessionPersistenceCoordinator`'s initialiser gains two defaulted parameters (the
+  worklog store, default `nil`, and the `Clock`, default `SystemClock()`), and
+  `AppComposition.makePersistence` gains the same two as required parameters (ADR-0002, "As
+  built"). `SessionPersistenceCoordinator.loadOvertimeCountsAsFocus()` returns `Bool?`, `nil`
+  meaning the preference could not be read. `AppComposition.wirePersistence` and `completeLaunchWiring` gain a required `todayModel`.
+  All are internal to the app target; every call site is in this repository.
 
 The one outward data flow of the feature — worklog text to the general pasteboard on the copy
 action — is not an API but a text format, and it is specified: `adr/0006` fixes the grammar and a

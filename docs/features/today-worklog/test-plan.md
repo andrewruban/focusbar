@@ -65,11 +65,12 @@ visual-regression is web-only and is dropped.
 | AC-10 | the feature has no other egress | unit | A source check finds the general pasteboard used in exactly one type, and no file write or network use in the feature's files |
 | AC-11 — clean text whatever was typed | each escaped character is escaped | unit | One case per character in ADR-0006's set, each preceded by one backslash |
 | AC-11 | line breaks and runs of blank space become one space | unit | Every session occupies exactly one line, for each line-break form |
-| AC-11 | a plain web address stays as typed and a disguised one is escaped | unit | One case per web-address rule in ADR-0006 |
+| AC-11 | a plain web address is written as an angle-bracket link with its text unchanged, and a disguised one is escaped | unit | One case per web-address rule in ADR-0006 |
 | AC-11 | typed text cannot become structure | unit | Inputs that would form a heading, list item, table row, code fence or link come out as literal text on one line |
 | AC-12 — a failed read | a failed read is a distinct state and not an empty day | integration | The coordinator reports failure; the model is in the failed state with no figures |
 | AC-12 | a failed read shows the could-not-load statement | component | The statement is shown, zeros are not, copy is disabled |
 | AC-12 | copy after a failed read leaves the pasteboard untouched | integration | Zero writes |
+| AC-12 | an unreadable overtime setting is a failed read, not the default *(added in review)* | integration | With the day readable and the preference read failing: the failed state, no figures, zero pasteboard writes; the day loads once the preference reads |
 | AC-13 — incomplete: damaged session | a damaged session of today raises the statement and one of an earlier day does not | integration | Against a real store: damaged row inside the window raises it, outside does not; the readable sessions are still returned |
 | AC-13 — incomplete: store not durable | a store that could not be opened raises the statement | integration | The statement is present for every read of this launch |
 | AC-13 — incomplete: unsaved completion | a completed focus whose record failed to save raises the statement for its day only | integration | Present for the day of the failure, absent for a window that does not contain it |
