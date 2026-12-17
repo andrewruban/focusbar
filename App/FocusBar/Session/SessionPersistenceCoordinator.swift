@@ -705,9 +705,10 @@ final class SessionPersistenceCoordinator {
     /// tracks it. Nothing else may read it inside a view body, or that view would re-render on
     /// every completed focus.
     ///
-    /// The sites, each pinned by a test in `SessionPersistenceStoreRevisionTests` unless marked:
+    /// The sites, each pinned by a test in `SessionPersistenceStoreRevisionTests`, or in
+    /// `SessionPersistenceWorklogReconcileTests` for the restore and wake paths:
     /// - a completed-focus record that landed — `performTransitionWrite`, and the restore and wake
-    ///   writes when `reconcile` emitted a session (restore and wake: not pinned by a test);
+    ///   writes when `reconcile` emitted a session;
     /// - a title write that landed — `performTitleWrite`;
     /// - a note or an overtime-preference write that saved — `performEnrichmentWrite`;
     /// - a completed-focus record that FAILED — `noteUnsavedCompletion()`.
