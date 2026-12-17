@@ -350,6 +350,266 @@ sequenceDiagram
     end
 ```
 
+### Flows added by `sequences`
+
+The two seed flows above stand as written. The flows below use the generic runtime vocabulary and
+cover the remaining acceptance criteria. How the generic participants map onto §5:
+
+| Participant | §5 building blocks |
+|---|---|
+| `user` | the Engineer |
+| `ui` | `PopoverView` + `TodayView`, and the Settings window in the setting flow |
+| `service` | `TodayModel`, the worklog core and `SessionPersistenceCoordinator` — everything on the main actor between the view and the store |
+| `data-store` | `WorklogStore` and the store behind it, plus the existing session and enrichment writes |
+| `external-system` | the macOS calendar, clock and time-zone services |
+
+All flows are synchronous in the sense of this stage: the store-revision change and the day-boundary
+wait are in-process observations, not queued or delivered events, and each of them only triggers a
+read that is safe to repeat. No flow needs an idempotency key, a retry or a dead-letter branch.
+
+### Today shows an empty or an incomplete day
+
+Covers AC-02, AC-03, AC-03b and AC-13 (the view half). The loaded branch of seed flow 1, split by
+what the read returned and what the coordinator knows about this launch.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as user
+    participant UI as ui
+    participant S as service
+    participant D as data-store
+
+    Note over U,S: Precondition: the popover is open on the Timer side
+    U->>UI: switches to the Today side
+    UI->>S: the Today side is showing
+    S->>S: compute today's window, from the start of the local day to the start of the next
+    S->>D: read the sessions recorded inside the window, with their notes
+    D-->>S: readable sessions and the number of damaged ones skipped inside the window
+    Note over S,D: a session recorded before the window starts is not read at all, and one recorded inside it is read whole
+    S->>S: judge completeness - damaged session in the window, store not durable this launch, or a completion of today that could not be saved
+    alt sessions held and nothing known to be missing
+        S-->>UI: the day, complete
+        UI-->>U: four figures, one line per session, copy available
+    else sessions held and the record is known to be incomplete
+        S-->>UI: the day, with the statement
+        UI-->>U: the sessions held, and the statement that today's figures may be incomplete
+    else no session and nothing known to be missing
+        S-->>UI: an empty day
+        UI-->>U: no sessions yet today, every figure at zero, copy unavailable
+    else no session and the record is known to be incomplete
+        S-->>UI: an empty day, with the statement
+        UI-->>U: figures at zero with the incomplete statement, no claim that the day is empty, copy unavailable
+    end
+    Note over U,S: Postcondition: the statement does not depend on any notice banner - dismissing a banner changes nothing here
+```
+
+### A visible Today view follows the store
+
+Covers AC-04, AC-08 and the unsaved-completion reason of AC-13.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as user
+    participant UI as ui
+    participant S as service
+    participant D as data-store
+
+    Note over U,S: Precondition: the Today side is showing and a focus is running - it contributes nothing to any figure yet
+    S->>D: record the completed focus when it ends
+    Note over S,D: persists the session with its recording time (informs data-model - the day read filters and sorts on recording time)
+    alt the record is saved
+        D-->>S: saved
+        S->>S: advance the store revision
+        S->>D: read today's window again
+        D-->>S: sessions including the new one
+        S-->>UI: the day, updated
+        UI-->>U: figures and list include the session within one second
+    else the record cannot be saved
+        D-->>S: failed
+        S->>S: count the failure, remember that a completion of today is unsaved, advance the store revision
+        S->>D: read today's window again
+        D-->>S: sessions without the new one
+        S-->>UI: the day as stored, with the statement
+        UI-->>U: no line for the unsaved focus, and the statement that today's figures may be incomplete
+    end
+    U->>UI: saves a post-session note in the prompt above the switch
+    UI->>S: attach the note to its session
+    S->>D: save the note
+    Note over S,D: persists the note for one session, looked up by session identity (an inherited focus intent is written the same way)
+    alt the note is saved
+        D-->>S: saved
+        S->>S: advance the store revision
+        S->>D: read today's window again
+        D-->>S: sessions with the note
+        S-->>UI: the day, updated
+        UI-->>U: the note on that session's line within one second, without switching sides
+    else the note cannot be saved
+        D-->>S: failed
+        S-->>UI: the existing write-failure notice
+        UI-->>U: the line unchanged
+    end
+    Note over U,S: Postcondition: a worklog copied earlier is a snapshot and is not changed by any of this
+```
+
+### The day changes while Today is visible
+
+Covers AC-05, the after-midnight half of AC-02, and the "day's end clears it" clause of AC-13.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as user
+    participant UI as ui
+    participant S as service
+    participant D as data-store
+    participant X as external-system
+
+    Note over U,S: Precondition: the Today side has stayed showing towards local midnight
+    S->>X: ask for the start of the next local day
+    X-->>S: the boundary
+    S->>S: wait until the boundary
+    alt the boundary is reached
+        S->>S: the wait ends
+    else the system announces a day, clock or time-zone change first
+        X-->>S: change notice
+    end
+    S->>S: compute today's window afresh
+    S->>D: read the sessions recorded inside the new window
+    alt the read succeeds
+        D-->>S: the new day's sessions, usually none
+        S->>S: judge completeness for the new window only
+        S-->>UI: the new day
+        UI-->>U: the new date's figures within one minute, with none of yesterday's sessions or statements
+    else the read fails
+        D-->>S: failed
+        S-->>UI: failed
+        UI-->>U: today's sessions could not be loaded, copy unavailable
+    end
+    S->>X: ask for the next boundary and wait again
+    Note over U,S: Postcondition: a copy always computes its own window first (seed flow 2), so it describes the day current at that moment
+```
+
+### The Engineer changes the overtime-as-focus setting
+
+Covers AC-14, AC-15 and AC-16.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as user
+    participant UI as ui
+    participant S as service
+    participant D as data-store
+
+    Note over U,S: Precondition: the setting has never been saved, so it reads as on - overtime counts as focus time
+    U->>UI: opens the settings window
+    UI->>S: load the setting
+    S->>D: read the preference
+    D-->>S: nothing saved, which reads as on
+    S-->>UI: on
+    U->>UI: turns the setting off
+    UI->>S: save the setting as off
+    S->>D: write the preference
+    Note over S,D: persists the one worklog preference (a single fixed row - no session is written or altered)
+    alt the preference is saved
+        D-->>S: saved
+        S->>S: advance the store revision
+        S-->>UI: off
+        UI-->>U: the setting shows off
+        opt the Today side is showing
+            S->>D: read the preference and today's window again
+            D-->>S: off, and the same sessions
+            S-->>UI: the day under the new setting
+            UI-->>U: focus time equals the sum of the focus portions, overtime total unchanged, summary says overtime is not included
+        end
+    else the preference cannot be saved
+        D-->>S: failed
+        S->>S: count the failure
+        S-->>UI: the stored choice, and the existing write-failure notice
+        UI-->>U: the setting still shows on, and totals are unchanged
+    end
+    Note over U,D: Postcondition: every later Today view and copy reads the preference first, so the choice holds after a relaunch, and turning it back on restores the earlier total exactly
+```
+
+### The popover opens and the Engineer switches sides
+
+Covers AC-17 and AC-18, and the "no session read on the Timer side" budget of spec §6.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as user
+    participant UI as ui
+    participant S as service
+    participant D as data-store
+
+    Note over U,S: Precondition: a focus or a break is running, and a notice banner or a note prompt is pending
+    U->>UI: opens the popover
+    UI->>UI: reset to the Timer side
+    UI-->>U: the Timer side, with the banner and the prompt above the switch
+    Note over S,D: nothing of the worklog is read while the Timer side shows
+    U->>UI: switches to the Today side
+    UI->>S: the Today side is showing
+    S->>D: read today's window
+    D-->>S: sessions
+    S-->>UI: the day
+    UI-->>U: the Today side, with the same banner and prompt still above the switch and still usable
+    Note over UI,S: the switch sends nothing to the timer - the running session and the menu-bar title carry on
+    U->>UI: switches back to the Timer side
+    UI->>S: the Today side is hidden
+    S->>S: stop following the store and the day boundary
+    UI-->>U: the timer, at the time it has reached meanwhile
+    Note over U,S: Postcondition: the session was not paused, restarted or ended, and neither the banner nor the prompt was hidden, dismissed or answered
+```
+
+### Coverage
+
+| User story | Flows |
+|---|---|
+| US-01 | seed flow 1 · empty or incomplete day · follows the store · day changes |
+| US-02 | seed flow 1 · follows the store |
+| US-03 | seed flow 2 |
+| US-04 | overtime-as-focus setting |
+| US-05 | seed flows 1 and 2 (failed read) · empty or incomplete day · follows the store |
+| US-06 | popover opens and switches sides |
+| US-07 | seed flow 2 (the format step) — its rule is a property of the text, see AC-11 below |
+
+| AC | Shown by |
+|---|---|
+| AC-01 | seed flow 1, the loaded branch |
+| AC-02 | empty or incomplete day (the window read and its note) · day changes |
+| AC-03 | empty or incomplete day, third branch · seed flow 2, the no-session branch |
+| AC-03b | empty or incomplete day, fourth branch |
+| AC-04 | follows the store, first `alt` |
+| AC-05 | day changes · seed flow 2 (the window is computed at the moment of the copy) |
+| AC-06 | seed flow 1, the loaded branch. Order, the shared time and duration strings and the scrolling layout are properties of the aggregator, the formatter and the view, not steps — non-runtime, proven by unit and view tests |
+| AC-07 | Non-runtime: "Untitled", blank trimming and never dropping a session are rules of the aggregator applied inside the aggregate step of seed flow 1 — proven by unit tests |
+| AC-08 | follows the store, second `alt` |
+| AC-09 | seed flow 2, the copied and copy-failed branches |
+| AC-10 | Non-runtime: an absence. Seed flow 2 is the only flow in §6 that reaches the pasteboard, and no flow writes a file or sends anything. Proven by the non-selectable list and a source check for any other pasteboard, file or network use |
+| AC-11 | Non-runtime: escaping and line-break folding are a pure function of the text inside the format step of seed flow 2 (ADR-0006) — proven by snapshot and unit tests |
+| AC-12 | seed flow 1 and seed flow 2, the failed-read branches · day changes, the failed-read branch |
+| AC-13 | empty or incomplete day (three reasons, banner independence) · follows the store (unsaved completion) · day changes (the day's end clears it) · seed flow 2 (the copy carries the statement) |
+| AC-14 | overtime-as-focus setting, the precondition and the first read · seed flow 1 |
+| AC-15 | overtime-as-focus setting, the saved branch and the postcondition |
+| AC-16 | overtime-as-focus setting, the `opt` block and the postcondition |
+| AC-17 | popover opens and switches sides |
+| AC-18 | popover opens and switches sides |
+
+**Flagged for later stages — nothing here is decided by this section.**
+
+- For `data-model`: the only read these flows add is "sessions recorded inside a half-open window,
+  oldest first, joined with their notes by session identity". It runs on every showing of Today, on
+  every store-revision change while Today shows, at the day boundary and before every copy. This is
+  the input to the open question on an index on recording time (§11). The only new write is the
+  single-row preference.
+- AC-13 says a failed save stops raising the statement "once the record is saved". No flow retries a
+  failed completed-focus write — the coordinator drops the record — so in these flows that clause is
+  never exercised, and the statement lasts until the day ends or the app relaunches (the relaunch
+  case is the §11 risk on the in-memory record). No participant was added beyond §5.
+
 ## 7. Deployment view
 
 <!-- N/A: the feature ships inside the existing app bundle — no new process, service or
