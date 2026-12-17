@@ -4,7 +4,7 @@ title: "Update the README and roadmap for the Today view and worklog"
 layer: "docs"
 deps: ["T14"]
 acs: []
-files_hint: ["README.md", "docs/roadmap.md", "docs/features/today-worklog/tasks/tracker.md"]
+files_hint: ["README.md", "ROADMAP.md", "docs/features/today-worklog/tasks/tracker.md"]
 owner: "Andrii R"
 estimate: "S"
 status: "todo"

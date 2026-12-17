@@ -297,7 +297,7 @@
       "dod": "the README describes the Today side, the copy action and the setting as built, and no document claims behaviour a test does not back",
       "files_hint": [
         "README.md",
-        "docs/roadmap.md",
+        "ROADMAP.md",
         "docs/features/today-worklog/tasks/tracker.md"
       ]
     }
