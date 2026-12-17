@@ -18,6 +18,14 @@
 #          (`scripts/check-test-run.sh`, review round 18, R18-G1), which xcodebuild alone can
 #          report as passed — never yet run on this runner's Xcode (see the script's header).
 #          Code signing is disabled in project.yml, so no certificates are needed.
+#
+# Both jobs run on `macos-26`, whose default Xcode is the 26.x line the app is developed with.
+# They ran on `macos-15` until 2026-12-17. Its default is Xcode 16.4, and in the 2026-12-07 run on
+# `main` that Xcode rejected `NotificationManager.swift` with Sendable errors against
+# UserNotifications, so the app target never built and no app-bundle test ran (the package suites
+# in `core` did pass). No run after 2026-08-09 was green; only that one run's log was read, and the
+# August runs' logs could no longer be retrieved, so their cause is not known. Each job prints the
+# runner's Xcode so a default that moves is visible in the log rather than inferred.
 
 name: CI
 
@@ -35,11 +43,14 @@ concurrency:
 jobs:
   core:
     name: make test (packages + app bundle)
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
-      - name: Swift version
-        run: swift --version
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          sw_vers
       - name: Install XcodeGen
         # `make test` depends on `test-app`, which runs `xcodegen generate` (review round 8,
         # R8-20) — without this, whether the job could even reach the package suites depended on
@@ -50,9 +61,13 @@ jobs:
 
   app:
     name: FocusBar app build + tests (xcodebuild)
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          sw_vers
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate Xcode project
