@@ -7,7 +7,7 @@ acs: ["AC-01", "AC-06", "AC-07", "AC-13", "AC-14", "AC-15"]
 files_hint: ["App/FocusBar/Today/WorklogDay.swift", "App/FocusBar/Today/WorklogAggregator.swift", "App/FocusBarTests/WorklogAggregatorTests.swift", "App/FocusBarTests/Support/WorklogFixtures.swift"]
 owner: "Andrii R"
 estimate: "M"
-status: "todo"
+status: "done"
 ---
 
 # T5 — Add WorklogDay values and WorklogAggregator
