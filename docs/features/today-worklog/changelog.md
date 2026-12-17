@@ -26,8 +26,8 @@ and `FocusCore` untouched.
 dismissible banner — the judge of whether the day is complete.
 [ADR-0003](./adr/0003-publish-a-store-revision-counter-for-live-refresh.md) has the coordinator
 publish a revision counter that the Today model follows.
-[ADR-0004](./adr/0004-store-the-overtime-preference-as-a-fixed-id-row-behind-its-own-port.md)
-stores the setting as one fixed-id row behind its own port.
+[ADR-0004](./adr/0004-store-the-overtime-preference-as-a-schemav4-row.md) stores the setting as a
+`SchemaV4` row behind its own `WorklogPreferenceStoring` port.
 [ADR-0005](./adr/0005-keep-aggregation-and-formatting-as-pure-app-layer-types.md) keeps aggregation
 and formatting as pure app-layer types, and
 [ADR-0006](./adr/0006-fix-the-worklog-as-a-locale-independent-escaped-markdown-grammar.md) fixes
