@@ -1,0 +1,92 @@
+# Changelog — today-worklog
+
+## today-worklog — a Today side in the popover and "Copy as Markdown" (Month 5)
+
+**What:** the popover gains a **Timer | Today** switch and always opens on Timer. Today shows the
+current calendar day in the Mac's time zone: focus time, sessions, pomodoros and overtime, then one
+line per completed focus — the time it was recorded, its length, any overtime, its task name (or
+"Untitled") and its note. The view follows the store while it is open (a finished focus, a saved
+note, a changed setting) and moves to the new day at local midnight. **Copy as Markdown** reads the
+day again at the moment of the click and puts it on the clipboard in one fixed grammar that does
+not depend on the Mac's language or region; text the Engineer typed is escaped so that it renders
+as typed, and a plain web address is written as an angle-bracket link. A new setting, **Settings →
+Worklog → Count overtime as focus time** (on by default), changes how the focus total is added up
+and nothing that is stored. When the day's record may be missing something — a damaged row, a
+store that could not be opened, a completed focus whose record failed to save — Today and the
+copied text say "Today's figures may be incomplete."; when the day or the setting cannot be read at
+all, Today says so and shows no figures. Switching sides never touches a running session.
+
+**Why:** the Month 5 roadmap milestone — turn recorded sessions into a lightweight worklog
+([spec](./spec.md) §1–§2). Key decisions:
+[ADR-0001](./adr/0001-read-the-day-through-a-dedicated-worklog-reading-port.md) reads the day
+through a new `WorklogReading` port in `FocusData`, leaving the frozen `SessionStoring` contract
+and `FocusCore` untouched.
+[ADR-0002](./adr/0002-let-the-coordinator-read-the-day-and-judge-its-completeness.md) keeps
+`SessionPersistenceCoordinator` the only path to the store for reads too, and makes it — not the
+dismissible banner — the judge of whether the day is complete.
+[ADR-0003](./adr/0003-publish-a-store-revision-counter-for-live-refresh.md) has the coordinator
+publish a revision counter that the Today model follows.
+[ADR-0004](./adr/0004-store-the-overtime-preference-as-a-fixed-id-row-behind-its-own-port.md)
+stores the setting as one fixed-id row behind its own port.
+[ADR-0005](./adr/0005-keep-aggregation-and-formatting-as-pure-app-layer-types.md) keeps aggregation
+and formatting as pure app-layer types, and
+[ADR-0006](./adr/0006-fix-the-worklog-as-a-locale-independent-escaped-markdown-grammar.md) fixes
+the worklog's grammar and escaping (see its "As built" section: the escaping rules changed in
+review).
+
+**How to use:** [`docs/user-guide/worklog.md`](../../user-guide/worklog.md).
+
+**Operational notes:**
+- Migration: `SchemaV3` → `SchemaV4` (staged at
+  [migrations/01_add_worklogpreference](./migrations/01_add_worklogpreference.up.swift)) adds one
+  entity, `StoredWorklogPreference`. It is an additive `.lightweight` stage in
+  `SessionSchemaMigrationPlan` and runs automatically on the first launch after upgrade. No existing
+  row is touched (`SchemaV4Tests`, "a SchemaV3 store reopens at SchemaV4 with every pre-existing row
+  unchanged").
+- Entitlements / config: no new App Sandbox entitlement, no network, no feature flag.
+- Rollback: SwiftData cannot downgrade a store
+  ([01_add_worklogpreference.down.md](./migrations/01_add_worklogpreference.down.md)). Once a
+  `SchemaV4` build has opened a store, a build whose plan stops at `SchemaV3` fails to open it; a
+  pull-back must keep `SchemaV4` in the plan and leave the entity in place, unread.
+
+**Acceptance criteria delivered:** AC-01 through AC-18 and AC-03b (19 in all), each traced to code
+and a test in [the review record](./_review/review-2026-12-17.md).
+
+**Cut from the roadmap's Month 5 list:** break figures ("breaks taken, skipped breaks"). The store
+keeps no break records; spec §3 defers them.
+
+**Decisions taken by the author, not by the owner** (under the owner's standing instruction to take
+the recommended option; each is recorded in spec §1 or §8 and can be reopened):
+- overtime inflated by a sleeping Mac is reported as stored and counts towards the focus total when
+  the setting is on (spec §8, first item);
+- no index on the recording time (0.98 ms p95 measured for the day fetch);
+- the copied text is not marked for clipboard-history tools;
+- a plain web address is written as `<address>`, so the raw text gains two brackets (review);
+- an overtime setting that cannot be read gives the could-not-load state, not the default (review).
+
+**Verified against the real app:** **nothing.** FocusBar was not launched for this feature. The
+build would migrate the owner's real store in the sandbox container to schema v4, which a build
+from `main` cannot then open, so the run was left to the owner. Not observed in a running app: the
+switch and the Today side in a real popover, the popover's height when the side changes (`sad.md`
+§11 names it as a risk), the reload after a real close and reopen, the settings toggle, the real
+clipboard write, the migration of an existing store, and how the copied text renders in a Markdown
+renderer.
+
+**Covered by tests** (`make vet && make test`, exit 0: FocusCore 89, FocusData 83, app bundle 778
+tests — 777 passed, 1 skip that predates this feature): every acceptance criterion, including flows
+driven through the launch wiring with real clicks on the hosted copy control and segmented switch
+(`TodayWorklogFlowTests`), against a pasteboard double.
+
+**Measured** on a developer machine (Apple M4 Pro, macOS 27.2.1, debug build), on-disk store of
+1 500 sessions with 50 today — spec §6 closes these rows on the CI runner, where they have not yet
+run: Today ready p95 2.27 ms and copy p95 2.11 ms against 100 ms; setting write p95 0.58 ms against
+50 ms. Drawing time and the real clipboard write are not in those figures.
+
+**Known limits, carried as debt** (spec §8 / `sad.md` §11):
+- A completed focus whose record failed to save is remembered in memory only; after a relaunch the
+  day reads as complete although that session is missing (pinned by
+  `relaunchForgetsTheUnsavedCompletion`).
+- A session that finishes while the Mac sleeps or the app is closed is dated when it is recorded.
+- Headless tests cannot read drawn SwiftUI text, click the settings checkbox, or show a real
+  popover; those are asserted through the functions and hooks behind them.
+- Spec §7's KPIs need a 14-day dogfood log.

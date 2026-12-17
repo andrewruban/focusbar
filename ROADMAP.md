@@ -172,7 +172,10 @@ Legend for per-month blocks: **Core** = `FocusCore` engine; **App** = SwiftUI/Ap
 
 ### Month 5 — `v0.5.0` — Today view & worklog
 
-- **Status:** 🚧 implemented on branch `sdd/today-worklog`; not yet reviewed, merged or tagged. Built
+- **Status:** 🚧 implemented and reviewed on branch `sdd/today-worklog` (review PASS after three
+  rounds, `docs/features/today-worklog/_review/review-2026-12-17.md`; gate green at 89 + 83 + 778
+  tests). **Not run as a real app, not merged, not tagged**; changelog at
+  `docs/features/today-worklog/changelog.md`. Built
   as a **Timer | Today** switch in the popover (not a tab bar), aggregation in the app layer
   (`WorklogAggregator`, no `StatsService`), reads through a dedicated `WorklogReading` port, and
   one new stored preference (schema v4) for overtime-as-focus. **Breaks are not part of the v0.5.0

@@ -5,6 +5,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ## [Unreleased]
 
+### Today view & worklog (planned as `v0.5.0`) — not merged, not tagged
+
+The Month 5 roadmap milestone. Spec at `docs/features/today-worklog/`, full changelog at
+`docs/features/today-worklog/changelog.md`. On branch `sdd/today-worklog`; review PASS
+(`docs/features/today-worklog/_review/review-2026-12-17.md`). **Not yet run as a real app.**
+
+**What:** the popover gains a Timer | Today switch. Today shows the current calendar day — focus
+time, sessions, pomodoros, overtime and one line per completed focus — and follows the store while
+open. "Copy as Markdown" puts the day on the clipboard in a fixed, locale-independent, escaped
+format; it is the only way worklog data leaves the app. A new setting chooses whether overtime
+counts towards the focus total. A day whose record may be missing something says so, in the view
+and in the copied text. Break figures are not included.
+
+**Operational:** `SchemaV3` → `SchemaV4`, one additive lightweight stage, automatic on first
+launch; no downgrade once a v4 build has opened the store.
+
 ## [v0.4.0] — 2026-09-27 — "Session flow"
 
 The timer talks back: the Month 4 roadmap milestone, plus the focus-intent scope deferred from
