@@ -1759,10 +1759,17 @@ struct CompositionEnrichmentSurfaceTests {
     ///
     /// Positional, as `hostedRemovalButtonRemovesExactlyThatEntry` explains (no AppKit-visible
     /// identity headlessly): the form renders the three preset buttons and two rhythm checkboxes,
-    /// then the mute checkbox, then one "×" per recent task — 7 with one seeded name, 6 with none,
-    /// on a host where a checkbox `Toggle` is an `NSButton`.
+    /// then the mute checkbox, then one "×" per recent task, and last the "Worklog" section's
+    /// overtime-as-focus checkbox (today-worklog T13: `SettingsView.body` renders that section after
+    /// the history) — 8 with one seeded name, 7 with none, on a host where a checkbox `Toggle` is an
+    /// `NSButton`. The mute checkbox is the sixth either way: the worklog checkbox comes after it.
     ///
-    /// Where it is not (`HostedToggleBridging`; macOS 27.2.1 is one), the three checkboxes are
+    /// The count was 7 until the Worklog section was wired into this window, and this test was not
+    /// updated with it: the development host does not bridge checkboxes, so the count there is 4
+    /// before and after, and the gate stayed green. CI's runner does bridge them and failed here
+    /// with 8 (run 50261770897, 2026-12-18) — the residual the next paragraph names, met in practice.
+    ///
+    /// Where it is not (`HostedToggleBridging`; macOS 27.2.1 is one), the four checkboxes are
     /// absent from the AppKit tree: 4 with one seeded name, 3 with none. The history half still
     /// tells a real store from a NoOp one there, so NSM-noop is still caught. The mute half is
     /// NOT asserted on such a host — there is no checkbox `state` to read — so a window whose
@@ -1786,7 +1793,7 @@ struct CompositionEnrichmentSurfaceTests {
         // `NotificationSoundSettingsModel.refresh()` assigns the names and the mute value across
         // two separate awaits — a poll on the names alone can end between them.
         let checkboxesBridge = HostedToggleBridging.checkboxToggleIsAnNSButton
-        let expectedButtonCount = 3 + HostedToggleBridging.checkboxButtons(for: 3) + 1
+        let expectedButtonCount = 3 + HostedToggleBridging.checkboxButtons(for: 4) + 1
         let loaded = await eventually {
             content.layoutSubtreeIfNeeded()
             let buttons = findAllButtons(in: content)
@@ -1800,7 +1807,7 @@ struct CompositionEnrichmentSurfaceTests {
         )
         try #require(
             buttons.count == expectedButtonCount,
-            "presets ×3, one removal button for the seeded task, and — where this host bridges checkboxes — rhythm checkboxes ×2 and mute ×1"
+            "presets ×3, one removal button for the seeded task, and — where this host bridges checkboxes — rhythm checkboxes ×2, mute ×1 and the worklog checkbox ×1"
         )
         if checkboxesBridge {
             #expect(buttons[5].state == .on, "the mute checkbox must read the seeded muted value back from the launch's real enrichment store")
