@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// Recursively locates a real, AppKit-rendered control inside a hosted SwiftUI view tree — used to
 /// drive an actual button/menu-item click rather than invoking a composed closure a level above the
@@ -11,14 +12,59 @@ import AppKit
 /// collects every `NSButton` instance instead — callers across multiple suites use this, not one
 /// (corrected, review round 17, stage-2: the prior "exactly one in each of this suite's hosted
 /// contents" claim is false and has been since round 14's `.borderless` preset buttons started
-/// bridging too — `SettingsViewTests.swift` routinely finds five). The caller must assert the
-/// expected count and pick the right one by position in the render-order tree, never by label.
+/// bridging too — `SettingsViewTests.swift` finds the three preset buttons, plus the two toggle
+/// checkboxes on a host where a checkbox `Toggle` is an `NSButton`; see `HostedToggleBridging`
+/// below for the hosts where it is not). The caller must assert the expected count and pick the
+/// right one by position in the render-order tree, never by label.
 @MainActor
 func findAllButtons(in root: NSView) -> [NSButton] {
     var result: [NSButton] = []
     if let button = root as? NSButton { result.append(button) }
     for subview in root.subviews { result.append(contentsOf: findAllButtons(in: subview)) }
     return result
+}
+
+/// Whether THIS host's SwiftUI renders a checkbox `Toggle` as a real `NSButton` — measured, not
+/// assumed from an OS version number.
+///
+/// It did on every host this suite ran on through `v0.4.0`. On macOS 27.2.1 (Xcode 26.6) it does
+/// not: a hosted `Toggle`, default or `.toggleStyle(.checkbox)`, leaves only a `KeyViewProxy` and a
+/// `_FocusRingView` in the AppKit tree — no `NSControl`, and so no `state` to read. A `.borderless`
+/// `Button` still bridges to `SwiftUIAppKitButton` there, and `.toggleStyle(.switch)` to an
+/// `NSSwitch`. The accessibility tree is no way around it: `accessibilityChildren()` on the hosting
+/// view is empty in the test host, as `findAllButtons`' own doc already says of AX properties.
+///
+/// So a count that includes the toggles is right on one kind of host and wrong on the other. Four
+/// tests failed on exactly that (`presetActionRealHostedButtonClickAdoptsThePreset`,
+/// `toggleRealHostedCheckboxesReflectTheirOwnValues`, `hostedRemovalButtonRemovesExactlyThatEntry`,
+/// `wiredSettingsWindowReadsTheRealEnrichmentStore`). They take the expected count from
+/// `checkboxButtons(for:)` instead of a literal, so each still asserts an EXACT count on either
+/// host, and a test that needs a checkbox's `state` is enabled only where there is one to read.
+///
+/// The probe fails loud, not quiet: if it ever disagreed with how the real settings window
+/// renders, the exact-count `#require` in those tests goes red rather than passing.
+@MainActor
+enum HostedToggleBridging {
+    static let checkboxToggleIsAnNSButton: Bool = {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 240, height: 80),
+            styleMask: [.titled], backing: .buffered, defer: false
+        )
+        // A programmatically created window releases itself on `close()` by default, on top of
+        // ARC's own release at the end of this scope.
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = NSHostingView(rootView: Toggle("probe", isOn: .constant(true)))
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        return findAllButtons(in: host).count == 1
+    }()
+
+    /// How many `NSButton`s `findAllButtons` returns for `toggleCount` checkbox `Toggle`s on this
+    /// host: all of them where a checkbox bridges, none where it does not.
+    static func checkboxButtons(for toggleCount: Int) -> Int {
+        checkboxToggleIsAnNSButton ? toggleCount : 0
+    }
 }
 
 /// There is deliberately NO `findButton(identifier:)` / `findButton(tooltip:)` here, and adding one

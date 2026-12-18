@@ -15,8 +15,10 @@
 # parameterised case, in a `deinit` or a `defer`, an `exit(0)`, and a `.timeLimit` overrun all
 # fail the gate. NOT caught: a crash at test-host teardown (an `atexit` handler that aborts) —
 # no case is lost and no restart is logged; nothing in the app registers exit handlers today.
-# Only ever run against bundles from this machine's Xcode, not the CI runner's: if its log words
-# the restart differently, this check passes silently there.
+# Every crashed run above came from the development machine's Xcode. On the CI runner this has only
+# seen a clean run (2026-12-17, Xcode 26.6 build 17F113 — the same build as the development
+# machine's that day), and it reported no restart. A crashed run has never been checked there: if a
+# runner Xcode words the restart differently, this check passes silently.
 #
 # Fails closed on a missing or unreadable bundle.
 #
