@@ -64,6 +64,19 @@ the recommended option; each is recorded in spec §1 or §8 and can be reopened)
 - a plain web address is written as `<address>`, so the raw text gains two brackets (review);
 - an overtime setting that cannot be read gives the could-not-load state, not the default (review).
 
+**First run of the real app (2026-12-18, by the owner, a build of `8ed52cf`) found two defects.**
+The Today side showed the figures for a day with one session and no line for that session: a shown
+popover gives its content the smallest height it accepts, and the session list accepted none
+([fix record](./_fixes/2026-12-18-session-list-collapsed.md)). And the app could not be quit from
+its own interface — no control, and ⌘Q had no menu item to carry it; that one predates this feature
+and is recorded under menu-bar-mvp
+([fix record](../menu-bar-mvp/_fixes/2026-12-18-no-way-to-quit.md)). Both are fixed on this
+branch; the gate is 89 + 83 + 786 after them. Seen in that run, from the owner's screenshot: the
+store opened under the new schema, the Timer | Today switch, the three figures with the overtime
+qualifier, the note prompt staying above the switch on the Today side, the copy control and the
+footer. **The fixed build has not been run**; nothing else on the list below has been reported
+either way. The paragraph that follows is the state before that run and is kept as written.
+
 **Verified against the real app:** **nothing.** FocusBar was not launched for this feature. The
 build would migrate the owner's real store in the sandbox container to schema v4, which a build
 from `main` cannot then open, so the run was left to the owner. Not observed in a running app: the

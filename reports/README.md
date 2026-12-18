@@ -27,6 +27,11 @@ plain-text sentences) for a scan without opening the full report.
 Parts 8–11 continue the sequence, one commit each on a `report/…` branch: part 8 applies after
 part 7, part 9 after part 8, part 10 after part 9, part 11 after part 10. Each gate is `make test`.
 
+**Not in any part yet:** the two fixes from the first run of the real app on 2026-12-18 — the
+Today side's session list drawn at zero height in the popover, and the missing quit control and ⌘Q
+item. They landed on `sdd/today-worklog` after part 11 was generated; parts are immutable, so they
+are in none. Whether they become a part, and which number, is the owner's decision.
+
 Parts 3–7 are an ordered patch sequence for `settings-presets`. Part 3 has already been sent;
 send **Part 4 next**, then Parts 5, 6, and 7 in that order. Each folder has a canonical
 `patches/partN.patch`, its own [`PATCH.md`](part4/PATCH.md), and a standalone report. Apply with
