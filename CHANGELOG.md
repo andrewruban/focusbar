@@ -9,7 +9,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 The Month 5 roadmap milestone. Spec at `docs/features/today-worklog/`, full changelog at
 `docs/features/today-worklog/changelog.md`. On branch `sdd/today-worklog`; review PASS
-(`docs/features/today-worklog/_review/review-2026-12-17.md`). **Not yet run as a real app.**
+(`docs/features/today-worklog/_review/review-2026-12-17.md`), PR #10 open with CI green.
+**Not yet run as a real app.**
 
 **What:** the popover gains a Timer | Today switch. Today shows the current calendar day — focus
 time, sessions, pomodoros, overtime and one line per completed focus — and follows the store while

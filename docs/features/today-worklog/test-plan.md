@@ -166,6 +166,17 @@ closing:** `TodayWorklogBudgetTests`, on-disk store of 1 500 sessions with 50 to
 copy figure is against the pasteboard double; the real `NSPasteboard` write is not in it. The rows
 close when the same suite runs on the CI runner.
 
+**Measured, CI runner (2026-12-18; run 50263831840 at `ea3dfea`, `macos-26`, macOS 26.7.3, Xcode
+26.6 build 17F113) — closing:** the same suite, figures from the run's log.
+
+| Row | p50 | p95 | max | Budget (p95) |
+|---|---|---|---|---|
+| Today view ready | 2.77 ms | 3.35 ms | 3.51 ms | 100 ms |
+| Copy to clipboard filled | 3.02 ms | 3.60 ms | 3.67 ms | 100 ms |
+| Setting write through the coordinator | 0.69 ms | 0.89 ms | 0.95 ms | 50 ms |
+
+The same limits apply: no drawing time, no real `NSPasteboard` write.
+
 ## CI placement
 
 - On every PR, inside the gate: everything above — unit, integration, component, e2e-through-UI and

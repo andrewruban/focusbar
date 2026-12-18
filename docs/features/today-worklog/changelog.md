@@ -77,10 +77,18 @@ tests — 777 passed, 1 skip that predates this feature): every acceptance crite
 driven through the launch wiring with real clicks on the hosted copy control and segmented switch
 (`TodayWorklogFlowTests`), against a pasteboard double.
 
-**Measured** on a developer machine (Apple M4 Pro, macOS 27.2.1, debug build), on-disk store of
-1 500 sessions with 50 today — spec §6 closes these rows on the CI runner, where they have not yet
-run: Today ready p95 2.27 ms and copy p95 2.11 ms against 100 ms; setting write p95 0.58 ms against
-50 ms. Drawing time and the real clipboard write are not in those figures.
+**CI** (PR #10, `macos-26` runner, macOS 26.7.3, Xcode 26.6). The first run, 50261770897, failed
+one test of 778: `wiredSettingsWindowReadsTheRealEnrichmentStore` expected three checkboxes in the
+launch-wired settings window, and this feature had added a fourth. The local gate could not show
+it — the development machine does not render a checkbox `Toggle` as an `NSButton`, so the count
+there is the same before and after. Fixed in `ea3dfea` (a test count and its doc; no production
+change); run 50263831840 passed all 778 with none skipped. That fix was verified by CI only.
+
+**Measured** by `TodayWorklogBudgetTests` on an on-disk store of 1 500 sessions with 50 today. Spec
+§6 closes these rows on the CI runner, and run 50263831840 closes them: Today ready p95 3.35 ms and
+copy p95 3.60 ms against 100 ms; setting write p95 0.89 ms against 50 ms. On the developer machine
+(Apple M4 Pro, macOS 27.2.1, debug build) the same rows measured 2.27 ms, 2.11 ms and 0.58 ms.
+Drawing time and the real clipboard write are not in any of those figures.
 
 **Known limits, carried as debt** (spec §8 / `sad.md` §11):
 - A completed focus whose record failed to save is remembered in memory only; after a relaunch the
