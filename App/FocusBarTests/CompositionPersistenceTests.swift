@@ -1064,6 +1064,33 @@ struct CompositionSettingsWiringTests {
         #expect(!wiring.settingsWindowController.hasWindow, "the quit control must not open settings")
     }
 
+    @Test("after wirePersistence the status item's menu carries Settings…, and choosing it opens the singleton window (fix 2026-12-18-no-way-to-quit)")
+    func wiredStatusItemMenuOpensSettings() async throws {
+        let container = try makeTestContainer()
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
+        #expect(
+            !menuBar.makeContextMenu().items.contains { $0.title == MenuBarController.settingsMenuItemTitle },
+            "sanity: before the wiring there is no settings window to open, so no item"
+        )
+        let wiring = await AppComposition.wirePersistenceForTesting(
+            controller: controller, menuBar: menuBar,
+            store: SessionStore(container: container), settingsStore: SettingsStore(container: container),
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
+        )
+        defer { wiring.settingsWindowController.window?.close() }
+
+        let item = try #require(
+            menuBar.makeContextMenu().items.first { $0.title == MenuBarController.settingsMenuItemTitle },
+            "wirePersistence must give the status item's menu its settings action"
+        )
+        #expect(!wiring.settingsWindowController.hasWindow)
+        let target = try #require(item.target as? NSObject)
+        _ = target.perform(try #require(item.action), with: item)
+
+        #expect(wiring.settingsWindowController.hasWindow, "the menu's Settings… must open the singleton settings window")
+    }
+
     @Test("wirePersistence wires the settings window's resyncContent hook to the SAME form model its content renders (round 6, RD6-11; composition-level coverage, review round 7, R7-4)")
     func wirePersistenceWiresResyncContentToTheRealFormModel() async throws {
         let container = try makeTestContainer()

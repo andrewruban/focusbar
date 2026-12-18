@@ -57,4 +57,108 @@ import FocusCore
         menu.setPopoverContent(PopoverView(controller: controller))
         #expect(menu.isPopoverHosted)
     }
+
+    // MARK: The status item's menu (fix 2026-12-18-no-way-to-quit, the owner's follow-up)
+
+    /// A controller whose popover has content, on a status bar of its own. The content matters:
+    /// `NSPopover.show` with no content view controller raises, and an Objective-C exception
+    /// under a Swift test leaves the test never finishing (seen while writing these tests).
+    private func controllerWithPopover() -> MenuBarController {
+        let controller = SessionController(clock: TestClock())
+        let menu = MenuBarController(controller: controller, statusBar: NSStatusBar())
+        menu.setPopoverContent(PopoverView(controller: controller))
+        return menu
+    }
+
+    private func mouseEvent(_ type: NSEvent.EventType, flags: NSEvent.ModifierFlags = []) throws -> NSEvent {
+        try #require(NSEvent.mouseEvent(
+            with: type, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
+            context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
+    }
+
+    @Test("a right click and a control-click ask for the menu; a plain left click and no event do not")
+    func secondaryClickDetection() throws {
+        #expect(MenuBarController.isSecondaryClick(try mouseEvent(.rightMouseUp)))
+        #expect(MenuBarController.isSecondaryClick(try mouseEvent(.leftMouseUp, flags: .control)))
+        #expect(!MenuBarController.isSecondaryClick(try mouseEvent(.leftMouseUp)))
+        #expect(!MenuBarController.isSecondaryClick(try mouseEvent(.leftMouseUp, flags: .command)))
+        #expect(!MenuBarController.isSecondaryClick(nil), "a programmatic click has no event and opens the popover")
+    }
+
+    @Test("the status-item button sends its action for a right mouse-up as well as a left one")
+    func buttonSendsActionOnBothMouseUps() throws {
+        let menu = MenuBarController(controller: SessionController(clock: TestClock()))
+        let button = try #require(menu.statusItem.button)
+
+        // `sendAction(on:)` is the only reader of the mask: it returns the one it replaces.
+        let mask = NSEvent.EventTypeMask(rawValue: UInt64(button.sendAction(on: [.leftMouseUp])))
+
+        #expect(mask.contains(.rightMouseUp), "without it AppKit never tells the controller about a right click")
+        #expect(mask.contains(.leftMouseUp))
+    }
+
+    @Test("a secondary click presents the menu and does not open the popover; a primary click does the opposite")
+    func clickRouting() {
+        let menu = controllerWithPopover()
+        var presented: [NSMenu] = []
+        var willShow = 0
+        menu.presentContextMenu = { presented.append($0) }
+        menu.onWillShowPopover = { willShow += 1 }
+
+        menu.handleClick(isSecondary: true)
+        #expect(presented.count == 1)
+        #expect(willShow == 0, "a secondary click must not open the popover")
+        #expect(presented.first?.items.last?.title == PopoverView.quitButtonTitle)
+
+        menu.handleClick(isSecondary: false)
+        #expect(willShow == 1, "a primary click still opens the popover")
+        #expect(presented.count == 1, "a primary click must not present the menu")
+    }
+
+    @Test("before settings are wired the menu is Open, a separator and Quit; each item does its own job when chosen")
+    func contextMenuWithoutSettings() throws {
+        let menu = controllerWithPopover()
+        var quits = 0
+        var willShow = 0
+        menu.quitApp = { quits += 1 }
+        menu.onWillShowPopover = { willShow += 1 }
+
+        let items = menu.makeContextMenu().items
+        #expect(items.map(\.title) == [MenuBarController.openMenuItemTitle, "", PopoverView.quitButtonTitle])
+        try #require(items.count == 3)
+        #expect(items[1].isSeparatorItem)
+
+        // Chosen the way AppKit chooses a menu item: its own action sent to its own target.
+        func choose(_ item: NSMenuItem) throws {
+            let target = try #require(item.target as? NSObject, "\(item.title) has no target")
+            _ = target.perform(try #require(item.action), with: item)
+        }
+        try choose(items[2])
+        #expect(quits == 1)
+        #expect(willShow == 0, "quitting must not open the popover")
+
+        try choose(items[0])
+        #expect(willShow == 1, "Open must open the popover")
+        #expect(quits == 1)
+    }
+
+    @Test("with settings wired the menu gains Settings… between Open and Quit, and choosing it opens settings only")
+    func contextMenuWithSettings() throws {
+        let menu = controllerWithPopover()
+        var opened = 0
+        var quits = 0
+        menu.openSettings = { opened += 1 }
+        menu.quitApp = { quits += 1 }
+
+        let items = menu.makeContextMenu().items
+        #expect(items.map(\.title) == [
+            MenuBarController.openMenuItemTitle, MenuBarController.settingsMenuItemTitle, "", PopoverView.quitButtonTitle,
+        ])
+        try #require(items.count == 4)
+
+        let target = try #require(items[1].target as? NSObject)
+        _ = target.perform(try #require(items[1].action), with: items[1])
+        #expect(opened == 1)
+        #expect(quits == 0)
+    }
 }

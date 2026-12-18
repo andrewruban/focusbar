@@ -74,6 +74,85 @@ final class MenuBarController {
         { [weak self] in self?.quitApp() }
     }
 
+    /// Opens the settings window from the status item's menu. Set by `wirePersistence` once the
+    /// window controller exists; until then the menu has no settings item.
+    var openSettings: (() -> Void)?
+
+    /// Puts the status item's menu on screen. A settable property because showing a menu runs
+    /// AppKit's menu-tracking loop until the menu is dismissed, which a test cannot sit through.
+    ///
+    /// Production pops the menu up under the button. It is deliberately NOT assigned to
+    /// `statusItem.menu`: a status item that has a menu shows it on every click and never sends
+    /// its action, which would take the popover away from the primary click.
+    lazy var presentContextMenu: (NSMenu) -> Void = { [weak self] menu in
+        guard let button = self?.statusItem.button else { return }
+        // Just under the button's bottom edge, in the button's own coordinates.
+        let bottom = button.isFlipped ? button.bounds.maxY : button.bounds.minY
+        let gap: CGFloat = button.isFlipped ? 5 : -5
+        menu.popUp(positioning: nil, at: NSPoint(x: button.bounds.minX, y: bottom + gap), in: button)
+    }
+
+    static let openMenuItemTitle = "Open FocusBar"
+    static let settingsMenuItemTitle = "Settings…"
+
+    /// Whether `event` is the click that asks for the menu rather than the popover: a right
+    /// click, or a control-click — the same gesture on a one-button pointer. No event at all (a
+    /// programmatic click) is a primary click.
+    static func isSecondaryClick(_ event: NSEvent?) -> Bool {
+        guard let event else { return false }
+        return event.type == .rightMouseUp
+            || (event.type == .leftMouseUp && event.modifierFlags.contains(.control))
+    }
+
+    /// The menu a secondary click on the status item shows — the way out and the way in that do
+    /// not need the popover (fix record 2026-12-18-no-way-to-quit, the owner's follow-up: a menu
+    /// on the icon is where a menu-bar app's quit is looked for). Built per click, so it reflects
+    /// whether `openSettings` has been wired yet.
+    func makeContextMenu() -> NSMenu {
+        let menu = NSMenu()
+        func add(_ title: String, _ action: Selector) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self.menuActions
+            menu.addItem(item)
+        }
+        add(Self.openMenuItemTitle, #selector(MenuActions.open))
+        if openSettings != nil {
+            add(Self.settingsMenuItemTitle, #selector(MenuActions.openSettings))
+        }
+        menu.addItem(.separator())
+        add(PopoverView.quitButtonTitle, #selector(MenuActions.quit))
+        return menu
+    }
+
+    /// What a click on the status item does: the menu for a secondary click, the popover
+    /// otherwise.
+    func handleClick(isSecondary: Bool) {
+        guard isSecondary else {
+            togglePopover()
+            return
+        }
+        // An open popover would stay up behind the menu; it is `.transient`, and a click on the
+        // status item is not one it closes for.
+        if popover.isShown { popover.performClose(nil) }
+        presentContextMenu(makeContextMenu())
+    }
+
+    /// The target of the menu's items. Held here for the controller's lifetime, because an
+    /// `NSMenuItem`'s `target` is not a strong reference.
+    private lazy var menuActions = MenuActions(owner: self)
+
+    @MainActor
+    private final class MenuActions: NSObject {
+        private weak var owner: MenuBarController?
+        init(owner: MenuBarController) { self.owner = owner }
+        @objc func open() {
+            guard let owner, !owner.popover.isShown else { return }
+            owner.togglePopover()
+        }
+        @objc func openSettings() { owner?.openSettings?() }
+        @objc func quit() { owner?.quitApp() }
+    }
+
     /// Host a SwiftUI view as the popover's content (type-erased so the popover isn't generic).
     func setPopoverContent(_ view: some View) {
         popover.contentViewController = NSHostingController(rootView: AnyView(view))
@@ -115,7 +194,15 @@ final class MenuBarController {
     private func configureButton() {
         guard let button = statusItem.button else { return }
         button.target = self
-        button.action = #selector(togglePopover)
+        button.action = #selector(statusItemClicked)
+        // A button sends its action for a left mouse-up only unless told otherwise; without the
+        // right one AppKit never tells this controller about a secondary click.
+        button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+    }
+
+    /// The button's action. Which click it was is read from the event AppKit is dispatching.
+    @objc private func statusItemClicked() {
+        handleClick(isSecondary: Self.isSecondaryClick(NSApp.currentEvent))
     }
 
     /// Re-arm an Observation tracking so the title refreshes imperatively whenever `state` changes
@@ -131,7 +218,7 @@ final class MenuBarController {
         }
     }
 
-    @objc private func togglePopover() {
+    private func togglePopover() {
         guard let button = statusItem.button else { return }
         if popover.isShown {
             popover.performClose(nil)

@@ -357,6 +357,8 @@ enum AppComposition {
         // wired until now — AC-01b's Given is "no window currently visible", the exact state where
         // a ⌘, key equivalent on `NSApp.mainMenu` is unreachable (FocusBar is not the active app).
         let openSettingsAction: () -> Void = { [weak settingsWindowController] in settingsWindowController?.show() }
+        // The status item's own menu offers settings too, from the same action instance.
+        menuBar.openSettings = openSettingsAction
         menuBar.setPopoverContent(PopoverView.persistenceAware(
             controller: controller, persistence: coordinator, notePrompt: notePrompt,
             enrichmentStore: enrichmentStore, onOpenSettings: openSettingsAction,

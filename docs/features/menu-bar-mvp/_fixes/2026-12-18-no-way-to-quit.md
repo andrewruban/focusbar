@@ -63,15 +63,40 @@ one. `popoverSettingsAffordanceOpensTheRealWindow` compared heights against a po
 settings action; with the footer present either way that comparison stopped distinguishing
 anything, so it now counts the hosted controls.
 
+## The owner's follow-up, same day: a menu on the icon
+
+After running the fixed build the owner confirmed the popover's control quits the app, and asked
+for the control where a menu-bar app's quit is usually looked for — a menu on the icon itself.
+
+- A right click or a control-click on the status item shows a menu: "Open FocusBar", "Settings…"
+  once the settings window exists, and "Quit FocusBar". A plain click still opens the popover.
+  `MenuBarController.makeContextMenu`, `handleClick(isSecondary:)`, `isSecondaryClick`.
+- The menu is popped up under the button and never assigned to `statusItem.menu`: a status item
+  that has a menu shows it on every click and stops sending its action.
+- The popover's own control stays.
+
+Tests: which event counts as a secondary click; that the button sends its action for a right
+mouse-up (red first: `mask.contains(.rightMouseUp)`); that a secondary click presents the menu and
+does not open the popover; the menu's items with and without settings, each chosen through its own
+target and action; and, through the composition, that the wired menu's "Settings…" opens the
+singleton window. The menu's presentation is replaced in every test — showing a real menu runs
+AppKit's tracking loop until it is dismissed.
+
+Not verified: the menu on screen — that a right click reaches the controller in the running app,
+and where the menu appears.
+
 ## Spec patch
 
 A new criterion in `menu-bar-mvp/spec.md` §5, marked `added-by-fix`:
 
 > **AC-08 (US-03) — happy path (leaving the app)**
 > **Given** an Engineer with FocusBar running, whichever app they are working in
-> **When** they open the popover
-> **Then** it offers a control that quits FocusBar, and using it ends the app the way the system's
-> own quit command does — whatever a graceful quit is required to save is saved first.
+> **When** they open the popover, or the menu the menu-bar item shows on a secondary click
+> **Then** each offers a control that quits FocusBar, and using it ends the app the way the
+> system's own quit command does — whatever a graceful quit is required to save is saved first.
+
+The menu half was added with the owner's follow-up; the owner asked for the menu, the wording is
+the author's.
 
 Added by the author under the owner's standing instruction to take the recommended option — not an
 owner decision; the wording is the owner's to change.

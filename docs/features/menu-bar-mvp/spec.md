@@ -113,8 +113,8 @@ feature_size: "S"
 <!-- added-by-fix: 2026-12-18 — _fixes/2026-12-18-no-way-to-quit.md. Added by the author under the
      owner's standing instruction to take the recommended option; not an owner decision. -->
 **Given** an Engineer with FocusBar running, whichever app they are working in
-**When** they open the popover
-**Then** it offers a control that quits FocusBar, and using it ends the app the way the system's own quit command does — whatever a graceful quit is required to save is saved first.
+**When** they open the popover, or the menu the menu-bar item shows on a secondary click
+**Then** each offers a control that quits FocusBar, and using it ends the app the way the system's own quit command does — whatever a graceful quit is required to save is saved first.
 
 ## 6. Non-functional requirements
 
