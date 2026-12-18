@@ -54,7 +54,11 @@ final class MenuBarController {
         didCloseObserver = ObserverToken(NotificationCenter.default.addObserver(
             forName: NSPopover.didCloseNotification, object: popover, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.onDidClosePopover?() }
+            MainActor.assumeIsolated {
+                // However it closed, there is nothing left to watch for.
+                self?.endOutsideClickWatch()
+                self?.onDidClosePopover?()
+            }
         })
 
         configureButton()
@@ -72,6 +76,42 @@ final class MenuBarController {
     /// called, not when it is built, so replacing `quitApp` later still takes effect.
     var quitAction: () -> Void {
         { [weak self] in self?.quitApp() }
+    }
+
+    /// Starts watching for a mouse press outside the app, and returns what stops the watch.
+    /// Settable so a test can stand in for the system-wide monitor and fire it by hand.
+    ///
+    /// Why the popover needs it: it is `.transient`, which closes it for a click its own app sees.
+    /// FocusBar has no Dock icon and is not the active app while the Engineer works elsewhere, so
+    /// a click in another app never reaches it and the popover stayed up (fix record
+    /// 2026-12-18-popover-stays-open-on-outside-click). A global monitor is told of exactly the
+    /// events that go to other apps — a press on FocusBar's own status item or inside the popover
+    /// is not one of them.
+    var watchOutsideClicks: (_ onClick: @escaping @MainActor () -> Void) -> (() -> Void) = { onClick in
+        let monitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        ) { _ in
+            // A global monitor's handler is called on the main thread.
+            MainActor.assumeIsolated { onClick() }
+        }
+        return { if let monitor { NSEvent.removeMonitor(monitor) } }
+    }
+
+    /// Stops the watch running for the open popover; `nil` while none runs.
+    private var stopWatchingOutsideClicks: (() -> Void)?
+
+    /// One watch at most: a start ends whatever was running first.
+    private func startOutsideClickWatch() {
+        endOutsideClickWatch()
+        stopWatchingOutsideClicks = watchOutsideClicks { [weak self] in
+            self?.endOutsideClickWatch()
+            self?.popover.performClose(nil)
+        }
+    }
+
+    private func endOutsideClickWatch() {
+        stopWatchingOutsideClicks?()
+        stopWatchingOutsideClicks = nil
     }
 
     /// Opens the settings window from the status item's menu. Set by `wirePersistence` once the
@@ -230,6 +270,7 @@ final class MenuBarController {
             onWillShowPopover?()
             sizePopoverToContent()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            startOutsideClickWatch()
         }
     }
 

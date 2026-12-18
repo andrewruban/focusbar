@@ -197,4 +197,80 @@ import FocusCore
         #expect(abs(menu.popoverContentSize.height - 110) < 0.5, "opened at \(menu.popoverContentSize.height) pt for 110 pt of content")
         #expect(abs(menu.popoverContentSize.width - 260) < 0.5)
     }
+
+    // MARK: A click outside closes the popover (fix 2026-12-18-popover-stays-open-on-outside-click)
+
+    /// Stands in for the system-wide mouse monitor: counts watches started and stopped, and keeps
+    /// the handler of the one running so a test can fire it.
+    @MainActor
+    private final class OutsideClickWatch {
+        var started = 0
+        var stopped = 0
+        var fire: (@MainActor () -> Void)?
+        func install(on menu: MenuBarController) {
+            menu.watchOutsideClicks = { [self] onClick in
+                started += 1
+                fire = onClick
+                return { [self] in
+                    stopped += 1
+                    fire = nil
+                }
+            }
+        }
+        var running: Int { started - stopped }
+    }
+
+    /// In the real app the open popover stayed up when the Engineer clicked anywhere else. A
+    /// `.transient` popover closes for clicks its own app sees; FocusBar has no Dock icon and is
+    /// not the active app, so a click in another app never reaches it.
+    ///
+    /// The popover itself cannot be seen closing here — `show` never reaches `isShown` in this
+    /// host. What is pinned is the watch: it runs exactly while the popover is open, and a press
+    /// outside ends it.
+    @Test("opening the popover starts one watch for outside clicks; a press outside stops it")
+    func outsideClickEndsTheWatch() throws {
+        let menu = controllerWithPopover()
+        let watch = OutsideClickWatch()
+        watch.install(on: menu)
+        #expect(watch.started == 0, "nothing to watch for before the popover is opened")
+
+        menu.handleClick(isSecondary: false)
+        #expect(watch.started == 1)
+        #expect(watch.running == 1)
+
+        let pressOutside = try #require(watch.fire, "the watch must have been given a handler")
+        pressOutside()
+
+        #expect(watch.running == 0, "a press outside must end the watch it was caught by")
+        #expect(watch.started == 1)
+    }
+
+    @Test("a popover closed by any other means stops the watch too, and a second opening runs one watch, not two")
+    func closingByOtherMeansStopsTheWatch() throws {
+        let menu = controllerWithPopover()
+        let watch = OutsideClickWatch()
+        watch.install(on: menu)
+
+        menu.handleClick(isSecondary: false)
+        try #require(watch.running == 1, "sanity: opening started the watch")
+        NotificationCenter.default.post(name: NSPopover.didCloseNotification, object: menu.popoverNotificationObject)
+        #expect(watch.running == 0, "the popover closed; nothing is left to watch for")
+
+        // Headless, the popover never reports itself shown, so both clicks take the opening path.
+        menu.handleClick(isSecondary: false)
+        menu.handleClick(isSecondary: false)
+        #expect(watch.running == 1, "however the clicks land, exactly one watch runs for an open popover")
+    }
+
+    @Test("the menu a secondary click shows starts no watch")
+    func secondaryClickStartsNoWatch() {
+        let menu = controllerWithPopover()
+        let watch = OutsideClickWatch()
+        watch.install(on: menu)
+        menu.presentContextMenu = { _ in }
+
+        menu.handleClick(isSecondary: true)
+
+        #expect(watch.started == 0)
+    }
 }
