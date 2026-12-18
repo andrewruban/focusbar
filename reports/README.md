@@ -17,6 +17,7 @@ plain-text sentences) for a scan without opening the full report.
 | [part6](part6/) | Settings presets | `v0.3.0` | Controller/composition verification patch | ✅ Sent | 2026-11-05 |
 | [part7](part7/) | Settings presets | `v0.3.0` | Remaining focused verification patch | ✅ Sent | — |
 | [part8](part8/) | Session flow | `v0.4.0` | Notifications, sound, focus intent, post-session note: one squashed feature patch | ✅ Sent | 2026-12-07 |
+| [part9](part9/) | Gate repair | — (after `v0.4.0`) | Settings-form tests take their button count from a host probe; no production change | ⏳ Not sent | — |
 
 **Sent** column: fill in the date you actually sent it (`2026-08-31`, etc.) when you flip a row to
 ✅. Left blank above for part1/part2 since the exact date isn't tracked yet — fill in if it matters.

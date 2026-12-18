@@ -1,0 +1,204 @@
+diff --git a/App/FocusBarTests/CompositionPersistenceTests.swift b/App/FocusBarTests/CompositionPersistenceTests.swift
+index 3da48f8..d047363 100644
+--- a/App/FocusBarTests/CompositionPersistenceTests.swift
++++ b/App/FocusBarTests/CompositionPersistenceTests.swift
+@@ -1755,7 +1755,16 @@ struct CompositionEnrichmentSurfaceTests {
+     ///
+     /// Positional, as `hostedRemovalButtonRemovesExactlyThatEntry` explains (no AppKit-visible
+     /// identity headlessly): the form renders the three preset buttons and two rhythm checkboxes,
+-    /// then the mute checkbox, then one "×" per recent task — 7 with one seeded name, 6 with none.
++    /// then the mute checkbox, then one "×" per recent task — 7 with one seeded name, 6 with none,
++    /// on a host where a checkbox `Toggle` is an `NSButton`.
++    ///
++    /// Where it is not (`HostedToggleBridging`; macOS 27.2.1 is one), the three checkboxes are
++    /// absent from the AppKit tree: 4 with one seeded name, 3 with none. The history half still
++    /// tells a real store from a NoOp one there, so NSM-noop is still caught. The mute half is
++    /// NOT asserted on such a host — there is no checkbox `state` to read — so a window whose
++    /// history reads the real store while its mute toggle reads something else would pass there.
++    /// Recorded with the other toggle render-site debt in
++    /// `docs/features/settings-presets/sad.md` §11.
+     @Test("the wired settings window's Notifications & Sound section reads this launch's enrichment store — seeded history and mute both show (AC-05/AC-11, review round 9 R9-F2)")
+     func wiredSettingsWindowReadsTheRealEnrichmentStore() async throws {
+         let dir = try makeTempDir()
+@@ -1772,18 +1781,26 @@ struct CompositionEnrichmentSurfaceTests {
+         // Polled on BOTH conditions: the section's model loads on the window's own refresh hop, and
+         // `NotificationSoundSettingsModel.refresh()` assigns the names and the mute value across
+         // two separate awaits — a poll on the names alone can end between them.
++        let checkboxesBridge = HostedToggleBridging.checkboxToggleIsAnNSButton
++        let expectedButtonCount = 3 + HostedToggleBridging.checkboxButtons(for: 3) + 1
+         let loaded = await eventually {
+             content.layoutSubtreeIfNeeded()
+             let buttons = findAllButtons(in: content)
+-            return buttons.count == 7 && buttons[5].state == .on
++            guard buttons.count == expectedButtonCount else { return false }
++            return !checkboxesBridge || buttons[5].state == .on
+         }
+         let buttons = findAllButtons(in: content)
+         #expect(
+             loaded,
+-            "the section's model must read the launch's real enrichment store, not a NoOp one — the seeded recent task renders its removal button and the mute checkbox reads the seeded muted value (buttons: \(buttons.count), states: \(buttons.map(\.state.rawValue)))"
++            "the section's model must read the launch's real enrichment store, not a NoOp one — the seeded recent task renders its removal button and, where this host bridges checkboxes, the mute checkbox reads the seeded muted value (buttons: \(buttons.count), expected \(expectedButtonCount), states: \(buttons.map(\.state.rawValue)))"
++        )
++        try #require(
++            buttons.count == expectedButtonCount,
++            "presets ×3, one removal button for the seeded task, and — where this host bridges checkboxes — rhythm checkboxes ×2 and mute ×1"
+         )
+-        try #require(buttons.count == 7, "presets ×3, rhythm checkboxes ×2, mute ×1, one removal button for the seeded task")
+-        #expect(buttons[5].state == .on, "the mute checkbox must read the seeded muted value back from the launch's real enrichment store")
++        if checkboxesBridge {
++            #expect(buttons[5].state == .on, "the mute checkbox must read the seeded muted value back from the launch's real enrichment store")
++        }
+     }
+ 
+     @Test("a settings notice raised while the wired settings window is open renders its banner there (AC-10, R8-F1)")
+diff --git a/App/FocusBarTests/SettingsViewTests.swift b/App/FocusBarTests/SettingsViewTests.swift
+index a3eb8cf..aaa9f90 100644
+--- a/App/FocusBarTests/SettingsViewTests.swift
++++ b/App/FocusBarTests/SettingsViewTests.swift
+@@ -676,13 +676,19 @@ struct SettingsViewRenderingTests {
+         contentView.layoutSubtreeIfNeeded()
+ 
+         let buttons = findAllButtons(in: contentView)
+-        // 5, not 3: `.borderless` bridges the three preset buttons to real `NSButton`s (the point
+-        // of round 14's style change), and `findAllButtons` walks the WHOLE tree depth-first, so
+-        // it also picks up the two `Toggle` checkboxes rendered later in `body` — all five come
+-        // back together, in render order. `#require`, not `#expect`, before `buttons[index]` below
+-        // (review round 9, R9-F6 — R7-F8's class, missed by round 8's sweep): with fewer buttons the
+-        // index trapped, the host restarted, and the summary understated the run (mutation SV-preset).
+-        try #require(buttons.count == 5, "sanity: the three preset buttons AND the two toggle checkboxes must all be found")
++        // `.borderless` bridges the three preset buttons to real `NSButton`s (the point of round
++        // 14's style change), and `findAllButtons` walks the WHOLE tree depth-first, so on a host
++        // where a checkbox `Toggle` is an `NSButton` it also picks up the two rendered later in
++        // `body` — five, in render order. On a host where it is not (`HostedToggleBridging`), the
++        // three preset buttons are all there is. Either way the count is exact, and the preset
++        // buttons come first. `#require`, not `#expect`, before `buttons[index]` below (review
++        // round 9, R9-F6 — R7-F8's class, missed by round 8's sweep): with fewer buttons the index
++        // trapped, the host restarted, and the summary understated the run (mutation SV-preset).
++        let expectedButtonCount = 3 + HostedToggleBridging.checkboxButtons(for: 2)
++        try #require(
++            buttons.count == expectedButtonCount,
++            "sanity: the three preset buttons, and the two toggle checkboxes where this host bridges them, must all be found — expected \(expectedButtonCount)"
++        )
+         #expect(
+             settingsController.activeRhythm != .preset(target),
+             "sanity: must not already be on the preset this iteration clicks, or the click below cannot prove anything (review round 16's own undetected .classic vacuity)"
+@@ -953,8 +959,17 @@ struct SettingsViewRenderingTests {
+     /// unrelated reorder of other content — `body` renders nothing button-shaped after the two
+     /// `Toggle`s, so they are always the last two found, in declared order (overtime then
+     /// auto-start).
++    ///
++    /// Enabled only where there is a checkbox to read (`HostedToggleBridging`): on macOS 27.2.1 a
++    /// hosted `Toggle` is no `NSButton` and exposes no `state`, so on such a host NOTHING proves
++    /// the rendered checkbox reflects its own binding — the binding tests below still prove the
++    /// `Binding` values, not that `body` hands each one to the right `Toggle`. Recorded as open
++    /// debt in `docs/features/settings-presets/sad.md` §11, with its exit condition.
+     @Test(
+         "each toggle's real, hosted NSButton checkbox reflects the controller's OWN value at its position — not a placeholder shared with its sibling (AC-01/AC-07/US-08, review round 14 R14-3; round 15)",
++        .enabled("this host renders a checkbox Toggle as an NSButton, so its state can be read") {
++            await HostedToggleBridging.checkboxToggleIsAnNSButton
++        },
+         arguments: [
+             (overtimeEnabled: true, autoStartEnabled: false),
+             (overtimeEnabled: false, autoStartEnabled: true),
+@@ -1611,15 +1626,20 @@ struct SettingsViewNotificationSoundSectionTests {
+ 
+         let buttons = findAllButtons(in: contentView)
+         // review round 3, T-F15: exact count (matching this suite's own sibling assertions at
+-        // `buttons.count == 5` elsewhere), not `>= 3` — a loose lower bound would not notice an
+-        // extra or missing button anywhere else in the tree. This configuration renders 9: the
+-        // three preset buttons + the two rhythm toggle checkboxes (the base settings form, same as
+-        // the `== 5` sibling tests) + the ONE mute toggle checkbox (`NotificationSoundSectionView`)
+-        // + the THREE `.borderless` "×" removal buttons (`RecentTaskHistoryView`, one per
+-        // `model.recentTaskNames` entry) — the removal buttons render LAST, after every other
+-        // button in `body`.
++        // the base settings form's sibling assertions elsewhere), not `>= 3` — a loose lower bound
++        // would not notice an extra or missing button anywhere else in the tree. This configuration
++        // renders the three preset buttons + the THREE `.borderless` "×" removal buttons
++        // (`RecentTaskHistoryView`, one per `model.recentTaskNames` entry), and between them, on a
++        // host where a checkbox `Toggle` is an `NSButton` (`HostedToggleBridging`), three
++        // checkboxes: the two rhythm toggles and the ONE mute toggle
++        // (`NotificationSoundSectionView`). That is 9 where checkboxes bridge and 6 where they do
++        // not — the removal buttons render LAST, after every other button in `body`, either way.
+         // `#require` before `removalButtons[index]` below (review round 9, R9-F6 — R7-F8's class).
+-        try #require(buttons.count == 9, "sanity: exactly 9 buttons must be found in this configuration")
++        let expectedButtonCount = 3 + HostedToggleBridging.checkboxButtons(for: 3) + 3
++        try #require(
++            buttons.count == expectedButtonCount,
++            "sanity: exactly \(expectedButtonCount) buttons must be found in this configuration on this host"
++        )
+ 
+         // The three `.borderless` removal buttons render LAST, after every other button in `body`.
+         // Positional selection is forced here (no AppKit-visible per-row identity exists headlessly
+diff --git a/App/FocusBarTests/Support/ViewTreeSearch.swift b/App/FocusBarTests/Support/ViewTreeSearch.swift
+index 271811e..3017ab7 100644
+--- a/App/FocusBarTests/Support/ViewTreeSearch.swift
++++ b/App/FocusBarTests/Support/ViewTreeSearch.swift
+@@ -1,4 +1,5 @@
+ import AppKit
++import SwiftUI
+ 
+ /// Recursively locates a real, AppKit-rendered control inside a hosted SwiftUI view tree — used to
+ /// drive an actual button/menu-item click rather than invoking a composed closure a level above the
+@@ -11,8 +12,10 @@ import AppKit
+ /// collects every `NSButton` instance instead — callers across multiple suites use this, not one
+ /// (corrected, review round 17, stage-2: the prior "exactly one in each of this suite's hosted
+ /// contents" claim is false and has been since round 14's `.borderless` preset buttons started
+-/// bridging too — `SettingsViewTests.swift` routinely finds five). The caller must assert the
+-/// expected count and pick the right one by position in the render-order tree, never by label.
++/// bridging too — `SettingsViewTests.swift` finds the three preset buttons, plus the two toggle
++/// checkboxes on a host where a checkbox `Toggle` is an `NSButton`; see `HostedToggleBridging`
++/// below for the hosts where it is not). The caller must assert the expected count and pick the
++/// right one by position in the render-order tree, never by label.
+ @MainActor
+ func findAllButtons(in root: NSView) -> [NSButton] {
+     var result: [NSButton] = []
+@@ -21,6 +24,49 @@ func findAllButtons(in root: NSView) -> [NSButton] {
+     return result
+ }
+ 
++/// Whether THIS host's SwiftUI renders a checkbox `Toggle` as a real `NSButton` — measured, not
++/// assumed from an OS version number.
++///
++/// It did on every host this suite ran on through `v0.4.0`. On macOS 27.2.1 (Xcode 26.6) it does
++/// not: a hosted `Toggle`, default or `.toggleStyle(.checkbox)`, leaves only a `KeyViewProxy` and a
++/// `_FocusRingView` in the AppKit tree — no `NSControl`, and so no `state` to read. A `.borderless`
++/// `Button` still bridges to `SwiftUIAppKitButton` there, and `.toggleStyle(.switch)` to an
++/// `NSSwitch`. The accessibility tree is no way around it: `accessibilityChildren()` on the hosting
++/// view is empty in the test host, as `findAllButtons`' own doc already says of AX properties.
++///
++/// So a count that includes the toggles is right on one kind of host and wrong on the other. Four
++/// tests failed on exactly that (`presetActionRealHostedButtonClickAdoptsThePreset`,
++/// `toggleRealHostedCheckboxesReflectTheirOwnValues`, `hostedRemovalButtonRemovesExactlyThatEntry`,
++/// `wiredSettingsWindowReadsTheRealEnrichmentStore`). They take the expected count from
++/// `checkboxButtons(for:)` instead of a literal, so each still asserts an EXACT count on either
++/// host, and a test that needs a checkbox's `state` is enabled only where there is one to read.
++///
++/// The probe fails loud, not quiet: if it ever disagreed with how the real settings window
++/// renders, the exact-count `#require` in those tests goes red rather than passing.
++@MainActor
++enum HostedToggleBridging {
++    static let checkboxToggleIsAnNSButton: Bool = {
++        let window = NSWindow(
++            contentRect: NSRect(x: 0, y: 0, width: 240, height: 80),
++            styleMask: [.titled], backing: .buffered, defer: false
++        )
++        // A programmatically created window releases itself on `close()` by default, on top of
++        // ARC's own release at the end of this scope.
++        window.isReleasedWhenClosed = false
++        defer { window.close() }
++        let host = NSHostingView(rootView: Toggle("probe", isOn: .constant(true)))
++        window.contentView = host
++        host.layoutSubtreeIfNeeded()
++        return findAllButtons(in: host).count == 1
++    }()
++
++    /// How many `NSButton`s `findAllButtons` returns for `toggleCount` checkbox `Toggle`s on this
++    /// host: all of them where a checkbox bridges, none where it does not.
++    static func checkboxButtons(for toggleCount: Int) -> Int {
++        checkboxToggleIsAnNSButton ? toggleCount : 0
++    }
++}
++
+ /// There is deliberately NO `findButton(identifier:)` / `findButton(tooltip:)` here, and adding one
+ /// will not work — this is recorded so the next person does not spend the afternoon round 4 spent
+ /// (R4-F8).

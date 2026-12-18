@@ -1,0 +1,1 @@
+Napisanie AUTORSKIE; A gate repair with no production change: four settings-form tests that counted buttons with a literal now take the count from a probe that measures whether this host renders a checkbox Toggle as an NSButton, so the gate is green on macOS 27 as well as on hosts that still bridge checkboxes.
