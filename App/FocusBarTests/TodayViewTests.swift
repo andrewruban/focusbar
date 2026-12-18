@@ -499,6 +499,56 @@ struct TodayViewTests {
         #expect(abs(h100 - h60) < 0.5, "past the cap more sessions add nothing: the list scrolls")
     }
 
+    // MARK: The list keeps its height in a popover
+
+    /// The smallest and the largest height the view accepts at `Hosted.size.width`.
+    ///
+    /// Why these two and not `fittingSize`: a shown `NSPopover` sizes its hosted content to the
+    /// SMALLEST height that content accepts, and every other hosted test here gives the view a
+    /// 300x400 window, i.e. more than it needs. A list that takes whatever height it is offered
+    /// looks right in that window and is zero points high in the popover — which is how the real
+    /// app showed "Sessions: 1" with no session under it (fix record 2026-12-18).
+    private func acceptedHeights(_ rig: TodayModelRig) -> (smallest: CGFloat, largest: CGFloat) {
+        let controller = NSHostingController(rootView: TodayView(model: rig.model))
+        let width = Hosted.size.width
+        return (
+            controller.sizeThatFits(in: NSSize(width: width, height: 0)).height,
+            controller.sizeThatFits(in: NSSize(width: width, height: 10_000)).height
+        )
+    }
+
+    @Test("the view's height does not depend on the height it is offered, for 1, 3 and 60 sessions")
+    func heightIsTheSameWhateverIsOffered() async throws {
+        for count in [1, 3, 60] {
+            let rig = try await loadedRig(manyEntries(count))
+            defer { rig.model.hide() }
+            let heights = acceptedHeights(rig)
+            let fitting = fittingHeight(rig)
+
+            #expect(abs(heights.smallest - fitting) < 0.5,
+                    "\(count) sessions: offered no height the view shrinks to \(heights.smallest), below its fitting \(fitting) — the list gives its height up")
+            #expect(abs(heights.largest - fitting) < 0.5,
+                    "\(count) sessions: offered spare height the view grows to \(heights.largest), past its fitting \(fitting)")
+        }
+    }
+
+    @Test("at the smallest height the view accepts, one session's line still has its height")
+    func listIsVisibleAtTheSmallestAcceptedHeight() async throws {
+        let rig = try await loadedRig(manyEntries(1))
+        defer { rig.model.hide() }
+        let hosted = Hosted(rig.model)
+        defer { hosted.close() }
+
+        hosted.window.setContentSize(NSSize(width: Hosted.size.width, height: acceptedHeights(rig).smallest))
+        hosted.host.layoutSubtreeIfNeeded()
+
+        let scroll = try #require(scrollViews(in: hosted.host).first)
+        let content = try #require(scroll.documentView)
+        try #require(content.frame.height > 1, "sanity: one session's line has a height of its own")
+        #expect(scroll.frame.height >= content.frame.height - 0.5,
+                "the list is \(scroll.frame.height) pt high for a \(content.frame.height) pt line")
+    }
+
     /// What this proves and what it does not. It proves the copy NSButton's frame lies inside the
     /// visible bounds of a 300x400 host when 60 sessions are loaded, and that the button is not a
     /// descendant of the scroll view (`listIsAScrollViewAndCopyIsOutsideIt`). Together those say
