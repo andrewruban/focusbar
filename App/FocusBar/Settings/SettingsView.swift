@@ -140,6 +140,10 @@ struct SettingsView: View {
     /// `RecentTaskHistoryView` render only when this is non-`nil`. Required on the production
     /// `init(model:...)`; the test convenience initializer still defaults it to `nil`.
     var notificationSoundModel: NotificationSoundSettingsModel?
+    /// The "Worklog" section's seam (today-worklog T13): `WorklogSectionView` renders only when this
+    /// is non-`nil`. Required on the production `init(model:...)`, for the reason that initializer's
+    /// doc gives for the two above; the test convenience initializer defaults it to `nil`.
+    var worklogModel: WorklogSettingsModel?
 
     /// Convenience wrapper that builds a FRESH `SettingsFormModel` internally (review round 3, H9)
     /// — used by tests that don't need to drive a specific `focusText`/error state through the
@@ -151,12 +155,13 @@ struct SettingsView: View {
     init(
         settingsController: SettingsController, sessionController: SessionController,
         storedRhythmAtLaunch: AppSettings, persistence: SessionPersistenceCoordinator? = nil,
-        notificationSoundModel: NotificationSoundSettingsModel? = nil
+        notificationSoundModel: NotificationSoundSettingsModel? = nil,
+        worklogModel: WorklogSettingsModel? = nil
     ) {
         self.init(
             model: SettingsFormModel(controller: settingsController),
             sessionController: sessionController, storedRhythmAtLaunch: storedRhythmAtLaunch, persistence: persistence,
-            notificationSoundModel: notificationSoundModel
+            notificationSoundModel: notificationSoundModel, worklogModel: worklogModel
         )
     }
 
@@ -177,13 +182,15 @@ struct SettingsView: View {
     init(
         model: SettingsFormModel, sessionController: SessionController,
         storedRhythmAtLaunch: AppSettings, persistence: SessionPersistenceCoordinator?,
-        notificationSoundModel: NotificationSoundSettingsModel?
+        notificationSoundModel: NotificationSoundSettingsModel?,
+        worklogModel: WorklogSettingsModel?
     ) {
         _model = State(initialValue: model)
         self.sessionController = sessionController
         self.storedRhythmAtLaunch = storedRhythmAtLaunch
         self.persistence = persistence
         self.notificationSoundModel = notificationSoundModel
+        self.worklogModel = worklogModel
     }
 
     /// The window's own heading (review round 10, R10 minors — B2): a named constant, not an
@@ -232,9 +239,16 @@ struct SettingsView: View {
                 NotificationSoundSectionView(model: notificationSoundModel)
                 RecentTaskHistoryView(model: notificationSoundModel)
             }
+            if let worklogModel {
+                Divider()
+                WorklogSectionView(model: worklogModel)
+            }
         }
         .padding(12)
-        .task { await notificationSoundModel?.refresh() }
+        .task {
+            await notificationSoundModel?.refresh()
+            await worklogModel?.refresh()
+        }
     }
 
     private var presetPicker: some View {

@@ -39,3 +39,31 @@ private func makeTestContainer(configuration: ModelConfiguration) throws -> Mode
         configurations: configuration
     )
 }
+
+/// An in-memory container on the SHIPPED schema (`SchemaV4`). `makeTestContainer()` above opens
+/// `SchemaV2`, which has neither the note table nor `StoredWorklogPreference`, so a real
+/// `WorklogStore` cannot be exercised through it (today-worklog T7). Shares the construction lock.
+func makeWorklogTestContainer() throws -> ModelContainer {
+    containerCreationLock.lock()
+    defer { containerCreationLock.unlock() }
+    let schema = Schema(versionedSchema: SchemaV4.self)
+    return try ModelContainer(
+        for: schema,
+        migrationPlan: SessionSchemaMigrationPlan.self,
+        configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+    )
+}
+
+/// A real on-disk container at `url` on the SHIPPED schema (`SchemaV4`) — for the today-worklog
+/// budgets, where an in-memory store would measure the wrong thing (spec §6: "against an on-disk
+/// store"). Shares the construction lock with the other builders in this file.
+func makeWorklogTestContainer(at url: URL) throws -> ModelContainer {
+    containerCreationLock.lock()
+    defer { containerCreationLock.unlock() }
+    let schema = Schema(versionedSchema: SchemaV4.self)
+    return try ModelContainer(
+        for: schema,
+        migrationPlan: SessionSchemaMigrationPlan.self,
+        configurations: ModelConfiguration(schema: schema, url: url)
+    )
+}

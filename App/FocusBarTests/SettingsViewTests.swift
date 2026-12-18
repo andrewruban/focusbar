@@ -900,7 +900,7 @@ struct SettingsViewRenderingTests {
         let settingsController = makeSettingsController(loaded: stored)
         let model = SettingsFormModel(controller: settingsController)
         let windowController = SettingsWindowController(settingsController: settingsController) {
-            AnyView(SettingsView(model: model, sessionController: sessionController, storedRhythmAtLaunch: stored, persistence: nil, notificationSoundModel: nil))
+            AnyView(SettingsView(model: model, sessionController: sessionController, storedRhythmAtLaunch: stored, persistence: nil, notificationSoundModel: nil, worklogModel: nil))
         }
         defer { windowController.window?.close() }
         windowController.show()
@@ -1183,7 +1183,7 @@ struct SettingsViewRenderingTests {
         #expect(validModel.focusError == nil)
         let hostingValid = NSHostingView(rootView: SettingsView(
             model: validModel, sessionController: sessionController, storedRhythmAtLaunch: stored,
-            persistence: nil, notificationSoundModel: nil
+            persistence: nil, notificationSoundModel: nil, worklogModel: nil
         ))
         hostingValid.layout()
         let validHeight = hostingValid.fittingSize.height
@@ -1194,7 +1194,7 @@ struct SettingsViewRenderingTests {
         #expect(invalidModel.focusError != nil, "the model itself must have refused the value")
         let hostingInvalid = NSHostingView(rootView: SettingsView(
             model: invalidModel, sessionController: sessionController, storedRhythmAtLaunch: stored,
-            persistence: nil, notificationSoundModel: nil
+            persistence: nil, notificationSoundModel: nil, worklogModel: nil
         ))
         hostingInvalid.layout()
         let invalidHeight = hostingInvalid.fittingSize.height
@@ -1213,7 +1213,7 @@ struct SettingsViewRenderingTests {
         let validModel = SettingsFormModel(controller: makeSettingsController(loaded: stored))
         let hostingValid = NSHostingView(rootView: SettingsView(
             model: validModel, sessionController: sessionController, storedRhythmAtLaunch: stored,
-            persistence: nil, notificationSoundModel: nil
+            persistence: nil, notificationSoundModel: nil, worklogModel: nil
         ))
         hostingValid.layout()
         let validHeight = hostingValid.fittingSize.height
@@ -1224,7 +1224,7 @@ struct SettingsViewRenderingTests {
         #expect(invalidModel.thresholdError != nil, "the model itself must have refused the value")
         let hostingInvalid = NSHostingView(rootView: SettingsView(
             model: invalidModel, sessionController: sessionController, storedRhythmAtLaunch: stored,
-            persistence: nil, notificationSoundModel: nil
+            persistence: nil, notificationSoundModel: nil, worklogModel: nil
         ))
         hostingInvalid.layout()
         let invalidHeight = hostingInvalid.fittingSize.height
@@ -1266,7 +1266,7 @@ struct SettingsViewRenderingTests {
         let validModel = SettingsFormModel(controller: makeSettingsController(loaded: stored))
         let hostingValid = NSHostingView(rootView: SettingsView(
             model: validModel, sessionController: sessionController, storedRhythmAtLaunch: stored,
-            persistence: nil, notificationSoundModel: nil
+            persistence: nil, notificationSoundModel: nil, worklogModel: nil
         ))
         hostingValid.layout()
         let validHeight = hostingValid.fittingSize.height
@@ -1285,7 +1285,7 @@ struct SettingsViewRenderingTests {
         )
         let hostingInvalid = NSHostingView(rootView: SettingsView(
             model: invalidModel, sessionController: sessionController, storedRhythmAtLaunch: stored,
-            persistence: nil, notificationSoundModel: nil
+            persistence: nil, notificationSoundModel: nil, worklogModel: nil
         ))
         hostingInvalid.layout()
         let invalidHeight = hostingInvalid.fittingSize.height
@@ -1492,7 +1492,7 @@ struct SettingsViewNotificationSoundSectionTests {
         let model = NotificationSoundSettingsModel.forTesting(enrichmentStore: FakeMuteEnrichmentStoring())
         let withSection = NSHostingView(rootView: SettingsView(
             settingsController: SettingsController(loaded: stored), sessionController: sessionController,
-            storedRhythmAtLaunch: stored, notificationSoundModel: model
+            storedRhythmAtLaunch: stored, notificationSoundModel: model, worklogModel: nil
         ))
         withSection.layout()
         let withSectionHeight = withSection.fittingSize.height
@@ -1512,7 +1512,7 @@ struct SettingsViewNotificationSoundSectionTests {
         await authorizedModel.refresh()
         let authorizedView = NSHostingView(rootView: SettingsView(
             settingsController: SettingsController(loaded: stored), sessionController: sessionController,
-            storedRhythmAtLaunch: stored, notificationSoundModel: authorizedModel
+            storedRhythmAtLaunch: stored, notificationSoundModel: authorizedModel, worklogModel: nil
         ))
         authorizedView.layout()
         let baseline = authorizedView.fittingSize.height
@@ -1523,7 +1523,7 @@ struct SettingsViewNotificationSoundSectionTests {
         await deniedModel.refresh()
         let deniedView = NSHostingView(rootView: SettingsView(
             settingsController: SettingsController(loaded: stored), sessionController: sessionController,
-            storedRhythmAtLaunch: stored, notificationSoundModel: deniedModel
+            storedRhythmAtLaunch: stored, notificationSoundModel: deniedModel, worklogModel: nil
         ))
         deniedView.layout()
         let deniedHeight = deniedView.fittingSize.height
@@ -1616,7 +1616,7 @@ struct SettingsViewNotificationSoundSectionTests {
         let windowController = SettingsWindowController(settingsController: settingsController) {
             AnyView(SettingsView(
                 settingsController: settingsController, sessionController: sessionController,
-                storedRhythmAtLaunch: stored, notificationSoundModel: model
+                storedRhythmAtLaunch: stored, notificationSoundModel: model, worklogModel: nil
             ))
         }
         defer { windowController.window?.close() }

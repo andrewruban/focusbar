@@ -50,15 +50,26 @@ enum AppComposition {
     /// `SessionFlowIntegrationTests.enrichmentStoreSharesOnePhysicalContainer` and
     /// `CompositionSettingsWiringTests.launchProductionStoreWiringThreadsDurabilityAndSettingsStoreIntoTheCoordinator`
     /// (each red when its argument is dropped — mutations B1, B2, executed round 8).
+    ///
+    /// `worklogStore` and `clock` (today-worklog T7) are required here for the same reason, and
+    /// with the same limit: the coordinator's own `init` defaults both. A dropped `worklogStore`
+    /// would not be silent on the read side — `readWorklogDay` answers `.failed` without one — but
+    /// a dropped preference save would report success while writing nothing, and a dropped `clock`
+    /// would stamp an unsaved completion from the system clock instead of the engine's.
     @MainActor
     static func makePersistence(
         controller: SessionController,
         store: any SessionStoring,
         settingsStore: (any SettingsStoring)?,
         enrichmentStore: any SessionEnrichmentStoring,
+        worklogStore: any WorklogStoring,
+        clock: any Clock,
         storeIsDurable: Bool
     ) -> SessionPersistenceCoordinator {
-        let coordinator = SessionPersistenceCoordinator(store: store, settingsStore: settingsStore, enrichmentStore: enrichmentStore)
+        let coordinator = SessionPersistenceCoordinator(
+            store: store, settingsStore: settingsStore, enrichmentStore: enrichmentStore,
+            worklogStore: worklogStore, clock: clock
+        )
         coordinator.attach(to: controller)
         if !storeIsDurable { coordinator.markStoreNotDurable() }
         return coordinator
@@ -133,6 +144,27 @@ enum AppComposition {
         /// would (review round 4, F6: the wiring that connects the popover's affordance to
         /// `settingsWindowController.show()` was previously executed by no test at all).
         let openSettingsAction: () -> Void
+        /// today-worklog T12/T13: the Today model, the side model the popover and both popover
+        /// hooks share (`popoverSides.today` is `todayModel`), and the "Worklog" settings model the
+        /// settings window renders — exposed so a test can drive exactly what the launch wired.
+        let todayModel: TodayModel
+        let popoverSides: PopoverSideModel
+        let worklogSettingsModel: WorklogSettingsModel
+    }
+
+    /// The production Today model (today-worklog T12): the system pasteboard, the autoupdating
+    /// calendar (so a time-zone or calendar change is seen at the next read without a relaunch),
+    /// and a continuous-clock sleeper for the wait until the day boundary. Separate from
+    /// `wirePersistence` so that function can take the model as a required argument and tests can
+    /// pass one built on doubles — nothing reachable from a test constructs `SystemPasteboard`.
+    @MainActor
+    static func makeTodayModel(coordinator: SessionPersistenceCoordinator, clock: any Clock) -> TodayModel {
+        TodayModel(
+            coordinator: coordinator, clock: clock,
+            calendar: { Calendar.autoupdatingCurrent },
+            pasteboard: SystemPasteboard(),
+            sleeper: { try await Task.sleep(for: $0) }
+        )
     }
 
     /// The whole launch wiring: coordinator, wake observer, the notice-aware popover swap, the
@@ -172,6 +204,11 @@ enum AppComposition {
         coordinator: SessionPersistenceCoordinator,
         launchRestore: LaunchRestore,
         enrichmentStore: any SessionEnrichmentStoring,
+        /// The Today side's model (today-worklog T12). Required and built by the caller — production
+        /// passes `makeTodayModel(coordinator:clock:)` — rather than built here from defaulted
+        /// parts: a default would hand every test that reaches a copy the system pasteboard, and
+        /// the Engineer's real clipboard with it.
+        todayModel: TodayModel,
         notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
         notificationAuthorizationCenter: any UserNotificationCentering = UNUserNotificationCenter.current(),
         /// Threaded into `SettingsWindowController`'s own `commitTimeout` (review round 8, R8-1) —
@@ -214,15 +251,26 @@ enum AppComposition {
         // Shared by both popover swaps, so the one the Engineer sees keys its reload on the same
         // count the hook below bumps (review round 19, R19-S1).
         let popoverOpens = PopoverOpenSignal()
+        // One instance for both popover swaps and both hooks below, for the reason `popoverOpens`
+        // is shared: the side the Engineer sees must be the side the hooks reset.
+        let popoverSides = PopoverSideModel(today: todayModel)
+        let worklogSettingsModel = WorklogSettingsModel(coordinator: coordinator)
         menuBar.setPopoverContent(PopoverView.persistenceAware(
             controller: controller, persistence: coordinator, notePrompt: notePrompt,
-            enrichmentStore: enrichmentStore, onOpenSettings: nil, popoverOpens: popoverOpens
+            enrichmentStore: enrichmentStore, onOpenSettings: nil, popoverOpens: popoverOpens,
+            sides: popoverSides
         ))
+        // today-worklog AC-17: a closed popover stops reading, and (below) every open starts on the
+        // Timer side. Both go through the same call; the pre-open one is what the guarantee rests
+        // on, since it does not depend on the close having been observed.
+        menuBar.onDidClosePopover = { popoverSides.resetToTimer() }
         menuBar.onWillShowPopover = { [weak coordinator] in
             // AC-05: the picker re-reads the recent-task names on every open, so a name removed in
             // Settings since the last one is no longer suggested (review round 19, R19-S1). Bumped
             // synchronously, before the popover shows.
             popoverOpens.bump()
+            // Synchronously too, so the popover is never shown on the Today side even for a frame.
+            popoverSides.resetToTimer()
             guard let coordinator else { return }
             Task { @MainActor in
                 await coordinator.refreshPendingNotice()
@@ -279,7 +327,8 @@ enum AppComposition {
                 sessionController: controller,
                 storedRhythmAtLaunch: loadedRhythm,
                 persistence: coordinator,
-                notificationSoundModel: notificationSoundModel
+                notificationSoundModel: notificationSoundModel,
+                worklogModel: worklogSettingsModel
             ))
         }
         // review round 4, F15: without this, a notice that became pending while the window was
@@ -289,6 +338,7 @@ enum AppComposition {
             Task { @MainActor in
                 await coordinator?.refreshPendingNotice()
                 await notificationSoundModel.refresh()
+                await worklogSettingsModel.refresh()
             }
         }
         // round 6, RD6-11: a rejected value left in a field from a PRIOR visit (never validly
@@ -305,13 +355,15 @@ enum AppComposition {
         let openSettingsAction: () -> Void = { [weak settingsWindowController] in settingsWindowController?.show() }
         menuBar.setPopoverContent(PopoverView.persistenceAware(
             controller: controller, persistence: coordinator, notePrompt: notePrompt,
-            enrichmentStore: enrichmentStore, onOpenSettings: openSettingsAction, popoverOpens: popoverOpens
+            enrichmentStore: enrichmentStore, onOpenSettings: openSettingsAction, popoverOpens: popoverOpens,
+            sides: popoverSides
         ))
 
         return PersistenceWiring(
             coordinator: coordinator, lifecycleObserver: observer, restored: restored,
             settingsController: settingsController, settingsWindowController: settingsWindowController,
-            settingsFormModel: settingsFormModel, openSettingsAction: openSettingsAction
+            settingsFormModel: settingsFormModel, openSettingsAction: openSettingsAction,
+            todayModel: todayModel, popoverSides: popoverSides, worklogSettingsModel: worklogSettingsModel
         )
     }
 
@@ -372,11 +424,12 @@ enum AppComposition {
         /// The launch restore task AND the note-prompt model it established the boundary through,
         /// taken together (review round 5, R5-F1; round 6, R6-F2).
         launchRestore: LaunchRestore,
-        enrichmentStore: any SessionEnrichmentStoring
+        enrichmentStore: any SessionEnrichmentStoring,
+        todayModel: TodayModel
     ) async -> LaunchTail {
         let wiring = await wirePersistence(
             controller: controller, menuBar: menuBar, coordinator: coordinator,
-            launchRestore: launchRestore, enrichmentStore: enrichmentStore
+            launchRestore: launchRestore, enrichmentStore: enrichmentStore, todayModel: todayModel
         )
         let target = installAppMenu(windowController: wiring.settingsWindowController)
         return LaunchTail(
@@ -617,7 +670,7 @@ enum AppComposition {
     /// unsandboxed test host, i.e. outside any container and in a user-visible, shared-by-default
     /// location — the exact thing AC-08 forbids (review 2026-08-05 round 2, F27).
     static func makeStoreContainer(url: URL? = nil) throws -> ResolvedStore {
-        let schema = Schema(versionedSchema: SchemaV3.self)
+        let schema = Schema(versionedSchema: SchemaV4.self)
         let onDisk: ModelContainer? = if let url {
             try? ModelContainer(
                 for: schema,
@@ -653,12 +706,18 @@ enum AppComposition {
     /// `CompositionSettingsWiringTests.launchProductionStoreWiringSharesOnePhysicalContainer`
     /// (renamed round 14; this citation itself went stale for one round — R14's own comment still
     /// named the pre-rename `makeStoresSharesOnePhysicalContainer`, review round 15, stage-2).
-    static func makeStores(from resolved: ResolvedStore) -> (session: SessionStore, settings: SettingsStore, enrichment: SessionEnrichmentStore) {
-        (
-            SessionStore(container: resolved.container), SettingsStore(container: resolved.container),
-            SessionEnrichmentStore(container: resolved.container)
+    static func makeStores(from resolved: ResolvedStore) -> LaunchStores {
+        LaunchStores(
+            session: SessionStore(container: resolved.container), settings: SettingsStore(container: resolved.container),
+            enrichment: SessionEnrichmentStore(container: resolved.container),
+            worklog: WorklogStore(container: resolved.container)
         )
     }
+
+    /// The adapters `makeStores(from:)` builds over the one resolved container. A named tuple
+    /// alias rather than a struct so existing call sites that read `.session` / `.settings` /
+    /// `.enrichment` are unchanged by the fourth member (today-worklog T7).
+    typealias LaunchStores = (session: SessionStore, settings: SettingsStore, enrichment: SessionEnrichmentStore, worklog: WorklogStore)
 
     /// Resolves the physical store and builds both storage adapters + the coordinator from it —
     /// the ONE place `applicationDidFinishLaunching` constructs anything store-related, so there is
@@ -715,16 +774,17 @@ enum AppComposition {
     ///    different property.
     @MainActor
     static func resolveLaunchStores(
-        controller: SessionController, url: URL? = nil
+        controller: SessionController, clock: any Clock, url: URL? = nil
     ) -> (
-        resolved: ResolvedStore, stores: (session: SessionStore, settings: SettingsStore, enrichment: SessionEnrichmentStore),
+        resolved: ResolvedStore, stores: LaunchStores,
         coordinator: SessionPersistenceCoordinator
     )? {
         guard let resolved = try? makeStoreContainer(url: url) else { return nil }
         let stores = makeStores(from: resolved)
         let coordinator = makePersistence(
             controller: controller, store: stores.session, settingsStore: stores.settings,
-            enrichmentStore: stores.enrichment, storeIsDurable: resolved.isDurable
+            enrichmentStore: stores.enrichment, worklogStore: stores.worklog, clock: clock,
+            storeIsDurable: resolved.isDurable
         )
         return (resolved, stores, coordinator)
     }
@@ -847,7 +907,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let (controller, menuBar) = AppComposition.makeMenuBar(clock: SystemClock())
+        // One clock for the engine and for the coordinator's unsaved-completion stamp.
+        let clock = SystemClock()
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
         self.controller = controller
         self.menuBar = menuBar
 
@@ -869,7 +931,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // physical file; a sibling test in the same suite proves it threads `storeIsDurable`/
         // `settingsStore` into the coordinator it returns too (review round 15). See that
         // function's own doc for the three residuals this still doesn't cover.
-        guard let (_, stores, coordinator) = AppComposition.resolveLaunchStores(controller: controller) else { return }
+        guard let (_, stores, coordinator) = AppComposition.resolveLaunchStores(controller: controller, clock: clock) else { return }
         // T14: `wirePersistence` is now `async` (the settings load must complete before
         // `SettingsController` exists), so the rest of launch wiring runs inside a Task — the menu
         // bar above is already up, and this still lands before the Engineer can plausibly act (the
@@ -928,7 +990,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 menuBar: menuBar,
                 coordinator: coordinator,
                 launchRestore: launchRestore,
-                enrichmentStore: stores.enrichment
+                enrichmentStore: stores.enrichment,
+                todayModel: AppComposition.makeTodayModel(coordinator: coordinator, clock: clock)
             )
         }
     }

@@ -23,11 +23,39 @@ final class MenuBarController {
     /// it resolves, well before the Engineer can react to the popover appearing.
     var onWillShowPopover: (() -> Void)?
 
+    /// Called after the popover has closed, however it was closed — the status item, a click
+    /// outside (the popover is `.transient`), or Escape (today-worklog T12). Fired from
+    /// `NSPopover.didCloseNotification` for this controller's own popover. A test posts that
+    /// notification for `popoverNotificationObject` and sees this hook run; no test observes a real
+    /// close, because the test host cannot show a popover — that AppKit posts the notification when
+    /// one closes is taken from its documentation.
+    var onDidClosePopover: (() -> Void)?
+    private var didCloseObserver: ObserverToken?
+
+    /// Removes its observer when it is released, which is when this controller is. A separate
+    /// object because this class is main-actor isolated and its own `deinit` is not, so the
+    /// `deinit` cannot read the token to remove it.
+    private final class ObserverToken {
+        private let token: NSObjectProtocol
+        init(_ token: NSObjectProtocol) { self.token = token }
+        deinit { NotificationCenter.default.removeObserver(token) }
+    }
+
+    /// The object AppKit posts this controller's popover notifications with. Exposed, like
+    /// `popoverContentView`, so a test can post `NSPopover.didCloseNotification` exactly as AppKit
+    /// addresses it and prove the observer reaches `onDidClosePopover`.
+    var popoverNotificationObject: AnyObject { popover }
+
     init(controller: SessionController, statusBar: NSStatusBar = .system) {
         self.controller = controller
         self.statusItem = statusBar.statusItem(withLength: NSStatusItem.variableLength)
         self.popover = NSPopover()
         popover.behavior = .transient
+        didCloseObserver = ObserverToken(NotificationCenter.default.addObserver(
+            forName: NSPopover.didCloseNotification, object: popover, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.onDidClosePopover?() }
+        })
 
         configureButton()
         syncTitle()

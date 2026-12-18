@@ -167,7 +167,8 @@ struct PopoverViewTests {
 
         let popover = PopoverView.persistenceAware(
             controller: controller, persistence: coordinator, notePrompt: notePrompt,
-            enrichmentStore: StubEnrichmentStoring(), onOpenSettings: { opened += 1 }, popoverOpens: popoverOpens
+            enrichmentStore: StubEnrichmentStoring(), onOpenSettings: { opened += 1 }, popoverOpens: popoverOpens,
+            sides: PopoverSideModel(today: AppComposition.makeTodayModelForTesting(coordinator: coordinator))
         )
 
         #expect(popover.persistence === coordinator)

@@ -1354,7 +1354,7 @@ struct SettingsPresetsFaultInjectionTests {
         let container = try makeTestContainer()
         let controller = SessionController(clock: TestClock())
         let coordinator = AppComposition.makePersistence(
-            controller: controller, store: SessionStore(container: container), settingsStore: nil, enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: false
+            controller: controller, store: SessionStore(container: container), settingsStore: nil, enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: false
         )
         await coordinator.refreshPendingNotice()
 
@@ -1380,7 +1380,7 @@ struct SettingsPresetsFaultInjectionTests {
 
         let controller = SessionController(clock: TestClock())
         let coordinator = AppComposition.makePersistence(
-            controller: controller, store: SessionStore(container: resolved.container), settingsStore: nil, enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: resolved.isDurable
+            controller: controller, store: SessionStore(container: resolved.container), settingsStore: nil, enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: resolved.isDurable
         )
         await coordinator.refreshPendingNotice()
 

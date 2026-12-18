@@ -6,6 +6,22 @@ import FocusData
 @testable import FocusBar
 
 extension AppComposition {
+    /// A Today model for a test that is not about the Today side (today-worklog T12): the test's own
+    /// coordinator, a `RecordingPasteboard`, a private `NotificationCenter`, and a day-boundary wait
+    /// that ends only by cancellation. This — not `AppComposition.makeTodayModel` — is what
+    /// `wirePersistenceForTesting` falls back to, so no test can reach `SystemPasteboard` and
+    /// overwrite the clipboard of whoever is running the suite.
+    @MainActor
+    static func makeTodayModelForTesting(coordinator: SessionPersistenceCoordinator) -> TodayModel {
+        TodayModel(
+            coordinator: coordinator, clock: SystemClock(),
+            calendar: { Calendar(identifier: .gregorian) },
+            pasteboard: RecordingPasteboard(),
+            sleeper: ManualSleeper().sleeper,
+            notificationCenter: NotificationCenter()
+        )
+    }
+
     /// The "build whatever I didn't pass" convenience `wirePersistence` itself offered until review
     /// round 7 (R7-F1) — kept for the composition tests that only care about one slice of the launch
     /// wiring, and moved HERE, into the test target, so production cannot reach it.
@@ -51,11 +67,12 @@ extension AppComposition {
         coordinator existingCoordinator: SessionPersistenceCoordinator? = nil,
         restoreTask existingRestoreTask: Task<Void, Never>? = nil,
         settingsCommitTimeout: Duration = AppComposition.terminateRestoreTimeout,
-        notePromptBoundaryStore: any NotePromptBoundaryStoring
+        notePromptBoundaryStore: any NotePromptBoundaryStoring,
+        todayModel: TodayModel? = nil
     ) async -> PersistenceWiring {
         let coordinator = existingCoordinator ?? makePersistence(
             controller: controller, store: store, settingsStore: settingsStore,
-            enrichmentStore: enrichmentStore, storeIsDurable: storeIsDurable
+            enrichmentStore: enrichmentStore, worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: storeIsDurable
         )
         let launchRestore: LaunchRestore
         if let existingRestoreTask {
@@ -78,6 +95,7 @@ extension AppComposition {
         return await wirePersistence(
             controller: controller, menuBar: menuBar, coordinator: coordinator,
             launchRestore: launchRestore, enrichmentStore: enrichmentStore,
+            todayModel: todayModel ?? makeTodayModelForTesting(coordinator: coordinator),
             notificationCenter: notificationCenter,
             notificationAuthorizationCenter: notificationAuthorizationCenter,
             settingsCommitTimeout: settingsCommitTimeout

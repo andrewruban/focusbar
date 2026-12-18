@@ -57,7 +57,7 @@ struct CompositionPersistenceTests {
         ))
 
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: SystemClock())
-        let coordinator = AppComposition.makePersistence(controller: controller, store: store, settingsStore: nil, enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true)
+        let coordinator = AppComposition.makePersistence(controller: controller, store: store, settingsStore: nil, enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: true)
 
         #expect(menuBar.statusItem.button?.attributedTitle.string.contains("Ready") == true, "starts idle before restore runs")
 
@@ -376,7 +376,7 @@ struct CompositionPersistenceTests {
         // BEFORE any `await`.
         let preBuilt = AppComposition.makePersistence(
             controller: controller, store: store, settingsStore: nil,
-            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true
+            enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: true
         )
         let launchRestore = AppComposition.makeLaunchRestoreTask(
             coordinator: preBuilt, sessionStore: store, enrichmentStore: NoOpSessionEnrichmentStoring(),
@@ -386,6 +386,7 @@ struct CompositionPersistenceTests {
         let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar, coordinator: preBuilt,
             launchRestore: launchRestore, enrichmentStore: NoOpSessionEnrichmentStoring(),
+            todayModel: AppComposition.makeTodayModelForTesting(coordinator: preBuilt),
             notificationCenter: notificationCenter
         )
 
@@ -412,7 +413,7 @@ struct CompositionPersistenceTests {
         let notificationCenter = NotificationCenter()
         let preBuiltCoordinator = AppComposition.makePersistence(
             controller: controller, store: store, settingsStore: nil,
-            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true
+            enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: true
         )
 
         // Mirrors what `applicationDidFinishLaunching` now does: build + publish the restore task
@@ -426,6 +427,7 @@ struct CompositionPersistenceTests {
         let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar, coordinator: preBuiltCoordinator,
             launchRestore: launchRestore, enrichmentStore: NoOpSessionEnrichmentStoring(),
+            todayModel: AppComposition.makeTodayModelForTesting(coordinator: preBuiltCoordinator),
             notificationCenter: notificationCenter
         )
 
@@ -560,7 +562,7 @@ struct CompositionPersistenceTests {
         // it [weak self]; discarding the only strong reference deallocates it immediately and
         // silently no-ops every subsequent write, exactly as it would in production if
         // AppDelegate didn't retain it (this is why AppDelegate stores it in a property).
-        let coordinator = AppComposition.makePersistence(controller: controller, store: store, settingsStore: nil, enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true)
+        let coordinator = AppComposition.makePersistence(controller: controller, store: store, settingsStore: nil, enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: true)
         _ = coordinator
 
         controller.start(focusDuration: .seconds(1500), title: nil)
@@ -691,7 +693,7 @@ struct CompositionSettingsWiringTests {
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
         let coordinator = AppComposition.makePersistence(
             controller: controller, store: SessionStore(container: container),
-            settingsStore: settingsStore, enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true
+            settingsStore: settingsStore, enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: true
         )
         // Forces the exact ordering `wirePersistence`'s own structure allows but does not
         // guarantee (review round 10, R10-4): the restore fully completes — the segment is
@@ -1077,7 +1079,7 @@ struct CompositionSettingsWiringTests {
         // by type inference, aliasing, or any other syntactic bypass, because it never reads
         // source at all — only whether the write actually round-trips through one physical file.
         let (controller, _) = AppComposition.makeMenuBar(clock: TestClock())
-        guard let (_, stores, _) = AppComposition.resolveLaunchStores(controller: controller, url: url) else {
+        guard let (_, stores, _) = AppComposition.resolveLaunchStores(controller: controller, clock: SystemClock(), url: url) else {
             Issue.record("resolveLaunchStores must succeed against a writable scratch URL")
             return
         }
@@ -1113,7 +1115,7 @@ struct CompositionSettingsWiringTests {
     /// found): it discards `resolveLaunchStores`' third return value (the coordinator) entirely, so
     /// nothing exercises whether `storeIsDurable: resolved.isDurable` and `settingsStore:
     /// stores.settings` at `resolveLaunchStores`' own `makePersistence(controller:store:settingsStore:
-    /// storeIsDurable:)` call are threaded through correctly, rather than a hardcoded `true`
+    /// worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable:)` call are threaded through correctly, rather than a hardcoded `true`
     /// or a dropped/`nil` settings store — both mutation-proven this round to leave `make test`
     /// green through the OTHER test alone. Both are exactly the F02 class of defect (AC-10/AC-11):
     /// a hardcoded `storeIsDurable: true` means a genuinely degraded launch never warns the
@@ -1139,7 +1141,7 @@ struct CompositionSettingsWiringTests {
         let url = blockingFile.appendingPathComponent("store.sqlite")
 
         let (controller, _) = AppComposition.makeMenuBar(clock: TestClock())
-        let launch = try #require(AppComposition.resolveLaunchStores(controller: controller, url: url))
+        let launch = try #require(AppComposition.resolveLaunchStores(controller: controller, clock: SystemClock(), url: url))
         #expect(!launch.resolved.isDurable, "sanity: this URL must genuinely force the in-memory fallback, or this test proves nothing about the durability half below")
 
         await launch.coordinator.refreshPendingNotice()
@@ -1190,7 +1192,7 @@ struct CompositionSettingsWiringTests {
         let url = dir.appendingPathComponent("store.sqlite")
 
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
-        let launch = try #require(AppComposition.resolveLaunchStores(controller: controller, url: url))
+        let launch = try #require(AppComposition.resolveLaunchStores(controller: controller, clock: SystemClock(), url: url))
         // review round 4, R4-F10: a fake, never `UserDefaults.standard` — otherwise this test writes
         // the boundary keys into the SHIPPED app's own `com.focusbar.app` defaults.
         let boundaryStore = FakeNotePromptBoundaryStoring()
@@ -1201,7 +1203,8 @@ struct CompositionSettingsWiringTests {
 
         let tail = await AppComposition.completeLaunchWiring(
             controller: controller, menuBar: menuBar, coordinator: launch.coordinator,
-            launchRestore: launchRestore, enrichmentStore: launch.stores.enrichment
+            launchRestore: launchRestore, enrichmentStore: launch.stores.enrichment,
+            todayModel: AppComposition.makeTodayModelForTesting(coordinator: launch.coordinator)
         )
         defer { tail.settingsWindowController.window?.close() }
 
@@ -1438,7 +1441,8 @@ struct LaunchRestoreBoundaryOrderingTests {
         )
         let tail = await AppComposition.completeLaunchWiring(
             controller: controller, menuBar: menuBar, coordinator: coordinator,
-            launchRestore: launchRestore, enrichmentStore: enrichmentStore
+            launchRestore: launchRestore, enrichmentStore: enrichmentStore,
+            todayModel: AppComposition.makeTodayModelForTesting(coordinator: coordinator)
         )
         defer { tail.settingsWindowController.window?.close() }
         await launchRestore.task.value
@@ -1731,7 +1735,7 @@ struct CompositionEnrichmentSurfaceTests {
         let withoutSection = NSHostingView(rootView: SettingsView(
             model: SettingsFormModel(controller: app.wiring.settingsController),
             sessionController: app.controller, storedRhythmAtLaunch: rhythm,
-            persistence: app.wiring.coordinator, notificationSoundModel: nil
+            persistence: app.wiring.coordinator, notificationSoundModel: nil, worklogModel: nil
         ))
         withoutSection.layout()
 
@@ -1755,10 +1759,17 @@ struct CompositionEnrichmentSurfaceTests {
     ///
     /// Positional, as `hostedRemovalButtonRemovesExactlyThatEntry` explains (no AppKit-visible
     /// identity headlessly): the form renders the three preset buttons and two rhythm checkboxes,
-    /// then the mute checkbox, then one "×" per recent task — 7 with one seeded name, 6 with none,
-    /// on a host where a checkbox `Toggle` is an `NSButton`.
+    /// then the mute checkbox, then one "×" per recent task, and last the "Worklog" section's
+    /// overtime-as-focus checkbox (today-worklog T13: `SettingsView.body` renders that section after
+    /// the history) — 8 with one seeded name, 7 with none, on a host where a checkbox `Toggle` is an
+    /// `NSButton`. The mute checkbox is the sixth either way: the worklog checkbox comes after it.
     ///
-    /// Where it is not (`HostedToggleBridging`; macOS 27.2.1 is one), the three checkboxes are
+    /// The count was 7 until the Worklog section was wired into this window, and this test was not
+    /// updated with it: the development host does not bridge checkboxes, so the count there is 4
+    /// before and after, and the gate stayed green. CI's runner does bridge them and failed here
+    /// with 8 (run 50261770897, 2026-12-18) — the residual the next paragraph names, met in practice.
+    ///
+    /// Where it is not (`HostedToggleBridging`; macOS 27.2.1 is one), the four checkboxes are
     /// absent from the AppKit tree: 4 with one seeded name, 3 with none. The history half still
     /// tells a real store from a NoOp one there, so NSM-noop is still caught. The mute half is
     /// NOT asserted on such a host — there is no checkbox `state` to read — so a window whose
@@ -1782,7 +1793,7 @@ struct CompositionEnrichmentSurfaceTests {
         // `NotificationSoundSettingsModel.refresh()` assigns the names and the mute value across
         // two separate awaits — a poll on the names alone can end between them.
         let checkboxesBridge = HostedToggleBridging.checkboxToggleIsAnNSButton
-        let expectedButtonCount = 3 + HostedToggleBridging.checkboxButtons(for: 3) + 1
+        let expectedButtonCount = 3 + HostedToggleBridging.checkboxButtons(for: 4) + 1
         let loaded = await eventually {
             content.layoutSubtreeIfNeeded()
             let buttons = findAllButtons(in: content)
@@ -1796,7 +1807,7 @@ struct CompositionEnrichmentSurfaceTests {
         )
         try #require(
             buttons.count == expectedButtonCount,
-            "presets ×3, one removal button for the seeded task, and — where this host bridges checkboxes — rhythm checkboxes ×2 and mute ×1"
+            "presets ×3, one removal button for the seeded task, and — where this host bridges checkboxes — rhythm checkboxes ×2, mute ×1 and the worklog checkbox ×1"
         )
         if checkboxesBridge {
             #expect(buttons[5].state == .on, "the mute checkbox must read the seeded muted value back from the launch's real enrichment store")

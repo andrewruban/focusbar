@@ -212,7 +212,7 @@ struct SessionFlowIntegrationTests {
         let url = dir.appendingPathComponent("store.sqlite")
 
         let (controller, _) = AppComposition.makeMenuBar(clock: TestClock())
-        guard let (_, stores, coordinator) = AppComposition.resolveLaunchStores(controller: controller, url: url) else {
+        guard let (_, stores, coordinator) = AppComposition.resolveLaunchStores(controller: controller, clock: SystemClock(), url: url) else {
             Issue.record("resolveLaunchStores must succeed against a writable scratch URL")
             return
         }

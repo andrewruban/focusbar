@@ -24,13 +24,17 @@ struct SchemaV3Tests {
         #expect(names == ["StoredLiveSnapshot", "StoredFocusSession", "StoredSettings"])
     }
 
-    @Test("the migration plan covers all three schema versions with two lightweight stages")
+    /// Was an exact match on three versions and two stages until today-worklog's SchemaV4 extended
+    /// the plan. What this suite still owns is that the first three versions stay in order at the
+    /// front; the plan's exact current shape is pinned by
+    /// `SchemaV4Tests.migrationPlanEndsAtSchemaV4`.
+    @Test("the migration plan still begins with the first three schema versions, in order")
     func migrationPlanCoversAllVersions() {
         let versionIdentifiers = SessionSchemaMigrationPlan.schemas.map { $0.versionIdentifier }
-        #expect(versionIdentifiers == [
+        #expect(Array(versionIdentifiers.prefix(3)) == [
             SchemaV1.versionIdentifier, SchemaV2.versionIdentifier, SchemaV3.versionIdentifier,
         ])
-        #expect(SessionSchemaMigrationPlan.stages.count == 2)
+        #expect(SessionSchemaMigrationPlan.stages.count >= 2)
     }
 
     @Test("an in-memory ModelContainer builds from SchemaV3 via the migration plan")
