@@ -175,9 +175,9 @@ Legend for per-month blocks: **Core** = `FocusCore` engine; **App** = SwiftUI/Ap
 - **Status:** 🚧 implemented and reviewed on branch `sdd/today-worklog` (review PASS after three
   rounds, `docs/features/today-worklog/_review/review-2026-12-17.md`; gate green at 89 + 83 + 778
   tests). **PR #10 is open** and its CI is green after one test fix that only CI could find; the
-  three spec §6 budgets are closed on the CI runner. **Two runs as a real app on 2026-12-18 found three defects (no session
-  lines in the popover; no way to quit; the settings window collapsed to a strip), all fixed on
-  the branch — the last fix is not yet re-run; not merged, not tagged**; changelog at `docs/features/today-worklog/changelog.md`, report at `reports/part10/`
+  three spec §6 budgets are closed on the CI runner. **Three runs as a real app on 2026-12-18 found four defects (no session
+  lines in the popover; no way to quit; the settings window collapsed to a strip; the popover
+  opening well below the menu bar), all fixed on the branch — the last fix is not yet re-run; not merged, not tagged**; changelog at `docs/features/today-worklog/changelog.md`, report at `reports/part10/`
   (the gate repair that preceded it is `reports/part9/`; a test-race fix found by CI after it is
   `reports/part11/`). Built
   as a **Timer | Today** switch in the popover (not a tab bar), aggregation in the app layer

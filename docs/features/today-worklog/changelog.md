@@ -75,13 +75,18 @@ branch. The owner's second run, of that fixed build, confirmed that the popover'
 quits the app, and showed a third defect: the settings window opened about a hundred points wide,
 its labels gone ([fix record](../settings-presets/_fixes/2026-12-18-settings-window-collapsed.md))
 — fixed too, together with a menu on the menu-bar item (right click: Open, Settings…, Quit) that
-the owner asked for. The gate after all of it is 89 + 83 + 794 (793 passed, 1 skipped).
+the owner asked for. The third run showed a fourth: the popover opened some 170 pt below the menu
+bar whenever its content had become shorter while it was closed — visible in the first run's
+screenshot too, so older than the day's fixes
+([fix record](../menu-bar-mvp/_fixes/2026-12-18-popover-opens-below-menu-bar.md)). The gate after
+all of it is 89 + 83 + 795 (794 passed, 1 skipped).
 
 Seen in the first run, from the owner's screenshot: the store opened under the new schema, the
 Timer | Today switch, the three figures with the overtime qualifier, the note prompt staying above
 the switch on the Today side, the copy control and the footer. Seen in the second: the Timer side
 with a running focus and the footer's two controls. **Not reported either way: the session line
-after its fix.** The build with the settings-window fix and the icon's menu has not been run, and
+after its fix, the settings window after its fix, the icon's menu.** The build with the popover
+position fix has not been run, and
 nothing else on the list below has been reported. The paragraph that follows is the state before
 those runs and is kept as written.
 
