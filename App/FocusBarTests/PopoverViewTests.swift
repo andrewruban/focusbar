@@ -163,11 +163,14 @@ struct PopoverViewTests {
             boundaryStore: FakeNotePromptBoundaryStoring()
         )
         var opened = 0
+        var quits = 0
         let popoverOpens = PopoverOpenSignal()
 
         let popover = PopoverView.persistenceAware(
             controller: controller, persistence: coordinator, notePrompt: notePrompt,
-            enrichmentStore: StubEnrichmentStoring(), onOpenSettings: { opened += 1 }, popoverOpens: popoverOpens
+            enrichmentStore: StubEnrichmentStoring(), onOpenSettings: { opened += 1 }, onQuit: { quits += 1 },
+            popoverOpens: popoverOpens,
+            sides: PopoverSideModel(today: AppComposition.makeTodayModelForTesting(coordinator: coordinator))
         )
 
         #expect(popover.persistence === coordinator)
@@ -181,6 +184,10 @@ struct PopoverViewTests {
         let onOpenSettings = try #require(popover.onOpenSettings)
         onOpenSettings()
         #expect(opened == 1)
+        let onQuit = try #require(popover.onQuit, "the factory must forward the quit action")
+        onQuit()
+        #expect(quits == 1)
+        #expect(opened == 1, "quitting must not be the settings action")
     }
 
     /// review round 2, R2-F7 — closed the render gap for `SuggestionListView` in isolation
@@ -546,5 +553,83 @@ struct PopoverViewSettingsAffordanceTests {
         let withAffordance = withAction.fittingSize.height
 
         #expect(withAffordance > baseline, "the Settings… row must actually render, not just be reachable in code")
+    }
+}
+
+/// The popover's way out of the app (fix record 2026-12-18-no-way-to-quit): FocusBar has no Dock
+/// icon and no window, and its ⌘Q is a main-menu key equivalent that only reaches it while it is
+/// the active app.
+///
+/// Which control is which is told by position, not by title — `findAllButtons`' doc says why a
+/// hosted SwiftUI `Button` has no readable title here. The footer puts the quit control before the
+/// settings one in render order.
+@MainActor
+@Suite("PopoverView — quit control (fix 2026-12-18-no-way-to-quit)")
+struct PopoverViewQuitControlTests {
+
+    private func hostedButtons(_ view: PopoverView) -> (buttons: [NSButton], window: NSWindow) {
+        let host = NSHostingView(rootView: view)
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 300, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        return (findAllButtons(in: host), window)
+    }
+
+    @Test("with the quit action wired, the popover hosts one control and a real click on it quits exactly once")
+    func quitControlIsRenderedAndWired() throws {
+        let controller = SessionController(clock: TestClock())
+        var quits = 0
+
+        let bare = hostedButtons(PopoverView(controller: controller))
+        defer { bare.window.close() }
+        try #require(bare.buttons.isEmpty, "sanity: the idle popover hosts no NSButton of its own on this host")
+
+        let hosted = hostedButtons(PopoverView(controller: controller, onQuit: { quits += 1 }))
+        defer { hosted.window.close() }
+        let quit = try #require(hosted.buttons.first, "the quit control must render when its action is wired")
+        #expect(hosted.buttons.count == 1)
+
+        quit.performClick(nil)
+
+        #expect(quits == 1)
+    }
+
+    @Test("with both footer actions wired, the first control quits and the last opens settings — neither does the other's job")
+    func quitAndSettingsAreSeparateControls() throws {
+        let controller = SessionController(clock: TestClock())
+        var quits = 0
+        var opened = 0
+
+        let hosted = hostedButtons(PopoverView(controller: controller, onOpenSettings: { opened += 1 }, onQuit: { quits += 1 }))
+        defer { hosted.window.close() }
+        try #require(hosted.buttons.count == 2, "the footer must host both controls; got \(hosted.buttons.count)")
+
+        hosted.buttons[0].performClick(nil)
+        #expect(quits == 1)
+        #expect(opened == 0, "the quit control must not open settings")
+
+        hosted.buttons[1].performClick(nil)
+        #expect(opened == 1)
+        #expect(quits == 1, "the settings control must not quit")
+    }
+
+    @Test("the footer is one row: wiring quit beside settings adds no height")
+    func quitSharesTheSettingsRow() {
+        let controller = SessionController(clock: TestClock())
+        func height(_ view: PopoverView) -> CGFloat {
+            let host = NSHostingView(rootView: view)
+            host.layout()
+            return host.fittingSize.height
+        }
+
+        let settingsOnly = height(PopoverView(controller: controller, onOpenSettings: {}))
+        let both = height(PopoverView(controller: controller, onOpenSettings: {}, onQuit: {}))
+        let quitOnly = height(PopoverView(controller: controller, onQuit: {}))
+        let neither = height(PopoverView(controller: controller))
+
+        #expect(abs(both - settingsOnly) < 0.5)
+        #expect(abs(quitOnly - settingsOnly) < 0.5, "the footer row is the same height whichever control it holds")
+        #expect(quitOnly > neither, "with quit alone the footer row must still render")
     }
 }

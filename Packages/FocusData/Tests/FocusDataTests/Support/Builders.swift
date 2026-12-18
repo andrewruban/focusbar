@@ -7,7 +7,7 @@ import FocusCore
 /// per-case overrides, non-PII literals, matching the Packages/FocusCore/Tests convention.
 
 func makeTestStoreContainer() throws -> ModelContainer {
-    let config = ModelConfiguration(schema: Schema(versionedSchema: SchemaV3.self), isStoredInMemoryOnly: true)
+    let config = ModelConfiguration(schema: Schema(versionedSchema: SchemaV4.self), isStoredInMemoryOnly: true)
     return try makeContainer(configurations: config)
 }
 
@@ -15,7 +15,7 @@ func makeTestStoreContainer() throws -> ModelContainer {
 /// thing (storage growth, write latency; review round 21, F174).
 func makeStoreContainer(at url: URL) throws -> ModelContainer {
     try makeContainer(configurations: ModelConfiguration(
-        schema: Schema(versionedSchema: SchemaV3.self), url: url
+        schema: Schema(versionedSchema: SchemaV4.self), url: url
     ))
 }
 
@@ -32,7 +32,7 @@ private func makeContainer(configurations config: ModelConfiguration) throws -> 
     containerCreationLock.lock()
     defer { containerCreationLock.unlock() }
     return try ModelContainer(
-        for: Schema(versionedSchema: SchemaV3.self),
+        for: Schema(versionedSchema: SchemaV4.self),
         migrationPlan: SessionSchemaMigrationPlan.self,
         configurations: config
     )
@@ -99,4 +99,54 @@ func makeStoredSettings(
 /// `makeCorruptSnapshotData()`'s role).
 func makeCorruptStoredSettings(focusSeconds: Double = -1) -> StoredSettings {
     makeStoredSettings(focusSeconds: focusSeconds)
+}
+
+/// The singleton overtime-as-focus row (today-worklog data-model.md). Defaults to `true`, the
+/// value a missing row is read as.
+func makeStoredWorklogPreference(overtimeCountsAsFocus: Bool = true) -> StoredWorklogPreference {
+    StoredWorklogPreference(overtimeCountsAsFocus: overtimeCountsAsFocus)
+}
+
+/// A valid completed-focus row (exact completion by default: actual == planned, no overtime).
+/// Seconds are `Double`, as stored. Callers override single fields to build the damaged shapes
+/// `StoredFocusSession.asDomainRecord()` rejects (negative actual, overtime that does not add up).
+func makeStoredFocusSession(
+    id: UUID = UUID(),
+    planned: Double = 1500,
+    actual: Double = 1500,
+    overtime: Double = 0,
+    title: String? = "deep-work block",
+    completedAt: Date = Date(timeIntervalSince1970: 1_700_000_000)
+) -> StoredFocusSession {
+    StoredFocusSession(
+        id: id,
+        plannedSeconds: planned,
+        actualSeconds: actual,
+        overtimeSeconds: overtime,
+        title: title,
+        completedAt: completedAt
+    )
+}
+
+/// An on-disk store holding `total` valid sessions, `today` of them recorded inside
+/// `[dayStart, dayStart + 86400)` and the rest before `dayStart`; every second session carries a
+/// `StoredSessionNote`. On disk, not in memory, because the callers measure read cost. The caller
+/// owns (and removes) the directory containing `url`.
+func makeWorklogDayStore(at url: URL, total: Int, today: Int, dayStart: Date) throws -> ModelContainer {
+    precondition(today <= total, "today (\(today)) cannot exceed total (\(total))")
+    let container = try makeStoreContainer(at: url)
+    let context = ModelContext(container)
+    for i in 0..<total {
+        let id = UUID()
+        // Today's rows are spread one minute apart from the start; earlier rows sit before it.
+        let completedAt = i < today
+            ? dayStart.addingTimeInterval(Double(i) * 60)
+            : dayStart.addingTimeInterval(-Double(i - today + 1) * 60)
+        context.insert(makeStoredFocusSession(id: id, title: "task \(i)", completedAt: completedAt))
+        if i % 2 == 1 {
+            context.insert(StoredSessionNote(id: id, noteText: "note \(i)"))
+        }
+    }
+    try context.save()
+    return container
 }

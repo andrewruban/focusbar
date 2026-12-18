@@ -1,0 +1,4 @@
+App/FocusBarTests/CompositionPersistenceTests.swift
+App/FocusBarTests/SettingsViewTests.swift
+App/FocusBarTests/Support/ViewTreeSearch.swift
+scripts/check-test-run.sh

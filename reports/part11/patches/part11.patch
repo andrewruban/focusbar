@@ -1,0 +1,65 @@
+From 4253e99d89d159b577040443e68df452e9b233ca Mon Sep 17 00:00:00 2001
+From: Andrii R <16754503+andrewruban@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 10:37:58 +0100
+Subject: [PATCH] test(today-worklog): wait for the sleeper's parked wait
+ before firing it
+
+The test-race fix's source (App/FocusBarTests) as one committed step, taken from
+sdd/today-worklog at 695ecb3 for the part11 report, based on f3324a8 (the part10
+end state). App, Packages and project.yml are byte-identical to the feature branch
+at 695ecb3. Test code only; no production change.
+
+- TodayModel.copy() sets .copied and only then starts the task that asks the
+  sleeper to wait. TodayViewTests.clickDrivesTheConfirmation fired the sleeper
+  double as soon as .copied was visible. When the wait had not been parked yet the
+  fire resumed nothing, the wait then parked for good, and the confirmation never
+  expired. It failed once on the CI runner (run 50265109429) after passing there
+  twice. The test now waits for the parked wait before firing.
+- TodayModelCopyTests.onlyCopyWritesToThePasteboard had the same race before its
+  fireAll() and gets the same wait.
+
+SDD-Review: docs/features/today-worklog/_review/review-2026-12-17.md (PASS; found after it, by CI)
+SDD-AC: AC-09
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ App/FocusBarTests/TodayModelCopyTests.swift | 5 +++++
+ App/FocusBarTests/TodayViewTests.swift      | 9 +++++++++
+ 2 files changed, 14 insertions(+)
+
+diff --git a/App/FocusBarTests/TodayModelCopyTests.swift b/App/FocusBarTests/TodayModelCopyTests.swift
+index 36a1ce3..b891668 100644
+--- a/App/FocusBarTests/TodayModelCopyTests.swift
++++ b/App/FocusBarTests/TodayModelCopyTests.swift
+@@ -324,6 +324,11 @@ struct TodayModelCopyTests {
+         await rig.coordinator.saveOvertimeCountsAsFocus(false)
+         #expect(await eventually { rig.scripted.readCalls > readsBeforeChange }, "sanity: the store change was followed")
+         let readsBeforeBoundary = rig.scripted.readCalls
++        // The boundary wait is parked by a task `show()` started; nothing above waits for it.
++        // `fireAll()` with nothing parked resumes nothing, and the sanity check below would then
++        // fail for a reason that has nothing to do with the pasteboard (the same race that failed
++        // `TodayViewTests.clickDrivesTheConfirmation` on the CI runner).
++        try #require(await eventually { rig.sleeper.pendingCount >= 1 }, "the boundary wait was never parked")
+         rig.sleeper.fireAll()
+         #expect(await eventually { rig.scripted.readCalls > readsBeforeBoundary }, "sanity: the boundary re-read happened")
+         let readsBeforeNotice = rig.scripted.readCalls
+diff --git a/App/FocusBarTests/TodayViewTests.swift b/App/FocusBarTests/TodayViewTests.swift
+index 6b44902..493bc31 100644
+--- a/App/FocusBarTests/TodayViewTests.swift
++++ b/App/FocusBarTests/TodayViewTests.swift
+@@ -385,6 +385,15 @@ struct TodayViewTests {
+         #expect(await eventually { rig.model.copyStatus == .copied }, "the click never confirmed")
+         #expect(findAllButtons(in: hosted.host).count == 1, "the confirmation must not add a second control")
+ 
++        // `TodayModel.copy()` sets `.copied` and only then starts the task that asks the sleeper
++        // to wait, so `.copied` being visible does not mean a wait is parked yet. Firing before it
++        // is parked resumes nothing, the wait then parks for good, and the confirmation never
++        // expires — which is how this test failed once on the CI runner (run 50265109429,
++        // 2026-12-18) after passing there twice. `confirmationClearsOnTheSleeper` waits the same way.
++        try #require(
++            await eventually { rig.sleeper.pendingCount(duration: TodayModel.copyConfirmationDuration) == 1 },
++            "the model never asked the sleeper for the confirmation duration"
++        )
+         rig.sleeper.fireNext(duration: TodayModel.copyConfirmationDuration)
+         #expect(await eventually { rig.model.copyStatus == .idle }, "the confirmation never expired")
+     }

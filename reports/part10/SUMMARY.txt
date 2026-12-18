@@ -1,0 +1,1 @@
+Napisanie AUTORSKIE; A Today side in the popover showing the current day's focus time, sessions, pomodoros, overtime and one line per completed focus, a Copy as Markdown action that writes the day to the clipboard in a fixed, locale-independent, escaped format, and a setting for whether overtime counts as focus time, stored in a new additive SchemaV4.

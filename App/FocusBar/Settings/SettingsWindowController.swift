@@ -70,6 +70,26 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     var hasWindow: Bool { window != nil }
 
+    /// The width the window lays its content out at.
+    static let contentWidth: CGFloat = 340
+
+    /// `content` at a definite width and its own height — what `show()` hosts.
+    ///
+    /// A window created around a hosting controller takes the smallest size the hosted content
+    /// accepts, and a `Text` gives all of its width up. Hosted as it came, the settings content
+    /// opened about a hundred points wide in the real app: field labels gone, toggle titles cut
+    /// short (fix record 2026-12-18-settings-window-collapsed). The size is set here, where the
+    /// window is, and not inside `SettingsView`: the view stays measurable at any width, which is
+    /// what its render-site tests compare. A fixed width rather than the content's ideal one,
+    /// because the ideal width is that of the longest line and the notes are sentences.
+    static func sized(_ content: AnyView) -> AnyView {
+        AnyView(
+            content
+                .frame(width: contentWidth, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+        )
+    }
+
     /// Opens the window, or brings the existing one forward — never a second window (AC-01b).
     func show() {
         hasSurfacedCommitFailureSinceOpen = false
@@ -80,7 +100,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             activateApp()
             return
         }
-        let hosting = NSHostingController(rootView: makeContent())
+        let hosting = NSHostingController(rootView: Self.sized(makeContent()))
         let newWindow = NSWindow(contentViewController: hosting)
         newWindow.title = "Settings"
         newWindow.delegate = self

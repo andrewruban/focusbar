@@ -85,7 +85,7 @@ struct CompositionDegradedStoreTests {
             controller: controller,
             store: SessionStore(container: container),
             settingsStore: SettingsStore(container: container),
-            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: false
+            enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: false
         )
 
         // Nothing has failed — an in-memory store accepts every write happily. That is exactly the
@@ -134,7 +134,7 @@ struct CompositionDegradedStoreTests {
         let coordinator = AppComposition.makePersistence(
             controller: controller,
             store: SessionStore(container: container), settingsStore: nil,
-            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true
+            enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: true
         )
 
         controller.start(focusDuration: .seconds(1500), title: nil)

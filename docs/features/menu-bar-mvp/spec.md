@@ -2,7 +2,7 @@
 status: Draft
 owner: "Tech Lead"
 reviewers: ["Tech Lead", "PM"]
-updated_at: "2026-07-06"
+updated_at: "2026-12-18"
 feature_size: "S"
 ---
 
@@ -108,6 +108,13 @@ feature_size: "S"
 **Given** an Engineer whose session is in overtime, or resting while awaiting the next segment
 **When** they finish overtime, convert overtime to a break, or start the next segment from the popover
 **Then** the engine advances accordingly — finishing rests before the next break, converting opens the break immediately, and starting-next opens the cycle's next segment — so the full focus → overtime → break → focus loop can be completed by hand.
+
+### AC-08 (US-03) — happy path (leaving the app)
+<!-- added-by-fix: 2026-12-18 — _fixes/2026-12-18-no-way-to-quit.md. Added by the author under the
+     owner's standing instruction to take the recommended option; not an owner decision. -->
+**Given** an Engineer with FocusBar running, whichever app they are working in
+**When** they open the popover, or the menu the menu-bar item shows on a secondary click
+**Then** each offers a control that quits FocusBar, and using it ends the app the way the system's own quit command does — whatever a graceful quit is required to save is saved first.
 
 ## 6. Non-functional requirements
 

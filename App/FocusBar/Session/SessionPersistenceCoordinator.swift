@@ -25,6 +25,18 @@ final class SessionPersistenceCoordinator {
     /// `settingsStore` is — existing `SessionPersistenceCoordinator(store:)` call sites keep
     /// compiling unchanged; the composition root (T14) supplies a real one.
     private let enrichmentStore: (any SessionEnrichmentStoring)?
+    /// The worklog adapter (today-worklog T7, ADR-0002/ADR-0004): the day read and the
+    /// overtime-as-focus preference. Optional with a `nil` default for the same reason the two
+    /// above are — but unlike them a missing store is never a silent success on the READ side:
+    /// `readWorklogDay` answers `.failed`, because an empty day and "nothing to read from" must
+    /// not look alike (spec AC-12). `AppComposition.makePersistence` requires it, so production
+    /// cannot drop it by omission.
+    private let worklogStore: (any WorklogStoring)?
+    /// Stamps `lastUnsavedCompletionAt`. The coordinator had no clock before today-worklog; it is
+    /// used for that one stamp and nothing else, so the default is harmless to every test that
+    /// does not ask about an unsaved completion. `AppComposition.makePersistence` requires it and
+    /// production passes the same clock the engine runs on.
+    private let clock: any Clock
 
     /// Secondary observers registered via `addObserver(_:)` (ADR-0001) — `NotificationManager` and
     /// `SoundPlayer` (T14), each forwarded the SAME transition, in registration order, strictly
@@ -164,8 +176,8 @@ final class SessionPersistenceCoordinator {
     ///
     /// SCOPE OF THIS LIST (round 5, R5-F16): it enumerates writes to **`store`** — the
     /// `SessionStoring` port — and nothing else. It is not a list of every durable write this
-    /// coordinator makes. `performEnrichmentWrite`'s four producers (`.note`, `.taskNameRecord`,
-    /// `.historyRemoval`, `.soundMute`) and `commitSettings`' `settingsStore.saveSettings` are also
+    /// coordinator makes. `performEnrichmentWrite`'s producers (the note, task-name, history-removal,
+    /// sound-mute and worklog-preference writes — `EnrichmentWriteKind`) and `commitSettings`' `settingsStore.saveSettings` are also
     /// off this chain, deliberately: they target different stores with no ordering relationship to
     /// the session chain. `flushBeforeExit()` does not await them either, so a ⌘Q landing inside an
     /// in-flight `attachNote` can lose that note — narrower than it sounds, since the prompt is
@@ -395,11 +407,15 @@ final class SessionPersistenceCoordinator {
     init(
         store: any SessionStoring,
         settingsStore: (any SettingsStoring)? = nil,
-        enrichmentStore: (any SessionEnrichmentStoring)? = nil
+        enrichmentStore: (any SessionEnrichmentStoring)? = nil,
+        worklogStore: (any WorklogStoring)? = nil,
+        clock: any Clock = SystemClock()
     ) {
         self.store = store
         self.settingsStore = settingsStore
         self.enrichmentStore = enrichmentStore
+        self.worklogStore = worklogStore
+        self.clock = clock
     }
 
     /// Registers a secondary observer of every LIVE transition (never a reconciled one — see
@@ -584,8 +600,9 @@ final class SessionPersistenceCoordinator {
     }
 
     /// Consecutive failed enrichment writes — note-attach, sound-mute, recent-task-history removal
-    /// (review session-flow F7), and, since round 2 (R2-F8), recording a manually-typed name into
-    /// that same history on a genuine completion — fully independent of `consecutiveFailures` and
+    /// (review session-flow F7), since round 2 (R2-F8) recording a manually-typed name into that
+    /// same history on a genuine completion, and (today-worklog) the overtime-as-focus preference
+    /// save — fully independent of `consecutiveFailures` and
     /// `consecutiveSettingsWriteFailures` above, for the same reason those two are independent of
     /// each other: a broken enrichment write must never mask, or be masked by, either. Reset to
     /// zero on any successful enrichment write.
@@ -622,16 +639,124 @@ final class SessionPersistenceCoordinator {
         await performEnrichmentWrite(.historyRemoval) { try await self.enrichmentStore?.removeTaskName(name) }.isSaved
     }
 
-    /// The four writes `performEnrichmentWrite` guards, tracked individually since review round 3
+    // MARK: Worklog (today-worklog T7)
+
+    /// Reads the sessions recorded in `[start, end)` and says what is known to be missing from
+    /// them (today-worklog ADR-0002, spec AC-12/AC-13).
+    ///
+    /// The completeness judgement lives here because this is the one type that knows all three
+    /// reasons: the read itself reports damaged rows, `isStoreDurable` says whether anything
+    /// written this launch will survive, and `lastUnsavedCompletionAt` remembers a completed focus
+    /// whose record never landed. It does not consult `pendingNotice`: a banner the Engineer has
+    /// dismissed is gone, while the day is exactly as incomplete as before.
+    ///
+    /// A read that throws — or a coordinator built without a worklog store — is `.failed`, never
+    /// an empty `.loaded`: showing zeros for a day that could not be read is the one thing the
+    /// Today view must not do. A read failure is not a write failure and feeds none of the AC-10
+    /// counters, for the reason `checkHistoryForDamage` gives.
+    ///
+    /// Not chained behind `pendingWrite`: the caller re-reads whenever a write lands, so a read
+    /// that overtakes an in-flight write is corrected by the read that write triggers.
+    func readWorklogDay(from start: Date, before end: Date) async -> WorklogDayOutcome {
+        guard let worklogStore else { return .failed }
+        let read: WorklogDayRead
+        do {
+            read = try await worklogStore.entries(recordedFrom: start, before: end)
+        } catch {
+            return .failed
+        }
+        var incomplete: Set<WorklogIncompleteness> = []
+        if read.damagedCount > 0 { incomplete.insert(.damagedRecord) }
+        if !isStoreDurable { incomplete.insert(.storeNotDurable) }
+        if let failedAt = lastUnsavedCompletionAt, start <= failedAt, failedAt < end {
+            incomplete.insert(.unsavedCompletion)
+        }
+        return .loaded(read, incomplete: incomplete)
+    }
+
+    /// When the most recent completed-focus record failed to save, by the injected clock — `nil`
+    /// until one does. Stamped by `noteUnsavedCompletion()`.
+    ///
+    /// Held in memory only: after a relaunch the day reads as complete although a session is
+    /// missing from it. That is a named, accepted risk (today-worklog sad.md §11); the durable
+    /// `.writeFailure` notice is what still tells the Engineer a write failed. Only the latest
+    /// failure is kept, which is enough for the one question asked of it — "is today missing a
+    /// session?" — since a later failure can only be at a later time.
+    /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc below for the rule.
+    @ObservationIgnored
+    private var lastUnsavedCompletionAt: Date?
+
+    /// Called from every path that tried to record a completed focus and failed: the live
+    /// transition write, and the restore and wake writes when `reconcile` emitted a session.
+    /// Never from a snapshot-only write — losing a snapshot loses no session.
+    ///
+    /// Advances `storeRevision` as well, although nothing was stored: a visible Today view has to
+    /// re-read to learn that the day is now incomplete (today-worklog ADR-0003).
+    private func noteUnsavedCompletion() {
+        lastUnsavedCompletionAt = clock.now
+        storeRevision += 1
+    }
+
+    /// Advances by one after each write that changes what the Today view shows (today-worklog T8,
+    /// ADR-0003), so a visible view re-reads exactly when the stored day changed — and not on a
+    /// tick, a pause or any other transition that stores a snapshot only. The same shape as
+    /// `PopoverOpenSignal.count`: the value means nothing, a change means "read again".
+    ///
+    /// Deliberately observed (no `@ObservationIgnored`, unlike the counters above): `TodayModel`
+    /// tracks it. Nothing else may read it inside a view body, or that view would re-render on
+    /// every completed focus.
+    ///
+    /// The sites, each pinned by a test in `SessionPersistenceStoreRevisionTests`, or in
+    /// `SessionPersistenceWorklogReconcileTests` for the restore and wake paths:
+    /// - a completed-focus record that landed — `performTransitionWrite`, and the restore and wake
+    ///   writes when `reconcile` emitted a session;
+    /// - a title write that landed — `performTitleWrite`;
+    /// - a note or an overtime-preference write that saved — `performEnrichmentWrite`;
+    /// - a completed-focus record that FAILED — `noteUnsavedCompletion()`.
+    /// A write path added later that changes a session, a note or the preference must advance it
+    /// too, or the view goes silently stale; that is the risk sad.md §11 names.
+    private(set) var storeRevision = 0
+
+    /// Whether overtime counts towards the focus-time total. Read through the coordinator so that
+    /// no model holds a store (CLAUDE.md).
+    ///
+    /// `nil` when the preference could not be read — the read threw, or there is no worklog store.
+    /// It used to answer `true` there, the never-saved default (spec AC-14), and that was wrong:
+    /// "never saved" and "could not read" are different facts. An Engineer who had turned the
+    /// setting off would have been shown, and would have copied, a focus total that includes
+    /// overtime, labelled as including it, with nothing saying so (review of 2026-12-17). The
+    /// caller decides what an unknown preference means: `TodayModel` shows the day as not loaded,
+    /// `WorklogSettingsModel` keeps the value it shows. A store with no preference row still
+    /// answers `true` — that IS the never-saved case. A failed read is not a write failure: it
+    /// raises no notice and moves no counter.
+    func loadOvertimeCountsAsFocus() async -> Bool? {
+        guard let worklogStore else { return nil }
+        return try? await worklogStore.loadOvertimeCountsAsFocus()
+    }
+
+    /// Saves the overtime-as-focus preference through the same counted path as the note, mute and
+    /// history writes (today-worklog ADR-0004): a failure raises `.enrichmentWriteFailure`, and a
+    /// non-durable store reports failure without writing.
+    @discardableResult
+    func saveOvertimeCountsAsFocus(_ value: Bool) async -> Bool {
+        await performEnrichmentWrite(.worklogPreference) {
+            try await self.worklogStore?.saveOvertimeCountsAsFocus(value)
+        }.isSaved
+    }
+
+    /// The writes `performEnrichmentWrite` guards, tracked individually since review round 3
     /// (S2-F6): before this, ANY one producer's success cleared the single shared
     /// `.enrichmentWriteFailure` notice/counter, even while a DIFFERENT producer's write was still
     /// failing — e.g. an automatic, Engineer-invisible `recordTaskName` succeeding on the very next
     /// completed focus silently cleared a still-unsaved mute-toggle failure's banner.
     private enum EnrichmentWriteKind: Hashable {
         case note, mute, historyRemoval, taskNameRecord
+        /// today-worklog T7. The only kind written to `worklogStore` rather than `enrichmentStore`
+        /// — `performEnrichmentWrite`'s nil-store guard checks the store this kind actually uses.
+        case worklogPreference
     }
 
-    /// Which of the four kinds above are CURRENTLY failing — the shared notice/counter clear only
+    /// Which of the kinds above are CURRENTLY failing — the shared notice/counter clear only
     /// once this is empty (S2-F6). `@ObservationIgnored` — no view reads it; see `lastCase`'s doc
     /// above for the rule.
     ///
@@ -665,13 +790,18 @@ final class SessionPersistenceCoordinator {
         var isSaved: Bool { self == .saved }
     }
 
-    /// Shared write path for the four enrichment writes above. A `nil` `enrichmentStore` (no real
-    /// one supplied — e.g. a narrower test's coordinator) is a silent no-op success, matching
-    /// `commitSettings`'s own `guard let settingsStore else { return true }`.
+    /// Shared write path for the enrichment writes above and the worklog preference. A `nil` store
+    /// for the kind being written (none supplied — e.g. a narrower test's coordinator) is a silent
+    /// no-op success, matching `commitSettings`'s own `guard let settingsStore else { return true }`.
+    /// The store checked is the one the kind writes to: the worklog preference goes to
+    /// `worklogStore`, so it must not be waved through — or refused — on `enrichmentStore`'s
+    /// account (`SessionPersistenceWorklogPreferenceTests` builds its coordinator with a worklog
+    /// store and no enrichment store for exactly this).
     private func performEnrichmentWrite(
         _ kind: EnrichmentWriteKind, _ operation: () async throws -> Void
     ) async -> EnrichmentWriteOutcome {
-        guard enrichmentStore != nil else { return .saved }
+        let hasStoreForKind = kind == .worklogPreference ? worklogStore != nil : enrichmentStore != nil
+        guard hasStoreForKind else { return .saved }
         // S2-F2 (review round 3): a write against the in-memory fallback container "succeeds" from
         // the store's point of view but discards the write exactly as surely as a thrown error
         // would (`markStoreNotDurable()`'s doc), which used to report success for a note/mute/
@@ -692,6 +822,10 @@ final class SessionPersistenceCoordinator {
         }
         do {
             try await operation()
+            // Only the two kinds the Today view shows; a mute, a history removal or a task-name
+            // record changes nothing on it. Past the nil-store guard above, so a no-op "success"
+            // against a missing store never counts as a change.
+            if kind == .note || kind == .worklogPreference { storeRevision += 1 }
             failingEnrichmentWriteKinds.remove(kind)
             // S2-F6: only once EVERY producer has recovered, not merely this one — see
             // `failingEnrichmentWriteKinds`'s own doc.
@@ -809,12 +943,14 @@ final class SessionPersistenceCoordinator {
         do {
             if let session {
                 try await store.recordCompletedFocus(session, advancingTo: snapshot)
+                storeRevision += 1
             } else {
                 try await store.saveLiveSnapshot(snapshot)
             }
             consecutiveFailures = 0
             return true
         } catch {
+            if session != nil { noteUnsavedCompletion() }
             await recordWriteFailure()
             return false
         }
@@ -870,6 +1006,7 @@ final class SessionPersistenceCoordinator {
     private func performTitleWrite(_ name: String, for sessionID: UUID) async {
         do {
             try await store.updateSessionTitle(name, for: sessionID)
+            storeRevision += 1
             consecutiveFailures = 0
         } catch {
             await recordWriteFailure()
@@ -936,8 +1073,10 @@ final class SessionPersistenceCoordinator {
                         try await chainedThrowing {
                             try await self.store.recordCompletedFocus(emitted, advancingTo: advanced)
                         }
+                        storeRevision += 1
                         consecutiveFailures = 0
                     } catch {
+                        noteUnsavedCompletion()
                         await recordWriteFailure()
                     }
                 }
@@ -1034,6 +1173,7 @@ final class SessionPersistenceCoordinator {
                         try await self.store.saveLiveSnapshot(advanced, markingPending: noticeOwed)
                     }
                 }
+                if emitted != nil { storeRevision += 1 }
                 consecutiveFailures = 0
                 // R2-F4: only once the session write above has actually landed — mirrors the live
                 // path's own ordering (write, then the two enrichment writes).
@@ -1041,6 +1181,7 @@ final class SessionPersistenceCoordinator {
                     _ = await performEnrichmentWrite(.taskNameRecord) { try await self.enrichmentStore?.recordTaskName(name) }
                 }
             } catch {
+                if emitted != nil { noteUnsavedCompletion() }
                 await recordWriteFailure()
                 // The write that was carrying the notice never landed. The atomicity guarantee is
                 // about the *success* path, so falling back here loses nothing — but it has to go
@@ -1166,6 +1307,9 @@ final class SessionPersistenceCoordinator {
         // callers ask different questions of the same event; see both counters' docs).
         guard owedWriteGeneration == generationBeforeRead else { return }
 
+        // Whether the write below is recording a completed focus — read by the `catch`, which also
+        // catches failures from before `reconcile` ran and must not report those as a lost session.
+        var isRecordingCompletedFocus = false
         do {
             isApplyingControlledReconcile = true
             let emitted = controller.reconcile(snapshot)
@@ -1182,6 +1326,7 @@ final class SessionPersistenceCoordinator {
             lastAttemptedSnapshot = advanced
             // On the chain (F39) for the same reason restore is: a wake write must not be racing
             // an exit flush or a transition write the Engineer started right after waking.
+            isRecordingCompletedFocus = emitted != nil
             try await chainedThrowing {
                 if let emitted {
                     try await self.store.recordCompletedFocus(emitted, advancingTo: advanced)
@@ -1189,6 +1334,8 @@ final class SessionPersistenceCoordinator {
                     try await self.store.saveLiveSnapshot(advanced)
                 }
             }
+            if isRecordingCompletedFocus { storeRevision += 1 }
+            isRecordingCompletedFocus = false
             consecutiveFailures = 0
             if let emitted {
                 if let name = manualIntentToRecordAcrossReconcile {
@@ -1209,6 +1356,7 @@ final class SessionPersistenceCoordinator {
         } catch {
             // No AC covers a load failure specifically at wake (as opposed to launch); treated as
             // an ordinary write-path failure feeding the AC-10 counter.
+            if isRecordingCompletedFocus { noteUnsavedCompletion() }
             await recordWriteFailure()
         }
     }
@@ -1505,3 +1653,26 @@ enum TimerStateCase: Equatable {
 }
 
 extension SessionPersistenceCoordinator: TransitionFanOutTracking {}
+
+// MARK: - Worklog read types (today-worklog T7)
+
+/// The two worklog ports as one dependency. `WorklogStore` implements both.
+typealias WorklogStoring = WorklogReading & WorklogPreferenceStoring
+
+/// Why the record of a day may be missing a session (today-worklog ADR-0002, spec AC-13).
+enum WorklogIncompleteness: Hashable, Sendable {
+    /// A stored session inside the requested interval is damaged and was skipped.
+    case damagedRecord
+    /// The store could not be opened at launch; what is held is this launch's only, and not kept.
+    case storeNotDurable
+    /// A focus completed during this launch, inside the requested interval, and its record could
+    /// not be saved.
+    case unsavedCompletion
+}
+
+/// The result of `SessionPersistenceCoordinator.readWorklogDay(from:before:)`. A failed read is a
+/// case of its own so that it can never be mistaken for a day with no sessions (spec AC-12).
+enum WorklogDayOutcome: Equatable, Sendable {
+    case loaded(WorklogDayRead, incomplete: Set<WorklogIncompleteness>)
+    case failed
+}

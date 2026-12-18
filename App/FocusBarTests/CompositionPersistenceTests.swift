@@ -57,7 +57,7 @@ struct CompositionPersistenceTests {
         ))
 
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: SystemClock())
-        let coordinator = AppComposition.makePersistence(controller: controller, store: store, settingsStore: nil, enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true)
+        let coordinator = AppComposition.makePersistence(controller: controller, store: store, settingsStore: nil, enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: true)
 
         #expect(menuBar.statusItem.button?.attributedTitle.string.contains("Ready") == true, "starts idle before restore runs")
 
@@ -376,7 +376,7 @@ struct CompositionPersistenceTests {
         // BEFORE any `await`.
         let preBuilt = AppComposition.makePersistence(
             controller: controller, store: store, settingsStore: nil,
-            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true
+            enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: true
         )
         let launchRestore = AppComposition.makeLaunchRestoreTask(
             coordinator: preBuilt, sessionStore: store, enrichmentStore: NoOpSessionEnrichmentStoring(),
@@ -386,6 +386,7 @@ struct CompositionPersistenceTests {
         let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar, coordinator: preBuilt,
             launchRestore: launchRestore, enrichmentStore: NoOpSessionEnrichmentStoring(),
+            todayModel: AppComposition.makeTodayModelForTesting(coordinator: preBuilt),
             notificationCenter: notificationCenter
         )
 
@@ -412,7 +413,7 @@ struct CompositionPersistenceTests {
         let notificationCenter = NotificationCenter()
         let preBuiltCoordinator = AppComposition.makePersistence(
             controller: controller, store: store, settingsStore: nil,
-            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true
+            enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: true
         )
 
         // Mirrors what `applicationDidFinishLaunching` now does: build + publish the restore task
@@ -426,6 +427,7 @@ struct CompositionPersistenceTests {
         let wiring = await AppComposition.wirePersistence(
             controller: controller, menuBar: menuBar, coordinator: preBuiltCoordinator,
             launchRestore: launchRestore, enrichmentStore: NoOpSessionEnrichmentStoring(),
+            todayModel: AppComposition.makeTodayModelForTesting(coordinator: preBuiltCoordinator),
             notificationCenter: notificationCenter
         )
 
@@ -560,7 +562,7 @@ struct CompositionPersistenceTests {
         // it [weak self]; discarding the only strong reference deallocates it immediately and
         // silently no-ops every subsequent write, exactly as it would in production if
         // AppDelegate didn't retain it (this is why AppDelegate stores it in a property).
-        let coordinator = AppComposition.makePersistence(controller: controller, store: store, settingsStore: nil, enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true)
+        let coordinator = AppComposition.makePersistence(controller: controller, store: store, settingsStore: nil, enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: true)
         _ = coordinator
 
         controller.start(focusDuration: .seconds(1500), title: nil)
@@ -691,7 +693,7 @@ struct CompositionSettingsWiringTests {
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
         let coordinator = AppComposition.makePersistence(
             controller: controller, store: SessionStore(container: container),
-            settingsStore: settingsStore, enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true
+            settingsStore: settingsStore, enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: true
         )
         // Forces the exact ordering `wirePersistence`'s own structure allows but does not
         // guarantee (review round 10, R10-4): the restore fully completes — the segment is
@@ -937,17 +939,21 @@ struct CompositionSettingsWiringTests {
         )
 
         // Structural half: the REAL composed popover (not one the test builds separately) must be
-        // hosting a `PopoverView` with a non-nil `onOpenSettings` — comparable by height to one
-        // built with `onOpenSettings: nil`, the same technique `PopoverViewSettingsAffordanceTests`
-        // uses in isolation (that suite never reaches `wirePersistence`'s own swap).
-        let baselineHeight: CGFloat = {
-            let hosting = NSHostingView(rootView: PopoverView(controller: controller, onOpenSettings: nil))
-            hosting.layout()
-            return hosting.fittingSize.height
-        }()
+        // hosting the Settings control. Counted, not measured: this used to compare the composed
+        // height with a popover built with `onOpenSettings: nil`, which stopped telling the two
+        // apart when the footer gained the quit control — the row is there either way
+        // (`PopoverViewQuitControlTests.quitSharesTheSettingsRow`). The idle composed popover hosts
+        // the footer's controls and nothing else, so two means quit AND Settings…, one means the
+        // swap lost its `onOpenSettings:`.
+        let contentView = try #require(menuBar.popoverContentView)
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 300, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = contentView
+        contentView.layoutSubtreeIfNeeded()
         #expect(
-            (menuBar.popoverContentHeight ?? 0) > baselineHeight,
-            "the composed popover must actually be hosting the Settings affordance, not a version without it"
+            findAllButtons(in: contentView).count == 2,
+            "the composed popover must actually be hosting the Settings affordance beside the quit control, not a version without it"
         )
 
         // Behavioral half: invoke the EXACT closure instance `wirePersistence` passed as
@@ -980,8 +986,13 @@ struct CompositionSettingsWiringTests {
         window.contentView = contentView
         contentView.layoutSubtreeIfNeeded()
         let buttons = findAllButtons(in: contentView)
-        #expect(buttons.count == 1, "the idle popover renders exactly one real NSButton — the \"Settings…\" affordance")
-        let settingsButton = try #require(buttons.first)
+        // The footer's two: the quit control first, "Settings…" last (render order, pinned in
+        // isolation by `PopoverViewQuitControlTests.quitAndSettingsAreSeparateControls`). `#require`,
+        // not `#expect`: a click on the wrong one of the two would be a click on quit.
+        try #require(buttons.count == 2, "the idle popover renders exactly two real NSButtons — the footer's quit control and \"Settings…\"; got \(buttons.count)")
+        var quits = 0
+        menuBar.quitApp = { quits += 1 }
+        let settingsButton = try #require(buttons.last)
         // NOT `settingsButton.title == "Settings…"` (attempted, review round 10, R10 minors — B3):
         // `findAllButtons`'s own doc explains why — SwiftUI's AppKit-backed Button renders its label
         // as a nested SwiftUI text layer, not AppKit's own `title` property, so `.title` comes back
@@ -996,6 +1007,88 @@ struct CompositionSettingsWiringTests {
             wiring.settingsWindowController.hasWindow,
             "clicking the ACTUAL rendered button — not calling openSettingsAction() directly — must open the settings window; a decoy action swapped onto the button while openSettingsAction stays intact would only be caught here"
         )
+        #expect(quits == 0, "the Settings… control must not quit")
+    }
+
+    /// The quit control exists from the first popover on, before any persistence wiring: a launch
+    /// whose wiring never completes is exactly when the Engineer needs a way out.
+    @Test("the popover makeMenuBar installs already carries the quit control, and a real click on it calls the controller's quitApp (fix 2026-12-18-no-way-to-quit)")
+    func placeholderPopoverQuitControlQuits() throws {
+        let (_, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
+        var quits = 0
+        menuBar.quitApp = { quits += 1 }
+
+        let contentView = try #require(menuBar.popoverContentView)
+        // Hosted in a real window, as `popoverRenderedSettingsButtonOpensTheRealWindow` explains.
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 300, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = contentView
+        contentView.layoutSubtreeIfNeeded()
+        let buttons = findAllButtons(in: contentView)
+        try #require(buttons.count == 1, "the placeholder popover renders exactly one real NSButton — the quit control; got \(buttons.count)")
+
+        buttons[0].performClick(nil)
+
+        #expect(quits == 1)
+    }
+
+    @Test("the popover wirePersistence installs keeps the quit control, and a real click on it quits without opening settings (fix 2026-12-18-no-way-to-quit)")
+    func wiredPopoverQuitControlQuits() async throws {
+        let container = try makeTestContainer()
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
+        let wiring = await AppComposition.wirePersistenceForTesting(
+            controller: controller, menuBar: menuBar,
+            store: SessionStore(container: container), settingsStore: SettingsStore(container: container),
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
+        )
+        // Replaced AFTER the wiring built the popover: the control must read `quitApp` when it is
+        // clicked, or this replacement would come too late and the click would end the test host.
+        var quits = 0
+        menuBar.quitApp = { quits += 1 }
+
+        let contentView = try #require(menuBar.popoverContentView)
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 300, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = contentView
+        contentView.layoutSubtreeIfNeeded()
+        let buttons = findAllButtons(in: contentView)
+        try #require(buttons.count == 2, "the wired idle popover renders the footer's two controls; got \(buttons.count)")
+
+        defer { wiring.settingsWindowController.window?.close() }
+        buttons[0].performClick(nil)
+
+        #expect(quits == 1)
+        #expect(!wiring.settingsWindowController.hasWindow, "the quit control must not open settings")
+    }
+
+    @Test("after wirePersistence the status item's menu carries Settings…, and choosing it opens the singleton window (fix 2026-12-18-no-way-to-quit)")
+    func wiredStatusItemMenuOpensSettings() async throws {
+        let container = try makeTestContainer()
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
+        #expect(
+            !menuBar.makeContextMenu().items.contains { $0.title == MenuBarController.settingsMenuItemTitle },
+            "sanity: before the wiring there is no settings window to open, so no item"
+        )
+        let wiring = await AppComposition.wirePersistenceForTesting(
+            controller: controller, menuBar: menuBar,
+            store: SessionStore(container: container), settingsStore: SettingsStore(container: container),
+            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,
+            notePromptBoundaryStore: FakeNotePromptBoundaryStoring()
+        )
+        defer { wiring.settingsWindowController.window?.close() }
+
+        let item = try #require(
+            menuBar.makeContextMenu().items.first { $0.title == MenuBarController.settingsMenuItemTitle },
+            "wirePersistence must give the status item's menu its settings action"
+        )
+        #expect(!wiring.settingsWindowController.hasWindow)
+        let target = try #require(item.target as? NSObject)
+        _ = target.perform(try #require(item.action), with: item)
+
+        #expect(wiring.settingsWindowController.hasWindow, "the menu's Settings… must open the singleton settings window")
     }
 
     @Test("wirePersistence wires the settings window's resyncContent hook to the SAME form model its content renders (round 6, RD6-11; composition-level coverage, review round 7, R7-4)")
@@ -1077,7 +1170,7 @@ struct CompositionSettingsWiringTests {
         // by type inference, aliasing, or any other syntactic bypass, because it never reads
         // source at all — only whether the write actually round-trips through one physical file.
         let (controller, _) = AppComposition.makeMenuBar(clock: TestClock())
-        guard let (_, stores, _) = AppComposition.resolveLaunchStores(controller: controller, url: url) else {
+        guard let (_, stores, _) = AppComposition.resolveLaunchStores(controller: controller, clock: SystemClock(), url: url) else {
             Issue.record("resolveLaunchStores must succeed against a writable scratch URL")
             return
         }
@@ -1113,7 +1206,7 @@ struct CompositionSettingsWiringTests {
     /// found): it discards `resolveLaunchStores`' third return value (the coordinator) entirely, so
     /// nothing exercises whether `storeIsDurable: resolved.isDurable` and `settingsStore:
     /// stores.settings` at `resolveLaunchStores`' own `makePersistence(controller:store:settingsStore:
-    /// storeIsDurable:)` call are threaded through correctly, rather than a hardcoded `true`
+    /// worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable:)` call are threaded through correctly, rather than a hardcoded `true`
     /// or a dropped/`nil` settings store — both mutation-proven this round to leave `make test`
     /// green through the OTHER test alone. Both are exactly the F02 class of defect (AC-10/AC-11):
     /// a hardcoded `storeIsDurable: true` means a genuinely degraded launch never warns the
@@ -1139,7 +1232,7 @@ struct CompositionSettingsWiringTests {
         let url = blockingFile.appendingPathComponent("store.sqlite")
 
         let (controller, _) = AppComposition.makeMenuBar(clock: TestClock())
-        let launch = try #require(AppComposition.resolveLaunchStores(controller: controller, url: url))
+        let launch = try #require(AppComposition.resolveLaunchStores(controller: controller, clock: SystemClock(), url: url))
         #expect(!launch.resolved.isDurable, "sanity: this URL must genuinely force the in-memory fallback, or this test proves nothing about the durability half below")
 
         await launch.coordinator.refreshPendingNotice()
@@ -1190,7 +1283,7 @@ struct CompositionSettingsWiringTests {
         let url = dir.appendingPathComponent("store.sqlite")
 
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
-        let launch = try #require(AppComposition.resolveLaunchStores(controller: controller, url: url))
+        let launch = try #require(AppComposition.resolveLaunchStores(controller: controller, clock: SystemClock(), url: url))
         // review round 4, R4-F10: a fake, never `UserDefaults.standard` — otherwise this test writes
         // the boundary keys into the SHIPPED app's own `com.focusbar.app` defaults.
         let boundaryStore = FakeNotePromptBoundaryStoring()
@@ -1201,7 +1294,8 @@ struct CompositionSettingsWiringTests {
 
         let tail = await AppComposition.completeLaunchWiring(
             controller: controller, menuBar: menuBar, coordinator: launch.coordinator,
-            launchRestore: launchRestore, enrichmentStore: launch.stores.enrichment
+            launchRestore: launchRestore, enrichmentStore: launch.stores.enrichment,
+            todayModel: AppComposition.makeTodayModelForTesting(coordinator: launch.coordinator)
         )
         defer { tail.settingsWindowController.window?.close() }
 
@@ -1293,6 +1387,23 @@ struct CompositionSettingsWiringTests {
         #expect(settingsItem.target === target, "the installed menu must carry the same target this call returned")
         _ = settingsItem.target?.perform(settingsItem.action, with: settingsItem)
         #expect(windowController.hasWindow, "invoking the item actually installed on NSApp.mainMenu must route to the real window controller")
+    }
+
+    /// ⌘Q had no item to carry it: the menu held "Settings…" alone, so the key equivalent the
+    /// README promised did nothing (fix record 2026-12-18-no-way-to-quit). The action is asserted
+    /// by selector and never performed — performing it would end the test host.
+    @Test("the app menu carries a Quit FocusBar item on ⌘Q that sends terminate: up the responder chain")
+    func appMenuCarriesQuit() throws {
+        let target = SettingsMenuTarget {}
+        let menu = AppComposition.makeAppMenu(target: target)
+
+        let items = try #require(menu.items.first?.submenu?.items)
+        let quitItem = try #require(items.first { $0.keyEquivalent == "q" }, "the app menu must carry a ⌘Q item")
+        #expect(quitItem.keyEquivalentModifierMask == .command)
+        #expect(quitItem.title == "Quit FocusBar")
+        #expect(quitItem.action == #selector(NSApplication.terminate(_:)))
+        #expect(quitItem.target == nil, "a nil target sends terminate: to NSApp through the responder chain")
+        #expect(items.contains { $0.keyEquivalent == "," }, "the settings item must still be there")
     }
 }
 
@@ -1438,7 +1549,8 @@ struct LaunchRestoreBoundaryOrderingTests {
         )
         let tail = await AppComposition.completeLaunchWiring(
             controller: controller, menuBar: menuBar, coordinator: coordinator,
-            launchRestore: launchRestore, enrichmentStore: enrichmentStore
+            launchRestore: launchRestore, enrichmentStore: enrichmentStore,
+            todayModel: AppComposition.makeTodayModelForTesting(coordinator: coordinator)
         )
         defer { tail.settingsWindowController.window?.close() }
         await launchRestore.task.value
@@ -1731,7 +1843,7 @@ struct CompositionEnrichmentSurfaceTests {
         let withoutSection = NSHostingView(rootView: SettingsView(
             model: SettingsFormModel(controller: app.wiring.settingsController),
             sessionController: app.controller, storedRhythmAtLaunch: rhythm,
-            persistence: app.wiring.coordinator, notificationSoundModel: nil
+            persistence: app.wiring.coordinator, notificationSoundModel: nil, worklogModel: nil
         ))
         withoutSection.layout()
 
@@ -1755,10 +1867,17 @@ struct CompositionEnrichmentSurfaceTests {
     ///
     /// Positional, as `hostedRemovalButtonRemovesExactlyThatEntry` explains (no AppKit-visible
     /// identity headlessly): the form renders the three preset buttons and two rhythm checkboxes,
-    /// then the mute checkbox, then one "×" per recent task — 7 with one seeded name, 6 with none,
-    /// on a host where a checkbox `Toggle` is an `NSButton`.
+    /// then the mute checkbox, then one "×" per recent task, and last the "Worklog" section's
+    /// overtime-as-focus checkbox (today-worklog T13: `SettingsView.body` renders that section after
+    /// the history) — 8 with one seeded name, 7 with none, on a host where a checkbox `Toggle` is an
+    /// `NSButton`. The mute checkbox is the sixth either way: the worklog checkbox comes after it.
     ///
-    /// Where it is not (`HostedToggleBridging`; macOS 27.2.1 is one), the three checkboxes are
+    /// The count was 7 until the Worklog section was wired into this window, and this test was not
+    /// updated with it: the development host does not bridge checkboxes, so the count there is 4
+    /// before and after, and the gate stayed green. CI's runner does bridge them and failed here
+    /// with 8 (run 50261770897, 2026-12-18) — the residual the next paragraph names, met in practice.
+    ///
+    /// Where it is not (`HostedToggleBridging`; macOS 27.2.1 is one), the four checkboxes are
     /// absent from the AppKit tree: 4 with one seeded name, 3 with none. The history half still
     /// tells a real store from a NoOp one there, so NSM-noop is still caught. The mute half is
     /// NOT asserted on such a host — there is no checkbox `state` to read — so a window whose
@@ -1782,7 +1901,7 @@ struct CompositionEnrichmentSurfaceTests {
         // `NotificationSoundSettingsModel.refresh()` assigns the names and the mute value across
         // two separate awaits — a poll on the names alone can end between them.
         let checkboxesBridge = HostedToggleBridging.checkboxToggleIsAnNSButton
-        let expectedButtonCount = 3 + HostedToggleBridging.checkboxButtons(for: 3) + 1
+        let expectedButtonCount = 3 + HostedToggleBridging.checkboxButtons(for: 4) + 1
         let loaded = await eventually {
             content.layoutSubtreeIfNeeded()
             let buttons = findAllButtons(in: content)
@@ -1796,7 +1915,7 @@ struct CompositionEnrichmentSurfaceTests {
         )
         try #require(
             buttons.count == expectedButtonCount,
-            "presets ×3, one removal button for the seeded task, and — where this host bridges checkboxes — rhythm checkboxes ×2 and mute ×1"
+            "presets ×3, one removal button for the seeded task, and — where this host bridges checkboxes — rhythm checkboxes ×2, mute ×1 and the worklog checkbox ×1"
         )
         if checkboxesBridge {
             #expect(buttons[5].state == .on, "the mute checkbox must read the seeded muted value back from the launch's real enrichment store")

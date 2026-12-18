@@ -23,15 +23,174 @@ final class MenuBarController {
     /// it resolves, well before the Engineer can react to the popover appearing.
     var onWillShowPopover: (() -> Void)?
 
+    /// Called after the popover has closed, however it was closed — the status item, a click
+    /// outside (the popover is `.transient`), or Escape (today-worklog T12). Fired from
+    /// `NSPopover.didCloseNotification` for this controller's own popover. A test posts that
+    /// notification for `popoverNotificationObject` and sees this hook run; no test observes a real
+    /// close, because the test host cannot show a popover — that AppKit posts the notification when
+    /// one closes is taken from its documentation.
+    var onDidClosePopover: (() -> Void)?
+    private var didCloseObserver: ObserverToken?
+
+    /// Removes its observer when it is released, which is when this controller is. A separate
+    /// object because this class is main-actor isolated and its own `deinit` is not, so the
+    /// `deinit` cannot read the token to remove it.
+    private final class ObserverToken {
+        private let token: NSObjectProtocol
+        init(_ token: NSObjectProtocol) { self.token = token }
+        deinit { NotificationCenter.default.removeObserver(token) }
+    }
+
+    /// The object AppKit posts this controller's popover notifications with. Exposed, like
+    /// `popoverContentView`, so a test can post `NSPopover.didCloseNotification` exactly as AppKit
+    /// addresses it and prove the observer reaches `onDidClosePopover`.
+    var popoverNotificationObject: AnyObject { popover }
+
     init(controller: SessionController, statusBar: NSStatusBar = .system) {
         self.controller = controller
         self.statusItem = statusBar.statusItem(withLength: NSStatusItem.variableLength)
         self.popover = NSPopover()
         popover.behavior = .transient
+        didCloseObserver = ObserverToken(NotificationCenter.default.addObserver(
+            forName: NSPopover.didCloseNotification, object: popover, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                // However it closed, there is nothing left to watch for.
+                self?.endOutsideClickWatch()
+                self?.onDidClosePopover?()
+            }
+        })
 
         configureButton()
         syncTitle()
         observeState()
+    }
+
+    /// What the popover's Quit control does. A settable property — the shape
+    /// `SettingsWindowController.activateApp` already has — so a test can observe a real click on
+    /// the hosted control without ending the test host. `terminate` goes through
+    /// `applicationShouldTerminate`, i.e. the same flush-before-exit path ⌘Q takes.
+    var quitApp: () -> Void = { NSApp.terminate(nil) }
+
+    /// The closure the composition hands to `PopoverView.onQuit`. It reads `quitApp` when it is
+    /// called, not when it is built, so replacing `quitApp` later still takes effect.
+    var quitAction: () -> Void {
+        { [weak self] in self?.quitApp() }
+    }
+
+    /// Starts watching for a mouse press outside the app, and returns what stops the watch.
+    /// Settable so a test can stand in for the system-wide monitor and fire it by hand.
+    ///
+    /// Why the popover needs it: it is `.transient`, which closes it for a click its own app sees.
+    /// FocusBar has no Dock icon and is not the active app while the Engineer works elsewhere, so
+    /// a click in another app never reaches it and the popover stayed up (fix record
+    /// 2026-12-18-popover-stays-open-on-outside-click). A global monitor is told of exactly the
+    /// events that go to other apps — a press on FocusBar's own status item or inside the popover
+    /// is not one of them.
+    var watchOutsideClicks: (_ onClick: @escaping @MainActor () -> Void) -> (() -> Void) = { onClick in
+        let monitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        ) { _ in
+            // A global monitor's handler is called on the main thread.
+            MainActor.assumeIsolated { onClick() }
+        }
+        return { if let monitor { NSEvent.removeMonitor(monitor) } }
+    }
+
+    /// Stops the watch running for the open popover; `nil` while none runs.
+    private var stopWatchingOutsideClicks: (() -> Void)?
+
+    /// One watch at most: a start ends whatever was running first.
+    private func startOutsideClickWatch() {
+        endOutsideClickWatch()
+        stopWatchingOutsideClicks = watchOutsideClicks { [weak self] in
+            self?.endOutsideClickWatch()
+            self?.popover.performClose(nil)
+        }
+    }
+
+    private func endOutsideClickWatch() {
+        stopWatchingOutsideClicks?()
+        stopWatchingOutsideClicks = nil
+    }
+
+    /// Opens the settings window from the status item's menu. Set by `wirePersistence` once the
+    /// window controller exists; until then the menu has no settings item.
+    var openSettings: (() -> Void)?
+
+    /// Puts the status item's menu on screen. A settable property because showing a menu runs
+    /// AppKit's menu-tracking loop until the menu is dismissed, which a test cannot sit through.
+    ///
+    /// Production pops the menu up under the button. It is deliberately NOT assigned to
+    /// `statusItem.menu`: a status item that has a menu shows it on every click and never sends
+    /// its action, which would take the popover away from the primary click.
+    lazy var presentContextMenu: (NSMenu) -> Void = { [weak self] menu in
+        guard let button = self?.statusItem.button else { return }
+        // Just under the button's bottom edge, in the button's own coordinates.
+        let bottom = button.isFlipped ? button.bounds.maxY : button.bounds.minY
+        let gap: CGFloat = button.isFlipped ? 5 : -5
+        menu.popUp(positioning: nil, at: NSPoint(x: button.bounds.minX, y: bottom + gap), in: button)
+    }
+
+    static let openMenuItemTitle = "Open FocusBar"
+    static let settingsMenuItemTitle = "Settings…"
+
+    /// Whether `event` is the click that asks for the menu rather than the popover: a right
+    /// click, or a control-click — the same gesture on a one-button pointer. No event at all (a
+    /// programmatic click) is a primary click.
+    static func isSecondaryClick(_ event: NSEvent?) -> Bool {
+        guard let event else { return false }
+        return event.type == .rightMouseUp
+            || (event.type == .leftMouseUp && event.modifierFlags.contains(.control))
+    }
+
+    /// The menu a secondary click on the status item shows — the way out and the way in that do
+    /// not need the popover (fix record 2026-12-18-no-way-to-quit, the owner's follow-up: a menu
+    /// on the icon is where a menu-bar app's quit is looked for). Built per click, so it reflects
+    /// whether `openSettings` has been wired yet.
+    func makeContextMenu() -> NSMenu {
+        let menu = NSMenu()
+        func add(_ title: String, _ action: Selector) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self.menuActions
+            menu.addItem(item)
+        }
+        add(Self.openMenuItemTitle, #selector(MenuActions.open))
+        if openSettings != nil {
+            add(Self.settingsMenuItemTitle, #selector(MenuActions.openSettings))
+        }
+        menu.addItem(.separator())
+        add(PopoverView.quitButtonTitle, #selector(MenuActions.quit))
+        return menu
+    }
+
+    /// What a click on the status item does: the menu for a secondary click, the popover
+    /// otherwise.
+    func handleClick(isSecondary: Bool) {
+        guard isSecondary else {
+            togglePopover()
+            return
+        }
+        // An open popover would stay up behind the menu; it is `.transient`, and a click on the
+        // status item is not one it closes for.
+        if popover.isShown { popover.performClose(nil) }
+        presentContextMenu(makeContextMenu())
+    }
+
+    /// The target of the menu's items. Held here for the controller's lifetime, because an
+    /// `NSMenuItem`'s `target` is not a strong reference.
+    private lazy var menuActions = MenuActions(owner: self)
+
+    @MainActor
+    private final class MenuActions: NSObject {
+        private weak var owner: MenuBarController?
+        init(owner: MenuBarController) { self.owner = owner }
+        @objc func open() {
+            guard let owner, !owner.popover.isShown else { return }
+            owner.togglePopover()
+        }
+        @objc func openSettings() { owner?.openSettings?() }
+        @objc func quit() { owner?.quitApp() }
     }
 
     /// Host a SwiftUI view as the popover's content (type-erased so the popover isn't generic).
@@ -52,6 +211,10 @@ final class MenuBarController {
         content.view.layoutSubtreeIfNeeded()
         return content.view.fittingSize.height
     }
+
+    /// The size the popover will be shown at. Exists so a test can see that a click sized the
+    /// popover to its content before showing it.
+    var popoverContentSize: NSSize { popover.contentSize }
 
     /// The hosted content's actual `NSView` tree, laid out — so a test can locate a real,
     /// AppKit-rendered control (e.g. the "Settings…" `NSButton` SwiftUI's `Button` produces) and
@@ -75,7 +238,15 @@ final class MenuBarController {
     private func configureButton() {
         guard let button = statusItem.button else { return }
         button.target = self
-        button.action = #selector(togglePopover)
+        button.action = #selector(statusItemClicked)
+        // A button sends its action for a left mouse-up only unless told otherwise; without the
+        // right one AppKit never tells this controller about a secondary click.
+        button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+    }
+
+    /// The button's action. Which click it was is read from the event AppKit is dispatching.
+    @objc private func statusItemClicked() {
+        handleClick(isSecondary: Self.isSecondaryClick(NSApp.currentEvent))
     }
 
     /// Re-arm an Observation tracking so the title refreshes imperatively whenever `state` changes
@@ -91,13 +262,30 @@ final class MenuBarController {
         }
     }
 
-    @objc private func togglePopover() {
+    private func togglePopover() {
         guard let button = statusItem.button else { return }
         if popover.isShown {
             popover.performClose(nil)
         } else {
             onWillShowPopover?()
+            sizePopoverToContent()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            startOutsideClickWatch()
         }
+    }
+
+    /// Gives the popover its content's current size before it is shown.
+    ///
+    /// `NSPopover` places itself for the size it last had. Content that became shorter while the
+    /// popover was closed — the focus form giving way to a running focus's controls — left it
+    /// placed for the old height; it then shrank to the content keeping its BOTTOM edge, so its
+    /// top dropped away from the menu bar by the difference (fix record
+    /// 2026-12-18-popover-opens-below-menu-bar; measured outside the app, 190 pt for a 190 pt
+    /// shrink). After `onWillShowPopover`, so a change that hook makes is counted. Resizes while
+    /// the popover is shown were measured to keep its top edge and need nothing here.
+    private func sizePopoverToContent() {
+        guard let content = popover.contentViewController else { return }
+        content.view.layoutSubtreeIfNeeded()
+        popover.contentSize = content.view.fittingSize
     }
 }

@@ -98,7 +98,9 @@ app-build:
 # --- Running the app by hand -------------------------------------------------
 #
 # FocusBar is a menu-bar agent (LSUIElement): no Dock icon, no window. After `run`,
-# look for the timer glyph at the top-right of the screen. Quit with ⌘Q or `pkill -x FocusBar`.
+# look for the timer glyph at the top-right of the screen. Quit with "Quit FocusBar" — in the
+# popover, or in the menu a right click on the glyph shows;
+# `pkill -x FocusBar` ends the process without letting the app save first.
 
 # Where xcodebuild puts the product, for each of the two configurations below. Queried rather
 # than hardcoded — DerivedData paths contain a per-checkout hash.

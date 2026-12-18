@@ -1,0 +1,305 @@
+{
+  "slug": "today-worklog",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Promote SchemaV4 with StoredWorklogPreference",
+      "layer": "migration",
+      "deps": [],
+      "acs": [
+        "AC-16"
+      ],
+      "dod": "an on-disk store written at SchemaV3 opens at SchemaV4 with every session, note, setting and sound-preference row intact, and the package suite passes",
+      "files_hint": [
+        "docs/features/today-worklog/migrations/01_add_worklogpreference.up.swift",
+        "Packages/FocusData/Sources/FocusData/Schema/SchemaV4.swift",
+        "Packages/FocusData/Sources/FocusData/Schema/SchemaV1.swift",
+        "Packages/FocusData/Tests/FocusDataTests/Support/Builders.swift",
+        "Packages/FocusData/Tests/FocusDataTests/SchemaV4Tests.swift"
+      ]
+    },
+    {
+      "id": "T2",
+      "title": "Add the WorklogReading port and the WorklogStore day read",
+      "layer": "infra",
+      "deps": [
+        "T1"
+      ],
+      "acs": [
+        "AC-02",
+        "AC-13"
+      ],
+      "dod": "against a real container the day read returns exactly the sessions recorded in a half-open interval, oldest first, joined with their notes, and counts a damaged row only when it lies inside the interval",
+      "files_hint": [
+        "Packages/FocusData/Sources/FocusData/WorklogReading.swift",
+        "Packages/FocusData/Sources/FocusData/WorklogStore.swift",
+        "Packages/FocusData/Tests/FocusDataTests/WorklogStoreDayReadTests.swift",
+        "Packages/FocusData/Tests/FocusDataTests/Support/Builders.swift"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "Add the WorklogPreferenceStoring port and its WorklogStore implementation",
+      "layer": "infra",
+      "deps": [
+        "T2"
+      ],
+      "acs": [
+        "AC-14",
+        "AC-16"
+      ],
+      "dod": "a store with no preference row reads as on, a saved value survives closing and reopening an on-disk store, and repeated saves leave exactly one row",
+      "files_hint": [
+        "Packages/FocusData/Sources/FocusData/WorklogPreferenceStoring.swift",
+        "Packages/FocusData/Sources/FocusData/WorklogStore.swift",
+        "Packages/FocusData/Tests/FocusDataTests/WorklogStorePreferenceTests.swift",
+        "Packages/FocusData/Tests/FocusDataTests/WorklogPreferenceWriteLatencyBenchmarkTests.swift"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "Add DayWindow: today's half-open interval and the next boundary",
+      "layer": "domain",
+      "deps": [],
+      "acs": [
+        "AC-02",
+        "AC-05"
+      ],
+      "dod": "unit tests with an injected clock and calendar show a correct half-open window on an ordinary day, on both DST transition days and after a time-zone change",
+      "files_hint": [
+        "App/FocusBar/Today/DayWindow.swift",
+        "App/FocusBarTests/DayWindowTests.swift"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "Add WorklogDay values and WorklogAggregator",
+      "layer": "domain",
+      "deps": [
+        "T2"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-06",
+        "AC-07",
+        "AC-13",
+        "AC-14",
+        "AC-15"
+      ],
+      "dod": "unit tests over the shared mixed-day fixture show every figure, count, rounding rule and blank-handling rule of spec AC-01, AC-06, AC-07, AC-14 and AC-15 in both settings",
+      "files_hint": [
+        "App/FocusBar/Today/WorklogDay.swift",
+        "App/FocusBar/Today/WorklogAggregator.swift",
+        "App/FocusBarTests/WorklogAggregatorTests.swift",
+        "App/FocusBarTests/Support/WorklogFixtures.swift"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "Add WorklogFormatter with the fixed Markdown grammar and escaping",
+      "layer": "domain",
+      "deps": [
+        "T5"
+      ],
+      "acs": [
+        "AC-06",
+        "AC-09",
+        "AC-11",
+        "AC-13",
+        "AC-14"
+      ],
+      "dod": "a snapshot test pins the worklog byte for byte and is identical under three region settings, and a table-driven test covers every escaped character and every web-address rule of ADR-0006",
+      "files_hint": [
+        "App/FocusBar/Today/WorklogFormatter.swift",
+        "App/FocusBarTests/WorklogFormatterTests.swift",
+        "App/FocusBarTests/WorklogEscapingTests.swift"
+      ]
+    },
+    {
+      "id": "T7",
+      "title": "Give the coordinator the day read, its completeness judgement and the preference read and write",
+      "layer": "app",
+      "deps": [
+        "T2",
+        "T3"
+      ],
+      "acs": [
+        "AC-12",
+        "AC-13",
+        "AC-16"
+      ],
+      "dod": "coordinator tests show a loaded day with each of the three incompleteness reasons and with none, a failed read as its own outcome, and a preference write that is counted and noticed when it fails",
+      "files_hint": [
+        "App/FocusBar/Session/SessionPersistenceCoordinator.swift",
+        "App/FocusBar/FocusBarApp.swift",
+        "App/FocusBarTests/SessionPersistenceWorklogReadTests.swift",
+        "App/FocusBarTests/SessionPersistenceWorklogPreferenceTests.swift",
+        "App/FocusBarTests/Support/"
+      ]
+    },
+    {
+      "id": "T8",
+      "title": "Publish storeRevision from the coordinator",
+      "layer": "app",
+      "deps": [
+        "T7"
+      ],
+      "acs": [
+        "AC-04",
+        "AC-08"
+      ],
+      "dod": "one test per site shows storeRevision advancing after a landed completed-focus record, a landed title write, a saved note, a saved preference and a failed completed-focus record, and not advancing otherwise",
+      "files_hint": [
+        "App/FocusBar/Session/SessionPersistenceCoordinator.swift",
+        "App/FocusBarTests/SessionPersistenceStoreRevisionTests.swift"
+      ]
+    },
+    {
+      "id": "T9",
+      "title": "Add Pasteboarding and TodayModel: load states and copy",
+      "layer": "app",
+      "deps": [
+        "T4",
+        "T6",
+        "T7"
+      ],
+      "acs": [
+        "AC-03",
+        "AC-03b",
+        "AC-05",
+        "AC-09",
+        "AC-10",
+        "AC-12",
+        "AC-13"
+      ],
+      "dod": "model tests show the not-loaded, loaded and failed states, and a copy that re-reads first, writes only a non-empty successfully read day, and reports success only when the pasteboard accepted the text",
+      "files_hint": [
+        "App/FocusBar/Today/Pasteboarding.swift",
+        "App/FocusBar/Today/TodayModel.swift",
+        "App/FocusBarTests/TodayModelLoadTests.swift",
+        "App/FocusBarTests/TodayModelCopyTests.swift",
+        "App/FocusBarTests/Support/"
+      ]
+    },
+    {
+      "id": "T10",
+      "title": "Make TodayModel follow the store and the day boundary",
+      "layer": "app",
+      "deps": [
+        "T8",
+        "T9"
+      ],
+      "acs": [
+        "AC-04",
+        "AC-05",
+        "AC-08",
+        "AC-16"
+      ],
+      "dod": "with an injected clock and sleeper the model re-reads on a storeRevision change and at the next local midnight only while showing, and ends on the latest stored state",
+      "files_hint": [
+        "App/FocusBar/Today/TodayModel.swift",
+        "App/FocusBarTests/TodayModelRefreshTests.swift"
+      ]
+    },
+    {
+      "id": "T11",
+      "title": "Add TodayView: summary, session list, statements and copy control",
+      "layer": "ui",
+      "deps": [
+        "T9"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-03",
+        "AC-03b",
+        "AC-06",
+        "AC-10",
+        "AC-12",
+        "AC-13"
+      ],
+      "dod": "the hosted view renders the four figures and one line per session from the formatter's strings, shows the right statement in each state, keeps summary and copy outside the scroll region, and offers no selectable list text",
+      "files_hint": [
+        "App/FocusBar/Today/TodayView.swift",
+        "App/FocusBarTests/TodayViewTests.swift"
+      ]
+    },
+    {
+      "id": "T12",
+      "title": "Add the Timer | Today switch to PopoverView and wire TodayModel",
+      "layer": "ui",
+      "deps": [
+        "T10",
+        "T11"
+      ],
+      "acs": [
+        "AC-17",
+        "AC-18"
+      ],
+      "dod": "the popover opens on the Timer side every time, the banner and note prompt render and work above the switch on both sides, and switching sides during a running focus or break leaves controller state and menu-bar title unchanged",
+      "files_hint": [
+        "App/FocusBar/Popover/PopoverView.swift",
+        "App/FocusBar/FocusBarApp.swift",
+        "App/FocusBarTests/PopoverSideSwitchTests.swift",
+        "App/FocusBarTests/CompositionTests.swift"
+      ]
+    },
+    {
+      "id": "T13",
+      "title": "Add the Worklog settings section with the overtime-as-focus toggle",
+      "layer": "ui",
+      "deps": [
+        "T7"
+      ],
+      "acs": [
+        "AC-15",
+        "AC-16"
+      ],
+      "dod": "the hosted toggle shows the stored value, a change reaches the coordinator, and a failed save leaves the toggle on the stored value",
+      "files_hint": [
+        "App/FocusBar/Settings/WorklogSettingsModel.swift",
+        "App/FocusBar/Settings/WorklogSectionView.swift",
+        "App/FocusBar/Settings/SettingsView.swift",
+        "App/FocusBar/FocusBarApp.swift",
+        "App/FocusBarTests/WorklogSettingsTests.swift"
+      ]
+    },
+    {
+      "id": "T14",
+      "title": "Prove the flows through the hosted popover and the spec §6 budgets",
+      "layer": "tests",
+      "deps": [
+        "T12",
+        "T13"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-04",
+        "AC-09",
+        "AC-10",
+        "AC-16",
+        "AC-17"
+      ],
+      "dod": "tests drive seed, switch, copy and setting change through the real composition against an ephemeral store, the three latency budgets are asserted on an on-disk store of 1 500 sessions, and a source check finds one pasteboard user and no file or network egress in the feature",
+      "files_hint": [
+        "App/FocusBarTests/TodayWorklogFlowTests.swift",
+        "App/FocusBarTests/TodayWorklogBudgetTests.swift",
+        "App/FocusBarTests/TodayWorklogEgressTests.swift"
+      ]
+    },
+    {
+      "id": "T15",
+      "title": "Update the README and roadmap for the Today view and worklog",
+      "layer": "docs",
+      "deps": [
+        "T14"
+      ],
+      "acs": [],
+      "dod": "the README describes the Today side, the copy action and the setting as built, and no document claims behaviour a test does not back",
+      "files_hint": [
+        "README.md",
+        "ROADMAP.md",
+        "docs/features/today-worklog/tasks/tracker.md"
+      ]
+    }
+  ]
+}
