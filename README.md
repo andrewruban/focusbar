@@ -102,7 +102,9 @@ To drive a session: click the menu-bar item → pick a length (quick-pick or cus
 From there the popover shows only the commands valid in the current state — Pause/Resume, End Early,
 Finish (in overtime), Convert to Break, Start Next, Stop.
 
-To quit: **⌘Q** with the popover focused, or `pkill -x FocusBar`.
+To quit: **Quit FocusBar** at the bottom of the popover. ⌘Q does the same while FocusBar is the
+active app — with its Settings window in front, for one. `pkill -x FocusBar` ends the process
+without letting the app save first; use it only when the app does not respond.
 
 ### Today and the worklog
 

@@ -147,7 +147,7 @@ struct TodayWorklogFlowTests {
 
         /// The Today view's copy control (R-COPYBUTTON), after checking it is there and enabled.
         func copyControl() async throws -> NSButton {
-            try #require(await eventually { buttons.count == 2 }, "Today side: the copy control and the footer; got \(buttons.count) buttons")
+            try #require(await eventually { buttons.count == 3 }, "Today side: the copy control and the footer's two, quit and Settings…; got \(buttons.count) buttons")
             let copy = try #require(buttons.first)
             try #require(await eventually { copy.isEnabled }, "the copy control must be enabled for a day with sessions")
             return copy

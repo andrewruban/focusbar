@@ -62,6 +62,18 @@ final class MenuBarController {
         observeState()
     }
 
+    /// What the popover's Quit control does. A settable property — the shape
+    /// `SettingsWindowController.activateApp` already has — so a test can observe a real click on
+    /// the hosted control without ending the test host. `terminate` goes through
+    /// `applicationShouldTerminate`, i.e. the same flush-before-exit path ⌘Q takes.
+    var quitApp: () -> Void = { NSApp.terminate(nil) }
+
+    /// The closure the composition hands to `PopoverView.onQuit`. It reads `quitApp` when it is
+    /// called, not when it is built, so replacing `quitApp` later still takes effect.
+    var quitAction: () -> Void {
+        { [weak self] in self?.quitApp() }
+    }
+
     /// Host a SwiftUI view as the popover's content (type-erased so the popover isn't generic).
     func setPopoverContent(_ view: some View) {
         popover.contentViewController = NSHostingController(rootView: AnyView(view))
