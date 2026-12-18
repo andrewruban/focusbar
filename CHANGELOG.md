@@ -10,12 +10,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 The Month 5 roadmap milestone. Spec at `docs/features/today-worklog/`, full changelog at
 `docs/features/today-worklog/changelog.md`. On branch `sdd/today-worklog`; review PASS
 (`docs/features/today-worklog/_review/review-2026-12-17.md`), PR #10 open with CI green.
-**First run as a real app (2026-12-18, by the owner) found two defects, both fixed on the branch;
-the fixed build has not been run yet.** The Today side drew no session lines in the popover
+**Two runs as a real app (2026-12-18, by the owner) found three defects, all fixed on the branch;
+the last fix has not been run yet.** The Today side drew no session lines in the popover
 (`docs/features/today-worklog/_fixes/2026-12-18-session-list-collapsed.md`), and the app could not
 be quit from its own interface — a gap older than this feature
 (`docs/features/menu-bar-mvp/_fixes/2026-12-18-no-way-to-quit.md`): the popover now has
-**Quit FocusBar**, and the app menu carries ⌘Q.
+**Quit FocusBar**, the app menu carries ⌘Q, and a right click on the menu-bar item shows a menu
+with Open, Settings… and Quit. The second run confirmed the first two fixes and showed the
+settings window opening about a hundred points wide
+(`docs/features/settings-presets/_fixes/2026-12-18-settings-window-collapsed.md`).
 
 **What:** the popover gains a Timer | Today switch. Today shows the current calendar day — focus
 time, sessions, pomodoros, overtime and one line per completed focus — and follows the store while

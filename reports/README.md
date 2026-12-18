@@ -27,9 +27,9 @@ plain-text sentences) for a scan without opening the full report.
 Parts 8–11 continue the sequence, one commit each on a `report/…` branch: part 8 applies after
 part 7, part 9 after part 8, part 10 after part 9, part 11 after part 10. Each gate is `make test`.
 
-**Not in any part yet:** the two fixes from the first run of the real app on 2026-12-18 — the
-Today side's session list drawn at zero height in the popover, and the missing quit control and ⌘Q
-item. They landed on `sdd/today-worklog` after part 11 was generated; parts are immutable, so they
+**Not in any part yet:** the fixes from the owner's runs of the real app on 2026-12-18 — the
+Today side's session list drawn at zero height in the popover, the missing quit control and ⌘Q
+item, the menu on the menu-bar item, and the settings window opening as a narrow strip. They landed on `sdd/today-worklog` after part 11 was generated; parts are immutable, so they
 are in none. Whether they become a part, and which number, is the owner's decision.
 
 Parts 3–7 are an ordered patch sequence for `settings-presets`. Part 3 has already been sent;

@@ -71,11 +71,19 @@ popover gives its content the smallest height it accepts, and the session list a
 its own interface — no control, and ⌘Q had no menu item to carry it; that one predates this feature
 and is recorded under menu-bar-mvp
 ([fix record](../menu-bar-mvp/_fixes/2026-12-18-no-way-to-quit.md)). Both are fixed on this
-branch; the gate is 89 + 83 + 786 after them. Seen in that run, from the owner's screenshot: the
-store opened under the new schema, the Timer | Today switch, the three figures with the overtime
-qualifier, the note prompt staying above the switch on the Today side, the copy control and the
-footer. **The fixed build has not been run**; nothing else on the list below has been reported
-either way. The paragraph that follows is the state before that run and is kept as written.
+branch. The owner's second run, of that fixed build, confirmed that the popover's quit control
+quits the app, and showed a third defect: the settings window opened about a hundred points wide,
+its labels gone ([fix record](../settings-presets/_fixes/2026-12-18-settings-window-collapsed.md))
+— fixed too, together with a menu on the menu-bar item (right click: Open, Settings…, Quit) that
+the owner asked for. The gate after all of it is 89 + 83 + 794 (793 passed, 1 skipped).
+
+Seen in the first run, from the owner's screenshot: the store opened under the new schema, the
+Timer | Today switch, the three figures with the overtime qualifier, the note prompt staying above
+the switch on the Today side, the copy control and the footer. Seen in the second: the Timer side
+with a running focus and the footer's two controls. **Not reported either way: the session line
+after its fix.** The build with the settings-window fix and the icon's menu has not been run, and
+nothing else on the list below has been reported. The paragraph that follows is the state before
+those runs and is kept as written.
 
 **Verified against the real app:** **nothing.** FocusBar was not launched for this feature. The
 build would migrate the owner's real store in the sandbox container to schema v4, which a build
