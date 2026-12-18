@@ -78,15 +78,21 @@ its labels gone ([fix record](../settings-presets/_fixes/2026-12-18-settings-win
 the owner asked for. The third run showed a fourth: the popover opened some 170 pt below the menu
 bar whenever its content had become shorter while it was closed — visible in the first run's
 screenshot too, so older than the day's fixes
-([fix record](../menu-bar-mvp/_fixes/2026-12-18-popover-opens-below-menu-bar.md)). The gate after
-all of it is 89 + 83 + 795 (794 passed, 1 skipped).
+([fix record](../menu-bar-mvp/_fixes/2026-12-18-popover-opens-below-menu-bar.md)). The fourth run
+showed a fifth: the open popover stayed up when the owner clicked anywhere outside it
+([fix record](../menu-bar-mvp/_fixes/2026-12-18-popover-stays-open-on-outside-click.md)). The gate
+after all of it is 89 + 83 + 798 (797 passed, 1 skipped).
 
 Seen in the first run, from the owner's screenshot: the store opened under the new schema, the
 Timer | Today switch, the three figures with the overtime qualifier, the note prompt staying above
 the switch on the Today side, the copy control and the footer. Seen in the second: the Timer side
-with a running focus and the footer's two controls. **Not reported either way: the session line
-after its fix, the settings window after its fix, the icon's menu.** The build with the popover
-position fix has not been run, and
+with a running focus and the footer's two controls. Seen in the fourth: the popover directly under
+the menu-bar item, with the restore notice and the note prompt both above the switch; and **Copy
+as Markdown wrote the day's worklog to the clipboard** — the owner pasted it back: the heading
+with the date, the three summary lines, four sessions oldest first, one of them "Untitled".
+**Not reported either way: the session lines on screen after their fix, the settings window after
+its fix, the icon's menu, how the copied text renders in a Markdown renderer.** The build with the
+outside-click fix has not been run, and
 nothing else on the list below has been reported. The paragraph that follows is the state before
 those runs and is kept as written.
 

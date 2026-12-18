@@ -29,8 +29,8 @@ part 7, part 9 after part 8, part 10 after part 9, part 11 after part 10. Each g
 
 **Not in any part yet:** the fixes from the owner's runs of the real app on 2026-12-18 — the
 Today side's session list drawn at zero height in the popover, the missing quit control and ⌘Q
-item, the menu on the menu-bar item, the settings window opening as a narrow strip, and the popover
-opening well below the menu bar. They landed on `sdd/today-worklog` after part 11 was generated; parts are immutable, so they
+item, the menu on the menu-bar item, the settings window opening as a narrow strip, the popover
+opening well below the menu bar, and the popover staying open after a click outside it. They landed on `sdd/today-worklog` after part 11 was generated; parts are immutable, so they
 are in none. Whether they become a part, and which number, is the owner's decision.
 
 Parts 3–7 are an ordered patch sequence for `settings-presets`. Part 3 has already been sent;
