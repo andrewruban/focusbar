@@ -166,6 +166,67 @@ struct SettingsWindowControllerTests {
         )
     }
 
+    // MARK: The window is as large as its content (fix 2026-12-18-settings-window-collapsed)
+
+    private func realContent(_ settingsController: SettingsController) -> SettingsView {
+        SettingsView(
+            model: SettingsFormModel(controller: settingsController),
+            sessionController: SessionController(clock: TestClock()),
+            storedRhythmAtLaunch: settingsController.stagedSettings,
+            persistence: nil, notificationSoundModel: nil, worklogModel: nil
+        )
+    }
+
+    /// The real app opened this window about a hundred points wide: field labels gone, toggle
+    /// titles cut to "Auto-sta…", the title bar reading "…". A window takes the smallest size its
+    /// hosted content accepts, and the content accepted nearly none — a `Text` gives all of its
+    /// width up. Every other test here reads `fittingSize`, which is the size the content asks
+    /// for, not the size the window gave it.
+    ///
+    /// Asked of the hosting controller `show()` itself installed, so a `show()` that hosts the
+    /// content without `SettingsWindowController.sized` fails here. The window's own frame is not
+    /// asserted: in this headless host `show()` leaves the content view one point wide whatever
+    /// the content asks for (measured while writing this test), so a frame read here says nothing
+    /// about the real window.
+    @Test("what show() hosts accepts no size smaller than the one it asks for")
+    func shownContentDoesNotShrinkBelowItsFittingSize() throws {
+        let settingsController = makeSettingsController()
+        let content = realContent(settingsController)
+        let sut = SettingsWindowController(settingsController: settingsController) { AnyView(content) }
+        defer { sut.window?.close() }
+        sut.show()
+        let hosting = try #require(
+            sut.window?.contentViewController as? NSHostingController<AnyView>,
+            "show() must host its content in an NSHostingController"
+        )
+
+        let smallest = hosting.sizeThatFits(in: .zero)
+        let largest = hosting.sizeThatFits(in: NSSize(width: 10_000, height: 10_000))
+
+        #expect(abs(smallest.width - SettingsWindowController.contentWidth) < 0.5,
+                "offered no width the hosted content is \(smallest.width) pt wide, not its \(SettingsWindowController.contentWidth) pt")
+        #expect(abs(largest.width - smallest.width) < 0.5 && abs(largest.height - smallest.height) < 0.5,
+                "the hosted content's size must not depend on the size offered: \(smallest) against \(largest)")
+    }
+
+    @Test("sized() leaves the content's own height alone: an error row still makes it taller")
+    func sizedContentStillGrowsWithItsContent() {
+        let settingsController = makeSettingsController()
+        let model = SettingsFormModel(controller: settingsController)
+        let hosting = NSHostingController(rootView: SettingsWindowController.sized(AnyView(SettingsView(
+            model: model, sessionController: SessionController(clock: TestClock()),
+            storedRhythmAtLaunch: settingsController.stagedSettings,
+            persistence: nil, notificationSoundModel: nil, worklogModel: nil
+        ))))
+        let before = hosting.sizeThatFits(in: .zero).height
+
+        model.focusText = "-5"
+        model.commitFocusText()
+        hosting.view.layoutSubtreeIfNeeded()
+
+        #expect(hosting.sizeThatFits(in: .zero).height > before, "a fixed height would hide the error row")
+    }
+
     @Test("the hosted window's REAL content re-renders off the SAME model the test drives — not a detached copy (review round 3, H13; review round 4, F14)")
     func hostedWindowContentRespondsToTheDrivenModel() throws {
         // H13's fix hosted the real `SettingsView` instead of `AnyView(EmptyView())`, but the test
