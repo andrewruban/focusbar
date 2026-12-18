@@ -23,6 +23,11 @@ plain-text sentences) for a scan without opening the full report.
 **Sent** column: fill in the date you actually sent it (`2026-08-31`, etc.) when you flip a row to
 ✅. Left blank above for part1/part2 since the exact date isn't tracked yet — fill in if it matters.
 
+**Not in any part yet:** the test-race fix made on `sdd/today-worklog` after part 10 was generated
+(`TodayViewTests.clickDrivesTheConfirmation` and `TodayModelCopyTests.onlyCopyWritesToThePasteboard`
+wait for the sleeper double's parked wait before firing it; test code only). Part 10 is immutable
+and does not carry it. Whether it becomes a part of its own is the owner's decision.
+
 Parts 8–10 continue the sequence, one squashed commit each on a `report/…` branch: part 8 applies
 after part 7, part 9 after part 8, part 10 after part 9. Each gate is `make test`.
 

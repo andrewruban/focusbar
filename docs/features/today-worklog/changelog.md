@@ -83,6 +83,13 @@ launch-wired settings window, and this feature had added a fourth. The local gat
 it — the development machine does not render a checkbox `Toggle` as an `NSButton`, so the count
 there is the same before and after. Fixed in `ea3dfea` (a test count and its doc; no production
 change); run 50263831840 passed all 778 with none skipped. That fix was verified by CI only.
+A later run on a docs-only commit, 50265109429, failed a different test once:
+`TodayViewTests.clickDrivesTheConfirmation` fired the test's sleeper double before the model had
+parked its wait, so nothing was resumed and the confirmation never expired. A race in the test, not
+in the product — reproduced on the development machine by delaying the model's wait by 300 ms,
+which fails the old test with the same message and passes the corrected one. That test and one
+other with the same race (`TodayModelCopyTests.onlyCopyWritesToThePasteboard`) now wait for the
+parked wait before firing.
 
 **Measured** by `TodayWorklogBudgetTests` on an on-disk store of 1 500 sessions with 50 today. Spec
 §6 closes these rows on the CI runner, and run 50263831840 closes them: Today ready p95 3.35 ms and

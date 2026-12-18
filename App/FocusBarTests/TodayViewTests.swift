@@ -385,6 +385,15 @@ struct TodayViewTests {
         #expect(await eventually { rig.model.copyStatus == .copied }, "the click never confirmed")
         #expect(findAllButtons(in: hosted.host).count == 1, "the confirmation must not add a second control")
 
+        // `TodayModel.copy()` sets `.copied` and only then starts the task that asks the sleeper
+        // to wait, so `.copied` being visible does not mean a wait is parked yet. Firing before it
+        // is parked resumes nothing, the wait then parks for good, and the confirmation never
+        // expires — which is how this test failed once on the CI runner (run 50265109429,
+        // 2026-12-18) after passing there twice. `confirmationClearsOnTheSleeper` waits the same way.
+        try #require(
+            await eventually { rig.sleeper.pendingCount(duration: TodayModel.copyConfirmationDuration) == 1 },
+            "the model never asked the sleeper for the confirmation duration"
+        )
         rig.sleeper.fireNext(duration: TodayModel.copyConfirmationDuration)
         #expect(await eventually { rig.model.copyStatus == .idle }, "the confirmation never expired")
     }
