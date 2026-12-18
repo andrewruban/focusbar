@@ -177,7 +177,8 @@ Legend for per-month blocks: **Core** = `FocusCore` engine; **App** = SwiftUI/Ap
   tests). **PR #10 is open** and its CI is green after one test fix that only CI could find; the
   three spec §6 budgets are closed on the CI runner. **Not run as a real app, not merged, not
   tagged**; changelog at `docs/features/today-worklog/changelog.md`, report at `reports/part10/`
-  (the gate repair that preceded it is `reports/part9/`). Built
+  (the gate repair that preceded it is `reports/part9/`; a test-race fix found by CI after it is
+  `reports/part11/`). Built
   as a **Timer | Today** switch in the popover (not a tab bar), aggregation in the app layer
   (`WorklogAggregator`, no `StatsService`), reads through a dedicated `WorklogReading` port, and
   one new stored preference (schema v4) for overtime-as-focus. **Breaks are not part of the v0.5.0

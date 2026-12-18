@@ -19,17 +19,13 @@ plain-text sentences) for a scan without opening the full report.
 | [part8](part8/) | Session flow | `v0.4.0` | Notifications, sound, focus intent, post-session note: one squashed feature patch | ✅ Sent | 2026-12-07 |
 | [part9](part9/) | Gate repair | — (after `v0.4.0`) | Settings-form tests take their button count from a host probe; no production change | ⏳ Not sent | — |
 | [part10](part10/) | Today view & worklog | `v0.5.0` (untagged) | Today side in the popover, Copy as Markdown, overtime setting, `SchemaV4`: one squashed feature patch | ⏳ Not sent | — |
+| [part11](part11/) | Today view & worklog — test repair | `v0.5.0` (untagged) | Two Today-side tests wait for the sleeper double's parked wait before firing it; no production change | ⏳ Not sent | — |
 
 **Sent** column: fill in the date you actually sent it (`2026-08-31`, etc.) when you flip a row to
 ✅. Left blank above for part1/part2 since the exact date isn't tracked yet — fill in if it matters.
 
-**Not in any part yet:** the test-race fix made on `sdd/today-worklog` after part 10 was generated
-(`TodayViewTests.clickDrivesTheConfirmation` and `TodayModelCopyTests.onlyCopyWritesToThePasteboard`
-wait for the sleeper double's parked wait before firing it; test code only). Part 10 is immutable
-and does not carry it. Whether it becomes a part of its own is the owner's decision.
-
-Parts 8–10 continue the sequence, one squashed commit each on a `report/…` branch: part 8 applies
-after part 7, part 9 after part 8, part 10 after part 9. Each gate is `make test`.
+Parts 8–11 continue the sequence, one commit each on a `report/…` branch: part 8 applies after
+part 7, part 9 after part 8, part 10 after part 9, part 11 after part 10. Each gate is `make test`.
 
 Parts 3–7 are an ordered patch sequence for `settings-presets`. Part 3 has already been sent;
 send **Part 4 next**, then Parts 5, 6, and 7 in that order. Each folder has a canonical
