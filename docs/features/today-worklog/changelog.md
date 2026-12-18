@@ -92,7 +92,9 @@ as Markdown wrote the day's worklog to the clipboard** — the owner pasted it b
 with the date, the three summary lines, four sessions oldest first, one of them "Untitled".
 **Not reported either way: the session lines on screen after their fix, the settings window after
 its fix, the icon's menu, how the copied text renders in a Markdown renderer.** The build with the
-outside-click fix has not been run, and
+outside-click fix was run next: **after that fifth run the owner reported that everything seemed
+to work**, without going through the list. The feature was merged via PR #10 and tagged `v0.5.0`
+on that report. Beyond it,
 nothing else on the list below has been reported. The paragraph that follows is the state before
 those runs and is kept as written.
 

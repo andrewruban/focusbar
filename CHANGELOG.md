@@ -5,24 +5,35 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ## [Unreleased]
 
-### Today view & worklog (planned as `v0.5.0`) — not merged, not tagged
+## [v0.5.0] — 2026-12-18 — "Today view & worklog"
 
 The Month 5 roadmap milestone. Spec at `docs/features/today-worklog/`, full changelog at
-`docs/features/today-worklog/changelog.md`. On branch `sdd/today-worklog`; review PASS
-(`docs/features/today-worklog/_review/review-2026-12-17.md`), PR #10 open with CI green.
-**Four runs as a real app (2026-12-18, by the owner) found five defects, all fixed on the branch;
-the last fix has not been run yet.** The Today side drew no session lines in the popover
-(`docs/features/today-worklog/_fixes/2026-12-18-session-list-collapsed.md`), and the app could not
-be quit from its own interface — a gap older than this feature
-(`docs/features/menu-bar-mvp/_fixes/2026-12-18-no-way-to-quit.md`): the popover now has
-**Quit FocusBar**, the app menu carries ⌘Q, and a right click on the menu-bar item shows a menu
-with Open, Settings… and Quit. The second run confirmed the first two fixes and showed the
-settings window opening about a hundred points wide
-(`docs/features/settings-presets/_fixes/2026-12-18-settings-window-collapsed.md`). The third showed
-the popover opening well below the menu bar
-(`docs/features/menu-bar-mvp/_fixes/2026-12-18-popover-opens-below-menu-bar.md`). The fourth
-confirmed that fix and Copy as Markdown, and showed the popover staying open after a click outside
-it (`docs/features/menu-bar-mvp/_fixes/2026-12-18-popover-stays-open-on-outside-click.md`).
+`docs/features/today-worklog/changelog.md`, technical reports at `reports/part10/` (the feature)
+and `reports/part11/` (a test repair CI found). Review PASS
+(`docs/features/today-worklog/_review/review-2026-12-17.md`). Merged via PR #10; tagged on its
+merge commit.
+
+**Run as a real app before the merge, by the owner, on 2026-12-18 — five runs, five defects, all
+fixed in this release.** The gate had been green throughout; none of the five can be seen in the
+test host, which cannot show a popover or size a window.
+
+- The Today side drew no session lines in the popover
+  (`docs/features/today-worklog/_fixes/2026-12-18-session-list-collapsed.md`).
+- The app could not be quit from its own interface — a gap older than this feature
+  (`docs/features/menu-bar-mvp/_fixes/2026-12-18-no-way-to-quit.md`). The popover now has
+  **Quit FocusBar**, the app menu carries ⌘Q, and a right click on the menu-bar item shows a menu
+  with Open, Settings… and Quit.
+- The settings window opened about a hundred points wide
+  (`docs/features/settings-presets/_fixes/2026-12-18-settings-window-collapsed.md`).
+- The popover opened well below the menu bar
+  (`docs/features/menu-bar-mvp/_fixes/2026-12-18-popover-opens-below-menu-bar.md`).
+- The popover stayed open after a click outside it
+  (`docs/features/menu-bar-mvp/_fixes/2026-12-18-popover-stays-open-on-outside-click.md`).
+
+After the fifth run the owner reported that everything seemed to work, without going through it
+item by item. Reported working one by one in earlier runs: the popover's quit control, the
+popover's position, Copy as Markdown. The five fixes are in no report part. The spec §7 KPIs are
+unmeasured: the 14-day dogfood window was not run before the tag.
 
 **What:** the popover gains a Timer | Today switch. Today shows the current calendar day — focus
 time, sessions, pomodoros, overtime and one line per completed focus — and follows the store while

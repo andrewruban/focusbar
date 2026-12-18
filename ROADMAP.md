@@ -172,13 +172,16 @@ Legend for per-month blocks: **Core** = `FocusCore` engine; **App** = SwiftUI/Ap
 
 ### Month 5 — `v0.5.0` — Today view & worklog
 
-- **Status:** 🚧 implemented and reviewed on branch `sdd/today-worklog` (review PASS after three
-  rounds, `docs/features/today-worklog/_review/review-2026-12-17.md`; gate green at 89 + 83 + 778
-  tests). **PR #10 is open** and its CI is green after one test fix that only CI could find; the
-  three spec §6 budgets are closed on the CI runner. **Four runs as a real app on 2026-12-18 found five defects (no session
-  lines in the popover; no way to quit; the settings window collapsed to a strip; the popover
-  opening well below the menu bar; the popover staying open after a click outside), all fixed on
-  the branch — the last fix is not yet re-run; not merged, not tagged**; changelog at `docs/features/today-worklog/changelog.md`, report at `reports/part10/`
+- **Status:** ✅ merged via PR #10 (2026-12-18) and tagged `v0.5.0` on its merge commit. Review
+  PASS after three rounds (`docs/features/today-worklog/_review/review-2026-12-17.md`); gate green
+  at 89 + 83 + 798 tests; the three spec §6 budgets are closed on the CI runner. **Five runs as a
+  real app by the owner on 2026-12-18 found five defects** (no session lines in the popover; no
+  way to quit; the settings window collapsed to a strip; the popover opening well below the menu
+  bar; the popover staying open after a click outside) — **all fixed before the merge**; after the
+  fifth run the owner reported that everything seemed to work, not item by item. Tagged without
+  the spec §7 14-day dogfood window: its KPIs are unmeasured. The five fixes are in no report
+  part;
+  changelog at `docs/features/today-worklog/changelog.md`, report at `reports/part10/`
   (the gate repair that preceded it is `reports/part9/`; a test-race fix found by CI after it is
   `reports/part11/`). Built
   as a **Timer | Today** switch in the popover (not a tab bar), aggregation in the app layer
