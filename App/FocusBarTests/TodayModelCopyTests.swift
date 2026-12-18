@@ -324,6 +324,11 @@ struct TodayModelCopyTests {
         await rig.coordinator.saveOvertimeCountsAsFocus(false)
         #expect(await eventually { rig.scripted.readCalls > readsBeforeChange }, "sanity: the store change was followed")
         let readsBeforeBoundary = rig.scripted.readCalls
+        // The boundary wait is parked by a task `show()` started; nothing above waits for it.
+        // `fireAll()` with nothing parked resumes nothing, and the sanity check below would then
+        // fail for a reason that has nothing to do with the pasteboard (the same race that failed
+        // `TodayViewTests.clickDrivesTheConfirmation` on the CI runner).
+        try #require(await eventually { rig.sleeper.pendingCount >= 1 }, "the boundary wait was never parked")
         rig.sleeper.fireAll()
         #expect(await eventually { rig.scripted.readCalls > readsBeforeBoundary }, "sanity: the boundary re-read happened")
         let readsBeforeNotice = rig.scripted.readCalls
