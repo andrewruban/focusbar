@@ -2,6 +2,7 @@ import Testing
 import Foundation
 import AppKit
 import SwiftUI
+import Observation
 import FocusCore
 @testable import FocusBar
 
@@ -160,5 +161,40 @@ import FocusCore
         _ = target.perform(try #require(items[1].action), with: items[1])
         #expect(opened == 1)
         #expect(quits == 0)
+    }
+
+    // MARK: The popover opens at its content's current size (fix 2026-12-18-popover-opens-below-menu-bar)
+
+    @Observable @MainActor
+    final class ResizableContentModel { var height: CGFloat = 300 }
+
+    struct ResizableContent: View {
+        let model: ResizableContentModel
+        var body: some View { Color.clear.frame(width: 260, height: model.height) }
+    }
+
+    /// In the real app the popover opened well below the menu bar whenever its content had become
+    /// shorter while it was closed — the focus form giving way to a running focus's three
+    /// controls. `NSPopover` placed itself for the size it last had, then shrank to the content
+    /// and kept its bottom edge, so its top dropped by the difference (measured outside the app:
+    /// 190 pt for a 190 pt shrink; none once the size is set before the show).
+    ///
+    /// A shown popover's frame cannot be read here — `show` never reaches `isShown` in this host —
+    /// so this pins the cause: after a primary click the popover's size is its content's current
+    /// fitting size, including when the content changed in the same turn as the click.
+    @Test("a primary click sizes the popover to its content's current size before showing it")
+    func clickSizesThePopoverToItsContent() throws {
+        let model = ResizableContentModel()
+        let menu = MenuBarController(controller: SessionController(clock: TestClock()), statusBar: NSStatusBar())
+        menu.setPopoverContent(ResizableContent(model: model))
+
+        menu.handleClick(isSecondary: false)
+        #expect(abs(menu.popoverContentSize.height - 300) < 0.5, "opened at \(menu.popoverContentSize.height) pt for 300 pt of content")
+
+        // Shorter, and changed in the same turn as the next click — as a pre-open hook would.
+        model.height = 110
+        menu.handleClick(isSecondary: false)
+        #expect(abs(menu.popoverContentSize.height - 110) < 0.5, "opened at \(menu.popoverContentSize.height) pt for 110 pt of content")
+        #expect(abs(menu.popoverContentSize.width - 260) < 0.5)
     }
 }

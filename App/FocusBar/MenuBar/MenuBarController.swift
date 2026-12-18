@@ -172,6 +172,10 @@ final class MenuBarController {
         return content.view.fittingSize.height
     }
 
+    /// The size the popover will be shown at. Exists so a test can see that a click sized the
+    /// popover to its content before showing it.
+    var popoverContentSize: NSSize { popover.contentSize }
+
     /// The hosted content's actual `NSView` tree, laid out — so a test can locate a real,
     /// AppKit-rendered control (e.g. the "Settings…" `NSButton` SwiftUI's `Button` produces) and
     /// drive it directly, rather than invoking the composed closure a level above the view that
@@ -224,7 +228,23 @@ final class MenuBarController {
             popover.performClose(nil)
         } else {
             onWillShowPopover?()
+            sizePopoverToContent()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         }
+    }
+
+    /// Gives the popover its content's current size before it is shown.
+    ///
+    /// `NSPopover` places itself for the size it last had. Content that became shorter while the
+    /// popover was closed — the focus form giving way to a running focus's controls — left it
+    /// placed for the old height; it then shrank to the content keeping its BOTTOM edge, so its
+    /// top dropped away from the menu bar by the difference (fix record
+    /// 2026-12-18-popover-opens-below-menu-bar; measured outside the app, 190 pt for a 190 pt
+    /// shrink). After `onWillShowPopover`, so a change that hook makes is counted. Resizes while
+    /// the popover is shown were measured to keep its top edge and need nothing here.
+    private func sizePopoverToContent() {
+        guard let content = popover.contentViewController else { return }
+        content.view.layoutSubtreeIfNeeded()
+        popover.contentSize = content.view.fittingSize
     }
 }
