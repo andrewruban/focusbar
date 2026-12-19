@@ -41,7 +41,9 @@ import FocusCore
         let shown = menu.statusItem.button?.attributedTitle.string ?? ""
         #expect(!shown.contains("client x"), "the menu-bar title must never carry the intent — shows '\(shown)'")
         #expect(shown == TitleFormatter.attributedTitle(for: controller.state).string, "the format must be the one the state alone produces")
-        #expect(menu.statusItem.button?.accessibilityValue() as? String == TitleFormatter.timeText(for: controller.state))
+        // The announcement names the phase and the time (app-chrome-settings AC-08); before that
+        // feature it was the time text alone. Either way it never carries the intent.
+        #expect(menu.statusItem.button?.accessibilityValue() as? String == TitleFormatter.accessibilityValue(for: controller.state))
     }
 
     @Test("the status-item button wires a toggle action")

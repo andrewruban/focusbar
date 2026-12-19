@@ -900,7 +900,7 @@ struct SettingsViewRenderingTests {
         let settingsController = makeSettingsController(loaded: stored)
         let model = SettingsFormModel(controller: settingsController)
         let windowController = SettingsWindowController(settingsController: settingsController) {
-            AnyView(SettingsView(model: model, sessionController: sessionController, storedRhythmAtLaunch: stored, persistence: nil, notificationSoundModel: nil, worklogModel: nil))
+            AnyView(SettingsView(model: model, sessionController: sessionController, storedRhythmAtLaunch: stored, persistence: nil, notificationSoundModel: nil, worklogModel: nil, appChrome: nil))
         }
         defer { windowController.window?.close() }
         windowController.show()
@@ -1183,7 +1183,7 @@ struct SettingsViewRenderingTests {
         #expect(validModel.focusError == nil)
         let hostingValid = NSHostingView(rootView: SettingsView(
             model: validModel, sessionController: sessionController, storedRhythmAtLaunch: stored,
-            persistence: nil, notificationSoundModel: nil, worklogModel: nil
+            persistence: nil, notificationSoundModel: nil, worklogModel: nil, appChrome: nil
         ))
         hostingValid.layout()
         let validHeight = hostingValid.fittingSize.height
@@ -1194,7 +1194,7 @@ struct SettingsViewRenderingTests {
         #expect(invalidModel.focusError != nil, "the model itself must have refused the value")
         let hostingInvalid = NSHostingView(rootView: SettingsView(
             model: invalidModel, sessionController: sessionController, storedRhythmAtLaunch: stored,
-            persistence: nil, notificationSoundModel: nil, worklogModel: nil
+            persistence: nil, notificationSoundModel: nil, worklogModel: nil, appChrome: nil
         ))
         hostingInvalid.layout()
         let invalidHeight = hostingInvalid.fittingSize.height
@@ -1213,7 +1213,7 @@ struct SettingsViewRenderingTests {
         let validModel = SettingsFormModel(controller: makeSettingsController(loaded: stored))
         let hostingValid = NSHostingView(rootView: SettingsView(
             model: validModel, sessionController: sessionController, storedRhythmAtLaunch: stored,
-            persistence: nil, notificationSoundModel: nil, worklogModel: nil
+            persistence: nil, notificationSoundModel: nil, worklogModel: nil, appChrome: nil
         ))
         hostingValid.layout()
         let validHeight = hostingValid.fittingSize.height
@@ -1224,7 +1224,7 @@ struct SettingsViewRenderingTests {
         #expect(invalidModel.thresholdError != nil, "the model itself must have refused the value")
         let hostingInvalid = NSHostingView(rootView: SettingsView(
             model: invalidModel, sessionController: sessionController, storedRhythmAtLaunch: stored,
-            persistence: nil, notificationSoundModel: nil, worklogModel: nil
+            persistence: nil, notificationSoundModel: nil, worklogModel: nil, appChrome: nil
         ))
         hostingInvalid.layout()
         let invalidHeight = hostingInvalid.fittingSize.height
@@ -1266,7 +1266,7 @@ struct SettingsViewRenderingTests {
         let validModel = SettingsFormModel(controller: makeSettingsController(loaded: stored))
         let hostingValid = NSHostingView(rootView: SettingsView(
             model: validModel, sessionController: sessionController, storedRhythmAtLaunch: stored,
-            persistence: nil, notificationSoundModel: nil, worklogModel: nil
+            persistence: nil, notificationSoundModel: nil, worklogModel: nil, appChrome: nil
         ))
         hostingValid.layout()
         let validHeight = hostingValid.fittingSize.height
@@ -1285,7 +1285,7 @@ struct SettingsViewRenderingTests {
         )
         let hostingInvalid = NSHostingView(rootView: SettingsView(
             model: invalidModel, sessionController: sessionController, storedRhythmAtLaunch: stored,
-            persistence: nil, notificationSoundModel: nil, worklogModel: nil
+            persistence: nil, notificationSoundModel: nil, worklogModel: nil, appChrome: nil
         ))
         hostingInvalid.layout()
         let invalidHeight = hostingInvalid.fittingSize.height

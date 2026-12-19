@@ -272,7 +272,7 @@ struct WorklogSettingsTests {
         let coordinator = AppComposition.makePersistence(
             controller: controller, store: SpySessionStoring(), settingsStore: nil,
             enrichmentStore: NoOpSessionEnrichmentStoring(),
-            worklogStore: WorklogStore(container: worklogContainer), clock: TestClock(), storeIsDurable: true)
+            worklogStore: WorklogStore(container: worklogContainer), localDataResetter: UnavailableLocalDataResetter(), clock: TestClock(), storeIsDurable: true)
         let wiring = await AppComposition.wirePersistenceForTesting(
             controller: controller, menuBar: menuBar, store: SpySessionStoring(),
             enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: true,

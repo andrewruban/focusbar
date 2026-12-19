@@ -46,8 +46,20 @@ final class MenuBarController {
     /// addresses it and prove the observer reaches `onDidClosePopover`.
     var popoverNotificationObject: AnyObject { popover }
 
-    init(controller: SessionController, statusBar: NSStatusBar = .system) {
+    /// How the item draws the timer (app-chrome-settings AC-07). Setting it re-draws at once, in
+    /// whatever state the timer is in, so a change from the settings window shows within the spec's
+    /// one second without waiting for a tick or a state change (a paused or idle timer has neither).
+    /// It changes only what is drawn: `syncTitle` sets the announcement from the state alone.
+    var titleFormat: MenuBarTitleFormat {
+        didSet { if titleFormat != oldValue { syncTitle() } }
+    }
+
+    /// `titleFormat` defaults to today's look so the many tests that build a menu bar for other
+    /// reasons need not name one; the production launch passes the stored choice explicitly
+    /// (`AppComposition.makeMenuBar`, called from `applicationDidFinishLaunching`).
+    init(controller: SessionController, statusBar: NSStatusBar = .system, titleFormat: MenuBarTitleFormat = .default) {
         self.controller = controller
+        self.titleFormat = titleFormat
         self.statusItem = statusBar.statusItem(withLength: NSStatusItem.variableLength)
         self.popover = NSPopover()
         popover.behavior = .transient
@@ -164,9 +176,57 @@ final class MenuBarController {
         return menu
     }
 
+    // MARK: Own-click mark (app-chrome-settings ADR-0006)
+
+    /// Seconds of system uptime. Settable so a test can move time without waiting.
+    var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+
+    /// How long a click's mark answers for an activation that follows it. AppKit activates the app
+    /// as the popover (or the menu) takes key, in the same moment as the click; a second is far
+    /// longer than that and far shorter than an Engineer clicking the item, then reaching for the
+    /// app switcher. A mark whose click activated nothing — FocusBar was already active — expires
+    /// rather than swallowing a later, genuine switch-in. A notification click's mark
+    /// (`markOwnActivation()`) is read after `AppComposition.activationSettleDelay`, well inside it.
+    static let ownClickActivationWindow: TimeInterval = 1.0
+
+    /// Uptime of the last own activation — a click on the item or on a notification — whose mark is
+    /// not yet consumed.
+    private var ownClickAt: TimeInterval?
+
+    /// Whether a click's mark is waiting — read without consuming it, for a test.
+    var hasOwnClickMark: Bool { ownClickAt != nil }
+
+    /// Whether a mark is set and still inside `ownClickActivationWindow` — what
+    /// `consumeOwnClickMark()` would answer, without spending it. For a check that runs before the
+    /// activation is decided (`AppComposition.refreshLoginItemOnBecomingActive`).
+    var hasRecentOwnClickMark: Bool {
+        guard let clickedAt = ownClickAt else { return false }
+        return now() - clickedAt <= Self.ownClickActivationWindow
+    }
+
+    /// Answers, once, whether the activation now being handled came from a click on this item or on
+    /// one of FocusBar's notifications (`markOwnActivation()`). With the Dock icon shown, either
+    /// click activates FocusBar like a switch-in does, and must not open the settings window
+    /// (`ActivationResponse`, ADR-0006 Negative).
+    func consumeOwnClickMark() -> Bool {
+        defer { ownClickAt = nil }
+        guard let clickedAt = ownClickAt else { return false }
+        return now() - clickedAt <= Self.ownClickActivationWindow
+    }
+
+    /// Marks an activation FocusBar is about to cause itself, so `consumeOwnClickMark()` treats it
+    /// as the item's own click. A click on the item marks it; so does a click on one of FocusBar's
+    /// notifications, which with the Dock icon shown activates the app as a switch-in would and must
+    /// not open the settings window (app-chrome-settings T12; ADR-0006 Negative).
+    func markOwnActivation() {
+        ownClickAt = now()
+    }
+
     /// What a click on the status item does: the menu for a secondary click, the popover
-    /// otherwise.
+    /// otherwise. Either way the click is marked first — before the popover or the menu takes key
+    /// and so before the activation it causes — see `consumeOwnClickMark()`.
     func handleClick(isSecondary: Bool) {
+        markOwnActivation()
         guard isSecondary else {
             togglePopover()
             return
@@ -226,13 +286,15 @@ final class MenuBarController {
         return content.view
     }
 
-    /// Push the current state's monospaced attributed title (T5) onto the status-item button, plus a
-    /// basic VoiceOver label/value so the timer is accessible (sad §8).
+    /// Push the current state's monospaced attributed title (T5), in `titleFormat`, onto the
+    /// status-item button, plus the VoiceOver label and value (sad §8). The value names the phase
+    /// and the time and takes no format (`TitleFormatter.accessibilityValue(for:)`), so time only
+    /// and icon only cost a VoiceOver user nothing (app-chrome-settings AC-08).
     func syncTitle() {
         guard let button = statusItem.button else { return }
-        button.attributedTitle = TitleFormatter.attributedTitle(for: controller.state)
+        button.attributedTitle = TitleFormatter.attributedTitle(for: controller.state, format: titleFormat)
         button.setAccessibilityLabel("FocusBar timer")
-        button.setAccessibilityValue(TitleFormatter.timeText(for: controller.state))
+        button.setAccessibilityValue(TitleFormatter.accessibilityValue(for: controller.state))
     }
 
     private func configureButton() {

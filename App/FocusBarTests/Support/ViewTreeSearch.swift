@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+@testable import FocusBar
 
 /// Recursively locates a real, AppKit-rendered control inside a hosted SwiftUI view tree — used to
 /// drive an actual button/menu-item click rather than invoking a composed closure a level above the
@@ -64,6 +65,25 @@ enum HostedToggleBridging {
     /// host: all of them where a checkbox bridges, none where it does not.
     static func checkboxButtons(for toggleCount: Int) -> Int {
         checkboxToggleIsAnNSButton ? toggleCount : 0
+    }
+
+    /// How many `NSButton`s the settings window's "App" section adds on this host, in the state its
+    /// model is in now — measured by hosting the section alone, for the reason this type exists:
+    /// its two checkbox toggles bridge only on some hosts, and whether its picker does is not
+    /// assumed either. A wired-window count that left the section out was satisfied on the
+    /// development host by the section's own "Reset local data…" button standing in for the
+    /// seeded task's removal button before the history had loaded (app-chrome-settings T12).
+    static func appChromeSectionButtons(_ section: AppChromeSection) -> Int {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: SettingsWindowController.contentWidth, height: 300),
+            styleMask: [.titled], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = NSHostingView(rootView: AppChromeSectionView(section: section))
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        return findAllButtons(in: host).count
     }
 }
 

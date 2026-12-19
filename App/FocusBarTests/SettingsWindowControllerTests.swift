@@ -144,7 +144,7 @@ struct SettingsWindowControllerTests {
             AnyView(SettingsView(
                 model: model, sessionController: SessionController(clock: TestClock()),
                 storedRhythmAtLaunch: settingsController.stagedSettings,
-                persistence: nil, notificationSoundModel: nil, worklogModel: nil
+                persistence: nil, notificationSoundModel: nil, worklogModel: nil, appChrome: nil
             ))
         }
         defer { sut.window?.close() } // review round 9, R9-10
@@ -173,7 +173,7 @@ struct SettingsWindowControllerTests {
             model: SettingsFormModel(controller: settingsController),
             sessionController: SessionController(clock: TestClock()),
             storedRhythmAtLaunch: settingsController.stagedSettings,
-            persistence: nil, notificationSoundModel: nil, worklogModel: nil
+            persistence: nil, notificationSoundModel: nil, worklogModel: nil, appChrome: nil
         )
     }
 
@@ -216,7 +216,7 @@ struct SettingsWindowControllerTests {
         let hosting = NSHostingController(rootView: SettingsWindowController.sized(AnyView(SettingsView(
             model: model, sessionController: SessionController(clock: TestClock()),
             storedRhythmAtLaunch: settingsController.stagedSettings,
-            persistence: nil, notificationSoundModel: nil, worklogModel: nil
+            persistence: nil, notificationSoundModel: nil, worklogModel: nil, appChrome: nil
         ))))
         let before = hosting.sizeThatFits(in: .zero).height
 
@@ -242,7 +242,7 @@ struct SettingsWindowControllerTests {
             AnyView(SettingsView(
                 model: model, sessionController: SessionController(clock: TestClock()),
                 storedRhythmAtLaunch: settingsController.stagedSettings,
-                persistence: nil, notificationSoundModel: nil, worklogModel: nil
+                persistence: nil, notificationSoundModel: nil, worklogModel: nil, appChrome: nil
             ))
         }
         defer { sut.window?.close() } // review round 8, R8-10
@@ -272,7 +272,7 @@ struct SettingsWindowControllerTests {
             AnyView(SettingsView(
                 model: model, sessionController: SessionController(clock: TestClock()),
                 storedRhythmAtLaunch: settingsController.stagedSettings,
-                persistence: nil, notificationSoundModel: nil, worklogModel: nil
+                persistence: nil, notificationSoundModel: nil, worklogModel: nil, appChrome: nil
             ))
         }
         sut.resyncContent = { model.resyncFromController() }

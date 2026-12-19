@@ -69,6 +69,13 @@ final class NotificationManager: NSObject {
     /// staleness token (AC-09): a tap whose identifier doesn't match this is a no-op.
     private(set) var currentActionableNotificationID: String?
 
+    /// Called on the main actor for every response the Engineer gives a notification — a click on
+    /// its body or on an action — before the action is dispatched. With the Dock icon shown, such a
+    /// click activates FocusBar; composition uses this to mark that activation as FocusBar's own
+    /// (`AppComposition.markNotificationResponsesAsOwnActivations`), so it never opens the settings
+    /// window (app-chrome-settings T12).
+    var onResponse: (() -> Void)?
+
     /// Whether a transition has happened that this notifier has not yet been told about — the
     /// coordinator's side of `handleTappedAction`'s staleness check (review round 11, R11-F5), and of
     /// `handleLiveCompletion`'s, which delivers informational copy while it reports one (review round
@@ -441,6 +448,7 @@ final class NotificationManager: NSObject {
         completion: @escaping @Sendable () -> Void
     ) {
         Task { @MainActor [weak self] in
+            self?.onResponse?()
             self?.handleTappedAction(notificationID: notificationID, actionIdentifier: actionIdentifier)
             completion()
         }

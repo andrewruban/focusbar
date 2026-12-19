@@ -69,6 +69,20 @@ final class SettingsController {
         focusesBeforeLongBreak = preset.focusesBeforeLongBreak
     }
 
+    /// The local-data reset's re-seed (app-chrome-settings ADR-0004): replaces every staged value,
+    /// edits included, with `settings` — the first-launch rhythm
+    /// (`SessionPersistenceCoordinator.firstLaunchSettings`). Nothing is committed here; a later
+    /// `commitOnClose()` writes these values, never the edits the reset replaced (spec AC-15). The
+    /// window's field text follows through `SettingsFormModel.resyncFromController()`.
+    func resetToFirstLaunch(to settings: AppSettings) {
+        focusDuration = settings.focusDuration
+        shortBreakDuration = settings.shortBreakDuration
+        longBreakDuration = settings.longBreakDuration
+        focusesBeforeLongBreak = settings.focusesBeforeLongBreak
+        overtimeEnabled = settings.overtimeEnabled
+        autoStartEnabled = settings.autoStartEnabled
+    }
+
     func setFocusDuration(_ duration: Duration) { focusDuration = duration }
     func setShortBreakDuration(_ duration: Duration) { shortBreakDuration = duration }
     func setLongBreakDuration(_ duration: Duration) { longBreakDuration = duration }
