@@ -5,10 +5,16 @@ import UserNotifications
 import FocusCore
 import FocusData
 
-/// App-wide launch configuration. The MVP is a **menu-bar-only agent** (spec §8): `.accessory`
-/// activation policy + `LSUIElement` in `Info.plist` ⇒ a status-item presence with no Dock icon
-/// and no default main window. Kept as a named constant so the scaffold smoke test can assert the
-/// agent posture without launching the app.
+/// App-wide launch configuration. FocusBar is a **menu-bar agent by default** (spec §8):
+/// `.accessory` activation policy + `LSUIElement` in `Info.plist` ⇒ a status-item presence with no
+/// Dock icon and no default main window. Kept as a named constant so the scaffold smoke test can
+/// assert the agent posture without launching the app.
+///
+/// Since app-chrome-settings this is the default presentation rather than the only one: the
+/// Engineer can choose a Dock icon, and `AppDelegate.main()` then applies `.regular` instead
+/// (`AppComposition.launchPresentation`). The bundle stays an agent either way, so a launch with
+/// the default choice is exactly the launch FocusBar always had (ADR-0006).
+/// `AppPresentation.agent.activationPolicy` must equal this — `ApplicationPresentationTests` checks.
 enum AppConfiguration {
     static let activationPolicy: NSApplication.ActivationPolicy = .accessory
 }
@@ -17,10 +23,15 @@ enum AppConfiguration {
 /// wires it into both the `MenuBarController` title and the popover's `PopoverView`, so the status
 /// item and the popover always reflect the same single state (spec §5 / §7 full-loop KPI).
 enum AppComposition {
+    /// `titleFormat` defaults to today's look for the tests that build a menu bar for other
+    /// reasons; `applicationDidFinishLaunching` passes the stored choice, read before the store
+    /// opens so the first frame is already in the Engineer's format (app-chrome-settings ADR-0001).
     @MainActor
-    static func makeMenuBar(clock: any Clock, statusBar: NSStatusBar = .system) -> (SessionController, MenuBarController) {
+    static func makeMenuBar(
+        clock: any Clock, statusBar: NSStatusBar = .system, titleFormat: MenuBarTitleFormat = .default
+    ) -> (SessionController, MenuBarController) {
         let controller = SessionController(clock: clock)
-        let menuBar = MenuBarController(controller: controller, statusBar: statusBar)
+        let menuBar = MenuBarController(controller: controller, statusBar: statusBar, titleFormat: titleFormat)
         // The quit control is on the placeholder already, not only on the popovers
         // `wirePersistence` swaps in: a launch whose wiring is slow or never finishes is when a way
         // out matters most (fix record 2026-12-18-no-way-to-quit).
@@ -390,6 +401,43 @@ enum AppComposition {
     /// (`installAppMenu`'s own doc). Bundling into one struct, assigned to ONE stored property,
     /// closes the "assign three of four" bug class structurally: there is no longer a fourth
     /// statement to forget.
+    /// The presentation `AppDelegate.main()` applies before the run loop (app-chrome-settings
+    /// AC-06b): the stored Dock choice — except in the unit-test host, which always launches as the
+    /// agent. The host is this app, so it would otherwise read the developer's own FocusBar
+    /// preference and give the whole suite a Dock icon, the way an unguarded store once wrote the
+    /// developer's real data (see `AppDelegate.isRunningUnitTests`).
+    static func launchPresentation(storedShowsDockIcon: Bool, isRunningUnitTests: Bool) -> AppPresentation {
+        isRunningUnitTests ? .agent : AppPresentation(showsDockIcon: storedShowsDockIcon)
+    }
+
+    /// What FocusBar does when macOS reopens it or it becomes active (app-chrome-settings AC-06,
+    /// AC-17): `ActivationResponse` decides from the event and the app's real facts, and the
+    /// settings window is shown when it says so. Returns whether it was.
+    ///
+    /// - `presentation`: what the app is actually in (`AppPresentation(activationPolicy:)`), not
+    ///   the stored choice.
+    /// - `menuBar`: its own-click mark is consumed for a became-active event only, so a reopen never
+    ///   spends the mark a following activation needs.
+    /// - `showSettings`: `nil` until the launch wiring has built the settings window — the rule's
+    ///   "launch finished" fact (SAD §11: a reopen in the first instants of a launch shows nothing).
+    @MainActor
+    @discardableResult
+    static func handleActivation(
+        _ event: ActivationEvent, presentation: AppPresentation, menuBar: MenuBarController?,
+        hasVisibleWindow: Bool, showSettings: (@MainActor () -> Void)?
+    ) -> Bool {
+        let fromMenuBarClick = event == .becameActive && (menuBar?.consumeOwnClickMark() ?? false)
+        let facts = ActivationFacts(
+            presentation: presentation,
+            hasVisibleWindow: hasVisibleWindow,
+            launchFinished: showSettings != nil,
+            activationFromMenuBarClick: fromMenuBarClick
+        )
+        guard ActivationResponse.showsSettingsWindow(for: event, facts), let showSettings else { return false }
+        showSettings()
+        return true
+    }
+
     struct LaunchTail {
         let lifecycleObserver: AppLifecycleObserver
         let settingsController: SettingsController
@@ -966,11 +1014,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// the actual returned value here removes the dependency on that implicit chain entirely.
     private var notificationAndSound: AppComposition.NotificationAndSound?
 
+    /// The Dock choice is read and applied here, before the run loop and before the store opens,
+    /// so a launch at login with the icon on shows the icon and nothing else: applying a policy
+    /// does not activate the app or open a window (app-chrome-settings AC-06b, ADR-0001/0006).
     static func main() {
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
-        app.setActivationPolicy(AppConfiguration.activationPolicy)
+        let presentation = AppComposition.launchPresentation(
+            storedShowsDockIcon: UserDefaultsAppChromePreferences(defaults: .standard).showsDockIcon,
+            isRunningUnitTests: isRunningUnitTests
+        )
+        ApplicationPresentation(application: app).apply(presentation)
         app.run()
     }
 
@@ -996,7 +1051,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // One clock for the engine and for the coordinator's unsaved-completion stamp.
         let clock = SystemClock()
-        let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock)
+        // The stored format, read before the store opens; the test host draws today's look rather
+        // than the developer's own choice (see `AppComposition.launchPresentation`).
+        let titleFormat = Self.isRunningUnitTests
+            ? .default
+            : UserDefaultsAppChromePreferences(defaults: .standard).menuBarTitleFormat
+        let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock, titleFormat: titleFormat)
         self.controller = controller
         self.menuBar = menuBar
 
@@ -1081,6 +1141,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 todayModel: AppComposition.makeTodayModel(coordinator: coordinator, clock: clock)
             )
         }
+    }
+
+    /// A Dock-icon click, or opening FocusBar again from Finder, Launchpad or Spotlight
+    /// (app-chrome-settings AC-06, AC-17). Returns `false`: FocusBar shows its own window, or
+    /// nothing before launch has finished, rather than letting AppKit reopen an untitled one.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        respondToActivation(.reopen)
+        return false
+    }
+
+    /// A switch-in with the app switcher — or any other activation, which the rule tells apart
+    /// (app-chrome-settings AC-06, ADR-0006).
+    func applicationDidBecomeActive(_ notification: Notification) {
+        respondToActivation(.becameActive)
+    }
+
+    /// `@MainActor` explicitly: the two delegate methods above inherit it from
+    /// `NSApplicationDelegate`, a private helper does not.
+    @MainActor
+    private func respondToActivation(_ event: ActivationEvent) {
+        let app = NSApplication.shared
+        var showSettings: (@MainActor () -> Void)?
+        if let settingsWindowController = launchTail?.settingsWindowController {
+            showSettings = { settingsWindowController.show() }
+        }
+        AppComposition.handleActivation(
+            event,
+            presentation: AppPresentation(activationPolicy: app.activationPolicy()),
+            menuBar: menuBar,
+            // Only windows that can be main count: the settings window can, while the status-bar
+            // and popover windows cannot, so an open popover is not a "FocusBar window" here.
+            hasVisibleWindow: app.windows.contains { $0.isVisible && $0.canBecomeMain },
+            showSettings: showSettings
+        )
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

@@ -13,6 +13,13 @@ enum AppPresentation: Equatable, Sendable {
         self = showsDockIcon ? .regular : .agent
     }
 
+    /// The presentation a running app is actually in. Read from the app rather than from the stored
+    /// choice, so an activation is judged by what the Engineer can see. Anything but regular is
+    /// the agent: FocusBar never uses `.prohibited`.
+    init(activationPolicy: NSApplication.ActivationPolicy) {
+        self = activationPolicy == .regular ? .regular : .agent
+    }
+
     var activationPolicy: NSApplication.ActivationPolicy {
         switch self {
         case .agent:   return .accessory
