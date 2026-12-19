@@ -94,6 +94,14 @@ them reads as an owner decision; any of them can be reopened:
   (AC-16).
 - Reset returns FocusBar to its first-launch state without a relaunch (AC-09).
 - Reset is unavailable for the rest of a launch in which the stored data could not be opened (AC-14).
+- Every tightening made in `clarify` (2026-12-19) — ten findings — was resolved the same way. The
+  ones that change what the Engineer sees: open at login is turned off only after the local data is
+  gone, so a failed reset leaves it alone (AC-13); icon only also says what it hides (AC-07);
+  switching to FocusBar with the app switcher when no window is open brings the settings window
+  forward (AC-06); starting FocusBar never opens a window or takes focus, whatever the Dock setting
+  (AC-06b); the reset confirmation shows each count even when zero, and a reset leaves the timer idle
+  (AC-09); an open settings window shows the first-launch values the moment a reset finishes (AC-15);
+  a reset never moves the menu-bar item (CONTEXT, "Local data").
 
 ## 2. Goals
 
@@ -187,7 +195,8 @@ macOS did not accept the change, and no other setting changes
 
 **Given** an Engineer who changed FocusBar's login setting in System Settings while FocusBar was
 running
-**When** the Engineer opens the settings window, or brings an open one forward
+**When** the Engineer opens the settings window, brings an open one forward, or returns to FocusBar
+from another app while the window is open
 **Then** the setting shows the state macOS now reports, never the state FocusBar showed before; any
 report other than on or approval needed is shown as off
 
@@ -203,8 +212,17 @@ switcher the same way, with the settings window still open and in front
 ### AC-06 (US-02, US-05) — happy path
 
 **Given** an Engineer with the Dock icon on
-**When** the Engineer clicks FocusBar's Dock icon
+**When** the Engineer clicks FocusBar's Dock icon, or switches to FocusBar with the app switcher
+while no FocusBar window is open
 **Then** the settings window opens, or comes to the front if it is already open
+
+### AC-06b (US-02, US-01) — happy path
+
+**Given** an Engineer with the Dock icon on, whether or not open at login is on
+**When** FocusBar starts — at login or when the Engineer opens it while it is not running
+**Then** FocusBar's Dock icon appears, no window opens and FocusBar does not take the Engineer's
+focus away from the app they are using, exactly as starting with the Dock icon off shows nothing
+but the menu-bar item
 
 ### AC-07 (US-03) — happy path
 
@@ -213,7 +231,7 @@ switcher the same way, with the settings window still open and in front
 **Then** the menu-bar item shows the chosen format within one second — icon and time as today,
 time only without the state symbol, icon only without the time — the timer itself is unaffected,
 and the choice is still in effect after FocusBar is quit and opened again; where the Engineer
-chooses, time only is described as hiding which phase is running
+chooses, time only is described as hiding which phase is running and icon only as hiding the time
 
 ### AC-08 (US-03) — domain invariant
 
@@ -229,11 +247,14 @@ paused) together with its time, identically whichever format is chosen
 **Given** an Engineer with no session in progress and stored history, notes and changed settings
 **When** the Engineer chooses "Reset local data…" in the settings window
 **Then** FocusBar asks for confirmation, naming what will be removed — the number of recorded
-sessions and notes, recent task names and every setting — stating that it cannot be undone, with
+sessions, of notes and of recent task names, each shown even when it is zero, and every setting —
+stating that it cannot be undone, with
 cancelling as the default choice so that pressing Return alone does not confirm; and when the
 Engineer confirms, all local data is removed and, without being quit and opened again, FocusBar is
 in its first-launch state: the default preset's rhythm, every preference at its default, an empty
-Today view, no recent task names, open at login off, no Dock icon, and the default menu-bar format
+Today view, no recent task names, the timer idle, open at login off, no Dock icon, and the default
+menu-bar format; the action is offered even when nothing has been recorded, since settings may
+still have been changed
 
 ### AC-10 (US-04) — happy path
 
@@ -255,13 +276,17 @@ position in the cycle towards the long break
 **Given** an Engineer looking at the reset confirmation
 **When** a session starts before the Engineer confirms — by automatic start, a notification action
 or any other control
-**Then** confirming refuses the reset with the same explanation as AC-11, and nothing is removed
+**Then** if a session is in progress at the moment the Engineer confirms, the reset is refused with
+the same explanation as AC-11 and nothing is removed; a session that started and was recorded while
+the confirmation was open is removed with everything else if nothing is in progress at that moment;
+and from the moment the Engineer confirms until the reset has finished, no session can start
 
 ### AC-13 (US-04) — error
 
 **Given** an Engineer who confirms a reset
 **When** FocusBar cannot remove all of the stored data
-**Then** nothing is removed — every session, note and setting is as it was — and the Engineer is
+**Then** nothing is removed — every session, note and setting is as it was, and open at login is
+left as it was too, since it is turned off only once the local data is gone — and the Engineer is
 told in plain language that the reset did not happen and that their data is unchanged
 
 ### AC-14 (US-04) — cross-context
@@ -277,7 +302,9 @@ may let it; it never reports a reset of data it could not reach
 
 **Given** an Engineer who has edited rhythm values in the settings window and not yet closed it
 **When** the Engineer resets local data and then closes the settings window
-**Then** the edits made before the reset are discarded and the rhythm remains the default preset's
+**Then** the open window shows the first-launch values as soon as the reset finishes, the edits
+made before the reset are discarded and the rhythm remains the default preset's; edits made in the
+same window after the reset are kept on closing it, as any edit is
 
 ### AC-16 (US-04, US-01) — cross-context
 
@@ -304,7 +331,7 @@ session carries on undisturbed
 | Dock icon visible in the Dock (AC-05) | ≤ 1 s from the choice | manual check in the running app — the test host cannot show the Dock; exempt from the footnote below and reported as unmeasured until run |
 | Open-at-login state shown vs the system's report (AC-02–AC-04) | 0 mismatches over every state the system can report, on every showing of the window | test with a substitute for the system's login service |
 | Reset duration (AC-09) | ≤ 2 s p95 on an on-disk store of 10 000 sessions, 10 000 notes and 500 recent task names | in-process benchmark, one warm-up iteration then p95 over at least 20 iterations, on the CI runner |
-| Reset completeness (AC-09) | 0 records of any stored kind, and 0 FocusBar preferences, left after a reset; the check enumerates every stored kind of the current schema, so a kind added later fails it until reset covers it | test against an on-disk store holding at least one record of every kind |
+| Reset completeness (AC-09) | 0 records of any stored kind, and 0 of the preferences FocusBar itself defines (CONTEXT, "Local data"), left after a reset, while what macOS remembers for the app on its own is untouched; the check enumerates every stored kind of the current schema, so a kind added later fails it until reset covers it | test against an on-disk store holding at least one record of every kind |
 | Reset atomicity (AC-13) | 0 records removed and 0 preferences changed — inside or outside the store — when the removal fails partway | test with a store that fails the write, checking the store and every preference outside it |
 | Accessibility parity (AC-08) | identical announced label and value across the three formats for every timer state | unit test over the state × format matrix |
 | Work added to opening the popover | 0 additional reads of stored data and 0 system login-service queries | test with counting doubles around the popover-open path |
