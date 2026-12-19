@@ -1,0 +1,1 @@
+Napisanie AUTORSKIE; Two debts carried in the part reports, cleared: opening the popover asks the store once about every session's note instead of once per session (92 to 23 ms at 1000 sessions), and a task name that failed to save is tried again on the next popover open, taking its banner down once it saves.

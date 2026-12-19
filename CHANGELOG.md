@@ -30,6 +30,8 @@ before its fix.
   saved" banner goes away once the name saves
   (`docs/features/session-flow/_fixes/2026-12-19-task-name-never-retried.md`).
 
+Technical report and patch for these two: `reports/part14/`.
+
 ## [v0.5.0] — 2026-12-18 — "Today view & worklog"
 
 The Month 5 roadmap milestone. Spec at `docs/features/today-worklog/`, full changelog at

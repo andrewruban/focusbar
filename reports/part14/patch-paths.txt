@@ -1,0 +1,8 @@
+App/FocusBar/FocusBarApp.swift
+App/FocusBar/Popover/NotePromptModel.swift
+App/FocusBar/Session/SessionPersistenceCoordinator.swift
+App/FocusBarTests/NotePromptModelTests.swift
+App/FocusBarTests/TaskNameRetryTests.swift
+Packages/FocusData/Sources/FocusData/SessionEnrichmentStore.swift
+Packages/FocusData/Sources/FocusData/SessionEnrichmentStoring.swift
+Packages/FocusData/Tests/FocusDataTests/SessionEnrichmentStoreTests.swift
