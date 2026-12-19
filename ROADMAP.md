@@ -189,6 +189,11 @@ Legend for per-month blocks: **Core** = `FocusCore` engine; **App** = SwiftUI/Ap
   one new stored preference (schema v4) for overtime-as-focus. **Breaks are not part of the v0.5.0
   worklog** — the store keeps no break records; the "breaks" figure listed under Features below was
   cut in the spec. See `docs/features/today-worklog/`.
+- **Patch release `v0.5.1`** (2026-12-19): four debts carried in the part reports, cleared — a note
+  being saved at quit is waited for; the store open at launch is bounded at 10 s; the note prompt
+  reads note status in one call per popover open; a failed task name is retried — and the app's
+  version string corrected. No feature, no schema change; not seen in the running app, no
+  independent review. Reports `reports/part13/` and `reports/part14/`; `CHANGELOG.md` `[v0.5.1]`.
 - **Goal:** turn sessions into a lightweight worklog.
 - **Features:** `StatsService` today aggregation (focus time, sessions, pomodoros, breaks, overtime); Today view; "Copy today as Markdown" (stable, human-readable).
 - **App:** Today popover tab, copy button.

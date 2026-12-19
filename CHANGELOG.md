@@ -5,6 +5,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ## [Unreleased]
 
+## [v0.5.1] — 2026-12-19 — "Carried debts"
+
+A patch release on top of `v0.5.0`: four debts the part reports had carried for several parts,
+cleared, and the app's version string corrected. No new feature, no schema change. **None of the
+four code fixes was seen in the running app, and none had an independent review**; each is pinned
+by a test that failed before its fix. Merged via PRs #12 and #14 (reports via #13 and #15); tagged
+on the merge commit of the release PR.
+
 Three debts carried in every recent part report's §11, cleared. Neither code fix was seen in the
 running app; each is pinned by a test that failed before it.
 
@@ -14,7 +22,8 @@ running app; each is pinned by a test that failed before it.
   without history for that launch and says the history could not be opened
   (`docs/features/settings-presets/_fixes/2026-12-19-store-open-unbounded.md`). The 2000 ms
   upgrade budget is still checked by the benchmark only.
-- **The app reports its version as 0.5.0**, not 0.1.0.
+- **The app reports its version** — 0.5.0 when this was merged, not 0.1.0; raised to 0.5.1 with
+  this release's tag.
 
 Technical report and patch: `reports/part13/`.
 
