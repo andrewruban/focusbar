@@ -67,6 +67,10 @@ completeness row structural rather than a list someone must remember to extend.
   atomicity test (SAD §10) decides it, and if it writes at once the adapter fetches and deletes the
   rows of each kind in the context instead. The speed on 20 000 rows is measured by the §6
   benchmark either way.
+- *Outcome (T1, 2026-12-19):* the atomicity test decided it — with the per-type batch delete, a
+  removal whose save never ran had already emptied every kind on disk, so the batch delete writes
+  at once on this platform. `LocalDataStore` fetches and deletes per row and saves once; the §6
+  benchmark measured p95 615 ms on a developer machine (the CI runner's figure closes the row).
 
 ## Links
 
