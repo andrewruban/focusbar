@@ -19,12 +19,26 @@ actor ScriptedLocalDataResetter: LocalDataResetting {
     private(set) var removalCalls = 0
     private(set) var countCalls = 0
     private var failsRemoval = false
+    private var removalGateArmed = false
+    private var heldRemoval: CheckedContinuation<Void, Never>?
+
+    /// Whether a removal is parked at the gate right now.
+    var isRemovalHeld: Bool { heldRemoval != nil }
 
     init(container: ModelContainer) {
         real = LocalDataStore(container: container)
     }
 
     func setFailsRemoval(_ fails: Bool) { failsRemoval = fails }
+
+    /// Parks the next removal before it does anything, until `releaseRemoval()` — so a test can act
+    /// while a reset is between its confirmation and its outcome.
+    func armRemovalGate() { removalGateArmed = true }
+
+    func releaseRemoval() {
+        heldRemoval?.resume()
+        heldRemoval = nil
+    }
 
     func localDataCounts() async throws -> LocalDataCounts {
         countCalls += 1
@@ -33,6 +47,10 @@ actor ScriptedLocalDataResetter: LocalDataResetting {
 
     func removeAllLocalData() async throws {
         removalCalls += 1
+        if removalGateArmed {
+            removalGateArmed = false
+            await withCheckedContinuation { heldRemoval = $0 }
+        }
         if failsRemoval { throw LocalDataRemovalFailure() }
         try await real.removeAllLocalData()
     }
