@@ -131,12 +131,12 @@ stored. Three of these four touch state owned by macOS rather than by FocusBar, 
 C4Context
     title app-chrome-settings — System Context
 
-    Person(engineer, "Engineer", "Chooses how FocusBar presents itself; resets its local data")
+    Person(engineer, "Engineer", "Chooses how FocusBar presents itself - resets its local data")
 
     System(focusbar, "FocusBar", "macOS menu-bar focus timer — this feature adds the App settings and Reset local data")
-    System_Ext(loginitems, "macOS login-item service", "Opens FocusBar at login; reports registration and approval state")
-    System_Ext(dock, "macOS Dock and app switcher", "Shows FocusBar when its presentation is regular; delivers reopen")
-    System_Ext(menubar, "macOS menu bar", "Draws the status item; may hide it")
+    System_Ext(loginitems, "macOS login-item service", "Opens FocusBar at login - reports registration and approval state")
+    System_Ext(dock, "macOS Dock and app switcher", "Shows FocusBar when its presentation is regular - delivers reopen")
+    System_Ext(menubar, "macOS menu bar", "Draws the status item - may hide it")
     System_Ext(ax, "Assistive technology", "Announces the status item")
     System_Ext(settings, "System Settings", "Where the login item is approved or removed")
 
@@ -268,8 +268,8 @@ C4Container
     Container_Boundary(app, "FocusBar") {
         Container(ui, "Settings window and menu-bar item", "SwiftUI + AppKit", "App section, reset confirmation, title in the chosen format")
         Container(chrome, "App-chrome layer", "Swift, main actor", "Preferences, login-item and presentation adapters, the reset sequence")
-        Container(core, "Session layer", "Swift, main actor", "SessionController with the start latch; SessionPersistenceCoordinator")
-        ContainerDb(store, "Session store", "SwiftData", "Seven stored kinds; LocalDataStore removes all in one save")
+        Container(core, "Session layer", "Swift, main actor", "SessionController with the start latch - SessionPersistenceCoordinator")
+        ContainerDb(store, "Session store", "SwiftData", "Seven stored kinds - LocalDataStore removes all in one save")
         ContainerDb(prefs, "Preferences domain", "UserDefaults", "Dock icon, title format, note-prompt boundary")
     }
 
@@ -364,7 +364,258 @@ sequenceDiagram
     Model-->>UI: on
 ```
 
-The `sequences` stage adds a flow for every remaining acceptance criterion.
+### Flows added by `sequences`
+
+The two seed flows above stand as written. The flows below use the generic runtime vocabulary and
+cover the remaining acceptance criteria. How the generic participants map onto §5:
+
+| Participant | §5 building blocks |
+|---|---|
+| `user` | the Engineer |
+| `ui` | the settings window's App section and its alerts; the menu-bar item in the format flow |
+| `service` | `AppChromeSettingsModel`, `LocalDataReset`, `SessionController` and `SessionPersistenceCoordinator` — everything on the main actor between the view and the stores |
+| `data-store` | `LocalDataStore` and the store behind it, and the preferences domain |
+| `external-system` | the macOS login-item service, the Dock and app switcher, assistive technology |
+
+All flows are synchronous in the sense of this stage: nothing is queued or delivered later, and the
+one external call that can be refused (the login-item service) is answered at once and never
+retried by FocusBar. No flow needs an idempotency key, a retry or a dead-letter branch.
+
+### Open at login is turned on or off
+
+Covers AC-01 and AC-03. Seed flow 2 covers the approval-needed state (AC-02) and a change made in
+System Settings (AC-04).
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as user
+    participant UI as ui
+    participant S as service
+    participant X as external-system
+
+    Note over U,X: Precondition: the settings window is showing the state macOS reported on this showing
+    U->>UI: turns open at login on, or off
+    UI->>S: change open at login
+    S->>X: register, or unregister, FocusBar's main app
+    alt macOS accepts the change
+        X-->>S: done
+        S->>X: read the state
+        X-->>S: on, approval needed or off
+        S-->>UI: the state macOS reports
+        UI-->>U: the setting shows that state - approval needed carries its explanation and action
+    else macOS refuses the change
+        X-->>S: refused
+        S->>X: read the state
+        X-->>S: the state macOS still holds
+        S-->>UI: that state, with the refusal
+        UI-->>U: the setting shows macOS's state and says macOS did not accept the change - nothing else changed
+    end
+    Note over U,X: Postcondition: nothing about open at login is stored by FocusBar - a relaunch reads macOS again
+```
+
+### A reset is refused or cancelled before anything is removed
+
+Covers AC-10, AC-11 and AC-14, and the design's refusal while the launch restore is unfinished
+(ADR-0003).
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as user
+    participant UI as ui
+    participant S as service
+    participant D as data-store
+
+    U->>UI: chooses Reset local data
+    UI->>S: reset requested
+    alt a focus, overtime, break or paused segment is running
+        S-->>UI: refused, session in progress
+        UI-->>U: local data cannot be reset while a session is in progress - stop the session first
+    else the stored data could not be opened this launch
+        S-->>UI: refused, stored data not reachable
+        UI-->>U: FocusBar cannot reach its stored data in this launch, so it cannot remove it - quitting and opening FocusBar again may let it
+    else the launch restore has not finished
+        S-->>UI: refused, still opening the stored data
+        UI-->>U: FocusBar is still opening its stored data - try again in a moment
+    else idle or resting between segments
+        S->>D: count sessions, notes and recent task names
+        D-->>S: three counts
+        S-->>UI: confirmation with the counts
+        UI-->>U: what will be removed, each count shown even at zero, cannot be undone - cancel is the default
+        U->>UI: cancels, presses Return, or closes the confirmation
+        UI->>S: not confirmed
+        Note over S,D: nothing is removed and no setting changes
+    end
+```
+
+### A session starts while the confirmation is open
+
+Covers AC-12. The confirmed-and-idle path continues as seed flow 1.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as user
+    participant UI as ui
+    participant S as service
+    participant D as data-store
+
+    Note over U,D: Precondition: the confirmation is open - the Engineer was resting between segments
+    S->>S: a focus starts - automatic start, a notification action or the popover
+    opt the focus completes and is recorded before the Engineer confirms
+        S->>D: record the completed session
+        Note over S,D: the session is now resting or idle again
+    end
+    U->>UI: confirms
+    UI->>S: confirmed
+    S->>S: is a session in progress at this moment?
+    alt yes
+        S-->>UI: refused, session in progress
+        UI-->>U: the same explanation as before the confirmation - nothing is removed
+    else no
+        S->>S: hold the start latch - every command that starts a segment is refused until the reset ends
+        Note over S,D: continues as seed flow 1 - the session recorded meanwhile is removed with everything else
+    end
+```
+
+### The settings window is open with unsaved rhythm edits when the reset happens
+
+Covers AC-15.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as user
+    participant UI as ui
+    participant S as service
+    participant D as data-store
+
+    Note over U,D: Precondition: the Engineer typed rhythm values in the open settings window and has not closed it
+    U->>UI: resets local data and confirms
+    UI->>S: confirmed
+    S->>D: remove all local data, as in seed flow 1
+    D-->>S: removed
+    S->>S: re-seed - the staged rhythm and the field text become the default preset's
+    S-->>UI: first-launch values
+    UI-->>U: the window shows the default preset's rhythm at once
+    opt the Engineer edits again in the same window
+        U->>UI: types a new value
+    end
+    U->>UI: closes the window
+    UI->>S: commit what is staged
+    S->>D: save the rhythm - the default, or the edit made after the reset
+    Note over U,D: Postcondition: no value typed before the reset is ever saved
+```
+
+### The Dock icon is shown, used and started with
+
+Covers AC-05, AC-06, AC-06b and AC-17.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as user
+    participant UI as ui
+    participant S as service
+    participant D as data-store
+    participant X as external-system
+
+    alt the Engineer changes the setting
+        U->>UI: turns the Dock icon on, or off
+        UI->>S: change the Dock icon
+        S->>D: remember the choice
+        S->>X: switch the presentation
+        X-->>U: FocusBar appears in, or leaves, the Dock and the app switcher
+        S->>UI: keep the settings window in front
+        Note over S,X: a running session carries on - nothing in the timer is touched
+    else the Engineer clicks the Dock icon, or opens FocusBar again from Finder, Launchpad or Spotlight
+        X->>S: reopen
+        S->>UI: show the settings window
+        UI-->>U: the settings window opens, or comes to the front
+    else the Engineer switches to FocusBar with the app switcher
+        X->>S: FocusBar became active
+        alt no FocusBar window is visible, launch has finished, and the activation did not come from a click on the menu-bar item
+            S->>UI: show the settings window
+            UI-->>U: the settings window opens
+        else otherwise
+            Note over S,UI: nothing opens - a click on the menu-bar item shows the popover as usual
+        end
+    else FocusBar starts, at login or opened while not running
+        S->>D: read the Dock choice before the run loop
+        S->>X: apply the presentation without activating
+        X-->>U: a Dock icon if the choice is on - no window opens, focus stays where it was
+    end
+```
+
+### The menu-bar format is chosen
+
+Covers AC-07 and AC-08.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as user
+    participant UI as ui
+    participant S as service
+    participant D as data-store
+    participant X as external-system
+
+    U->>UI: chooses icon and time, time only, or icon only
+    UI-->>U: time only is described as hiding which phase is running - icon only as hiding the time
+    UI->>S: change the format
+    S->>D: remember the format
+    S->>UI: redraw the menu-bar item in the new format
+    UI-->>U: within one second - the item in the chosen format, in whatever state the timer is
+    alt the timer is in overtime
+        UI-->>U: a signed time, or the overtime symbol in icon only - never colour alone
+    end
+    X->>UI: reads the item for assistive technology
+    UI-->>X: a fixed label, and a value naming the phase and the time, the same in every format
+    Note over U,X: Postcondition: the timer is untouched - the format holds after a relaunch
+```
+
+### Coverage
+
+| User story | Flows |
+|---|---|
+| US-01 | open at login turned on or off · seed flow 2 |
+| US-02 | the Dock icon is shown, used and started with |
+| US-03 | the menu-bar format is chosen |
+| US-04 | seed flow 1 · refused or cancelled · a session starts meanwhile · unsaved rhythm edits |
+| US-05 | the Dock icon flow, the reopen and switch-in branches |
+
+| AC | Shown by |
+|---|---|
+| AC-01 | open at login, the accepted branch |
+| AC-02 | seed flow 2 |
+| AC-03 | open at login, the refused branch |
+| AC-04 | seed flow 2 (the window is shown again and reads macOS) |
+| AC-05 | the Dock icon flow, the change branch |
+| AC-06 | the Dock icon flow, the reopen and switch-in branches |
+| AC-06b | the Dock icon flow, the start branch |
+| AC-07 | the format flow |
+| AC-08 | the format flow, the overtime `alt` and the assistive-technology steps |
+| AC-09 | seed flow 1, the success branch (counts and confirmation in its opening steps) |
+| AC-10 | refused or cancelled, the last branch |
+| AC-11 | refused or cancelled, the first branch; a session starts meanwhile, the refusal branch |
+| AC-12 | a session starts meanwhile |
+| AC-13 | seed flow 1, the failure branch |
+| AC-14 | refused or cancelled, the second branch |
+| AC-15 | unsaved rhythm edits |
+| AC-16 | seed flow 1, the macOS-refuses branch |
+| AC-17 | the Dock icon flow, the reopen branch |
+
+**Flagged for later stages — nothing here is decided by this section.**
+
+- For `data-model`: the only new reads are three counts; the only new write is a deletion of every
+  stored kind. No entity, column or index is added; the two new preferences are outside the store
+  (ADR-0001). A `data-model` pass would document the touched kinds and stage no migration.
+- For `api`: no endpoint or event exists in this app; the new ports (`LocalDataResetting`,
+  `LoginItemControlling`, `PresentationApplying`, `AppChromePreferenceStoring`) are in-process
+  Swift protocols, listed in §5.
+- The refusal while the launch restore is unfinished has no acceptance criterion of its own; its
+  text is the design's (ADR-0003). No participant was added beyond §5.
 
 ## 7. Deployment view
 
