@@ -31,6 +31,20 @@ struct SessionEnrichmentStoreTests {
         #expect(rows.first?.noteText == "shipped the thing", "the exact text attached must be what is stored, not merely SOME text")
     }
 
+    @Test("the batched read returns exactly the asked-for sessions that have a note row, a skip included")
+    func batchedResolutionMatchesTheSingleRead() async throws {
+        let store = SessionEnrichmentStore(container: try makeTestStoreContainer())
+        let noted = UUID(), skipped = UUID(), open = UUID(), notAsked = UUID()
+        try await store.attachNote("done", to: noted)
+        try await store.attachNote(nil as String?, to: skipped)
+        try await store.attachNote("not in the question", to: notAsked)
+
+        let resolved = try await store.resolvedSessionIDs(among: [noted, skipped, open])
+
+        #expect(resolved == [noted, skipped])
+        #expect(try await store.resolvedSessionIDs(among: []) == [])
+    }
+
     @Test("attaching nil (skip) still marks the session resolved")
     func attachNilNoteStillResolves() async throws {
         let store = SessionEnrichmentStore(container: try makeTestStoreContainer())

@@ -277,6 +277,9 @@ enum AppComposition {
             popoverSides.resetToTimer()
             guard let coordinator else { return }
             Task { @MainActor in
+                // Before the notices are re-read, so a task name that saves now does not leave its
+                // banner on screen (fix record 2026-12-19-task-name-never-retried).
+                await coordinator.retryUnsavedTaskNames()
                 await coordinator.refreshPendingNotice()
                 // Flow G (AC-12): "the next time the Engineer opens the popover" — the same
                 // pre-open refresh hook `pendingNotice` already uses.

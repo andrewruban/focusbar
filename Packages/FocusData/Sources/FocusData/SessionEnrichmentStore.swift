@@ -34,6 +34,14 @@ public actor SessionEnrichmentStore: SessionEnrichmentStoring {
         return try fetchNoteRow(for: sessionID, in: context) != nil
     }
 
+    /// One fetch of the note rows for `sessionIDs`, whatever their number.
+    public func resolvedSessionIDs(among sessionIDs: [UUID]) async throws -> Set<UUID> {
+        guard !sessionIDs.isEmpty else { return [] }
+        let context = ModelContext(container)
+        let descriptor = FetchDescriptor<StoredSessionNote>(predicate: #Predicate { sessionIDs.contains($0.id) })
+        return Set(try context.fetch(descriptor).map(\.id))
+    }
+
     // MARK: Recent-task history
 
     public func recentTaskNames() async throws -> [String] {

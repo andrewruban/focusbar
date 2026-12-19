@@ -362,12 +362,16 @@ per-segment properties, and the rhythm change is still stated as applying only f
 - [ ] Which two built-in macOS System Sounds to use for focus-end vs. break-end (R16's "calm... sounds
   matching the state"). Default now: `Glass` for focus-end, `Pop` for break-end. — owner: PM, due:
   before `sdd:design`.
-- [ ] `NotePromptModel.refresh()` does a full-history fetch plus one `SessionEnrichmentStore` actor
+- [x] ~~`NotePromptModel.refresh()` does a full-history fetch plus one `SessionEnrichmentStore` actor
   round-trip per session, unbounded, on every popover open — not an AC violation today, but grows
   without bound as usage accumulates (review round 2, R2-F16). Default fix: a bulk
   "first N unresolved session ids" query on `SessionEnrichmentStoring`, or bound the scan to the
   most recent ~50 sessions. — owner: Andrii R, due: before this feature's next touch to
-  `NotePromptModel` or `SessionEnrichmentStoring`.
+  `NotePromptModel` or `SessionEnrichmentStoring`.~~ **Round-trips resolved 2026-12-19**
+  (`_fixes/2026-12-19-note-prompt-refresh-unbounded.md`): one batched read,
+  `SessionEnrichmentStoring.resolvedSessionIDs(among:)`, instead of one per session — 92 → 23 ms
+  per open at 1000 sessions on the development machine. **Still open:** the full-history fetch,
+  so the cost still grows with the history, more slowly.
 - [ ] The focus picker's rendered start buttons are pressed by no test — whether each invokes its
   model action, with its own duration, is unobserved (review round 9, R9-F9 — **accepted debt**,
   decided by Andrii R in the round-9 review, 2026-09-25, `_review/review-2026-09-25-round9.md`;

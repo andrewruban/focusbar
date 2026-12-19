@@ -796,13 +796,14 @@ final class SessionPersistenceCoordinator {
     /// once this is empty (S2-F6). `@ObservationIgnored` — no view reads it; see `lastCase`'s doc
     /// above for the rule.
     ///
-    /// A kind can stay in here with no way to retry it (review round 4, R4-F12; the example
-    /// corrected round 5, R5-F15). The stuck producer is **`.taskNameRecord`**: it is written
-    /// automatically from `attach(to:)`'s closure when a manually-titled focus completes, and
-    /// nothing ever retries it for that session — so one transient failure pins the shared
-    /// `.enrichmentWriteFailure` banner and `consecutiveEnrichmentWriteFailures` until `dismissNotice`
-    /// or a relaunch, even after later mute/history writes succeed. That is the INTENDED reading of
-    /// S2-F6 — something really is still unsaved, so the warning should still stand.
+    /// Every kind can be retried. `.taskNameRecord` is the one the Engineer cannot retry by hand:
+    /// it is written automatically when a manually-titled focus completes. Until 2026-12-19 nothing
+    /// retried it either, so one transient failure pinned the shared `.enrichmentWriteFailure`
+    /// banner and `consecutiveEnrichmentWriteFailures` until `dismissNotice` or a relaunch, and the
+    /// name never reached the recent-task list (review round 4, R4-F12; round 5, R5-F15). A failed
+    /// name is now kept in `unsavedTaskNames` and tried again on the next popover open
+    /// (`retryUnsavedTaskNames`). While it keeps failing the warning stands — S2-F6's reading,
+    /// since something really is still unsaved.
     ///
     /// Round 4's version of this doc named `.note` as the stuck example. That is no longer true, and
     /// was made untrue by R4-F2 in the same round: a `.note` failure against a DURABLE store returns
@@ -811,6 +812,35 @@ final class SessionPersistenceCoordinator {
     /// kind is stuck regardless, and the degraded-store banner is the honest signal.
     @ObservationIgnored
     private var failingEnrichmentWriteKinds: Set<EnrichmentWriteKind> = []
+
+    /// Task names whose automatic record failed against a durable store, oldest first, waiting for
+    /// `retryUnsavedTaskNames`. Not kept across a relaunch: the session's own record does not
+    /// depend on it, and a name is only a suggestion for the picker. Not kept for a non-durable
+    /// store either: every retry would fail for the rest of the launch, and the degraded-store
+    /// banner already says so. `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above
+    /// for the rule.
+    @ObservationIgnored
+    private var unsavedTaskNames: [String] = []
+
+    /// The automatic task-name record of a completed, manually-titled focus (AC-04), counted like
+    /// every enrichment write and, if the store rejects it, kept for `retryUnsavedTaskNames`.
+    private func recordTaskName(_ name: String) async {
+        let outcome = await performEnrichmentWrite(.taskNameRecord) {
+            try await self.enrichmentStore?.recordTaskName(name)
+        }
+        if outcome == .failed { unsavedTaskNames.append(name) }
+    }
+
+    /// Tries every kept task name again, oldest first. Called on each popover open, before the
+    /// notices are re-read, so a name that saves now takes its banner down before it is shown
+    /// (fix record `docs/features/session-flow/_fixes/2026-12-19-task-name-never-retried.md`). A
+    /// retried name is stamped as used now, not when its focus completed, so it may sort above a
+    /// name that saved in between — a small reordering of suggestions, accepted.
+    func retryUnsavedTaskNames() async {
+        let names = unsavedTaskNames
+        unsavedTaskNames = []
+        for name in names { await recordTaskName(name) }
+    }
 
     /// The outcome of an enrichment write, distinguishing "the store rejected it" from "there is no
     /// durable store to write to" (review round 4, R4-F2). Both are failures for
@@ -943,7 +973,7 @@ final class SessionPersistenceCoordinator {
                 // R2-F8: routed through `performEnrichmentWrite` — the one enrichment write that
                 // used to bypass the failure counter F7 introduced for the other three.
                 if let name = manualIntentToRecord {
-                    _ = await self.performEnrichmentWrite(.taskNameRecord) { try await self.enrichmentStore?.recordTaskName(name) }
+                    await self.recordTaskName(name)
                 }
                 // R2-F3: the chained session's own stored row still has `title == nil` at this
                 // point (the engine clears it for every chain) — this is the one write that backs
@@ -1214,7 +1244,7 @@ final class SessionPersistenceCoordinator {
                 // R2-F4: only once the session write above has actually landed — mirrors the live
                 // path's own ordering (write, then the two enrichment writes).
                 if emitted != nil, let name = manualIntentToRecordAcrossReconcile {
-                    _ = await performEnrichmentWrite(.taskNameRecord) { try await self.enrichmentStore?.recordTaskName(name) }
+                    await recordTaskName(name)
                 }
             } catch {
                 if emitted != nil { noteUnsavedCompletion() }
@@ -1375,7 +1405,7 @@ final class SessionPersistenceCoordinator {
             consecutiveFailures = 0
             if let emitted {
                 if let name = manualIntentToRecordAcrossReconcile {
-                    _ = await performEnrichmentWrite(.taskNameRecord) { try await self.enrichmentStore?.recordTaskName(name) }
+                    await recordTaskName(name)
                 }
                 if let name = inheritedIntentToRecordAcrossReconcile {
                     // On the chain (round 5, R5-F5): `chainedThrowing` above has already returned,
