@@ -1,0 +1,1 @@
+Napisanie AUTORSKIE; Three debts carried in the part reports, cleared: the exit flush now waits for a note being saved, so quitting mid-save no longer loses it; the store open at launch is bounded at 10 s, after which the app carries on without history and says so instead of freezing; and the app's version reads 0.5.0 instead of 0.1.0.

@@ -1,0 +1,457 @@
+From 388b1c4ef7cb1c9870432e35f4087c9ca4ec0eb4 Mon Sep 17 00:00:00 2001
+From: Andrii R <16754503+andrewruban@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 18:37:06 +0100
+Subject: [PATCH] =?UTF-8?q?fix(app):=20three=20debts=20carried=20in=20the?=
+ =?UTF-8?q?=20part=20reports=20=E2=80=94=20note=20lost=20on=20quit,=20unbo?=
+ =?UTF-8?q?unded=20store=20open,=20app=20version?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- The exit flush waits for a note being saved. flushBeforeExit() drained only
+  the session and wake chains; enrichment writes are on neither. They are now
+  counted while in flight (countedEnrichmentWrite) and the flush waits for the
+  count to reach zero first, still bounded by terminateFlushTimeout.
+- The store open at launch is bounded. makeStoreContainer ran the open on the
+  main thread with no limit; it now runs on its own thread (resultWithin) and
+  launch waits at most storeOpenTimeout (10 s) before taking the in-memory
+  branch and AC-11's notice. 10 s, not spec §6's 2000 ms budget — the
+  author's choice, not the owner's.
+- MARKETING_VERSION 0.5.0, the latest tagged release (it read 0.1.0).
+
+Squash of 609ccca, 8016977 and 5cf719b (merged in PR #12, a0ebfb7), source
+paths only; applied on part12's source head 16308c1.
+
+SDD-Fix: 2026-12-19-note-lost-on-quit
+SDD-Fix: 2026-12-19-store-open-unbounded
+SDD-AC: AC-12
+SDD-AC: AC-11
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ App/FocusBar/FocusBarApp.swift                |  90 +++++++++++++--
+ .../SessionPersistenceCoordinator.swift       |  60 ++++++++--
+ .../SessionPersistenceCoordinatorTests.swift  |   9 +-
+ .../SessionPersistenceNoteExitTests.swift     | 103 ++++++++++++++++++
+ App/FocusBarTests/StoreOpenTimeoutTests.swift |  46 ++++++++
+ project.yml                                   |   4 +-
+ 6 files changed, 287 insertions(+), 25 deletions(-)
+ create mode 100644 App/FocusBarTests/SessionPersistenceNoteExitTests.swift
+ create mode 100644 App/FocusBarTests/StoreOpenTimeoutTests.swift
+
+diff --git a/App/FocusBar/FocusBarApp.swift b/App/FocusBar/FocusBarApp.swift
+index f0fb375..52bba33 100644
+--- a/App/FocusBar/FocusBarApp.swift
++++ b/App/FocusBar/FocusBarApp.swift
+@@ -654,11 +654,65 @@ enum AppComposition {
+     /// A `ModelContainer` plus whether it is the real on-disk one.
+     struct ResolvedStore {
+         let container: ModelContainer
+-        /// `false` when the on-disk container could not be opened and this is the in-memory
+-        /// fallback — nothing written to it survives the process.
++        /// `false` when the on-disk container could not be opened, or did not open within
++        /// `storeOpenTimeout`, and this is the in-memory fallback — nothing written to it survives
++        /// the process.
+         let isDurable: Bool
+     }
+ 
++    /// How long launch waits for the on-disk store to open before it carries on with the
++    /// in-memory fallback and AC-11's notice (fix record 2026-12-19-store-open-unbounded).
++    ///
++    /// Not spec §6's 2000 ms upgrade budget. That budget is a performance target, checked by
++    /// `RestoreLatencyTests`; this is the point past which an open is treated as hung. An open cut
++    /// off here would have finished later and been durable, and the Engineer loses this launch's
++    /// sessions to the in-memory store instead — worth it for a hang, too high a price for an open
++    /// that is merely slow on a busy disk at login. Ten seconds is the author's choice under the
++    /// owner's standing instruction, not an owner decision.
++    static let storeOpenTimeout: Duration = .seconds(10)
++
++    /// Runs `work` on a thread of its own and waits at most `timeout` for it: its result if it
++    /// finished in time, otherwise `nil`. Blocks the calling thread while it waits — the launch
++    /// sequence needs the store before it can publish the coordinator (F10 in
++    /// `applicationDidFinishLaunching`), so there is nothing else for the main thread to do.
++    ///
++    /// `work` is not stopped when the wait gives up; a `ModelContainer` open cannot be cancelled.
++    /// It runs on, and its result is dropped. If it is a migration that would have finished, it
++    /// either finishes in the background — the next launch then opens the migrated store — or is
++    /// ended with the process at quit, which is what force-quitting a launch frozen on the same
++    /// migration did before this bound existed.
++    static func resultWithin<T: Sendable>(
++        _ timeout: Duration, _ work: @escaping @Sendable () -> T?
++    ) -> T? {
++        let slot = ResultSlot<T>()
++        let finished = DispatchSemaphore(value: 0)
++        Thread.detachNewThread {
++            slot.store(work())
++            finished.signal()
++        }
++        let (seconds, attoseconds) = timeout.components
++        let deadline = DispatchTime.now()
++            + .nanoseconds(Int(seconds) * 1_000_000_000 + Int(attoseconds / 1_000_000_000))
++        guard finished.wait(timeout: deadline) == .success else { return nil }
++        return slot.value
++    }
++
++    /// Opens the on-disk store, migrating it to `SchemaV4` first if it is older; `nil` when it
++    /// cannot be opened. `url` as `makeStoreContainer`'s doc describes.
++    @Sendable
++    static func openOnDiskContainer(url: URL?) -> ModelContainer? {
++        let schema = Schema(versionedSchema: SchemaV4.self)
++        return if let url {
++            try? ModelContainer(
++                for: schema,
++                migrationPlan: SessionSchemaMigrationPlan.self,
++                configurations: ModelConfiguration(schema: schema, url: url)
++            )
++        } else {
++            try? ModelContainer(for: schema, migrationPlan: SessionSchemaMigrationPlan.self)
++        }
++    }
++
+     /// The production `ModelContainer` — resolves inside the App Sandbox container (ADR-0001),
+     /// no explicit URL needed. If store creation itself fails (a corrupt container directory,
+     /// disk full at first launch), degrade to an in-memory container so the app still launches
+@@ -670,23 +724,25 @@ enum AppComposition {
+     /// Throws only if even the in-memory container cannot be built, which the caller handles —
+     /// architecture-map §Conventions forbids `fatalError` on a recoverable path.
+     ///
++    /// An open that has not finished after `openTimeout` takes the same in-memory branch, so a hung
++    /// migration ends in AC-11's notice instead of a launch that never completes (fix record
++    /// `docs/features/settings-presets/_fixes/2026-12-19-store-open-unbounded.md`; until then this
++    /// was a bare `try? ModelContainer(…)` on the main thread). `openOnDisk` is the open itself,
++    /// replaceable so `StoreOpenTimeoutTests` can stand in an open that takes as long as it likes.
++    ///
+     /// `url` exists so tests can exercise this resolution without writing where the app would.
+     /// Production passes `nil` and keeps SwiftData's default, sandbox-relative location — the
+     /// AC-08 property that there is no explicit path is unchanged. A test that let the default
+     /// apply wrote a real session store to `~/Library/Application Support/default.store` on the
+     /// unsandboxed test host, i.e. outside any container and in a user-visible, shared-by-default
+     /// location — the exact thing AC-08 forbids (review 2026-08-05 round 2, F27).
+-    static func makeStoreContainer(url: URL? = nil) throws -> ResolvedStore {
++    static func makeStoreContainer(
++        url: URL? = nil,
++        openTimeout: Duration = storeOpenTimeout,
++        openOnDisk: @escaping @Sendable (URL?) -> ModelContainer? = openOnDiskContainer
++    ) throws -> ResolvedStore {
+         let schema = Schema(versionedSchema: SchemaV4.self)
+-        let onDisk: ModelContainer? = if let url {
+-            try? ModelContainer(
+-                for: schema,
+-                migrationPlan: SessionSchemaMigrationPlan.self,
+-                configurations: ModelConfiguration(schema: schema, url: url)
+-            )
+-        } else {
+-            try? ModelContainer(for: schema, migrationPlan: SessionSchemaMigrationPlan.self)
+-        }
++        let onDisk = resultWithin(openTimeout) { openOnDisk(url) }
+         if let onDisk {
+             return ResolvedStore(container: onDisk, isDurable: true)
+         }
+@@ -868,6 +924,16 @@ private final class ResumeOnce {
+     }
+ }
+ 
++/// Hands `resultWithin`'s result from the worker thread to the waiting one. The lock is what
++/// makes the `@unchecked Sendable` true: the waiter can give up and return while the worker is
++/// still running, so the two threads are not otherwise ordered.
++private final class ResultSlot<T: Sendable>: @unchecked Sendable {
++    private let lock = NSLock()
++    private var stored: T?
++    func store(_ value: T?) { lock.withLock { stored = value } }
++    var value: T? { lock.withLock { stored } }
++}
++
+ /// Composition root and app lifecycle owner. Holds the single `SessionController` +
+ /// `MenuBarController` for the app's lifetime; the popover hosts `PopoverView` bound to that same
+ /// controller, closing the focus → overtime → break → next loop end-to-end. session-persistence
+diff --git a/App/FocusBar/Session/SessionPersistenceCoordinator.swift b/App/FocusBar/Session/SessionPersistenceCoordinator.swift
+index 576343d..8bf4192 100644
+--- a/App/FocusBar/Session/SessionPersistenceCoordinator.swift
++++ b/App/FocusBar/Session/SessionPersistenceCoordinator.swift
+@@ -179,16 +179,52 @@ final class SessionPersistenceCoordinator {
+     /// coordinator makes. `performEnrichmentWrite`'s producers (the note, task-name, history-removal,
+     /// sound-mute and worklog-preference writes — `EnrichmentWriteKind`) and `commitSettings`' `settingsStore.saveSettings` are also
+     /// off this chain, deliberately: they target different stores with no ordering relationship to
+-    /// the session chain. `flushBeforeExit()` does not await them either, so a ⌘Q landing inside an
+-    /// in-flight `attachNote` can lose that note — narrower than it sounds, since the prompt is
+-    /// re-offered next launch when the write did not land, but it is the one place spec §7's
+-    /// zero-tolerance note-loss KPI is not structurally guaranteed. Stated here because a reader
+-    /// following this doc's own "verify by grep" instruction WILL find those writes and must not
+-    /// have to guess whether they are an oversight.
++    /// the session chain. Exit durability for them comes from elsewhere: `flushBeforeExit()` waits
++    /// for every enrichment write in flight (`drainEnrichmentWrites()`), and
++    /// `AppComposition.terminate` waits for the settings window's close commit, the one caller of
++    /// `commitSettings`. Until 2026-12-19 the first of those did not exist, and a ⌘Q landing inside
++    /// an in-flight `attachNote` could end the process before the note reached the store (fix
++    /// record `docs/features/session-flow/_fixes/2026-12-19-note-lost-on-quit.md`). Stated here
++    /// because a reader following this doc's own "verify by grep" instruction WILL find those
++    /// writes and must not have to guess whether they are an oversight.
+     /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above for the rule.
+     @ObservationIgnored
+     private var pendingWrite: Task<Void, Never>?
+ 
++    /// How many `performEnrichmentWrite` operations have started and not yet returned or thrown,
++    /// and who is waiting for that to reach zero. A count rather than a chain like `pendingWrite`:
++    /// these writes go to other tables with no order to keep among themselves or against the
++    /// session chain, so `flushBeforeExit()` only needs to know when none is left in flight.
++    /// `@ObservationIgnored` — no view reads them; see `lastCase`'s doc above for the rule.
++    @ObservationIgnored
++    private var enrichmentWritesInFlight = 0
++    @ObservationIgnored
++    private var enrichmentWritesDrained: [CheckedContinuation<Void, Never>] = []
++
++    /// Runs one enrichment write while it is counted in `enrichmentWritesInFlight`. The count
++    /// drops on a throw as well as a return (`defer`), so a failed write never leaves the exit
++    /// flush waiting for it — pinned by `failedNoteSaveDoesNotHoldTheFlush`.
++    private func countedEnrichmentWrite(_ operation: () async throws -> Void) async throws {
++        enrichmentWritesInFlight += 1
++        defer {
++            enrichmentWritesInFlight -= 1
++            if enrichmentWritesInFlight == 0 {
++                let waiting = enrichmentWritesDrained
++                enrichmentWritesDrained = []
++                for waiter in waiting { waiter.resume() }
++            }
++        }
++        try await operation()
++    }
++
++    /// Returns once no enrichment write is in flight. Loops because a write may start while this
++    /// waits; each pass waits for the count to reach zero again.
++    private func drainEnrichmentWrites() async {
++        while enrichmentWritesInFlight > 0 {
++            await withCheckedContinuation { enrichmentWritesDrained.append($0) }
++        }
++    }
++
+     /// Fired synchronously at the very top of `drainPendingOperations()`, before it reads either
+     /// chain — lets a test act at the exact instant a drain begins instead of guessing with a
+     /// sleep. `internal`, not `private`: `@testable import` needs this visibility to set it;
+@@ -821,7 +857,7 @@ final class SessionPersistenceCoordinator {
+             return .storeNotDurable
+         }
+         do {
+-            try await operation()
++            try await countedEnrichmentWrite(operation)
+             // Only the two kinds the Today view shows; a mute, a history removal or a task-name
+             // record changes nothing on it. Past the nil-store guard above, so a no-op "success"
+             // against a missing store never counts as a change.
+@@ -1374,6 +1410,13 @@ final class SessionPersistenceCoordinator {
+     /// (review round 19, F162). `sad.md` §5/§8 still assign the hook there; that mismatch is the
+     /// deferred open question in `spec.md` §8, not a description of what ships.
+     func flushBeforeExit() async {
++        // A note the Engineer has just saved is not on either chain drained below
++        // (`pendingWrite`'s "SCOPE OF THIS LIST"), so it is waited for on its own. First, and
++        // before the `controller` guard, because nothing below may return while a note is still on
++        // its way to the store: the restore guard further down returns without writing. A write
++        // that hangs is cut off by the same `terminateFlushTimeout` that bounds this whole call.
++        // Pinned by `exitFlushWaitsForAnInFlightNote` (fix record 2026-12-19-note-lost-on-quit).
++        await drainEnrichmentWrites()
+         guard let controller else { return }
+         // Drains any in-flight WAKE (its whole read+reconcile+write, F73) and any in-flight
+         // TRANSITION write (F17), looping until neither has anything new to await (F72, F80): a
+@@ -1465,7 +1508,8 @@ final class SessionPersistenceCoordinator {
+     ///
+     /// Uses `.historyUnavailable`, not `.writeFailure` (T8, AC-11 misattribution fix): the truth
+     /// of an in-memory fallback is that the on-disk history could not be opened (or a migration
+-    /// failed/overran its budget) and has NOT been discarded — not that the current session may
++    /// failed, or was still running at `AppComposition.storeOpenTimeout`) and has NOT been
++    /// discarded — not that the current session may
+     /// not be saved, which is what the pre-fix code told the Engineer.
+     func markStoreNotDurable() {
+         isStoreDurable = false
+diff --git a/App/FocusBarTests/SessionPersistenceCoordinatorTests.swift b/App/FocusBarTests/SessionPersistenceCoordinatorTests.swift
+index 8984e95..33f00f4 100644
+--- a/App/FocusBarTests/SessionPersistenceCoordinatorTests.swift
++++ b/App/FocusBarTests/SessionPersistenceCoordinatorTests.swift
+@@ -1364,10 +1364,11 @@ struct SettingsPresetsFaultInjectionTests {
+ 
+     @Test("a forced upgrade-timeout (an on-disk store the real migration plan cannot open) fires .historyUnavailable alone")
+     func forcedUpgradeTimeout() async throws {
+-        // No literal timeout primitive exists (T8's scope was the notice correction, not a new
+-        // timeout mechanism) — a migration that "cannot complete" and a container that "cannot
+-        // open" share the exact same fallback path in production (`makeStoreContainer`'s `try?`),
+-        // so a garbage on-disk file exercises the identical failure this fault class describes.
++        // A migration that "cannot complete" and a container that "cannot open" share the exact
++        // same fallback path in production (`makeStoreContainer`'s in-memory branch), so a garbage
++        // on-disk file exercises the failure this fault class describes. The other way into that
++        // branch — an open still running at `storeOpenTimeout`, which had no bound at all when this
++        // test was written — is `StoreOpenTimeoutTests`.
+         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+             .appendingPathComponent("focusbar-corrupt-\(UUID().uuidString)", isDirectory: true)
+         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+diff --git a/App/FocusBarTests/SessionPersistenceNoteExitTests.swift b/App/FocusBarTests/SessionPersistenceNoteExitTests.swift
+new file mode 100644
+index 0000000..9aac05c
+--- /dev/null
++++ b/App/FocusBarTests/SessionPersistenceNoteExitTests.swift
+@@ -0,0 +1,103 @@
++import Testing
++import Foundation
++import FocusCore
++import FocusData
++@testable import FocusBar
++
++/// Holds every `attachNote` until `release()` — so a test can quit while a note is being saved.
++/// Records a note only once released, the way a real store has it only once the write returns.
++actor HeldNoteEnrichmentStoring: SessionEnrichmentStoring {
++    private(set) var landedNotes: [(UUID, String?)] = []
++    private var began: CheckedContinuation<Void, Never>?
++    private var hasBegun = false
++    private var held: CheckedContinuation<Void, Never>?
++
++    func attachNote(_ text: String?, to sessionID: UUID) async throws {
++        hasBegun = true
++        began?.resume()
++        began = nil
++        await withCheckedContinuation { held = $0 }
++        landedNotes.append((sessionID, text))
++    }
++
++    /// Returns once an `attachNote` is in flight.
++    func waitUntilAttachBegins() async {
++        if hasBegun { return }
++        await withCheckedContinuation { began = $0 }
++    }
++
++    func release() {
++        held?.resume()
++        held = nil
++    }
++
++    func noteResolutionStatus(for sessionID: UUID) async throws -> Bool { false }
++    func recentTaskNames() async throws -> [String] { [] }
++    func recordTaskName(_ name: String) async throws {}
++    func removeTaskName(_ name: String) async throws {}
++    func loadSoundMuted() async throws -> Bool { false }
++    func saveSoundMuted(_ muted: Bool) async throws {}
++}
++
++private struct NoteWriteFailed: Error {}
++
++/// Fails every `attachNote` — a failed save must not keep the exit flush waiting.
++actor FailingNoteEnrichmentStoring: SessionEnrichmentStoring {
++    func attachNote(_ text: String?, to sessionID: UUID) async throws { throw NoteWriteFailed() }
++    func noteResolutionStatus(for sessionID: UUID) async throws -> Bool { false }
++    func recentTaskNames() async throws -> [String] { [] }
++    func recordTaskName(_ name: String) async throws {}
++    func removeTaskName(_ name: String) async throws {}
++    func loadSoundMuted() async throws -> Bool { false }
++    func saveSoundMuted(_ muted: Bool) async throws {}
++}
++
++/// ⌘Q while a note is being saved (session-flow AC-12, spec §7's zero note-loss KPI; fix record
++/// `docs/features/session-flow/_fixes/2026-12-19-note-lost-on-quit.md`). The note write is not on
++/// the session write chain, and the exit flush used to drain only that chain — so quitting while a
++/// note was being saved ended the process without waiting for it.
++@MainActor
++@Suite("SessionPersistenceCoordinator — a note being saved at quit", .timeLimit(.minutes(1)))
++struct SessionPersistenceNoteExitTests {
++
++    @Test("the exit flush waits for a note save already in flight")
++    func exitFlushWaitsForAnInFlightNote() async throws {
++        let enrichment = HeldNoteEnrichmentStoring()
++        let controller = SessionController(clock: TestClock())
++        let coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), enrichmentStore: enrichment)
++        coordinator.attach(to: controller)
++        let sessionID = UUID()
++
++        let save = Task { @MainActor in await coordinator.attachNote("wrote it", to: sessionID) }
++        await enrichment.waitUntilAttachBegins()
++
++        // What the store holds at the moment the flush returns — which is the moment the process
++        // would end.
++        let notesWhenFlushReturned = Task { @MainActor in
++            await coordinator.flushBeforeExit()
++            return await enrichment.landedNotes.count
++        }
++        // A flush that does not wait returns within a few main-actor hops; give it ample room to do
++        // so before the note is let through. A flush that waits cannot be passed by this either
++        // way, so the sleep can only make the test pass on broken code, never fail on correct code.
++        try await Task.sleep(for: .milliseconds(100))
++        await enrichment.release()
++
++        #expect(await notesWhenFlushReturned.value == 1,
++                "the exit flush returned before the note being saved had reached the store")
++        #expect(await save.value == .saved)
++    }
++
++    @Test("a note save that fails does not keep the exit flush waiting")
++    func failedNoteSaveDoesNotHoldTheFlush() async {
++        let controller = SessionController(clock: TestClock())
++        let coordinator = SessionPersistenceCoordinator(
++            store: SpySessionStoring(), enrichmentStore: FailingNoteEnrichmentStoring()
++        )
++        coordinator.attach(to: controller)
++
++        #expect(await coordinator.attachNote("lost", to: UUID()) == .failed)
++        // Returns at all — the suite's time limit is what fails a flush left waiting forever.
++        await coordinator.flushBeforeExit()
++    }
++}
+diff --git a/App/FocusBarTests/StoreOpenTimeoutTests.swift b/App/FocusBarTests/StoreOpenTimeoutTests.swift
+new file mode 100644
+index 0000000..72b0675
+--- /dev/null
++++ b/App/FocusBarTests/StoreOpenTimeoutTests.swift
+@@ -0,0 +1,46 @@
++import Testing
++import Foundation
++import SwiftData
++import FocusData
++@testable import FocusBar
++
++/// Opening the store at launch has a bound (settings-presets AC-11 "the app does not block";
++/// `sad.md` §10 QG-3 and its §11 debt row; fix record
++/// `docs/features/settings-presets/_fixes/2026-12-19-store-open-unbounded.md`). The open ran on the
++/// main thread with no limit, so a migration that hung kept the app frozen for as long as it hung.
++@Suite("AppComposition — the store open at launch is bounded", .timeLimit(.minutes(1)))
++struct StoreOpenTimeoutTests {
++
++    /// What a slow open would eventually hand back: a working container, which the old code would
++    /// have reported as durable after waiting the whole time for it.
++    private static func slowOpen(_ seconds: TimeInterval) -> @Sendable (URL?) -> ModelContainer? {
++        { _ in
++            Thread.sleep(forTimeInterval: seconds)
++            let schema = Schema(versionedSchema: SchemaV4.self)
++            return try? ModelContainer(
++                for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
++            )
++        }
++    }
++
++    @Test("an open that outlasts the bound falls back to memory, reported as not durable, without waiting for it")
++    func openPastTheBoundFallsBack() throws {
++        let started = ContinuousClock.now
++        let resolved = try AppComposition.makeStoreContainer(
++            url: nil, openTimeout: .milliseconds(200), openOnDisk: Self.slowOpen(3)
++        )
++        let waited = ContinuousClock.now - started
++
++        #expect(!resolved.isDurable,
++                "an open cut off by the bound must be reported, so AC-11's notice fires")
++        #expect(waited < .seconds(2), "launch waited \(waited) for an open bounded at 200 ms")
++    }
++
++    @Test("an open that finishes within the bound is used as the durable store")
++    func openWithinTheBoundIsUsed() throws {
++        let resolved = try AppComposition.makeStoreContainer(
++            url: nil, openTimeout: .seconds(5), openOnDisk: Self.slowOpen(0.05)
++        )
++        #expect(resolved.isDurable)
++    }
++}
+diff --git a/project.yml b/project.yml
+index 9ae17b5..f275a35 100644
+--- a/project.yml
++++ b/project.yml
+@@ -31,7 +31,9 @@ targets:
+       base:
+         PRODUCT_BUNDLE_IDENTIFIER: com.focusbar.app
+         PRODUCT_NAME: FocusBar
+-        MARKETING_VERSION: "0.1.0"
++        # The latest tagged release (`CHANGELOG.md`). It read 0.1.0 through v0.4.0 and v0.5.0
++        # because nothing raised it; raise it with the tag.
++        MARKETING_VERSION: "0.5.0"
+         CURRENT_PROJECT_VERSION: "1"
+         GENERATE_INFOPLIST_FILE: "NO"
+         INFOPLIST_FILE: App/FocusBar/Info.plist

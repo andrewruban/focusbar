@@ -16,6 +16,8 @@ running app; each is pinned by a test that failed before it.
   upgrade budget is still checked by the benchmark only.
 - **The app reports its version as 0.5.0**, not 0.1.0.
 
+Technical report and patch: `reports/part13/`.
+
 ## [v0.5.0] — 2026-12-18 — "Today view & worklog"
 
 The Month 5 roadmap milestone. Spec at `docs/features/today-worklog/`, full changelog at
