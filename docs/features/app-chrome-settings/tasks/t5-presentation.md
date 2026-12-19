@@ -7,7 +7,7 @@ acs: ["AC-05", "AC-06", "AC-06b", "AC-17"]
 files_hint: ["App/FocusBar/AppChrome/AppPresentation.swift", "App/FocusBarTests/AppPresentationTests.swift"]
 owner: "Andrii R"
 estimate: "S"
-status: "todo"
+status: "done"
 ---
 
 # T5 — Add PresentationApplying and the reopen / switch-in rule
@@ -22,7 +22,21 @@ The bundle stays an agent and the presentation is switched at runtime ([adr/0006
 
 ## Definition of Done
 
-- [ ] Reopen shows the window in both presentations
-- [ ] Became-active shows it only with no visible window, launch finished, and no menu-bar click marked
-- [ ] The NSApplication adapter applies the policy before returning (read back in the test host)
-- [ ] `make vet && make test` green
+- [x] Reopen shows the window in both presentations
+- [x] Became-active shows it only with no visible window, launch finished, and no menu-bar click marked
+- [x] The NSApplication adapter applies the policy before returning (read back in the test host)
+- [x] `make vet && make test` green
+
+## Outcome
+
+- `ActivationResponse.showsSettingsWindow(for:_:)` reads one more fact than ADR-0006 lists: the
+  presentation. A switch-in is, by the glossary, an activation by the app switcher, which lists
+  FocusBar only while the Dock icon is shown; with the agent presentation an activation comes from
+  something else (the popover taking key, for instance) and opens nothing. A reopen is unaffected.
+  The test walks all 16 combinations of the four facts.
+- `ApplicationPresentationTests` switches the test host's own policy and reads it back, restoring
+  the agent policy afterwards.
+- Carried to T12: with the Dock icon shown, clicking one of FocusBar's notifications also activates
+  the app. If that activation reaches the rule unmarked and no window is open, the settings window
+  would come forward. T12 wires the activation source and must mark that path, or test that it
+  does not reach the rule.

@@ -9,7 +9,7 @@
 | T2 | Add MenuBarTitleFormat to TitleFormatter and a format-independent accessibility value | domain | Andrii R | S | — | done |
 | T3 | Add AppChromePreferenceStoring and its preferences-domain adapter | infra | Andrii R | S | T2 | todo |
 | T4 | Add LoginItemControlling, LoginItemState and the system adapter | infra | Andrii R | S | — | done |
-| T5 | Add PresentationApplying and the reopen / switch-in rule | infra | Andrii R | S | — | todo |
+| T5 | Add PresentationApplying and the reopen / switch-in rule | infra | Andrii R | S | — | done |
 | T6 | Draw the menu bar in the chosen format and apply the stored presentation at launch | app | Andrii R | M | T2, T3, T5 | todo |
 | T7 | Add AppChromeSettingsModel: format, Dock icon and open at login | app | Andrii R | M | T3, T4, T5 | todo |
 | T8 | Add the start latch to SessionController | app | Andrii R | S | — | todo |

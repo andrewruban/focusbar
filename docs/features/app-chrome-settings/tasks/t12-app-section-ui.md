@@ -27,3 +27,9 @@ The section is the only UI of this feature (SAD §4, UI architecture).
 - [ ] Section tested through its model, not by counting AppKit controls
 - [ ] Expected control counts in existing settings tests updated through `HostedToggleBridging`
 - [ ] `make vet && make test` green
+
+## Notes
+
+- From T5: with the Dock icon shown, a click on one of FocusBar's notifications activates the app.
+  Mark that activation as FocusBar's own (as the menu-bar click is), or prove it never reaches
+  `ActivationResponse` unmarked — otherwise it opens the settings window.
