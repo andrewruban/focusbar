@@ -5,6 +5,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ## [Unreleased]
 
+Three debts carried in every recent part report's §11, cleared. Neither code fix was seen in the
+running app; each is pinned by a test that failed before it.
+
+- **A note being saved when the app quits is no longer lost.** The exit flush now waits for it
+  (`docs/features/session-flow/_fixes/2026-12-19-note-lost-on-quit.md`).
+- **A store open that hangs at launch no longer freezes the app.** After 10 s the app carries on
+  without history for that launch and says the history could not be opened
+  (`docs/features/settings-presets/_fixes/2026-12-19-store-open-unbounded.md`). The 2000 ms
+  upgrade budget is still checked by the benchmark only.
+- **The app reports its version as 0.5.0**, not 0.1.0.
+
 ## [v0.5.0] — 2026-12-18 — "Today view & worklog"
 
 The Month 5 roadmap milestone. Spec at `docs/features/today-worklog/`, full changelog at
