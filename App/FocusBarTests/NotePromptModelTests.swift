@@ -14,14 +14,25 @@ actor FakeNotePromptEnrichmentStoring: SessionEnrichmentStoring {
 
     func setFailsStatusReads(_ fails: Bool) { failsStatusReads = fails }
 
+    /// Every read of note status, single or batched — what `refreshReadsNoteStatusOnceWhateverTheHistory`
+    /// counts.
+    private(set) var statusReads = 0
+
     func attachNote(_ text: String?, to sessionID: UUID) async throws {
         resolvedIDs.insert(sessionID)
         attachedNotes.append((sessionID, text))
     }
     func noteResolutionStatus(for sessionID: UUID) async throws -> Bool {
+        statusReads += 1
         if failsStatusReads { throw StubError() }
         return resolvedIDs.contains(sessionID)
     }
+    func resolvedSessionIDs(among sessionIDs: [UUID]) async throws -> Set<UUID> {
+        statusReads += 1
+        if failsStatusReads { throw StubError() }
+        return resolvedIDs.intersection(sessionIDs)
+    }
+    func markResolved(_ ids: some Sequence<UUID>) { resolvedIDs.formUnion(ids) }
     func recentTaskNames() async throws -> [String] { [] }
     func recordTaskName(_ name: String) async throws {}
     func removeTaskName(_ name: String) async throws {}
@@ -104,6 +115,28 @@ actor ThrowingNotePromptEnrichmentStoring: SessionEnrichmentStoring {
     /// `AppComposition.makeStoreContainer(url:)`, the same constructor the app launches with, at a
     /// scratch file URL. (The ordering itself discriminated either way — reversing the adapter's
     /// sort turned the old version red too; this corrects the claim, not a coverage hole.)
+    /// The prompt is looked for on every popover open. It read each eligible session's note status
+    /// with a store call of its own, so the cost of opening the popover grew with the history —
+    /// about 92 ms per open at 1000 noted sessions on the development machine (fix record
+    /// `docs/features/session-flow/_fixes/2026-12-19-note-prompt-refresh-unbounded.md`).
+    @Test("refresh() reads note status in one store call, however long the history")
+    func refreshReadsNoteStatusOnceWhateverTheHistory() async {
+        let sessions = (0..<40).map { _ in
+            FocusSession(id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero, title: nil)
+        }
+        let sessionStore = SpySessionStoring()
+        await sessionStore.setStubbedHistory(HistoryLoadResult(sessions: sessions, hadDamagedRecords: false))
+        let enrichmentStore = FakeNotePromptEnrichmentStoring()
+        await enrichmentStore.markResolved(sessions.dropLast().map(\.id))
+
+        let model = NotePromptModel.forTesting(sessionStore: sessionStore, enrichmentStore: enrichmentStore, boundaryStore: FakeNotePromptBoundaryStoring())
+        await model.refresh()
+
+        #expect(model.pendingSession?.id == sessions.last?.id)
+        #expect(await enrichmentStore.statusReads == 1,
+                "refresh() made one note-status store call per session instead of one in all")
+    }
+
     @Test("over a real on-disk SessionStore, refresh() offers the oldest unnoted focus first (AC-12)")
     func realSessionStoreOffersTheOldestUnnotedFirst() async throws {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
