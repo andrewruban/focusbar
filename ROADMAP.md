@@ -179,8 +179,8 @@ Legend for per-month blocks: **Core** = `FocusCore` engine; **App** = SwiftUI/Ap
   way to quit; the settings window collapsed to a strip; the popover opening well below the menu
   bar; the popover staying open after a click outside) — **all fixed before the merge**; after the
   fifth run the owner reported that everything seemed to work, not item by item. Tagged without
-  the spec §7 14-day dogfood window: its KPIs are unmeasured. The five fixes are in no report
-  part;
+  the spec §7 14-day dogfood window: its KPIs are unmeasured. The five fixes are
+  `reports/part12/`;
   changelog at `docs/features/today-worklog/changelog.md`, report at `reports/part10/`
   (the gate repair that preceded it is `reports/part9/`; a test-race fix found by CI after it is
   `reports/part11/`). Built

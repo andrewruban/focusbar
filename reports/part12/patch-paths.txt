@@ -1,0 +1,13 @@
+App/FocusBar/FocusBarApp.swift
+App/FocusBar/MenuBar/MenuBarController.swift
+App/FocusBar/Popover/PopoverView.swift
+App/FocusBar/Settings/SettingsWindowController.swift
+App/FocusBar/Today/TodayView.swift
+App/FocusBarTests/CompositionPersistenceTests.swift
+App/FocusBarTests/MenuBarControllerTests.swift
+App/FocusBarTests/PopoverSideSwitchTests.swift
+App/FocusBarTests/PopoverViewTests.swift
+App/FocusBarTests/SettingsWindowControllerTests.swift
+App/FocusBarTests/TodayViewTests.swift
+App/FocusBarTests/TodayWorklogFlowTests.swift
+Makefile
