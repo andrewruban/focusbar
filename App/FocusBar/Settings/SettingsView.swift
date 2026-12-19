@@ -144,6 +144,10 @@ struct SettingsView: View {
     /// is non-`nil`. Required on the production `init(model:...)`, for the reason that initializer's
     /// doc gives for the two above; the test convenience initializer defaults it to `nil`.
     var worklogModel: WorklogSettingsModel?
+    /// The "App" section's seam (app-chrome-settings T12): `AppChromeSectionView` renders only when
+    /// this is non-`nil`. Required on the production `init(model:...)`, for the reason that
+    /// initializer's doc gives; the test convenience initializer defaults it to `nil`.
+    var appChrome: AppChromeSection?
 
     /// Convenience wrapper that builds a FRESH `SettingsFormModel` internally (review round 3, H9)
     /// — used by tests that don't need to drive a specific `focusText`/error state through the
@@ -156,12 +160,13 @@ struct SettingsView: View {
         settingsController: SettingsController, sessionController: SessionController,
         storedRhythmAtLaunch: AppSettings, persistence: SessionPersistenceCoordinator? = nil,
         notificationSoundModel: NotificationSoundSettingsModel? = nil,
-        worklogModel: WorklogSettingsModel? = nil
+        worklogModel: WorklogSettingsModel? = nil,
+        appChrome: AppChromeSection? = nil
     ) {
         self.init(
             model: SettingsFormModel(controller: settingsController),
             sessionController: sessionController, storedRhythmAtLaunch: storedRhythmAtLaunch, persistence: persistence,
-            notificationSoundModel: notificationSoundModel, worklogModel: worklogModel
+            notificationSoundModel: notificationSoundModel, worklogModel: worklogModel, appChrome: appChrome
         )
     }
 
@@ -183,7 +188,8 @@ struct SettingsView: View {
         model: SettingsFormModel, sessionController: SessionController,
         storedRhythmAtLaunch: AppSettings, persistence: SessionPersistenceCoordinator?,
         notificationSoundModel: NotificationSoundSettingsModel?,
-        worklogModel: WorklogSettingsModel?
+        worklogModel: WorklogSettingsModel?,
+        appChrome: AppChromeSection?
     ) {
         _model = State(initialValue: model)
         self.sessionController = sessionController
@@ -191,6 +197,7 @@ struct SettingsView: View {
         self.persistence = persistence
         self.notificationSoundModel = notificationSoundModel
         self.worklogModel = worklogModel
+        self.appChrome = appChrome
     }
 
     /// The window's own heading (review round 10, R10 minors — B2): a named constant, not an
@@ -242,6 +249,10 @@ struct SettingsView: View {
             if let worklogModel {
                 Divider()
                 WorklogSectionView(model: worklogModel)
+            }
+            if let appChrome {
+                Divider()
+                AppChromeSectionView(section: appChrome)
             }
         }
         .padding(12)

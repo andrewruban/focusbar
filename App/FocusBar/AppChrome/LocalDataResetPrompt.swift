@@ -1,0 +1,118 @@
+import AppKit
+import Observation
+import FocusData
+
+/// How the reset talks to the Engineer: one question and one message at a time. A seam so the
+/// sequence of alerts is tested without showing a modal in the test host.
+@MainActor
+protocol ResetAlertPresenting: AnyObject {
+    /// Shows the confirmation (spec AC-09) and answers `true` only if the Engineer chose Reset.
+    func confirmReset(counts: LocalDataCounts) async -> Bool
+    /// Shows an outcome or a refusal.
+    func inform(title: String, message: String) async
+}
+
+/// The settings window's "Reset local data…" action: asks `LocalDataReset`, shows the confirmation
+/// or the refusal, and after a confirmation shows the outcome (spec AC-09 to AC-16). It never
+/// decides anything itself; every rule lives in `LocalDataReset`.
+@MainActor
+@Observable
+final class LocalDataResetPrompt {
+
+    /// From the button's press until the last alert is dismissed — the button is disabled meanwhile,
+    /// so a second press cannot stack a second confirmation.
+    private(set) var isBusy = false
+
+    @ObservationIgnored private let reset: LocalDataReset
+    @ObservationIgnored private let alerts: any ResetAlertPresenting
+
+    static let notResetTitle = "Local data was not reset"
+    static let resetTitle = "Local data was reset"
+    static let doneMessage = "FocusBar is back to its first launch."
+
+    init(reset: LocalDataReset, alerts: any ResetAlertPresenting) {
+        self.reset = reset
+        self.alerts = alerts
+    }
+
+    func run() async {
+        guard !isBusy else { return }
+        isBusy = true
+        defer { isBusy = false }
+
+        let counts: LocalDataCounts
+        switch await reset.request() {
+        case .refused(let refusal):
+            await alerts.inform(title: Self.notResetTitle, message: LocalDataReset.message(for: refusal))
+            return
+        case .confirm(let read):
+            counts = read
+        }
+        // Cancelling, or closing the alert, ends here with nothing changed (spec AC-10).
+        guard await alerts.confirmReset(counts: counts) else { return }
+
+        switch await reset.confirm() {
+        case .refused(let refusal):
+            await alerts.inform(title: Self.notResetTitle, message: LocalDataReset.message(for: refusal))
+        case .failed:
+            await alerts.inform(title: Self.notResetTitle, message: LocalDataReset.failedMessage)
+        case .done:
+            await alerts.inform(title: Self.resetTitle, message: Self.doneMessage)
+        case .doneButOpenAtLoginStillOn:
+            await alerts.inform(title: Self.resetTitle, message: LocalDataReset.openAtLoginStillOnMessage)
+        }
+    }
+}
+
+/// The real alerts: `NSAlert`s, as a sheet on the settings window when it exists.
+@MainActor
+final class SystemResetAlerts: ResetAlertPresenting {
+
+    private let window: () -> NSWindow?
+
+    static let confirmTitle = "Reset local data?"
+    static let cancelButtonTitle = "Cancel"
+    static let resetButtonTitle = "Reset"
+
+    init(window: @escaping () -> NSWindow?) {
+        self.window = window
+    }
+
+    /// Cancel is the default button and takes Return; Reset gets no key equivalent, so no key alone
+    /// confirms (spec AC-09). Cancel's Return is set explicitly: `NSAlert` gives a button titled
+    /// "Cancel" Escape even when it is added first (measured by
+    /// `AppChromeSectionTests.confirmationAlertDefaultsToCancel` before this line existed), which
+    /// left Return with no button at all. Built here, separately from showing it, so a test can read
+    /// the buttons without running a modal.
+    static func makeConfirmationAlert(counts: LocalDataCounts) -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = confirmTitle
+        alert.informativeText = LocalDataReset.confirmationMessage(for: counts)
+        let cancel = alert.addButton(withTitle: cancelButtonTitle)
+        cancel.keyEquivalent = "\r"
+        let reset = alert.addButton(withTitle: resetButtonTitle)
+        reset.keyEquivalent = ""
+        reset.hasDestructiveAction = true
+        return alert
+    }
+
+    func confirmReset(counts: LocalDataCounts) async -> Bool {
+        await show(Self.makeConfirmationAlert(counts: counts)) == .alertSecondButtonReturn
+    }
+
+    func inform(title: String, message: String) async {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: "OK")
+        _ = await show(alert)
+    }
+
+    private func show(_ alert: NSAlert) async -> NSApplication.ModalResponse {
+        guard let window = window(), window.isVisible else { return alert.runModal() }
+        return await withCheckedContinuation { continuation in
+            alert.beginSheetModal(for: window) { continuation.resume(returning: $0) }
+        }
+    }
+}

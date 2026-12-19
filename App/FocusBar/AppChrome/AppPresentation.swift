@@ -71,7 +71,8 @@ struct ActivationFacts: Equatable, Sendable, CustomStringConvertible {
     var launchFinished: Bool
     /// The menu-bar controller marked this activation as its own: with the Dock icon shown, a click
     /// on the menu-bar item also activates the app, and must open the popover alone (ADR-0006,
-    /// Negative).
+    /// Negative). A click on one of FocusBar's notifications sets the same mark (T12,
+    /// `MenuBarController.markOwnActivation()`); the name predates it.
     var activationFromMenuBarClick: Bool
 
     var description: String {
@@ -89,7 +90,7 @@ enum ActivationResponse {
     /// - Becoming active does only when it can be a switch-in — the app switcher lists FocusBar only
     ///   while the Dock icon is shown, so with the agent presentation an activation came from
     ///   something else and opens nothing — and only when no FocusBar window is already visible and
-    ///   the activation was not the Engineer's own click on the menu-bar item.
+    ///   the activation was not the Engineer's own click on the menu-bar item or on a notification.
     static func showsSettingsWindow(for event: ActivationEvent, _ facts: ActivationFacts) -> Bool {
         guard facts.launchFinished else { return false }
         switch event {

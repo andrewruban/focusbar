@@ -170,6 +170,20 @@ enum AppComposition {
         let todayModel: TodayModel
         let popoverSides: PopoverSideModel
         let worklogSettingsModel: WorklogSettingsModel
+        let appChromeModel: AppChromeSettingsModel
+        let localDataReset: LocalDataReset
+        let localDataResetPrompt: LocalDataResetPrompt
+    }
+
+    /// What the "App" settings section acts on outside FocusBar's own state: the preferences
+    /// domain, macOS's login item and the app's Dock presentation (app-chrome-settings ADR-0001,
+    /// ADR-0005, ADR-0006). Required by `wirePersistence`, with no default: production passes the
+    /// real ones from `applicationDidFinishLaunching` only, and a test passes doubles, so no test
+    /// registers the test host as a login item or switches its Dock presentation.
+    struct AppChromeDependencies {
+        let preferences: any AppChromePreferenceStoring
+        let loginItem: any LoginItemControlling
+        let presentation: any PresentationApplying
     }
 
     /// The production Today model (today-worklog T12): the system pasteboard, the autoupdating
@@ -229,6 +243,7 @@ enum AppComposition {
         /// parts: a default would hand every test that reaches a copy the system pasteboard, and
         /// the Engineer's real clipboard with it.
         todayModel: TodayModel,
+        appChrome: AppChromeDependencies,
         notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
         notificationAuthorizationCenter: any UserNotificationCentering = UNUserNotificationCenter.current(),
         /// Threaded into `SettingsWindowController`'s own `commitTimeout` (review round 8, R8-1) —
@@ -341,6 +356,29 @@ enum AppComposition {
         // is what lets `resyncContent` reach back into it on every LATER `show()`, rather than the
         // model living only inside a closure the window controller can never revisit.
         let settingsFormModel = SettingsFormModel(controller: settingsController)
+
+        // app-chrome-settings T12: the "App" section. A format change redraws the status item's
+        // title at once (spec AC-07); the rest of its wiring needs the window controller, below.
+        let appChromeModel = AppChromeSettingsModel(
+            preferences: appChrome.preferences, loginItem: appChrome.loginItem, presentation: appChrome.presentation
+        )
+        appChromeModel.onFormatChange = { [weak menuBar] format in menuBar?.titleFormat = format }
+        // The reset's alerts are sheets on the settings window, which is built after them: the
+        // content closure below needs the section, and the section needs the alerts.
+        weak var alertWindowSource: SettingsWindowController?
+        let localDataReset = LocalDataReset(
+            controller: controller, coordinator: coordinator, preferences: appChrome.preferences,
+            owners: LocalDataReset.FirstLaunchOwners(
+                settingsController: settingsController, settingsForm: settingsFormModel,
+                sound: notificationSoundModel, worklog: worklogSettingsModel,
+                notePrompt: notePrompt, appChrome: appChromeModel
+            )
+        )
+        let localDataResetPrompt = LocalDataResetPrompt(
+            reset: localDataReset, alerts: SystemResetAlerts(window: { alertWindowSource?.window })
+        )
+        let appChromeSection = AppChromeSection(model: appChromeModel, resetPrompt: localDataResetPrompt)
+
         let settingsWindowController = SettingsWindowController(
             settingsController: settingsController, commitTimeout: settingsCommitTimeout
         ) {
@@ -352,13 +390,24 @@ enum AppComposition {
                 storedRhythmAtLaunch: loadedRhythm,
                 persistence: coordinator,
                 notificationSoundModel: notificationSoundModel,
-                worklogModel: worklogSettingsModel
+                worklogModel: worklogSettingsModel,
+                appChrome: appChromeSection
             ))
+        }
+        alertWindowSource = settingsWindowController
+        // Spec AC-05: the window stays open and in front across a change of Dock presentation. One
+        // main-actor hop, so the activation-policy change has been applied before the window is
+        // ordered front again.
+        appChromeModel.onDockIconChange = { [weak settingsWindowController] in
+            Task { @MainActor in settingsWindowController?.bringToFront() }
         }
         // review round 4, F15: without this, a notice that became pending while the window was
         // closed (or was pending before construction) would not be picked up until some later
         // popover open — mirrors `menuBar.onWillShowPopover` above.
         settingsWindowController.onWillShow = { [weak coordinator] in
+            // Spec AC-04 (ADR-0005): open at login is read from macOS on every showing, before the
+            // window is ordered front, so it never shows a state from before.
+            appChromeModel.refreshLoginItem()
             Task { @MainActor in
                 await coordinator?.refreshPendingNotice()
                 await notificationSoundModel.refresh()
@@ -390,7 +439,9 @@ enum AppComposition {
             coordinator: coordinator, lifecycleObserver: observer, restored: restored,
             settingsController: settingsController, settingsWindowController: settingsWindowController,
             settingsFormModel: settingsFormModel, openSettingsAction: openSettingsAction,
-            todayModel: todayModel, popoverSides: popoverSides, worklogSettingsModel: worklogSettingsModel
+            todayModel: todayModel, popoverSides: popoverSides, worklogSettingsModel: worklogSettingsModel,
+            appChromeModel: appChromeModel, localDataReset: localDataReset,
+            localDataResetPrompt: localDataResetPrompt
         )
     }
 
@@ -426,6 +477,23 @@ enum AppComposition {
     ///   spends the mark a following activation needs.
     /// - `showSettings`: `nil` until the launch wiring has built the settings window — the rule's
     ///   "launch finished" fact (SAD §11: a reopen in the first instants of a launch shows nothing).
+    /// How long a became-active event waits before `handleActivation` decides it. A click on one of
+    /// FocusBar's notifications activates the app (with the Dock icon shown) and delivers its
+    /// response through `NotificationManager.onResponse`; nothing orders the two, so the decision
+    /// waits long enough for a response that follows the activation to mark it. Well inside the
+    /// own-activation window (`MenuBarController.ownClickActivationWindow`), so a mark made just
+    /// before the activation is still read. Unmeasured on a real notification click — the test host
+    /// cannot post one (T12 outcome).
+    static let activationSettleDelay: Duration = .milliseconds(250)
+
+    /// Marks every notification response as an activation FocusBar caused itself, the way a click
+    /// on the status item is marked (`MenuBarController.markOwnActivation()`), so that with the Dock
+    /// icon shown it never opens the settings window (app-chrome-settings T12, the T5 note).
+    @MainActor
+    static func markNotificationResponsesAsOwnActivations(notifier: NotificationManager, menuBar: MenuBarController) {
+        notifier.onResponse = { [weak menuBar] in menuBar?.markOwnActivation() }
+    }
+
     @MainActor
     @discardableResult
     static func handleActivation(
@@ -449,6 +517,7 @@ enum AppComposition {
         let settingsController: SettingsController
         let settingsWindowController: SettingsWindowController
         let settingsMenuTarget: SettingsMenuTarget
+        let appChromeModel: AppChromeSettingsModel
     }
 
     /// `wirePersistence` above, plus `installAppMenu`, as the ONE call
@@ -489,16 +558,19 @@ enum AppComposition {
         /// taken together (review round 5, R5-F1; round 6, R6-F2).
         launchRestore: LaunchRestore,
         enrichmentStore: any SessionEnrichmentStoring,
-        todayModel: TodayModel
+        todayModel: TodayModel,
+        appChrome: AppChromeDependencies
     ) async -> LaunchTail {
         let wiring = await wirePersistence(
             controller: controller, menuBar: menuBar, coordinator: coordinator,
-            launchRestore: launchRestore, enrichmentStore: enrichmentStore, todayModel: todayModel
+            launchRestore: launchRestore, enrichmentStore: enrichmentStore, todayModel: todayModel,
+            appChrome: appChrome
         )
         let target = installAppMenu(windowController: wiring.settingsWindowController)
         return LaunchTail(
             lifecycleObserver: wiring.lifecycleObserver, settingsController: wiring.settingsController,
-            settingsWindowController: wiring.settingsWindowController, settingsMenuTarget: target
+            settingsWindowController: wiring.settingsWindowController, settingsMenuTarget: target,
+            appChromeModel: wiring.appChromeModel
         )
     }
 
@@ -1108,9 +1180,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // T14: registers NotificationManager + SoundPlayer as coordinator observers — synchronously,
         // before the restore task below (and therefore before any tick can possibly fire), so
         // neither can ever miss a live completion.
-        self.notificationAndSound = AppComposition.wireNotificationAndSound(
+        let notificationAndSound = AppComposition.wireNotificationAndSound(
             coordinator: coordinator, controller: controller, enrichmentStore: stores.enrichment,
             soundPlayer: NSSoundPlayer()
+        )
+        self.notificationAndSound = notificationAndSound
+        AppComposition.markNotificationResponsesAsOwnActivations(
+            notifier: notificationAndSound.notifier, menuBar: menuBar
         )
         // The restore task itself is ALSO built and published synchronously here, before any
         // `await` — not only inside `wirePersistence` once it eventually returns (review round 2,
@@ -1151,7 +1227,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 coordinator: coordinator,
                 launchRestore: launchRestore,
                 enrichmentStore: stores.enrichment,
-                todayModel: AppComposition.makeTodayModel(coordinator: coordinator, clock: clock)
+                todayModel: AppComposition.makeTodayModel(coordinator: coordinator, clock: clock),
+                appChrome: AppComposition.AppChromeDependencies(
+                    preferences: UserDefaultsAppChromePreferences(defaults: .standard),
+                    loginItem: SystemLoginItem(),
+                    presentation: ApplicationPresentation(application: NSApplication.shared)
+                )
             )
         }
     }
@@ -1167,7 +1248,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A switch-in with the app switcher — or any other activation, which the rule tells apart
     /// (app-chrome-settings AC-06, ADR-0006).
     func applicationDidBecomeActive(_ notification: Notification) {
-        respondToActivation(.becameActive)
+        // Spec AC-04: returning to FocusBar re-reads open at login, so an open window never shows a
+        // state changed meanwhile in System Settings.
+        launchTail?.appChromeModel.refreshLoginItem()
+        // The settings-window decision waits one short beat: a click on a FocusBar notification
+        // activates the app, and its response — which marks that activation as FocusBar's own —
+        // is not ordered before this callback (see `AppComposition.activationSettleDelay`).
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: AppComposition.activationSettleDelay)
+            self?.respondToActivation(.becameActive)
+        }
     }
 
     /// `@MainActor` explicitly: the two delegate methods above inherit it from

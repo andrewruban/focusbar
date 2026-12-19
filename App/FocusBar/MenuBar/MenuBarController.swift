@@ -185,29 +185,40 @@ final class MenuBarController {
     /// as the popover (or the menu) takes key, in the same moment as the click; a second is far
     /// longer than that and far shorter than an Engineer clicking the item, then reaching for the
     /// app switcher. A mark whose click activated nothing — FocusBar was already active — expires
-    /// rather than swallowing a later, genuine switch-in.
+    /// rather than swallowing a later, genuine switch-in. A notification click's mark
+    /// (`markOwnActivation()`) is read after `AppComposition.activationSettleDelay`, well inside it.
     static let ownClickActivationWindow: TimeInterval = 1.0
 
-    /// Uptime of the last click on the item whose mark is not yet consumed.
+    /// Uptime of the last own activation — a click on the item or on a notification — whose mark is
+    /// not yet consumed.
     private var ownClickAt: TimeInterval?
 
     /// Whether a click's mark is waiting — read without consuming it, for a test.
     var hasOwnClickMark: Bool { ownClickAt != nil }
 
-    /// Answers, once, whether the activation now being handled came from a click on this item.
-    /// With the Dock icon shown, that click activates FocusBar like a switch-in does, and must open
-    /// the popover alone (`ActivationResponse`, ADR-0006 Negative).
+    /// Answers, once, whether the activation now being handled came from a click on this item or on
+    /// one of FocusBar's notifications (`markOwnActivation()`). With the Dock icon shown, either
+    /// click activates FocusBar like a switch-in does, and must not open the settings window
+    /// (`ActivationResponse`, ADR-0006 Negative).
     func consumeOwnClickMark() -> Bool {
         defer { ownClickAt = nil }
         guard let clickedAt = ownClickAt else { return false }
         return now() - clickedAt <= Self.ownClickActivationWindow
     }
 
+    /// Marks an activation FocusBar is about to cause itself, so `consumeOwnClickMark()` treats it
+    /// as the item's own click. A click on the item marks it; so does a click on one of FocusBar's
+    /// notifications, which with the Dock icon shown activates the app as a switch-in would and must
+    /// not open the settings window (app-chrome-settings T12; ADR-0006 Negative).
+    func markOwnActivation() {
+        ownClickAt = now()
+    }
+
     /// What a click on the status item does: the menu for a secondary click, the popover
     /// otherwise. Either way the click is marked first — before the popover or the menu takes key
     /// and so before the activation it causes — see `consumeOwnClickMark()`.
     func handleClick(isSecondary: Bool) {
-        ownClickAt = now()
+        markOwnActivation()
         guard isSecondary else {
             togglePopover()
             return

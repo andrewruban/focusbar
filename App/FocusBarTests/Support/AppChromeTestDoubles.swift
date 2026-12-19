@@ -26,3 +26,30 @@ final class ThrowawayAppChromePreferences {
 
     func discard() { defaults.removePersistentDomain(forName: suiteName) }
 }
+
+/// Preferences that live only in memory — for a composition test that wires the App section but
+/// never reads its preferences back, so it leaves no preferences domain behind.
+final class InMemoryAppChromePreferences: AppChromePreferenceStoring {
+    var showsDockIcon = false
+    var menuBarTitleFormat: MenuBarTitleFormat = .default
+    private(set) var clearCalls = 0
+
+    func clearFocusBarPreferences() {
+        clearCalls += 1
+        showsDockIcon = false
+        menuBarTitleFormat = .default
+    }
+}
+
+extension AppComposition.AppChromeDependencies {
+    /// Doubles for all three: no test registers the host as a login item, switches its Dock
+    /// presentation or writes the developer's FocusBar preferences.
+    @MainActor
+    static func forTesting(
+        preferences: any AppChromePreferenceStoring = InMemoryAppChromePreferences(),
+        loginItem: any LoginItemControlling = FakeLoginItem(),
+        presentation: any PresentationApplying = RecordingPresentation()
+    ) -> Self {
+        Self(preferences: preferences, loginItem: loginItem, presentation: presentation)
+    }
+}
