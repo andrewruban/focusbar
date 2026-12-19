@@ -1,0 +1,6 @@
+App/FocusBar/FocusBarApp.swift
+App/FocusBar/Session/SessionPersistenceCoordinator.swift
+App/FocusBarTests/SessionPersistenceCoordinatorTests.swift
+App/FocusBarTests/SessionPersistenceNoteExitTests.swift
+App/FocusBarTests/StoreOpenTimeoutTests.swift
+project.yml

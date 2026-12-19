@@ -21,12 +21,14 @@ plain-text sentences) for a scan without opening the full report.
 | [part10](part10/) | Today view & worklog | `v0.5.0` | Today side in the popover, Copy as Markdown, overtime setting, `SchemaV4`: one squashed feature patch | ⏳ Not sent | — |
 | [part11](part11/) | Today view & worklog — test repair | `v0.5.0` | Two Today-side tests wait for the sleeper double's parked wait before firing it; no production change | ⏳ Not sent | — |
 | [part12](part12/) | Real-app fixes | `v0.5.0` | Five defects the first runs of the real app found: Today list height, quitting (popover control, ⌘Q, right-click menu), settings window width, popover position, closing on an outside click | ⏳ Not sent | — |
+| [part13](part13/) | Carried debts | — (after `v0.5.0`) | The exit flush waits for a note being saved; the store open at launch is bounded at 10 s; `MARKETING_VERSION` 0.5.0 | ⏳ Not sent | — |
 
 **Sent** column: fill in the date you actually sent it (`2026-08-31`, etc.) when you flip a row to
 ✅. Left blank above for part1/part2 since the exact date isn't tracked yet — fill in if it matters.
 
-Parts 8–12 continue the sequence, one commit each on a `report/…` branch: part 8 applies after
-part 7, part 9 after part 8, part 10 after part 9, part 11 after part 10, part 12 after part 11.
+Parts 8–13 continue the sequence, one commit each on a `report/…` branch: part 8 applies after
+part 7, part 9 after part 8, part 10 after part 9, part 11 after part 10, part 12 after part 11,
+part 13 after part 12.
 Each gate is `make test`.
 
 Parts 3–7 are an ordered patch sequence for `settings-presets`. Part 3 has already been sent;
