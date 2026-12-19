@@ -214,8 +214,8 @@ Legend for per-month blocks: **Core** = `FocusCore` engine; **App** = SwiftUI/Ap
 - **Evidence:** notarization log, submission record, release pipeline log, `diffs/launch.diff`, `v1.0.0` tag.
 - **Expected report volume:** ✅ ≥15pp (largest month — launch + packaging + docs).
 - **Status (2026-12-19):** split into four slices, shipped in order — `app-chrome-settings`
-  (launch at login, Dock icon, menu-bar format, reset local data) implemented on
-  `sdd/app-chrome-settings`; `global-hotkeys`, `first-run-onboarding` and release packaging
+  (launch at login, Dock icon, menu-bar format, reset local data) implemented and reviewed
+  (two rounds, PASS) on `sdd/app-chrome-settings`, PR to `main` open, not yet run as a real app; `global-hotkeys`, `first-run-onboarding` and release packaging
   (code-sign, notarization, App Store — needs the owner's Apple Developer account) not started.
 
 ### Month 7 — `v1.1.0` — Floating widget (S1)
