@@ -93,24 +93,35 @@ final class NotePromptModel {
     /// is a no-op. Corrected (round 4, R4-F1): this used to cite `wirePersistence` as running
     /// "before `restore()`'s Task is even created", which was false at the production call site.
     /// See `establishBoundaryIfNeeded()`'s own doc.
+    ///
+    /// Note status is read for every candidate in ONE store call (`resolvedSessionIDs`). It used to
+    /// be one call per session, in order, until an unresolved one turned up — and since nearly every
+    /// session is resolved, that was one call per session in the history on every popover open:
+    /// about 92 ms at 1000 sessions on the development machine (R2-F16; fix record
+    /// `docs/features/session-flow/_fixes/2026-12-19-note-prompt-refresh-unbounded.md`). The history
+    /// itself is still read whole, one fetch.
+    ///
+    /// A failed status read offers no prompt (R19-T1: a saved note must never be skipped over). The
+    /// per-session loop treated each failed read as resolved and moved on; one failed batch read
+    /// now offers nothing, which is that same rule applied to every candidate at once.
     func refresh() async {
         await establishBoundaryIfNeeded()
         guard let history = try? await sessionStore.loadHistory() else {
             pendingSession = nil
             return
         }
-        for session in boundedEligibleSessions(from: history.sessions) {
-            // Locally-resolved sessions never come back this launch — see `locallyResolved`'s doc
-            // (round 4, R4-F2). Checked before the store round-trip: on a non-durable store the
-            // stored answer is exactly the "still unresolved" that would re-offer the prompt.
-            if locallyResolved.contains(session.id) { continue }
-            let resolved = (try? await enrichmentStore.noteResolutionStatus(for: session.id)) ?? true
-            if !resolved {
-                pendingSession = session
-                return
-            }
+        // Locally-resolved sessions never come back this launch — see `locallyResolved`'s doc
+        // (round 4, R4-F2). Removed before the store read: on a non-durable store the stored answer
+        // is exactly the "still unresolved" that would re-offer the prompt.
+        let candidates = boundedEligibleSessions(from: history.sessions)
+            .filter { !locallyResolved.contains($0.id) }
+        guard !candidates.isEmpty,
+              let resolved = try? await enrichmentStore.resolvedSessionIDs(among: candidates.map(\.id))
+        else {
+            pendingSession = nil
+            return
         }
-        pendingSession = nil
+        pendingSession = candidates.first { !resolved.contains($0.id) }
     }
 
     /// Establishes the R2-F2 upgrade boundary, once, ever.
