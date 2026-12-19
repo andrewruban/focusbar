@@ -11,7 +11,7 @@
 | T4 | Add LoginItemControlling, LoginItemState and the system adapter | infra | Andrii R | S | — | done |
 | T5 | Add PresentationApplying and the reopen / switch-in rule | infra | Andrii R | S | — | done |
 | T6 | Draw the menu bar in the chosen format and apply the stored presentation at launch | app | Andrii R | M | T2, T3, T5 | done |
-| T7 | Add AppChromeSettingsModel: format, Dock icon and open at login | app | Andrii R | M | T3, T4, T5 | todo |
+| T7 | Add AppChromeSettingsModel: format, Dock icon and open at login | app | Andrii R | M | T3, T4, T5 | done |
 | T8 | Add the start latch to SessionController | app | Andrii R | S | — | done |
 | T9 | Give the coordinator the reset: reachability, counts, removal, latch modes and its own first-launch reset | app | Andrii R | L | T1, T8 | todo |
 | T10 | Add resetToFirstLaunch to the settings, sound, worklog and note-prompt models | app | Andrii R | M | T3 | todo |
