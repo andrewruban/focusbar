@@ -18,6 +18,18 @@ running app; each is pinned by a test that failed before it.
 
 Technical report and patch: `reports/part13/`.
 
+Two more carried debts. Neither was seen in the running app. Each is pinned by a test that failed
+before its fix.
+
+- **Opening the popover no longer asks the store about every session.** The note prompt checks
+  all sessions in one read instead of one read per session. Measured at 1000 sessions: 92 ms → 23 ms
+  per open
+  (`docs/features/session-flow/_fixes/2026-12-19-note-prompt-refresh-unbounded.md`). The whole
+  history is still read on each open, so the cost still grows with use, more slowly.
+- **A task name that failed to save is tried again** on the next popover open. The "couldn't be
+  saved" banner goes away once the name saves
+  (`docs/features/session-flow/_fixes/2026-12-19-task-name-never-retried.md`).
+
 ## [v0.5.0] — 2026-12-18 — "Today view & worklog"
 
 The Month 5 roadmap milestone. Spec at `docs/features/today-worklog/`, full changelog at
