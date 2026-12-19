@@ -72,7 +72,7 @@ extension AppComposition {
     ) async -> PersistenceWiring {
         let coordinator = existingCoordinator ?? makePersistence(
             controller: controller, store: store, settingsStore: settingsStore,
-            enrichmentStore: enrichmentStore, worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: storeIsDurable
+            enrichmentStore: enrichmentStore, worklogStore: UnavailableWorklogStore(), localDataResetter: UnavailableLocalDataResetter(), clock: SystemClock(), storeIsDurable: storeIsDurable
         )
         let launchRestore: LaunchRestore
         if let existingRestoreTask {

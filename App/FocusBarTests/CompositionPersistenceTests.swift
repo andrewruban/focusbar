@@ -57,7 +57,7 @@ struct CompositionPersistenceTests {
         ))
 
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: SystemClock())
-        let coordinator = AppComposition.makePersistence(controller: controller, store: store, settingsStore: nil, enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: true)
+        let coordinator = AppComposition.makePersistence(controller: controller, store: store, settingsStore: nil, enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), localDataResetter: UnavailableLocalDataResetter(), clock: SystemClock(), storeIsDurable: true)
 
         #expect(menuBar.statusItem.button?.attributedTitle.string.contains("Ready") == true, "starts idle before restore runs")
 
@@ -376,7 +376,7 @@ struct CompositionPersistenceTests {
         // BEFORE any `await`.
         let preBuilt = AppComposition.makePersistence(
             controller: controller, store: store, settingsStore: nil,
-            enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: true
+            enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), localDataResetter: UnavailableLocalDataResetter(), clock: SystemClock(), storeIsDurable: true
         )
         let launchRestore = AppComposition.makeLaunchRestoreTask(
             coordinator: preBuilt, sessionStore: store, enrichmentStore: NoOpSessionEnrichmentStoring(),
@@ -413,7 +413,7 @@ struct CompositionPersistenceTests {
         let notificationCenter = NotificationCenter()
         let preBuiltCoordinator = AppComposition.makePersistence(
             controller: controller, store: store, settingsStore: nil,
-            enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: true
+            enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), localDataResetter: UnavailableLocalDataResetter(), clock: SystemClock(), storeIsDurable: true
         )
 
         // Mirrors what `applicationDidFinishLaunching` now does: build + publish the restore task
@@ -562,7 +562,7 @@ struct CompositionPersistenceTests {
         // it [weak self]; discarding the only strong reference deallocates it immediately and
         // silently no-ops every subsequent write, exactly as it would in production if
         // AppDelegate didn't retain it (this is why AppDelegate stores it in a property).
-        let coordinator = AppComposition.makePersistence(controller: controller, store: store, settingsStore: nil, enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: true)
+        let coordinator = AppComposition.makePersistence(controller: controller, store: store, settingsStore: nil, enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), localDataResetter: UnavailableLocalDataResetter(), clock: SystemClock(), storeIsDurable: true)
         _ = coordinator
 
         controller.start(focusDuration: .seconds(1500), title: nil)
@@ -693,7 +693,7 @@ struct CompositionSettingsWiringTests {
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
         let coordinator = AppComposition.makePersistence(
             controller: controller, store: SessionStore(container: container),
-            settingsStore: settingsStore, enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: true
+            settingsStore: settingsStore, enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), localDataResetter: UnavailableLocalDataResetter(), clock: SystemClock(), storeIsDurable: true
         )
         // Forces the exact ordering `wirePersistence`'s own structure allows but does not
         // guarantee (review round 10, R10-4): the restore fully completes — the segment is
@@ -1205,8 +1205,8 @@ struct CompositionSettingsWiringTests {
     /// The sibling gap the test above leaves open (review round 15, stage-1 + stage-2, independently
     /// found): it discards `resolveLaunchStores`' third return value (the coordinator) entirely, so
     /// nothing exercises whether `storeIsDurable: resolved.isDurable` and `settingsStore:
-    /// stores.settings` at `resolveLaunchStores`' own `makePersistence(controller:store:settingsStore:
-    /// worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable:)` call are threaded through correctly, rather than a hardcoded `true`
+    /// stores.settings` at `resolveLaunchStores`' own `makePersistence(...)` call are threaded
+    /// through correctly, rather than a hardcoded `true`
     /// or a dropped/`nil` settings store — both mutation-proven this round to leave `make test`
     /// green through the OTHER test alone. Both are exactly the F02 class of defect (AC-10/AC-11):
     /// a hardcoded `storeIsDurable: true` means a genuinely degraded launch never warns the

@@ -32,6 +32,14 @@ final class SessionPersistenceCoordinator {
     /// not look alike (spec AC-12). `AppComposition.makePersistence` requires it, so production
     /// cannot drop it by omission.
     private let worklogStore: (any WorklogStoring)?
+    /// The reset port (app-chrome-settings ADR-0002): counts what a reset would remove and removes
+    /// every stored kind in one transaction. Optional with a `nil` default for the same reason the
+    /// stores above are — the dozens of existing `SessionPersistenceCoordinator(store:)` call sites
+    /// keep compiling — but, like the worklog read, a missing port is never a silent success:
+    /// `localDataCounts()` and `removeAllLocalData()` throw without one. `AppComposition.makePersistence`
+    /// requires it, so production cannot drop it by omission. Only this coordinator may hold a
+    /// conformer (the port's own doc); `LocalDataReset` reaches it through the two methods here.
+    private let localDataResetter: (any LocalDataResetting)?
     /// Stamps `lastUnsavedCompletionAt`. The coordinator had no clock before today-worklog; it is
     /// used for that one stamp and nothing else, so the default is harmless to every test that
     /// does not ask about an unsaved completion. `AppComposition.makePersistence` requires it and
@@ -281,9 +289,10 @@ final class SessionPersistenceCoordinator {
     /// chained write a transition (e.g. `cancel()`) issued **without** also going through
     /// `flushBeforeExit`, which issues a write of its own past its own guard once anything has ever
     /// been persisted — a test that drains via `flushBeforeExit` cannot tell the transition's own
-    /// write from that follow-up write (review round 20, F168). **The only production caller is
-    /// `flushBeforeExit`** — `performWakeRealignment` deliberately calls `drainPendingWrite()`
-    /// instead, for the deadlock reason in the paragraph above (review round 21, F172).
+    /// write from that follow-up write (review round 20, F168). **The production callers are
+    /// `flushBeforeExit` and `removeAllLocalData`** (app-chrome-settings T9), both outside either
+    /// chain — `performWakeRealignment` deliberately calls `drainPendingWrite()` instead, for the
+    /// deadlock reason in the paragraph above (review round 21, F172).
     func drainPendingOperations() async {
         onDrainBegan?()
         var drainedWake: Task<Void, Never>?
@@ -445,12 +454,14 @@ final class SessionPersistenceCoordinator {
         settingsStore: (any SettingsStoring)? = nil,
         enrichmentStore: (any SessionEnrichmentStoring)? = nil,
         worklogStore: (any WorklogStoring)? = nil,
+        localDataResetter: (any LocalDataResetting)? = nil,
         clock: any Clock = SystemClock()
     ) {
         self.store = store
         self.settingsStore = settingsStore
         self.enrichmentStore = enrichmentStore
         self.worklogStore = worklogStore
+        self.localDataResetter = localDataResetter
         self.clock = clock
     }
 
@@ -564,8 +575,19 @@ final class SessionPersistenceCoordinator {
     /// Returns whether the write actually landed durably (review round 3, H15) — the settings
     /// window keeps itself open on `false` rather than closing and hoping the popover eventually
     /// shows the failure; see `SettingsWindowController.windowShouldClose(_:)`.
+    ///
+    /// Held while a local-data reset holds this coordinator (app-chrome-settings ADR-0003) — see
+    /// `holdUntilLocalDataResetEnds`.
     @discardableResult
     func commitSettings(_ settings: AppSettings) async -> Bool {
+        if localDataResetHold != .none {
+            return await holdUntilLocalDataResetEnds(discarded: true) { await self.commitSettingsNow(settings) }
+        }
+        return await commitSettingsNow(settings)
+    }
+
+    /// `commitSettings` past the reset hold — the write itself, unchanged.
+    private func commitSettingsNow(_ settings: AppSettings) async -> Bool {
         guard let settingsStore else { return true }
         do {
             try await settingsStore.saveSettings(settings)
@@ -863,8 +885,24 @@ final class SessionPersistenceCoordinator {
     /// `worklogStore`, so it must not be waved through — or refused — on `enrichmentStore`'s
     /// account (`SessionPersistenceWorklogPreferenceTests` builds its coordinator with a worklog
     /// store and no enrichment store for exactly this).
+    ///
+    /// Held while a local-data reset holds this coordinator (app-chrome-settings ADR-0003) — see
+    /// `holdUntilLocalDataResetEnds`. `operation` is escaping for that reason alone: a held write
+    /// runs after this call has suspended.
     private func performEnrichmentWrite(
-        _ kind: EnrichmentWriteKind, _ operation: () async throws -> Void
+        _ kind: EnrichmentWriteKind, _ operation: @escaping @MainActor () async throws -> Void
+    ) async -> EnrichmentWriteOutcome {
+        if localDataResetHold != .none {
+            return await holdUntilLocalDataResetEnds(discarded: .saved) {
+                await self.performEnrichmentWriteNow(kind, operation)
+            }
+        }
+        return await performEnrichmentWriteNow(kind, operation)
+    }
+
+    /// `performEnrichmentWrite` past the reset hold — the write itself, unchanged.
+    private func performEnrichmentWriteNow(
+        _ kind: EnrichmentWriteKind, _ operation: @escaping @MainActor () async throws -> Void
     ) async -> EnrichmentWriteOutcome {
         let hasStoreForKind = kind == .worklogPreference ? worklogStore != nil : enrichmentStore != nil
         guard hasStoreForKind else { return .saved }
@@ -932,6 +970,18 @@ final class SessionPersistenceCoordinator {
             let isTransition = currentCase != self.lastCase
             self.lastCase = currentCase
             guard isTransition || session != nil else { return }
+
+            // A local-data reset holds the coordinator (app-chrome-settings ADR-0003): a write now
+            // would either race the removal or land in the emptied store — the reset's own return
+            // to idle included. `lastCase` is already current (above), so the next change after the
+            // hold compares against the right case; if the reset fails, `endLocalDataReset` writes
+            // the one snapshot this skipped. No fan-out either: the reset takes this hold together
+            // with `SessionController.takeStartLatch()` and only with no session in progress, so the
+            // only change possible here is a stop between segments or the reset's own return to idle.
+            if self.localDataResetHold != .none {
+                self.stateWriteSuppressedByLocalDataReset = true
+                return
+            }
 
             // Everything reaching here owes a write — never a controlled reconcile, never a routine
             // same-case tick (round 9, F91 — a tick used to bump this too, since the bump
@@ -1307,7 +1357,16 @@ final class SessionPersistenceCoordinator {
     /// transition writes are, so two wakes landing close together never run their reads
     /// concurrently, and exposed as `pendingWake` so `flushBeforeExit()` has something to await
     /// for the WHOLE operation, not only its final write (F73).
+    ///
+    /// Deferred while a local-data reset holds this coordinator (app-chrome-settings ADR-0003): a
+    /// realignment reads and writes the very store the reset is emptying. `endLocalDataReset` runs
+    /// it after a failed removal and drops it after a successful one, when the engine is idle and
+    /// there is nothing left to realign.
     func realignAfterWake() async {
+        if localDataResetHold != .none {
+            isLocalDataResetWakeDeferred = true
+            return
+        }
         let previous = pendingWake
         let task = Task { @MainActor [weak self] in
             await previous?.value
@@ -1560,6 +1619,161 @@ final class SessionPersistenceCoordinator {
     @ObservationIgnored
     private var isStoreDurable = true
 
+    // MARK: Local-data reset (app-chrome-settings ADR-0002, ADR-0003, ADR-0004)
+
+    /// Whether stored data can be reached this launch — false when the store fell back to memory
+    /// (`markStoreNotDurable()`; CONTEXT, "Stored data not reachable this launch"). A reset is
+    /// refused then: it could neither read nor remove what is on disk, and would empty only this
+    /// launch's in-memory copy while saying the history was gone (spec AC-14). A read-only view of
+    /// `isStoreDurable`.
+    var canReachStoredData: Bool { isStoreDurable }
+
+    /// Whether the launch `restore()` has returned. A reset is refused before it has: the restore
+    /// still owns the engine and the snapshot, and would write the restored session straight back
+    /// into the store the reset just emptied (ADR-0003). A read-only view of `hasCompletedRestore`.
+    var hasFinishedLaunchRestore: Bool { hasCompletedRestore }
+
+    /// The counts the reset's confirmation names (spec AC-09). Throws when there is no reset port,
+    /// rather than answering zeros: "nothing stored" and "could not count" must not look alike.
+    func localDataCounts() async throws -> LocalDataCounts {
+        guard let localDataResetter else { throw LocalDataResetUnavailable() }
+        return try await localDataResetter.localDataCounts()
+    }
+
+    /// Where the coordinator stands in a reset. `.holding` from `beginLocalDataReset()` until
+    /// `endLocalDataReset` decides; `.replaying` while a failed reset's held writes are written back,
+    /// so a write arriving during the replay queues behind them instead of overtaking an older one
+    /// (two mute toggles held in order must land in that order).
+    enum LocalDataResetHold: Equatable { case none, holding, replaying }
+
+    /// See `LocalDataResetHold`. `@ObservationIgnored` — no view reads it; see `lastCase`'s doc for
+    /// the rule.
+    @ObservationIgnored
+    private(set) var localDataResetHold: LocalDataResetHold = .none
+
+    /// A write that arrived while the reset held this coordinator, waiting to be replayed (the
+    /// removal failed, so the store is as it was and the write still belongs in it) or discarded
+    /// (the removal succeeded, and the write would put back data the Engineer asked to remove —
+    /// a note on a session that no longer exists, a settings commit of values the reset replaced).
+    private struct HeldWrite {
+        let replay: @MainActor () async -> Void
+        let discard: @MainActor () -> Void
+    }
+
+    /// Arrival order is replay order. `@ObservationIgnored` — no view reads it.
+    @ObservationIgnored
+    private var heldLocalDataResetWrites: [HeldWrite] = []
+
+    /// How many writes are waiting on the reset — for a test to know every write it issued has
+    /// reached the hold before it decides the outcome.
+    var heldLocalDataResetWriteCount: Int { heldLocalDataResetWrites.count }
+
+    /// A state change whose write the hold suppressed (see `attach(to:)`), owed if the reset fails.
+    @ObservationIgnored
+    private var stateWriteSuppressedByLocalDataReset = false
+
+    /// A wake that arrived during the hold (see `realignAfterWake()`).
+    @ObservationIgnored
+    private(set) var isLocalDataResetWakeDeferred = false
+
+    /// Suspends the caller until the reset ends: `replay` runs, and its result is returned, if the
+    /// removal failed; `discarded` is returned if it succeeded. A discarded write reports success —
+    /// the reset superseded it, so there is no failure to warn about and no banner is raised for it.
+    private func holdUntilLocalDataResetEnds<T: Sendable>(
+        discarded: T, replay: @escaping @MainActor () async -> T
+    ) async -> T {
+        await withCheckedContinuation { (continuation: CheckedContinuation<T, Never>) in
+            heldLocalDataResetWrites.append(HeldWrite(
+                replay: { continuation.resume(returning: await replay()) },
+                discard: { continuation.resume(returning: discarded) }
+            ))
+        }
+    }
+
+    /// Starts holding for a reset (ADR-0003, option 1). From here until `endLocalDataReset`:
+    /// state-change writes are suppressed, enrichment and settings writes are held in arrival
+    /// order, and a wake realignment is deferred. Called on the main actor at confirmation, before
+    /// the reset's first `await`, together with `SessionController.takeStartLatch()` — the two
+    /// halves of "nothing new reaches the store while it is being emptied". Pause, Resume and Stop
+    /// keep working; only their snapshot writes wait.
+    func beginLocalDataReset() {
+        assert(localDataResetHold == .none, "a reset is already holding this coordinator")
+        localDataResetHold = .holding
+    }
+
+    /// Removes every stored kind in one transaction (ADR-0002) once nothing older can land after it:
+    /// the session and wake chains are drained (`drainPendingOperations()`), then every enrichment
+    /// write already in flight (`drainEnrichmentWrites()`). Writes that arrive from here on are held
+    /// (`beginLocalDataReset()` must have run). Throws the port's failure untouched — the store is
+    /// then exactly as it was — or `LocalDataResetUnavailable` with no port.
+    func removeAllLocalData() async throws {
+        assert(localDataResetHold == .holding, "removeAllLocalData() outside beginLocalDataReset()")
+        guard let localDataResetter else { throw LocalDataResetUnavailable() }
+        await drainPendingOperations()
+        await drainEnrichmentWrites()
+        try await localDataResetter.removeAllLocalData()
+    }
+
+    /// Ends the hold. After a failed removal (`removed: false`) the store is as it was, so what was
+    /// held belongs in it: the suppressed state change is written once, the held writes are replayed
+    /// in arrival order — new writes queue behind them until the last one lands — and a deferred
+    /// wake realigns. After a successful one, held writes are discarded and a deferred wake dropped.
+    /// The reset calls this last, after its own return to idle, so that change's write is
+    /// suppressed too (ADR-0003: "return the engine to idle with its write suppressed").
+    func endLocalDataReset(removed: Bool) async {
+        if removed {
+            let discarded = heldLocalDataResetWrites
+            heldLocalDataResetWrites = []
+            stateWriteSuppressedByLocalDataReset = false
+            isLocalDataResetWakeDeferred = false
+            localDataResetHold = .none
+            for write in discarded { write.discard() }
+            return
+        }
+        localDataResetHold = .replaying
+        if stateWriteSuppressedByLocalDataReset {
+            stateWriteSuppressedByLocalDataReset = false
+            // Chained like `attach`'s writes, so it lands behind anything still on the chain.
+            let previous = pendingWrite
+            pendingWrite = Task { @MainActor [weak self] in
+                await previous?.value
+                await self?.performTransitionWrite(emitting: nil)
+            }
+        }
+        while !heldLocalDataResetWrites.isEmpty {
+            let next = heldLocalDataResetWrites.removeFirst()
+            await next.replay()
+        }
+        localDataResetHold = .none
+        if isLocalDataResetWakeDeferred {
+            isLocalDataResetWakeDeferred = false
+            await realignAfterWake()
+        }
+    }
+
+    /// This coordinator's part of the first-launch re-seed after a successful removal (ADR-0004):
+    /// everything it remembers in memory about data that no longer exists — the notices on screen,
+    /// the three failure counters and the failing kinds behind them, the task names waiting for a
+    /// retry, the unsaved-completion stamp and the wake anchor. The queued notices themselves were
+    /// stored with the live snapshot and went with it. `storeRevision` advances so `TodayModel` and
+    /// the focus picker's recent names re-read the emptied store.
+    ///
+    /// `.historyUnavailable` is kept if the store is not durable — a reset is refused then
+    /// (`canReachStoredData`), so this is a guard, not a path.
+    func resetToFirstLaunch() {
+        pendingNotice = nil
+        pendingSettingsNotice = nil
+        undurableNotices = isStoreDurable ? [] : [.historyUnavailable]
+        consecutiveFailures = 0
+        consecutiveSettingsWriteFailures = 0
+        consecutiveEnrichmentWriteFailures = 0
+        failingEnrichmentWriteKinds = []
+        unsavedTaskNames = []
+        lastUnsavedCompletionAt = nil
+        lastAttemptedSnapshot = nil
+        storeRevision += 1
+    }
+
     /// Re-reads which notices are pending and picks the one to show, by priority. Called when the
     /// popover is about to open (spec AC-01/05/05b/10: "the next popover open").
     ///
@@ -1700,6 +1914,10 @@ final class SessionPersistenceCoordinator {
         }
     }
 }
+
+/// Thrown by the coordinator's reset methods when it was built without a reset port — never a
+/// silent zero or a silent success (app-chrome-settings ADR-0002).
+struct LocalDataResetUnavailable: Error, Equatable {}
 
 /// Carries an error out of the write chain's non-throwing `Task` back to the caller that owned it.
 /// `@MainActor` throughout, so a plain reference type is sufficient.

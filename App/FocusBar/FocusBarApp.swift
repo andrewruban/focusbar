@@ -70,6 +70,11 @@ enum AppComposition {
     /// would not be silent on the read side — `readWorklogDay` answers `.failed` without one — but
     /// a dropped preference save would report success while writing nothing, and a dropped `clock`
     /// would stamp an unsaved completion from the system clock instead of the engine's.
+    ///
+    /// `localDataResetter` (app-chrome-settings T9) is required here for the same reason and with the
+    /// same limit. Dropped, the coordinator's reset methods throw (`LocalDataResetUnavailable`), so
+    /// every reset would fail — loud, but a feature silently gone. A composition test that never
+    /// resets passes `UnavailableLocalDataResetter()`, spelled out at the call site.
     @MainActor
     static func makePersistence(
         controller: SessionController,
@@ -77,12 +82,13 @@ enum AppComposition {
         settingsStore: (any SettingsStoring)?,
         enrichmentStore: any SessionEnrichmentStoring,
         worklogStore: any WorklogStoring,
+        localDataResetter: any LocalDataResetting,
         clock: any Clock,
         storeIsDurable: Bool
     ) -> SessionPersistenceCoordinator {
         let coordinator = SessionPersistenceCoordinator(
             store: store, settingsStore: settingsStore, enrichmentStore: enrichmentStore,
-            worklogStore: worklogStore, clock: clock
+            worklogStore: worklogStore, localDataResetter: localDataResetter, clock: clock
         )
         coordinator.attach(to: controller)
         if !storeIsDurable { coordinator.markStoreNotDurable() }
@@ -824,14 +830,20 @@ enum AppComposition {
         LaunchStores(
             session: SessionStore(container: resolved.container), settings: SettingsStore(container: resolved.container),
             enrichment: SessionEnrichmentStore(container: resolved.container),
-            worklog: WorklogStore(container: resolved.container)
+            worklog: WorklogStore(container: resolved.container),
+            localData: LocalDataStore(container: resolved.container)
         )
     }
 
     /// The adapters `makeStores(from:)` builds over the one resolved container. A named tuple
     /// alias rather than a struct so existing call sites that read `.session` / `.settings` /
-    /// `.enrichment` are unchanged by the fourth member (today-worklog T7).
-    typealias LaunchStores = (session: SessionStore, settings: SettingsStore, enrichment: SessionEnrichmentStore, worklog: WorklogStore)
+    /// `.enrichment` are unchanged by the fourth member (today-worklog T7) and the fifth, the reset
+    /// port (app-chrome-settings T9) — over the same container, so a reset empties the one store
+    /// every other adapter reads.
+    typealias LaunchStores = (
+        session: SessionStore, settings: SettingsStore, enrichment: SessionEnrichmentStore,
+        worklog: WorklogStore, localData: LocalDataStore
+    )
 
     /// Resolves the physical store and builds both storage adapters + the coordinator from it —
     /// the ONE place `applicationDidFinishLaunching` constructs anything store-related, so there is
@@ -897,7 +909,8 @@ enum AppComposition {
         let stores = makeStores(from: resolved)
         let coordinator = makePersistence(
             controller: controller, store: stores.session, settingsStore: stores.settings,
-            enrichmentStore: stores.enrichment, worklogStore: stores.worklog, clock: clock,
+            enrichmentStore: stores.enrichment, worklogStore: stores.worklog,
+            localDataResetter: stores.localData, clock: clock,
             storeIsDurable: resolved.isDurable
         )
         return (resolved, stores, coordinator)
