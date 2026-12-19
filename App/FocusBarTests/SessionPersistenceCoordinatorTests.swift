@@ -1364,10 +1364,11 @@ struct SettingsPresetsFaultInjectionTests {
 
     @Test("a forced upgrade-timeout (an on-disk store the real migration plan cannot open) fires .historyUnavailable alone")
     func forcedUpgradeTimeout() async throws {
-        // No literal timeout primitive exists (T8's scope was the notice correction, not a new
-        // timeout mechanism) — a migration that "cannot complete" and a container that "cannot
-        // open" share the exact same fallback path in production (`makeStoreContainer`'s `try?`),
-        // so a garbage on-disk file exercises the identical failure this fault class describes.
+        // A migration that "cannot complete" and a container that "cannot open" share the exact
+        // same fallback path in production (`makeStoreContainer`'s in-memory branch), so a garbage
+        // on-disk file exercises the failure this fault class describes. The other way into that
+        // branch — an open still running at `storeOpenTimeout`, which had no bound at all when this
+        // test was written — is `StoreOpenTimeoutTests`.
         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("focusbar-corrupt-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

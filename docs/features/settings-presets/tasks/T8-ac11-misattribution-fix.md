@@ -33,6 +33,8 @@ both `.writeFailure` and `.unrestorableState`/`.damagedHistory`. Flagged as acce
   nothing new is durable until a future launch opens the store successfully.
 - A migration (T1's `.lightweight` stage) that runs past the §6 NFR budget on launch is treated the
   same way: reported via this notice, never a silent indefinite hang.
+  <!-- Not delivered by T8 (review round 3, H10): the open stayed unbounded until fix
+  2026-12-19-store-open-unbounded, which bounds a hang at 10 s, not the §6 budget. -->
 
 ## Definition of Done
 
