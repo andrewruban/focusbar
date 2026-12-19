@@ -1,0 +1,1 @@
+Napisanie AUTORSKIE; Five fixes found by the first runs of the real v0.5.0 app: the Today session list drawn at zero height, no way to quit (now a Quit control, a ⌘Q item and a right-click menu on the menu-bar item), the settings window opening 110 points wide, the popover opening below the menu bar, and the popover staying open after a click elsewhere.

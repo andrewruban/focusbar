@@ -32,7 +32,7 @@ test host, which cannot show a popover or size a window.
 
 After the fifth run the owner reported that everything seemed to work, without going through it
 item by item. Reported working one by one in earlier runs: the popover's quit control, the
-popover's position, Copy as Markdown. The five fixes are in no report part. The spec §7 KPIs are
+popover's position, Copy as Markdown. The five fixes are `reports/part12/`. The spec §7 KPIs are
 unmeasured: the 14-day dogfood window was not run before the tag.
 
 **What:** the popover gains a Timer | Today switch. Today shows the current calendar day — focus
