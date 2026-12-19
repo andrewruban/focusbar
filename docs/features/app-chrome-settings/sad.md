@@ -105,7 +105,12 @@ stored. Three of these four touch state owned by macOS rather than by FocusBar, 
      is a pure function of state (`TitleFormatter`) and the item's accessibility value is the bare
      time (`MenuBarController.syncTitle`); the store is one container shared by four actor adapters;
      the note-prompt boundary lives in the preferences domain, outside the store; the coordinator
-     already drains in-flight writes (`drainPendingOperations`) and tracks durability;
+     drains in-flight session-chain writes (`drainPendingOperations`) and, separately, enrichment
+     writes (`drainEnrichmentWrites`, private, used only by `flushBeforeExit`); settings commits and
+     enrichment writes are off the session chain; restore and wake realignment apply state through
+     `reconcile`, not through commands, and write outside the observer; durability is the private
+     `isStoreDurable` and restore completion the private `hasCompletedRestore`; `SettingsFormModel`
+     holds its own field text, re-synced only when a reused window is shown;
      `SettingsWindowController.show()` has an `onWillShow` hook and reuses one window; Stop is
      offered in every running state (`SessionAction.validActions(for:)`). -->
 
@@ -170,9 +175,10 @@ so neither is an ADR.
    from then until the end no session can start; the store goes first, then the preferences, then
    the login item — so a store failure leaves everything as it was, and macOS refusing the last step
    cannot undo the first. → ADR-0003.
-4. **The first-launch state is re-seeded in place.** After the store is empty each live model is
-   reloaded from it — the reloads that already run at launch — rather than relaunching the process,
-   which the spec rules out (AC-09) and which would race the exit flush. → ADR-0004.
+4. **The first-launch state is re-seeded in place.** After the store is empty each live owner of
+   state resets itself — reusing the reloads that already run at launch — rather than the launch
+   wiring being run again to build replacements. The spec already rules out a relaunch (AC-09).
+   → ADR-0004.
 
 Two further choices are made where they apply: open at login is read from macOS through an
 app-layer port on every showing of the window and never cached (§5, ADR-0005), and the Dock icon is
@@ -217,11 +223,22 @@ App/FocusBar/
 ├── Session/SessionController.swift  + the start latch: start, startNext and their notification
 │                                    routes are refused while it is held (ADR-0003)
 ├── Session/SessionPersistenceCoordinator.swift
-│                                    + localDataCounts(), removeAllLocalData(), write suppression
-│                                      while the latch is held, resetToFirstLaunch(); the reset port
-│                                      is a required dependency at AppComposition.makePersistence
-├── Settings/                        + resetToFirstLaunch() on SettingsController and the sound and
-│                                      worklog models; SettingsView hosts the App section
+│                                    + canReachStoredData and hasFinishedLaunchRestore (read-only
+│                                      views of isStoreDurable and hasCompletedRestore);
+│                                      localDataCounts(); removeAllLocalData(); while the latch is
+│                                      held: state-change writes suppressed, enrichment and settings
+│                                      writes held in arrival order, wake realignment deferred;
+│                                      resetToFirstLaunch(). The reset port is a required dependency
+│                                      at AppComposition.makePersistence
+├── Settings/                        + resetToFirstLaunch() on SettingsController, the sound and
+│                                      worklog models; SettingsFormModel.resyncFromController() is on
+│                                      the re-seed list (AC-15); SettingsView hosts the App section
+├── Popover/NotePromptModel.swift    + resetToFirstLaunch(): clears the boundary pair and the
+│                                      per-instance establishment memo, then establishes the boundary
+│                                      against the empty history exactly as a first launch does
+├── Popover/FocusPickerView.swift    FocusPickerModel's recent-task names reload on the store
+│                                      revision the reset bumps
+├── Today/TodayModel.swift           unchanged: reloads on the store revision the reset bumps
 └── FocusBarApp.swift                main(): presentation from the stored preference; composition of
                                      the new types; reopen and activation hooks on AppDelegate
 ```
@@ -287,24 +304,27 @@ sequenceDiagram
     Engineer->>UI: chooses Reset local data
     UI->>Reset: request
     Reset->>Session: is a session in progress?
-    Reset->>Coord: is the store durable this launch?
+    Reset->>Coord: can it reach stored data, and has the launch restore finished?
     Reset->>Coord: counts of sessions, notes, task names
     Coord->>Store: count each kind
     Reset-->>UI: confirmation with counts, cancel by default
     Engineer->>UI: confirms
     UI->>Reset: confirmed
     Reset->>Session: in progress now? no — hold the start latch
-    Reset->>Coord: suppress state-change writes, drain in-flight writes
+    Reset->>Coord: suppress state-change writes, hold new enrichment and settings writes, defer wake realignment
+    Reset->>Coord: drain the session chain and in-flight enrichment writes
     Reset->>Coord: remove all local data
     Coord->>Store: delete every kind, save once
     alt the save fails
         Store-->>Coord: error
         Coord-->>Reset: failed
+        Reset->>Coord: replay the held writes, run any deferred realignment
         Reset->>Session: release the latch
         Reset-->>UI: reset did not happen, data unchanged
     else the save succeeds
         Store-->>Coord: ok
         Reset->>Prefs: clear FocusBar's preferences
+        Reset->>Coord: discard the held writes
         Reset->>Coord: re-seed every live model to first launch
         Reset->>Session: cancel to idle, write suppressed
         Reset->>Session: release the latch
@@ -378,7 +398,7 @@ reported as off until registered again (§11). And no schema stage is added, so 
 | 0001 | Keep the Dock-icon and menu-bar-format preferences in the app's preferences domain, not the store | Accepted | §4 |
 | 0002 | Remove every stored kind in one transaction through a LocalDataResetting port that only the coordinator calls | Accepted | §4 |
 | 0003 | Reset in a fixed order — store, preferences, login item — behind a session-start latch held from confirmation to completion | Accepted | §4 |
-| 0004 | Re-seed the first-launch state in place by reloading each live model, not by relaunching | Accepted | §4 |
+| 0004 | Re-seed the first-launch state in place by resetting each live model, not by rebuilding the launch wiring | Accepted | §4 |
 | 0005 | Read open at login from the system on every showing of the settings window, through a LoginItemControlling port | Accepted | §5 |
 | 0006 | Switch the Dock presentation at runtime from the stored preference and keep the bundle a menu-bar agent | Accepted | §8 |
 
@@ -403,11 +423,18 @@ Numbers are quoted from spec §6 without change.
   confirmation to completion; "0 records removed and 0 preferences changed — inside or outside the
   store — when the removal fails partway"; after a successful reset "0 records of any stored kind,
   and 0 of the preferences FocusBar itself defines … left after a reset, while what macOS remembers
-  for the app on its own is untouched"; the reset completes in "≤ 2 s p95 on an on-disk store of
+  for the app on its own is untouched" — "left" meaning carried over from before the reset: the
+  re-seed writes the same note-prompt boundary a first launch writes, and the test compares the
+  preferences with a fresh install after its first launch; the reset completes in "≤ 2 s p95 on an on-disk store of
   10 000 sessions, 10 000 notes and 500 recent task names".
 - **How verify:** `LocalDataReset` tests over a coordinator with a store double that fails on
-  demand and a controller driven into each state; an on-disk `LocalDataStore` test that seeds every
-  kind of the current schema's `models` and asserts none is left; the duration benchmark inside
+  demand and a controller driven into each state, including a note save and a task-name retry
+  issued while the latch is held, a reset requested before the launch restore finishes, and a
+  settings window closed after a reset (AC-15); an on-disk `LocalDataStore` test that seeds every
+  kind of the current schema's `models` and asserts none is left; an on-disk atomicity test that
+  makes the store's save fail after the deletions are staged (the store file made read-only) and
+  asserts every row and every preference is still there — reported as unmeasured if the platform
+  cannot be made to fail that way; the duration benchmark inside
   the gate's suite on the CI runner, one warm-up then p95 over at least 20 iterations (spec §6
   measurement note).
 
@@ -438,6 +465,8 @@ Numbers are quoted from spec §6 without change.
 | Risk / debt | Severity | Mitigation | Owner |
 |---|---|---|---|
 | The reset removes months of history; a defect in its sequence is the one bug in the product that destroys data | High | Confirmation with counts and cancel as default (AC-09); store-first order (ADR-0003); the failure path and the session-race path each have a test; spec §3 promises no undo, so the review pass must read the sequence line by line | Tech Lead |
+| A write that is off the session chain — a note, a task-name retry, a settings commit, the mute or worklog preference — lands after the deletion and leaves a record behind | High | Held in arrival order while the latch is held: discarded on success, replayed on failure (ADR-0003); in-flight enrichment writes drained first; a test issues each kind during a reset | Tech Lead |
+| The launch restore or a wake realignment puts a running session back after the deletion | High | The reset is not offered until the launch restore has finished (the same explanation as AC-14, naming that FocusBar is still opening its data); wake realignment is deferred while the latch is held and run after it | Tech Lead |
 | The latch is not released on some exit path and the timer can never start again until relaunch | Medium | Released by `defer` in the one function that takes it; a test throws from every step and asserts a start succeeds afterwards | Tech Lead |
 | With the Dock icon shown, the switch-in rule misreads a menu-bar click as a switch-in and opens the settings window on every popover open | Medium | The menu-bar controller marks its own click before the popover shows; a test drives both sources. The real activation order is a manual check in the running app | Tech Lead |
 | A reopen in the first instants of a launch, before launch wiring has built the settings window, is ignored | Low | The window is built after the settings load, which is bounded by `storeOpenTimeout`; a second reopen works. Named in the user guide | Andrii R |

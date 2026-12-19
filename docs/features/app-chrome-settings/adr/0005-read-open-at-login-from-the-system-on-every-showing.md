@@ -33,19 +33,23 @@ change with an error. The test host has no real login item and must not register
 
 ## Considered options
 
-1. **Read on every showing, never cache.** A `LoginItemControlling` protocol — read the state,
-   register, unregister, open the Login Items pane — with the system adapter in production and a
-   double in tests. The model refreshes from `SettingsWindowController.onWillShow` and when the app
-   becomes active while the window is visible; enabled maps to on, requires approval to approval
-   needed, and every other report to off (spec AC-04).
-2. **Cache the state after each change and re-read only at launch.**
-3. **Remember the Engineer's choice in the preferences domain and show that.**
+The spec already rules out showing a remembered choice (CONTEXT, "Open at login"); the live
+question is when the system is asked.
+
+1. **Ask on every showing.** A `LoginItemControlling` protocol — read the state, register,
+   unregister, open the Login Items pane — with the system adapter in production and a double in
+   tests. The model refreshes from `SettingsWindowController.onWillShow` and when the app becomes
+   active while the window is visible; enabled maps to on, requires approval to approval needed,
+   and every other report to off (spec AC-04).
+2. **Ask on a timer while the window is visible** — every few seconds, so a change made in System
+   Settings appears without returning to FocusBar.
 
 ## Decision outcome
 
-**Chosen:** Option 1. Options 2 and 3 show a state the system may no longer hold — the exact
-mismatch AC-04 forbids — and option 3 also cannot represent approval needed. Reading is cheap and
-happens only when the window is shown, never on the popover path.
+**Chosen:** Option 1. The Engineer can change the setting elsewhere only by leaving FocusBar for
+System Settings, and coming back is itself a showing, so option 2's timer buys nothing the showing
+hooks do not, and costs a wake-up every few seconds for as long as the window is open, against
+N2's "without waking the app unnecessarily".
 
 ## Consequences
 

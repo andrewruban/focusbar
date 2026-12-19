@@ -27,45 +27,57 @@ After the reset the store must hold nothing (spec §6).
 
 - Spec AC-11 / AC-12: refused during a session in progress, judged at the moment of confirming; no
   session can start until the reset has finished.
-- Spec AC-13: a failure leaves every session, note and setting — and open at login — as it was.
+- Spec AC-13: a failure leaves every session, note and setting — and open at login — as it was;
+  open at login is turned off only once the local data is gone.
 - Spec AC-14: refused before confirmation when the store is not durable this launch.
 - Spec AC-16: macOS refusing to turn open at login off does not undo the reset.
 - Spec §6 "Reset completeness": 0 records afterwards.
 
+The spec fixes the order — the store before open at login — and that no session may start. What
+it leaves open is how the "nothing else touches the store meanwhile" guarantee is made, and how
+AC-13 is kept when the one failing step fails.
+
 ## Considered options
 
-1. **Fixed order with a latch.** On confirm, on the main actor and before any `await`: refuse if
-   a session is in progress or the store is not durable; otherwise set a latch that makes
-   `SessionController` refuse every command that starts a segment, and makes the coordinator
-   suppress the writes of state changes. Then drain in-flight writes and remove the store's contents
-   in one transaction (ADR-0002) — on failure, release the latch and stop. On success, clear the
-   preferences, re-seed the live models (ADR-0004), return the engine to idle with its write
-   suppressed, release the latch, and only then turn open at login off.
-2. **Same order without a latch**, relying on the refusal at confirmation.
-3. **Preferences and login item first, store last.**
+1. **A latch, store first.** On confirm, on the main actor and before any `await`: refuse if a
+   session is in progress, the stored data is not reachable, or the launch restore has not
+   finished; otherwise take a latch. While it is held, `SessionController` refuses every command
+   that starts a segment; the coordinator suppresses the writes of state changes, holds new
+   enrichment and settings writes in arrival order, and defers wake realignment. Drain the session
+   chain and in-flight enrichment writes, then remove the store's contents in one transaction
+   (ADR-0002). On failure: replay the held writes, run any deferred realignment, release the latch,
+   stop. On success: discard the held writes, clear the preferences, re-seed the live models
+   (ADR-0004), return the engine to idle with its write suppressed, release the latch, then turn
+   open at login off.
+2. **A coordinator-wide maintenance mode** that refuses every write and every command — including
+   Pause, Stop and a note save — for the duration, with the refusal surfaced as a failure.
+3. **Copy, then restore on failure.** Copy the store's files aside, remove, and on failure copy
+   them back, so the removal need not be one transaction.
 
 ## Decision outcome
 
-**Chosen:** Option 1. Without the latch, option 2 lets a focus start while the removal awaits the
-store, and its snapshot lands after the deletion. Option 3 changes things that cannot be restored
-before the one step that can fail. Ordering the store first puts the only failing step ahead of
-everything else; writes to the preferences domain do not fail; and the login item, the one step
-macOS may refuse, comes last, where refusing it cannot reach back into the data (AC-16).
+**Chosen:** Option 1. Option 2 turns the Engineer's ordinary actions into reported failures for
+up to two seconds and would raise the write-failure notice for writes nothing actually failed.
+Option 3 copies files under a live container and restores them under it, the riskiest way to
+touch the store, and still needs the latch to stop new writes in between. Holding rather than
+refusing the off-chain writes keeps AC-13's "nothing changed" true even for a note saved while
+the reset ran: it is written after a failed reset, and is moot after a successful one.
 
 ## Consequences
 
 **Positive**
-- AC-13 holds by construction: the store transaction is the first change.
-- The store is empty at the end: the return to idle is applied with its write suppressed, so a fresh
-  install and a reset look the same on disk.
+- AC-13 holds by construction: the store transaction is the first change, and every write that
+  arrived meanwhile is replayed if it fails.
+- The store is empty at the end: the return to idle is applied with its write suppressed and held
+  writes are discarded, so a fresh install and a reset look the same on disk.
 
 **Negative**
-- Resting between segments is cleared only after the store succeeds, so a failed reset from rest
-  leaves the Engineer resting, as AC-13 asks — but the latch must be released on every exit path,
-  including a thrown error, or the timer can never start again. The latch is released by `defer`,
-  and a test drives the failure path.
-- Suppressing writes during the reset is a second mode in the coordinator's observer; it is scoped
-  to the latch and tested both ways.
+- The latch must be released, and held writes replayed or discarded, on every exit path, including
+  a thrown error, or the timer can never start again. Release is by `defer` in the one function
+  that takes the latch, and a test drives the failure path.
+- Three new behaviours in the coordinator while the latch is held — suppression, holding, deferral
+  — each tested both ways.
+- The reset is not offered in the first instants of a launch, until the restore has finished.
 
 **Neutral**
 - The latch also covers the global hotkeys of a later Month 6 slice, since every start goes through

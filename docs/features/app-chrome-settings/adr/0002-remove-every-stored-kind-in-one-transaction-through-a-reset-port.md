@@ -62,8 +62,11 @@ completeness row structural rather than a list someone must remember to extend.
   secure erasure.
 
 **Neutral**
-- Batch deletion per model type is the platform's own operation; its speed on 20 000 rows is
-  measured by the §6 benchmark, not assumed.
+- The deletions must be staged in the one context and written only by its single save. Whether
+  the platform's per-type batch delete is staged or writes at once is not assumed: the on-disk
+  atomicity test (SAD §10) decides it, and if it writes at once the adapter fetches and deletes the
+  rows of each kind in the context instead. The speed on 20 000 rows is measured by the §6
+  benchmark either way.
 
 ## Links
 
