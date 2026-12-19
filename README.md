@@ -119,6 +119,20 @@ stored. Switching sides never touches a running session.
 User guide: [`docs/user-guide/worklog.md`](docs/user-guide/worklog.md). Design and decisions:
 [`docs/features/today-worklog/`](docs/features/today-worklog/).
 
+### App settings
+
+**Settings → App** holds the settings about how FocusBar sits on the Mac: **Open at login** (it shows
+what macOS reports, including when macOS is waiting for your approval), **Show in the Dock and app
+switcher** (off by default), and **Menu bar shows** — icon and time, time only, or icon only; overtime
+stays distinguishable in all three. **Reset local data…** removes every record and setting after a
+confirmation that defaults to Cancel, and is refused while a session is in progress. Run FocusBar from
+Applications when testing open at login: a copy run from the build folder registers that copy.
+Opening FocusBar again from Finder, Launchpad or Spotlight while it runs brings the settings window
+forward.
+
+User guide: [`docs/user-guide/app-settings.md`](docs/user-guide/app-settings.md). Design and
+decisions: [`docs/features/app-chrome-settings/`](docs/features/app-chrome-settings/).
+
 ### Verifying persistence by hand
 
 The interesting behaviour is that a session survives quitting. Start a focus, quit, relaunch — the

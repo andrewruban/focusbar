@@ -18,6 +18,6 @@
 | T11 | Add LocalDataReset: refusals, confirmation counts, the fixed order and its outcomes | app | Andrii R | L | T3, T4, T7, T9, T10 | done |
 | T12 | Add the App section, the reset alerts, and wire them into the settings window | ui | Andrii R | M | T6, T7, T11 | done |
 | T13 | Prove the flows through composition and the spec §6 budgets | tests | Andrii R | M | T12 | done |
-| T14 | Write the app-settings user guide and update the README and roadmap | docs | Andrii R | S | T13 | todo |
+| T14 | Write the app-settings user guide and update the README and roadmap | docs | Andrii R | S | T13 | done |
 
 **Total:** 14 tasks, ~13 person-days.
