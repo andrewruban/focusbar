@@ -97,10 +97,18 @@ final class AppChromeSettingsModel {
     /// reloads the two choices — now their defaults — and re-applies them, so the Dock icon goes and
     /// the menu bar returns to icon and time at once. Open at login is not touched here: the reset
     /// turns it off as its last step and refreshes this model then (ADR-0003).
+    ///
+    /// When the Dock icon was shown, its removal is announced like the Engineer's own switch: the
+    /// reset is confirmed from the settings window, and the policy change can hand focus to another
+    /// app, leaving the window — and the reset's outcome alert on it — behind (review 2026-12-19,
+    /// finding 6). Not announced when nothing changed, so a reset with the icon already off does not
+    /// pull the window forward.
     func resetToFirstLaunch() {
+        let wasVisible = dockIconVisible
         format = preferences.menuBarTitleFormat
         dockIconVisible = preferences.showsDockIcon
         presentation.apply(AppPresentation(showsDockIcon: dockIconVisible))
         onFormatChange?(format)
+        if wasVisible != dockIconVisible { onDockIconChange?() }
     }
 }

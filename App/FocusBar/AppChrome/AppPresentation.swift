@@ -74,9 +74,15 @@ struct ActivationFacts: Equatable, Sendable, CustomStringConvertible {
     /// Negative). A click on one of FocusBar's notifications sets the same mark (T12,
     /// `MenuBarController.markOwnActivation()`); the name predates it.
     var activationFromMenuBarClick: Bool
+    /// The activation came with FocusBar's own start — opened from Finder, Launchpad or Spotlight
+    /// while not running, which activates the app as it launches. Spec AC-06b: a start opens no
+    /// window, with the Dock icon on or off. Without this fact the start's activation read as a
+    /// switch-in once the launch wiring had finished, and opened the settings window (review
+    /// 2026-12-19, finding 3). Decided by `AppComposition.isLaunchActivation`.
+    var isLaunchActivation: Bool
 
     var description: String {
-        "\(presentation) visible:\(hasVisibleWindow) finished:\(launchFinished) menuBarClick:\(activationFromMenuBarClick)"
+        "\(presentation) visible:\(hasVisibleWindow) finished:\(launchFinished) menuBarClick:\(activationFromMenuBarClick) launch:\(isLaunchActivation)"
     }
 }
 
@@ -90,7 +96,8 @@ enum ActivationResponse {
     /// - Becoming active does only when it can be a switch-in — the app switcher lists FocusBar only
     ///   while the Dock icon is shown, so with the agent presentation an activation came from
     ///   something else and opens nothing — and only when no FocusBar window is already visible and
-    ///   the activation was not the Engineer's own click on the menu-bar item or on a notification.
+    ///   the activation was not the Engineer's own click on the menu-bar item or on a notification,
+    ///   nor FocusBar's own start (AC-06b).
     static func showsSettingsWindow(for event: ActivationEvent, _ facts: ActivationFacts) -> Bool {
         guard facts.launchFinished else { return false }
         switch event {
@@ -100,6 +107,7 @@ enum ActivationResponse {
             return facts.presentation == .regular
                 && !facts.hasVisibleWindow
                 && !facts.activationFromMenuBarClick
+                && !facts.isLaunchActivation
         }
     }
 }

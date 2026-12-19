@@ -63,8 +63,15 @@ final class NotificationSoundSettingsModel {
     /// the displayed `soundMuted` on a SUCCESSFUL write (review session-flow F9): assigning unconditionally, as this used to, showed "muted" in Settings —
     /// and kept `SoundPlayer` re-reading a store that still held the OLD value — even when the write
     /// had failed, falsely confirming AC-11's "silences it for every future completion".
+    ///
+    /// Nor when a local-data reset held the write and discarded it (review 2026-12-19, finding 1):
+    /// that answers success too, after the reset's re-seed has already shown the first-launch
+    /// value, and assigning then would show "muted" over a store that holds no mute choice.
     func setSoundMuted(_ muted: Bool) async {
-        if await coordinator.saveSoundMuted(muted) { soundMuted = muted }
+        let generation = coordinator.localDataResetGeneration
+        guard await coordinator.saveSoundMuted(muted),
+              coordinator.localDataResetGeneration == generation else { return }
+        soundMuted = muted
     }
 
     /// Removes exactly the one named entry (AC-05) — every other entry, and every already-recorded

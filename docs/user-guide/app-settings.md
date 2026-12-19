@@ -42,7 +42,9 @@ in front while you switch it, either way, and the choice is kept the next time F
 With the Dock icon shown:
 
 - Clicking the Dock icon opens the settings window, or brings it to the front if it is open.
-- Switching to FocusBar with ⌘-Tab while no FocusBar window is open opens the settings window.
+- Switching to FocusBar with ⌘-Tab while no FocusBar window is open opens the settings window —
+  except in the first two seconds after FocusBar starts, when the activation is taken for the start
+  itself, which never opens a window.
 - Clicking the menu-bar item still just opens the popover. Clicking one of FocusBar's notifications
   does what the notification says and does not open the settings window either.
 

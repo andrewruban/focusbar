@@ -112,6 +112,16 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         activateApp()
     }
 
+    /// Puts an already-open window back in front without the `show()` side effects — no
+    /// `onWillShow`, no `resyncContent` — so an edit in progress is not replaced. For a change of
+    /// the Dock presentation (app-chrome-settings spec AC-05: "the settings window stays open and in
+    /// front"); with no window it does nothing, since that change can only be made from the window.
+    func bringToFront() {
+        guard let window, window.isVisible else { return }
+        window.makeKeyAndOrderFront(nil)
+        activateApp()
+    }
+
     /// The close-commit's own handle, retained (not fire-and-forget) so `AppComposition.terminate`
     /// can await it before `flushBeforeExit()` — previously discarded, so a close-settings-then-⌘Q
     /// could quit before this write ever ran, silently losing the edit (review 2026-08-22, F12).
@@ -125,16 +135,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// undocumented hole; documented here rather than changed, since forcing a commit from
     /// `terminate` would let staged-but-not-yet-validated field text bypass the window's own
     /// AC-03/AC-04 inline validation).
-    /// Puts an already-open window back in front without the `show()` side effects — no
-    /// `onWillShow`, no `resyncContent` — so an edit in progress is not replaced. For a change of
-    /// the Dock presentation (app-chrome-settings spec AC-05: "the settings window stays open and in
-    /// front"); with no window it does nothing, since that change can only be made from the window.
-    func bringToFront() {
-        guard let window, window.isVisible else { return }
-        window.makeKeyAndOrderFront(nil)
-        activateApp()
-    }
-
     private(set) var pendingCloseCommit: Task<Void, Never>?
 
     /// True while a close attempt's commit is in flight — guards against a second close request

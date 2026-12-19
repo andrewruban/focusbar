@@ -13,6 +13,13 @@ struct LocalDataStoreTests {
     @Test("removeAllLocalData leaves no row of any kind of the current schema")
     func removesEveryKind() async throws {
         try await withSeededStore { url, container in
+            // Every kind of the current schema holds a row before the removal. Without this, a kind
+            // added to the schema but not to `seedEveryKind` would read zero afterwards and pass —
+            // "removed" and "never there" look alike (review 2026-12-19, finding 7).
+            let seeded = try rowCounts(in: container)
+            #expect(seeded.count == currentSchemaModels.count)
+            #expect(seeded.values.allSatisfy { $0 >= 1 }, "a kind the seed does not cover: \(seeded)")
+
             let store = LocalDataStore(container: container)
             try await store.removeAllLocalData()
 
@@ -22,7 +29,7 @@ struct LocalDataStoreTests {
             let remaining = try rowCounts(in: reopened)
             #expect(remaining.values.allSatisfy { $0 == 0 }, "rows left after a reset: \(remaining)")
             // The test enumerates the same list the store does, so a kind added to the current
-            // schema is seeded here and must be removed there (spec §6, "Reset completeness").
+            // schema is counted here and must be removed there (spec §6, "Reset completeness").
             #expect(remaining.count == currentSchemaModels.count)
         }
     }
@@ -98,7 +105,7 @@ struct LocalDataStoreTests {
 }
 
 /// One or more rows of every kind in `SchemaV4`. A kind added in a later schema must be added here
-/// too, or `removesEveryKind`'s count check fails — the point of enumerating the plan.
+/// too, or `removesEveryKind` fails on its check that every kind held a row before the removal.
 func seedEveryKind(_ container: ModelContainer, sessions: Int, notes: Int, recentTasks: Int) throws {
     let context = ModelContext(container)
     var ids: [UUID] = []

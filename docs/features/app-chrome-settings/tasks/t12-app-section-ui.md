@@ -45,14 +45,19 @@ The section is the only UI of this feature (SAD §4, UI architecture).
   is the seam, `SystemResetAlerts` the `NSAlert`s (a sheet on the settings window when it is open).
 - Finding: `NSAlert` gives a button titled "Cancel" Escape, not Return, even when it is added first
   — the first run of `confirmationAlertDefaultsToCancel` failed on it. Cancel's Return is now set
-  explicitly; Reset has no key equivalent. With Return on Cancel, no button has Escape; Escape on the
-  confirmation is unverified on the real app.
+  explicitly; Reset has no key equivalent. With Return on Cancel, no button has Escape; since review
+  2026-12-19 (finding 5) a key monitor installed while the confirmation is up turns a plain Escape
+  into Cancel (`SystemResetAlerts.cancelsOnEscape`, tested with synthesized events). Whether the
+  monitor sees Escape inside the alert's modal session is unverified on the real app.
 - Composition (`AppComposition.wirePersistence`): a required `AppChromeDependencies` (preferences,
   login item, presentation) — production passes `UserDefaultsAppChromePreferences(.standard)`,
   `SystemLoginItem()` and `ApplicationPresentation(NSApp)` from `applicationDidFinishLaunching`, tests
   pass `.forTesting()`. A format change sets `menuBar.titleFormat`; a Dock change calls the new
   `SettingsWindowController.bringToFront()` (no `onWillShow`, no resync) after one main-actor hop;
-  `onWillShow` and `applicationDidBecomeActive` call `refreshLoginItem()` (AC-04). `PersistenceWiring`
+  `onWillShow` and `applicationDidBecomeActive` call `refreshLoginItem()` (AC-04) — the latter only
+  while the settings window is visible since review 2026-12-19, finding 4
+  (`AppComposition.refreshLoginItemOnBecomingActive`): with the Dock icon on, a menu-bar click
+  activates the app, and the popover open had gained a login-service query. `PersistenceWiring`
   returns the model, the reset and the prompt; `LaunchTail` the model.
 - The T5 note: `NotificationManager.onResponse` runs on every notification response, before the
   action is dispatched; `AppComposition.markNotificationResponsesAsOwnActivations` points it at
@@ -77,3 +82,7 @@ The section is the only UI of this feature (SAD §4, UI architecture).
   `onResponse` call → `notificationResponseMarksOwnActivation`; no Return on Cancel →
   `confirmationAlertDefaultsToCancel`; the section not handed to the window →
   `wiredSettingsWindowRendersTheNotificationSoundSection` and `wiredSettingsWindowReadsTheRealEnrichmentStore`.
+- Review 2026-12-19, finding 6: `AppChromeSettingsModel.resetToFirstLaunch()` announces the Dock
+  icon's removal (`onDockIconChange`) when it was shown, so the settings window the reset was
+  confirmed from is brought back after the policy change. Finding 9: `bringToFront()` moved out of
+  the middle of `pendingCloseCommit`'s doc comment.

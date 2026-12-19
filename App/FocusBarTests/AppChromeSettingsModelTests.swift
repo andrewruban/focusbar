@@ -151,4 +151,23 @@ import Foundation
         #expect(rig.presentation.applied == [.agent])
         #expect(published == [.iconAndTime])
     }
+
+    @Test("the reset announces the Dock icon's removal, and only when it was shown (review 2026-12-19, finding 6)")
+    func resetAnnouncesDockRemovalOnlyWhenItChanged() {
+        let shown = Rig { prefs in prefs.showsDockIcon = true }
+        defer { shown.prefs.discard() }
+        var announced = 0
+        shown.model.onDockIconChange = { announced += 1 }
+        shown.prefs.preferences.clearFocusBarPreferences()
+        shown.model.resetToFirstLaunch()
+        #expect(announced == 1, "the settings window is brought back after the policy change")
+
+        let hidden = Rig()
+        defer { hidden.prefs.discard() }
+        var announcedHidden = 0
+        hidden.model.onDockIconChange = { announcedHidden += 1 }
+        hidden.prefs.preferences.clearFocusBarPreferences()
+        hidden.model.resetToFirstLaunch()
+        #expect(announcedHidden == 0, "nothing changed, so the window is not pulled forward")
+    }
 }

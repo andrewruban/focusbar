@@ -13,10 +13,13 @@ import AppKit
             for visible in [false, true] {
                 for finished in [false, true] {
                     for marked in [false, true] {
-                        all.append(ActivationFacts(presentation: presentation,
-                                                   hasVisibleWindow: visible,
-                                                   launchFinished: finished,
-                                                   activationFromMenuBarClick: marked))
+                        for launch in [false, true] {
+                            all.append(ActivationFacts(presentation: presentation,
+                                                       hasVisibleWindow: visible,
+                                                       launchFinished: finished,
+                                                       activationFromMenuBarClick: marked,
+                                                       isLaunchActivation: launch))
+                        }
                     }
                 }
             }
@@ -32,13 +35,14 @@ import AppKit
         }
     }
 
-    @Test("a switch-in shows it only with the Dock icon, no visible window, launch finished and no menu-bar click (AC-06)")
+    @Test("a switch-in shows it only with the Dock icon, no visible window, launch finished, no menu-bar click and not at the start (AC-06, AC-06b)")
     func switchInShowsOnlyWhenEveryFactAllows() {
         for facts in Self.everyFacts {
             let expected = facts.presentation == .regular
                 && !facts.hasVisibleWindow
                 && facts.launchFinished
                 && !facts.activationFromMenuBarClick
+                && !facts.isLaunchActivation
             #expect(ActivationResponse.showsSettingsWindow(for: .becameActive, facts) == expected,
                     "became active with \(facts)")
         }
@@ -47,8 +51,28 @@ import AppKit
     @Test("a click on the menu-bar item with the Dock icon shown never opens the settings window")
     func menuBarClickIsNotASwitchIn() {
         let click = ActivationFacts(presentation: .regular, hasVisibleWindow: false,
-                                    launchFinished: true, activationFromMenuBarClick: true)
+                                    launchFinished: true, activationFromMenuBarClick: true,
+                                    isLaunchActivation: false)
         #expect(!ActivationResponse.showsSettingsWindow(for: .becameActive, click))
+    }
+
+    @Test("the activation that comes with FocusBar's own start opens no window, even with the Dock icon on and launch finished (AC-06b)")
+    func launchActivationOpensNothing() {
+        let start = ActivationFacts(presentation: .regular, hasVisibleWindow: false,
+                                    launchFinished: true, activationFromMenuBarClick: false,
+                                    isLaunchActivation: true)
+        #expect(!ActivationResponse.showsSettingsWindow(for: .becameActive, start))
+    }
+
+    @Test("an activation counts as the start's own only before launch is recorded or within the launch window (AC-06b)")
+    func launchActivationWindow() {
+        let launched = ContinuousClock.Instant.now
+        let window = AppComposition.launchActivationWindow
+        #expect(AppComposition.isLaunchActivation(now: launched, launchedAt: nil))
+        #expect(AppComposition.isLaunchActivation(now: launched, launchedAt: launched))
+        #expect(AppComposition.isLaunchActivation(now: launched + window - .milliseconds(1), launchedAt: launched))
+        #expect(!AppComposition.isLaunchActivation(now: launched + window, launchedAt: launched))
+        #expect(!AppComposition.isLaunchActivation(now: launched + .seconds(60), launchedAt: launched))
     }
 }
 

@@ -1498,7 +1498,8 @@ final class SessionPersistenceCoordinator {
     /// `terminateFlushTimeout` elapses — whichever lands first, because `awaitWithTimeout`
     /// abandons the loser rather than joining it (point 2 below states the same bound from the
     /// loop's side; `CompositionPersistenceTests` pins the timeout half). So the final transition
-    /// is durable before the process ends *unless* that bound trips.
+    /// is durable before the process ends *unless* that bound trips — or a local-data reset still
+    /// holds this coordinator, when no snapshot is written at all (see the check in the loop).
     ///
     /// Not `AppLifecycleObserver` — that type owns the wake notification only, no terminate hook
     /// (review round 19, F162). `sad.md` §5/§8 still assign the hook there; that mismatch is the
@@ -1579,6 +1580,14 @@ final class SessionPersistenceCoordinator {
         guard hasCompletedRestore || lastAttemptedSnapshot != nil else { return }
 
         while true {
+            // While a local-data reset holds this coordinator, the store is being emptied or has
+            // just been: a snapshot written now would put the session the Engineer asked to remove
+            // back into it (review 2026-12-19, finding 2). `AppComposition.terminate` waits for the
+            // reset to end before calling this, so this is reached only when that wait timed out —
+            // and then writing nothing is the lesser loss: if the removal goes on to fail, the
+            // store still holds the snapshot from before the hold, missing only what changed
+            // during it. Checked on every pass, since each write below is an `await`.
+            if localDataResetHold == .holding { return }
             let wakeBeforeWrite = pendingWake
             let writeBeforeWrite = pendingWrite
             do {
@@ -1681,6 +1690,38 @@ final class SessionPersistenceCoordinator {
     @ObservationIgnored
     private(set) var isLocalDataResetWakeDeferred = false
 
+    /// How many resets have removed the stored data. A held write is discarded by reporting
+    /// success, so its caller cannot tell "written" from "superseded by the reset" by the answer
+    /// alone — and a caller that acts on the answer afterwards would undo the reset in memory. The
+    /// settings commit in `AppComposition.wirePersistence` applied the discarded rhythm to the
+    /// engine that way, leaving the next session on the edits the reset had replaced (review
+    /// 2026-12-19, finding 1; spec AC-15). A caller reads this before its write and skips its
+    /// follow-up when it has moved. Advanced by `endLocalDataReset(removed: true)` before any held
+    /// write is resumed. `@ObservationIgnored` — no view reads it.
+    @ObservationIgnored
+    private(set) var localDataResetGeneration = 0
+
+    /// Callers of `awaitLocalDataResetEnd()` waiting for the hold to end. `@ObservationIgnored` —
+    /// no view reads it.
+    @ObservationIgnored
+    private var localDataResetEndWaiters: [CheckedContinuation<Void, Never>] = []
+
+    /// Returns once no reset holds this coordinator — at once if none does. For the quit path
+    /// (`AppComposition.terminate`): a ⌘Q while the store is being emptied must neither cut the
+    /// removal off nor write the live snapshot into the store between the removal and the reset's
+    /// own return to idle (review 2026-12-19, finding 2). Resumed by `endLocalDataReset` on both
+    /// outcomes, after every held write has been replayed or discarded.
+    func awaitLocalDataResetEnd() async {
+        guard localDataResetHold != .none else { return }
+        await withCheckedContinuation { localDataResetEndWaiters.append($0) }
+    }
+
+    private func resumeLocalDataResetEndWaiters() {
+        let waiters = localDataResetEndWaiters
+        localDataResetEndWaiters = []
+        for waiter in waiters { waiter.resume() }
+    }
+
     /// Suspends the caller until the reset ends: `replay` runs, and its result is returned, if the
     /// removal failed; `discarded` is returned if it succeeded. A discarded write reports success —
     /// the reset superseded it, so there is no failure to warn about and no banner is raised for it.
@@ -1727,12 +1768,14 @@ final class SessionPersistenceCoordinator {
     /// suppressed too (ADR-0003: "return the engine to idle with its write suppressed").
     func endLocalDataReset(removed: Bool) async {
         if removed {
+            localDataResetGeneration += 1
             let discarded = heldLocalDataResetWrites
             heldLocalDataResetWrites = []
             stateWriteSuppressedByLocalDataReset = false
             isLocalDataResetWakeDeferred = false
             localDataResetHold = .none
             for write in discarded { write.discard() }
+            resumeLocalDataResetEndWaiters()
             return
         }
         localDataResetHold = .replaying
@@ -1754,6 +1797,7 @@ final class SessionPersistenceCoordinator {
             isLocalDataResetWakeDeferred = false
             await realignAfterWake()
         }
+        resumeLocalDataResetEndWaiters()
     }
 
     /// This coordinator's part of the first-launch re-seed after a successful removal (ADR-0004):

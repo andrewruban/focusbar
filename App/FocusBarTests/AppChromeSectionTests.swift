@@ -145,6 +145,26 @@ import FocusData
         #expect(alert.informativeText.contains("cannot be undone"))
     }
 
+    static func key(_ characters: String, code: UInt16, modifiers: NSEvent.ModifierFlags = []) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0,
+                         context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                         isARepeat: false, keyCode: code)!
+    }
+
+    @Test("Escape cancels the confirmation and is consumed; Return and other keys pass through (AC-09; review 2026-12-19, finding 5)")
+    func escapeCancelsTheConfirmation() {
+        var cancels = 0
+        let escape = Self.key("\u{1b}", code: SystemResetAlerts.escapeKeyCode)
+        #expect(SystemResetAlerts.cancelsOnEscape(escape) { cancels += 1 } == nil)
+        #expect(cancels == 1)
+
+        for passing in [Self.key("\r", code: 0x24), Self.key("r", code: 0x0F),
+                        Self.key("\u{1b}", code: SystemResetAlerts.escapeKeyCode, modifiers: .command)] {
+            #expect(SystemResetAlerts.cancelsOnEscape(passing) { cancels += 1 } === passing)
+        }
+        #expect(cancels == 1, "only a plain Escape cancels")
+    }
+
     // MARK: The prompt's sequence of alerts
 
     static func prompt(_ rig: LocalDataResetTests.Rig) -> (LocalDataResetPrompt, FakeResetAlerts) {
@@ -300,7 +320,8 @@ import FocusData
         #expect(await eventually { menuBar.hasOwnClickMark })
 
         let shown = AppComposition.handleActivation(
-            .becameActive, presentation: .regular, menuBar: menuBar, hasVisibleWindow: false, showSettings: {})
+            .becameActive, presentation: .regular, menuBar: menuBar, hasVisibleWindow: false,
+            isLaunchActivation: false, showSettings: {})
         #expect(!shown, "the activation a notification click caused does not open the settings window")
     }
 }

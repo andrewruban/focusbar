@@ -38,6 +38,6 @@ SAD §11 names three facts only a guide can carry.
 - No manual check is claimed: the guide describes behaviour, and every behaviour only a real run can
   show (the Dock icon appearing, a real login, approval, VoiceOver, a notification click with the Dock
   icon shown) is listed as not run in the T13 outcome. Escape on the confirmation is not described —
-  its behaviour is unverified (T12 outcome).
+  it is handled since review 2026-12-19 but unverified on the real app (T12 outcome).
 - README: an "App settings" section beside "Today and the worklog". ROADMAP: Month 6 status — the
   four slices and where each stands.

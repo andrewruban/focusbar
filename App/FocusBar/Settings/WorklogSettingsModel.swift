@@ -46,9 +46,13 @@ final class WorklogSettingsModel {
     /// Assigns the displayed value only when the save succeeded — the rule
     /// `NotificationSoundSettingsModel.setSoundMuted` learned the hard way: showing the new value
     /// after a failed write tells the Engineer a choice is in effect that the next read will not
-    /// find. The coordinator has already counted the failure and raised its notice.
+    /// find. The coordinator has already counted the failure and raised its notice. Nor when a
+    /// local-data reset held the write and discarded it, which also answers success, after the
+    /// reset's re-seed has shown the default (review 2026-12-19, finding 1).
     func setOvertimeCountsAsFocus(_ value: Bool) async {
-        guard await coordinator.saveOvertimeCountsAsFocus(value) else { return }
+        let generation = coordinator.localDataResetGeneration
+        guard await coordinator.saveOvertimeCountsAsFocus(value),
+              coordinator.localDataResetGeneration == generation else { return }
         overtimeCountsAsFocus = value
         isKnown = true
     }

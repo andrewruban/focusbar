@@ -225,15 +225,25 @@ import FocusData
         rig.controller.start(focusDuration: .seconds(60), title: nil)
         await rig.coordinator.drainPendingOperations()
 
+        let startedAt = rig.clock.now
+        #expect(try await rig.session.loadLiveSnapshot()?.capturedAt == startedAt, "sanity: the start's write")
+
         rig.coordinator.beginLocalDataReset()
         rig.clock.advance(by: .seconds(30))
         await rig.coordinator.realignAfterWake()
         #expect(rig.coordinator.isLocalDataResetWakeDeferred, "a wake during the reset must wait")
+        #expect(try await rig.session.loadLiveSnapshot()?.capturedAt == startedAt, "the deferred wake wrote nothing")
 
         await rig.resetter.setFailsRemoval(true)
         _ = try? await rig.coordinator.removeAllLocalData()
         await rig.coordinator.endLocalDataReset(removed: false)
-        #expect(!rig.coordinator.isLocalDataResetWakeDeferred, "the deferred wake ran after release")
+        #expect(!rig.coordinator.isLocalDataResetWakeDeferred)
+        // What the realignment itself produces, not only the flag it clears (review 2026-12-19,
+        // finding 8): the snapshot is rewritten at the wake's instant, 30 s into the focus.
+        await rig.coordinator.drainPendingOperations()
+        #expect(try await rig.session.loadLiveSnapshot()?.capturedAt == rig.clock.now,
+                "the deferred wake ran after release and rewrote the snapshot")
+        #expect(TimerStateCase(rig.controller.state) == .focus)
 
         // After a successful removal the deferred wake is dropped: there is nothing left to realign.
         let other = try Rig()

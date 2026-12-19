@@ -29,6 +29,8 @@ import FocusData
         let settingsController: SettingsController
         let form: SettingsFormModel
         let notePrompt: NotePromptModel
+        let sound: NotificationSoundSettingsModel
+        let worklog: WorklogSettingsModel
         let reset: LocalDataReset
 
         init(login: LoginItemState = .off, restored: Bool = true) async throws {
@@ -52,22 +54,18 @@ import FocusData
             appChrome = AppChromeSettingsModel(
                 preferences: throwaway.preferences, loginItem: loginItem, presentation: presentation)
             settingsController = SettingsController(loaded: loaded)
-            settingsController.onCommit = { [coordinator, controller] new in
-                let ok = await coordinator.commitSettings(new)
-                if ok { controller.applyCommittedSettings(new) }
-                return ok
-            }
+            settingsController.onCommit = AppComposition.settingsCommit(coordinator: coordinator, controller: controller)
             form = SettingsFormModel(controller: settingsController)
             notePrompt = NotePromptModel(
                 sessionStore: session, enrichmentStore: enrichment, coordinator: coordinator,
                 boundaryStore: throwaway.defaults)
+            sound = NotificationSoundSettingsModel(
+                enrichmentStore: enrichment, notificationCenter: FakeMuteNotificationCentering(),
+                coordinator: coordinator)
+            worklog = WorklogSettingsModel(coordinator: coordinator)
             let owners = LocalDataReset.FirstLaunchOwners(
                 settingsController: settingsController, settingsForm: form,
-                sound: NotificationSoundSettingsModel(
-                    enrichmentStore: enrichment, notificationCenter: FakeMuteNotificationCentering(),
-                    coordinator: coordinator),
-                worklog: WorklogSettingsModel(coordinator: coordinator),
-                notePrompt: notePrompt, appChrome: appChrome)
+                sound: sound, worklog: worklog, notePrompt: notePrompt, appChrome: appChrome)
             reset = LocalDataReset(
                 controller: controller, coordinator: coordinator,
                 preferences: throwaway.preferences, owners: owners)
@@ -271,6 +269,88 @@ import FocusData
         #expect(await rig.resetter.removalCalls == 1)
         rig.controller.start(focusDuration: .seconds(60), title: nil)
         #expect(TimerStateCase(rig.controller.state) == .focus)
+    }
+
+    @Test("a mute or worklog choice the reset held and discarded is not shown after it (AC-15; review 2026-12-19, finding 1)")
+    func heldToggleIsNotShownAfterTheReset() async throws {
+        let rig = try await Rig()
+        await rig.sound.refresh()
+        await rig.worklog.refresh()
+        #expect(!rig.sound.soundMuted && rig.worklog.overtimeCountsAsFocus, "sanity: first-launch values")
+        await rig.resetter.armRemovalGate()
+        let running = Task { @MainActor in await rig.reset.confirm() }
+        #expect(await eventually { await rig.resetter.isRemovalHeld })
+
+        let muting = Task { @MainActor in await rig.sound.setSoundMuted(true) }
+        let excluding = Task { @MainActor in await rig.worklog.setOvertimeCountsAsFocus(false) }
+        #expect(await eventually { rig.coordinator.heldLocalDataResetWriteCount == 2 })
+        await rig.resetter.releaseRemoval()
+        #expect(await running.value == .done)
+        await muting.value
+        await excluding.value
+
+        #expect(!rig.sound.soundMuted, "the store holds no mute choice, so the window must not show one")
+        #expect(try await rig.enrichment.loadSoundMuted() == false)
+        #expect(rig.worklog.overtimeCountsAsFocus, "the never-saved default, overtime counted")
+    }
+
+    // MARK: Quit during the reset (review 2026-12-19, finding 2)
+
+    @Test("⌘Q during a reset answers only after the reset has finished, and the store stays empty")
+    func quitWaitsForTheReset() async throws {
+        let rig = try await Rig()
+        try await rig.recordOneFocus()
+        await rig.resetter.armRemovalGate()
+        let running = Task { @MainActor in await rig.reset.confirm() }
+        #expect(await eventually { await rig.resetter.isRemovalHeld })
+
+        var replied = false
+        let answer = AppComposition.terminate(coordinator: rig.coordinator, awaiting: nil) { _ in replied = true }
+        #expect(answer == .terminateLater)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!replied, "the quit waits while the store is being emptied")
+
+        await rig.resetter.releaseRemoval()
+        #expect(await running.value == .done)
+        #expect(await eventually { replied })
+        #expect(try await rig.counts() == Self.empty)
+        #expect(try await rig.session.loadHistory().sessions.isEmpty)
+        let snapshot = try await rig.session.loadLiveSnapshot()
+        #expect(snapshot == nil || snapshot?.state == .idle, "only the reset's idle state may be saved at exit")
+    }
+
+    @Test("a quit whose wait for the reset times out writes no snapshot while the reset holds")
+    func quitTimeoutWritesNothingWhileHeld() async throws {
+        let rig = try await Rig()
+        try await rig.recordOneFocus()
+        let before = try await rig.session.loadLiveSnapshot()
+        await rig.resetter.armRemovalGate()
+        let running = Task { @MainActor in await rig.reset.confirm() }
+        #expect(await eventually { await rig.resetter.isRemovalHeld })
+        rig.controller.cancel()   // a change the hold suppresses
+
+        var replied = false
+        _ = AppComposition.terminate(
+            coordinator: rig.coordinator, awaiting: nil, restoreTimeout: .milliseconds(50)
+        ) { _ in replied = true }
+        #expect(await eventually { replied }, "the quit is bounded")
+        #expect(try await rig.session.loadLiveSnapshot() == before, "nothing written while held")
+
+        await rig.resetter.releaseRemoval()
+        #expect(await running.value == .done)
+    }
+
+    @Test("the exit flush between a successful removal and the reset's end writes no snapshot")
+    func flushAfterRemovalWritesNothing() async throws {
+        let rig = try await Rig()
+        try await rig.recordOneFocus()
+        rig.coordinator.beginLocalDataReset()
+        try await rig.coordinator.removeAllLocalData()
+
+        await rig.coordinator.flushBeforeExit()
+
+        #expect(try await rig.session.loadLiveSnapshot() == nil, "the removed session is not written back")
+        await rig.coordinator.endLocalDataReset(removed: true)
     }
 
     // MARK: Failure (AC-13)

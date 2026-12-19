@@ -50,7 +50,19 @@ Compile-coupled: the initialiser change breaks every construction site. Match th
   `UnavailableLocalDataResetter()`.
 - Mutation check (each reverted): removing the enrichment hold, the in-flight drain, the state
   suppression or the wake deferral each turns its test red.
-- Carried risk for review: a ⌘Q during the ≤ 2 s removal exits with held writes un-replayed; a
-  failed removal at that moment would lose them. Not handled here — the exit path does not know a
-  reset is running.
+- Carried risk for review, since closed (review 2026-12-19, finding 2): a ⌘Q during the ≤ 2 s
+  removal exited with held writes un-replayed, and its exit flush could write the removed session
+  back into the emptied store. `AppComposition.terminate` now awaits
+  `SessionPersistenceCoordinator.awaitLocalDataResetEnd()` (bounded by the restore timeout), and
+  `flushBeforeExit()` writes no snapshot while a reset holds. Tests: `quitWaitsForTheReset`,
+  `quitTimeoutWritesNothingWhileHeld`, `flushAfterRemovalWritesNothing`.
 - Gate: app bundle 852 tests, 851 passed, 1 skipped (pre-existing), 0 failed.
+- Review 2026-12-19, finding 1: a held write is discarded by answering success, so a caller that
+  acts on the answer undid the reset in memory — the settings commit applied the replaced rhythm to
+  the engine, and the mute and worklog toggles showed values the store no longer held.
+  `localDataResetGeneration` advances when a reset removes the data; `AppComposition.settingsCommit`,
+  `NotificationSoundSettingsModel.setSoundMuted` and `WorklogSettingsModel.setOvertimeCountsAsFocus`
+  skip their follow-up when it moved. Tests: `heldSettingsCommitIsNotAppliedAfterTheReset`,
+  `heldToggleIsNotShownAfterTheReset`.
+- Review 2026-12-19, finding 8: `wakeDeferredWhileHeld` now asserts the realignment's own effect —
+  the snapshot rewritten at the wake's instant — not only the cleared flag.

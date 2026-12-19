@@ -7,8 +7,11 @@ import FocusData
 
 /// app-chrome-settings T11 — spec §6 "Reset completeness": after a reset no record of any kind is
 /// left, and FocusBar's preferences equal those of a fresh install after its first launch. The
-/// list of kinds is read from the schema the app opens, not written out here, so a kind added to a
-/// later schema is covered without editing this test — and fails it if the reset misses it.
+/// kinds checked are `SchemaV4.models`, guarded by a check that the container holds exactly that
+/// many entities: a later schema version makes the guard fail until this test is moved to it, and a
+/// kind added to `SchemaV4` itself is checked without editing this test. Each kind must hold a row
+/// before the reset, so an unseeded kind fails rather than passing as "removed" (review 2026-12-19,
+/// finding 7, corrected the earlier claim that the kinds were read from the schema the app opens).
 @MainActor
 @Suite(.serialized) struct LocalDataResetCompletenessTests {
 

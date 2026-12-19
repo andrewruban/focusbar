@@ -28,8 +28,10 @@ import FocusData
         func clearFocusBarPreferences() { dock = false; format = .default }
     }
 
-    /// One launch over an on-disk store, with the real local-data port. The caller owns `dir`, so
-    /// a second launch can open the same store after this one is gone.
+    /// One launch over an on-disk store, with the real local-data port — or, with `gatedRemoval`,
+    /// the same real removal behind `ScriptedLocalDataResetter`, so a test can act while a reset is
+    /// between its confirmation and its outcome. The caller owns `dir`, so a second launch can open
+    /// the same store after this one is gone.
     @MainActor
     final class Launch {
         let dir: URL
@@ -42,8 +44,10 @@ import FocusData
         let login: FakeLoginItem
         let presentation: RecordingPresentation
         let preferences: ThrowawayAppChromePreferences
+        /// Set only with `gatedRemoval`.
+        let scriptedResetter: ScriptedLocalDataResetter?
 
-        init(dir: URL, login state: LoginItemState = .off) async throws {
+        init(dir: URL, login state: LoginItemState = .off, gatedRemoval: Bool = false) async throws {
             self.dir = dir
             let resolved = try AppComposition.makeStoreContainer(url: dir.appendingPathComponent("store.sqlite"))
             #expect(resolved.isDurable, "sanity: the on-disk store opened, not the in-memory fallback")
@@ -52,10 +56,12 @@ import FocusData
             let made = AppComposition.makeMenuBar(clock: clock)
             controller = made.0
             menuBar = made.1
+            scriptedResetter = gatedRemoval ? ScriptedLocalDataResetter(container: container) : nil
             let coordinator = AppComposition.makePersistence(
                 controller: controller, store: stores.session, settingsStore: stores.settings,
                 enrichmentStore: stores.enrichment, worklogStore: stores.worklog,
-                localDataResetter: stores.localData, clock: clock, storeIsDurable: resolved.isDurable
+                localDataResetter: scriptedResetter ?? stores.localData, clock: clock,
+                storeIsDurable: resolved.isDurable
             )
             login = FakeLoginItem(reporting: state)
             presentation = RecordingPresentation()
@@ -127,6 +133,32 @@ import FocusData
         try await app.recordFocus(title: "gamma", note: nil)
         #expect(try await app.stores.localData.localDataCounts()
                 == LocalDataCounts(sessions: 1, notes: 0, recentTaskNames: 1))
+    }
+
+    @Test("a settings commit held by the reset and discarded leaves the session on the first-launch rhythm (AC-15)")
+    func heldSettingsCommitIsNotAppliedAfterTheReset() async throws {
+        let dir = try Self.tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let app = try await Launch(dir: dir, gatedRemoval: true)
+        defer { app.preferences.discard() }
+        let resetter = try #require(app.scriptedResetter)
+        let firstLaunch = SessionPersistenceCoordinator.firstLaunchSettings
+        app.wiring.settingsController.setFocusDuration(.seconds(45 * 60))
+        await resetter.armRemovalGate()
+
+        let confirming = Task { await app.wiring.localDataReset.confirm() }
+        #expect(await eventually { await resetter.isRemovalHeld })
+        // The window closes while the store is being emptied: its commit reaches the hold.
+        let closing = Task { await app.wiring.settingsController.commitOnClose() }
+        #expect(await eventually { app.wiring.coordinator.heldLocalDataResetWriteCount == 1 })
+        await resetter.releaseRemoval()
+
+        #expect(await confirming.value == .done)
+        #expect(await closing.value, "a discarded write reports success — no banner for it")
+        #expect(app.controller.lastAppliedSettings == firstLaunch,
+                "the discarded edit must not become the rhythm the next session runs on")
+        #expect(try LocalDataResetCompletenessTests.count(StoredSettings.self, in: app.container) == 0)
+        #expect(app.wiring.settingsFormModel.focusText == RhythmDurationValidator.minutesText(firstLaunch.focusDuration))
     }
 
     @Test("the next launch over the reset store loads the first-launch rhythm and no history (AC-09)")
@@ -246,6 +278,28 @@ import FocusData
         #expect(app.activationPolicy() == .accessory)
     }
 
+    @Test("becoming active re-reads open at login only while the settings window is open (AC-04, spec §6)")
+    func becomingActiveRefreshesLoginOnlyWithTheWindowOpen() async throws {
+        let dir = try Self.tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let app = try await Launch(dir: dir)
+        defer { app.preferences.discard() }
+        let window = app.wiring.settingsWindowController
+        window.activateApp = {}
+        defer { window.window?.close() }
+
+        let closed = app.login.stateQueries
+        AppComposition.refreshLoginItemOnBecomingActive(app.wiring.appChromeModel, settingsWindowController: window)
+        #expect(app.login.stateQueries == closed, "no window open — e.g. a menu-bar click with the Dock icon on")
+
+        window.show()
+        app.login.reportedState = .on
+        let open = app.login.stateQueries
+        AppComposition.refreshLoginItemOnBecomingActive(app.wiring.appChromeModel, settingsWindowController: window)
+        #expect(app.login.stateQueries == open + 1)
+        #expect(app.wiring.appChromeModel.loginItemState == .on)
+    }
+
     // MARK: Activation (AC-06, AC-17)
 
     @Test("reopening FocusBar, or switching to it with the Dock icon shown and no window open, opens the wired settings window (AC-06, AC-17)")
@@ -260,18 +314,26 @@ import FocusData
         let show: @MainActor () -> Void = { window.show() }
 
         #expect(AppComposition.handleActivation(
-            .reopen, presentation: .agent, menuBar: app.menuBar, hasVisibleWindow: false, showSettings: show))
+            .reopen, presentation: .agent, menuBar: app.menuBar, hasVisibleWindow: false, isLaunchActivation: false,
+            showSettings: show))
         #expect(window.window?.isVisible == true, "AC-17: a reopen shows the window even without the Dock icon")
         window.window?.orderOut(nil)
 
         #expect(AppComposition.handleActivation(
-            .becameActive, presentation: .regular, menuBar: app.menuBar, hasVisibleWindow: false, showSettings: show))
+            .becameActive, presentation: .regular, menuBar: app.menuBar, hasVisibleWindow: false, isLaunchActivation: false,
+            showSettings: show))
         #expect(window.window?.isVisible == true, "AC-06: a switch-in with no window open shows it")
         window.window?.orderOut(nil)
 
+        #expect(!AppComposition.handleActivation(
+            .becameActive, presentation: .regular, menuBar: app.menuBar, hasVisibleWindow: false, isLaunchActivation: true,
+            showSettings: show), "AC-06b: the activation that comes with FocusBar's own start opens nothing")
+        #expect(window.window?.isVisible == false)
+
         app.menuBar.markOwnActivation()
         #expect(!AppComposition.handleActivation(
-            .becameActive, presentation: .regular, menuBar: app.menuBar, hasVisibleWindow: false, showSettings: show),
+            .becameActive, presentation: .regular, menuBar: app.menuBar, hasVisibleWindow: false, isLaunchActivation: false,
+            showSettings: show),
             "FocusBar's own click does not open the window")
         #expect(window.window?.isVisible == false)
     }

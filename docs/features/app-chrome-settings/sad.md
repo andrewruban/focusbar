@@ -535,7 +535,7 @@ sequenceDiagram
         UI-->>U: the settings window opens, or comes to the front
     else the Engineer switches to FocusBar with the app switcher
         X->>S: FocusBar became active
-        alt no FocusBar window is visible, launch has finished, and the activation did not come from a click on the menu-bar item
+        alt no FocusBar window is visible, launch has finished, the activation did not come from a click on the menu-bar item, and it is not the activation of FocusBar's own start
             S->>UI: show the settings window
             UI-->>U: the settings window opens
         else otherwise
@@ -545,6 +545,7 @@ sequenceDiagram
         S->>D: read the Dock choice before the run loop
         S->>X: apply the presentation without activating
         X-->>U: a Dock icon if the choice is on - no window opens, focus stays where it was
+        Note over S,X: an activation within 2 s of the launch is the start's own and opens nothing
     end
 ```
 
@@ -633,7 +634,7 @@ reported as off until registered again (§11). And no schema stage is added, so 
 |---|---|---|
 | Store access | Every store read and write, including the counts and the removal, goes through `SessionPersistenceCoordinator`. The two presentation preferences are deliberately not in the store | `CLAUDE.md`; ADR-0001, ADR-0002 |
 | System state | State owned by macOS (open at login) is read on every showing and never cached; a failed change shows the state macOS reports plus a plain-language message | ADR-0005 |
-| Destructive action | One action, confirmed by the system alert with cancel as the default and Return bound to cancel; refusals judged at confirmation; fixed order; latch released on every exit path | ADR-0003 |
+| Destructive action | One action, confirmed by the system alert with cancel as the default and Return bound to cancel, Escape cancelling through a key monitor while it is up; a quit during a reset waits for it to end; refusals judged at confirmation; fixed order; latch released on every exit path | ADR-0003 |
 | Presentation | The bundle stays an agent; the presentation is switched at runtime from the stored preference, before the run loop at launch and on every change | ADR-0006 |
 | Concurrency | Models, the reset sequence and the coordinator are main-actor; stores are actors. The refusal check and taking the latch happen in one main-actor turn, before the first `await` | Swift 6 strict concurrency; ADR-0003 |
 | Failure handling | A store failure during reset changes nothing and says so; no `fatalError` on a recoverable path | ADR-0003 |
@@ -722,7 +723,7 @@ Numbers are quoted from spec §6 without change.
 | With the Dock icon shown, the switch-in rule misreads a menu-bar click as a switch-in and opens the settings window on every popover open | Medium | The menu-bar controller marks its own click before the popover shows; a test drives both sources. The real activation order is a manual check in the running app | Tech Lead |
 | A reopen in the first instants of a launch, before launch wiring has built the settings window, is ignored | Low | The window is built after the settings load, which is bounded by `storeOpenTimeout`; a second reopen works. Named in the user guide | Andrii R |
 | A build run from Xcode's derived-data folder, or a copy later moved, registers or loses the login item at that path; the Engineer sees off where they expected on | Medium | The window shows macOS's state (ADR-0005), never the remembered wish. The user guide says to run FocusBar from Applications. The real login is a manual check | Andrii R |
-| AC-06b — a start with the Dock icon on does not take focus — depends on how macOS activates a regular app launched at login; the test host cannot observe it | Medium | `main()` applies the policy without calling activate. Manual check at a real login, reported as unverified until run | Andrii R |
+| AC-06b — a start with the Dock icon on does not take focus — depends on how macOS activates a regular app launched at login; the test host cannot observe it | Medium | `main()` applies the policy without calling activate; a became-active within `AppComposition.launchActivationWindow` (2 s) of launch is taken as the start's own and opens no window (review 2026-12-19, finding 3). Manual check at a real login and a Finder launch, reported as unverified until run | Andrii R |
 | `LocalDataStore` deletes kinds owned by four other adapters; a future adapter that keeps derived state outside the store (a cache) would survive a reset | Low | ADR-0004's re-seed list plus the observable first-launch assertions; the completeness test covers the store only | Tech Lead |
 | The spec's KPIs rest on a 14-day dogfood window; the windows for `v0.4.0` and `v0.5.0` were never run | Medium | Reported as "not run" in the part report unless it happens (spec §7) | Andrii R |
 | Spec §8: does a reset bring first-run onboarding back? | Open question | Default: yes, as part of the first-launch state. Resolve in `specify` of `first-run-onboarding`, which must also add its flag to ADR-0004's re-seed list and to the preferences key list | Andrii R |

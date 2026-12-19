@@ -40,3 +40,10 @@ The bundle stays an agent and the presentation is switched at runtime ([adr/0006
   the app. If that activation reaches the rule unmarked and no window is open, the settings window
   would come forward. T12 wires the activation source and must mark that path, or test that it
   does not reach the rule.
+- Review 2026-12-19, finding 3: the rule gained a fourth fact, `isLaunchActivation` — the
+  activation that comes with FocusBar's own start (opened from Finder while not running) opens
+  nothing (spec AC-06b). `AppComposition.isLaunchActivation` decides it from the launch instant and
+  `launchActivationWindow` (2 s, the author's choice under the owner's standing instruction);
+  `handleActivation` takes it as a required parameter. Tests: `launchActivationOpensNothing`,
+  `launchActivationWindow`, the exhaustive table, and the wired flow. Unverified on a real Finder
+  launch.

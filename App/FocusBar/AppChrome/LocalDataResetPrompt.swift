@@ -82,8 +82,10 @@ final class SystemResetAlerts: ResetAlertPresenting {
     /// confirms (spec AC-09). Cancel's Return is set explicitly: `NSAlert` gives a button titled
     /// "Cancel" Escape even when it is added first (measured by
     /// `AppChromeSectionTests.confirmationAlertDefaultsToCancel` before this line existed), which
-    /// left Return with no button at all. Built here, separately from showing it, so a test can read
-    /// the buttons without running a modal.
+    /// left Return with no button at all. A button holds one key equivalent, so Cancel giving up
+    /// Escape for Return left Escape doing nothing (review 2026-12-19, finding 5); `show` restores it
+    /// with a key monitor while the confirmation is up (`cancelsOnEscape`). Built here, separately
+    /// from showing it, so a test can read the buttons without running a modal.
     static func makeConfirmationAlert(counts: LocalDataCounts) -> NSAlert {
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -98,8 +100,30 @@ final class SystemResetAlerts: ResetAlertPresenting {
     }
 
     func confirmReset(counts: LocalDataCounts) async -> Bool {
-        await show(Self.makeConfirmationAlert(counts: counts)) == .alertSecondButtonReturn
+        let alert = Self.makeConfirmationAlert(counts: counts)
+        let cancel = alert.buttons[0]
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            Self.cancelsOnEscape(event) { cancel.performClick(nil) }
+        }
+        defer { if let monitor { NSEvent.removeMonitor(monitor) } }
+        return await show(alert) == .alertSecondButtonReturn
     }
+
+    /// The Escape half of the confirmation's keys: a plain Escape press cancels — consumed, so it
+    /// reaches nothing else — and every other event passes through untouched. Installed only while
+    /// the confirmation is up, when it is the key window, so it needs no check of which window the
+    /// event is for. Static and pure so a test can drive it with a synthesized event; whether a
+    /// local monitor sees a real Escape inside the alert's modal session is unverified on the real
+    /// app (the test host cannot press a key into a modal).
+    static func cancelsOnEscape(_ event: NSEvent, cancel: () -> Void) -> NSEvent? {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        guard event.type == .keyDown, event.keyCode == escapeKeyCode, modifiers.isEmpty else { return event }
+        cancel()
+        return nil
+    }
+
+    /// The Escape key's virtual key code (`kVK_Escape`).
+    static let escapeKeyCode: UInt16 = 0x35
 
     func inform(title: String, message: String) async {
         let alert = NSAlert()
