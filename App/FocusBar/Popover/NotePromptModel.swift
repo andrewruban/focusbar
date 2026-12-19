@@ -15,9 +15,11 @@ protocol NotePromptBoundaryStoring: AnyObject {
     var notePromptBoundarySessionID: UUID? { get set }
 }
 
+/// The keys live in `FocusBarPreferenceKeys`, the one list a local-data reset clears
+/// (app-chrome-settings AC-09); a literal here would be a key the reset could not see.
 extension UserDefaults: NotePromptBoundaryStoring {
-    private static let boundaryEstablishedKey = "session-flow.notePromptBoundaryEstablished"
-    private static let boundarySessionIDKey = "session-flow.notePromptBoundarySessionID"
+    private static let boundaryEstablishedKey = FocusBarPreferenceKeys.notePromptBoundaryEstablished
+    private static let boundarySessionIDKey = FocusBarPreferenceKeys.notePromptBoundarySessionID
 
     var notePromptBoundaryEstablished: Bool {
         get { bool(forKey: Self.boundaryEstablishedKey) }

@@ -7,7 +7,7 @@
 |---|---|---|---|---|---|---|
 | T1 | Add the LocalDataResetting port and LocalDataStore: counts and one-transaction removal | infra | Andrii R | M | — | done |
 | T2 | Add MenuBarTitleFormat to TitleFormatter and a format-independent accessibility value | domain | Andrii R | S | — | done |
-| T3 | Add AppChromePreferenceStoring and its preferences-domain adapter | infra | Andrii R | S | T2 | todo |
+| T3 | Add AppChromePreferenceStoring and its preferences-domain adapter | infra | Andrii R | S | T2 | done |
 | T4 | Add LoginItemControlling, LoginItemState and the system adapter | infra | Andrii R | S | — | done |
 | T5 | Add PresentationApplying and the reopen / switch-in rule | infra | Andrii R | S | — | done |
 | T6 | Draw the menu bar in the chosen format and apply the stored presentation at launch | app | Andrii R | M | T2, T3, T5 | todo |
