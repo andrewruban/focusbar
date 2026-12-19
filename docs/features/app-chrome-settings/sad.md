@@ -370,3 +370,106 @@ reported as off until registered again (§11). And no schema stage is added, so 
 | Privacy | Nothing is logged by this feature; the counts shown in the confirmation are numbers only, never task names | spec §6.1; here |
 | Internationalisation | Interface strings are English, as in the rest of the app | here |
 | Testing | Pure formatter and accessibility value over the state × format matrix; the reset sequence against a coordinator over doubles, plus an on-disk `LocalDataStore` for completeness, atomicity and duration; doubles for the login-item service and the presentation. No new test counts AppKit controls in a hosted tree | SAD §2 Conventions |
+
+## 9. Architecture decisions
+
+| # | Title | Status | Section |
+|---|---|---|---|
+| 0001 | Keep the Dock-icon and menu-bar-format preferences in the app's preferences domain, not the store | Accepted | §4 |
+| 0002 | Remove every stored kind in one transaction through a LocalDataResetting port that only the coordinator calls | Accepted | §4 |
+| 0003 | Reset in a fixed order — store, preferences, login item — behind a session-start latch held from confirmation to completion | Accepted | §4 |
+| 0004 | Re-seed the first-launch state in place by reloading each live model, not by relaunching | Accepted | §4 |
+| 0005 | Read open at login from the system on every showing of the settings window, through a LoginItemControlling port | Accepted | §5 |
+| 0006 | Switch the Dock presentation at runtime from the stored preference and keep the bundle a menu-bar agent | Accepted | §8 |
+
+ADR files live under `docs/features/app-chrome-settings/adr/NNNN-<title>.md`.
+
+Decided inline, below the ADR gate: the target surface and UI architecture (§4 — no live
+alternative); the title format as a parameter of the pure `TitleFormatter` and the accessibility
+value as a separate function of state alone (§5 — reversible, one module); the system alert as
+the reset confirmation, with cancel as the default button (§8 — spec AC-09 fixes the behaviour);
+the counts shown as numbers only (§8, privacy).
+
+## 10. Quality requirements
+
+Numbers are quoted from spec §6 without change.
+
+**QG-1. A reset that cannot destroy by accident or by halves**
+- **When:** a reset is asked for from idle, from rest, during each kind of session in progress, in a
+  launch whose stored data is not reachable, with a session starting while the confirmation is open,
+  and with a store that fails the write; the store holds at least one record of every kind.
+- **Then:** refusals before confirmation for a session in progress and for unreachable data; a
+  refusal at confirmation when a session is then in progress; no session can start from
+  confirmation to completion; "0 records removed and 0 preferences changed — inside or outside the
+  store — when the removal fails partway"; after a successful reset "0 records of any stored kind,
+  and 0 of the preferences FocusBar itself defines … left after a reset, while what macOS remembers
+  for the app on its own is untouched"; the reset completes in "≤ 2 s p95 on an on-disk store of
+  10 000 sessions, 10 000 notes and 500 recent task names".
+- **How verify:** `LocalDataReset` tests over a coordinator with a store double that fails on
+  demand and a controller driven into each state; an on-disk `LocalDataStore` test that seeds every
+  kind of the current schema's `models` and asserts none is left; the duration benchmark inside
+  the gate's suite on the CI runner, one warm-up then p95 over at least 20 iterations (spec §6
+  measurement note).
+
+**QG-2. Settings that tell the truth**
+- **When:** the login-item double reports each state it can, before and after each change, and
+  refuses register and unregister; the window is opened, brought forward and returned to.
+- **Then:** "0 mismatches over every state the system can report, on every showing of the window";
+  the Dock switch is applied "before control returns from the choice, 0 failures"; a format choice
+  is visible in the menu bar "≤ 1 s from the choice".
+- **How verify:** `AppChromeSettingsModel` tests with the login-item double and a presentation
+  double; an in-suite test reading the app's presentation mode on the CI runner; a menu-bar test with
+  an injected clock checking the title the item is given. The Dock icon appearing within one second
+  is a manual check in the running app, reported as unmeasured until run.
+
+**QG-3. The timer's signals survive every presentation**
+- **When:** every timer state is drawn in each of the three formats; the app is reopened and
+  switched to with no window open; the popover is opened.
+- **Then:** overtime is distinct without colour in every format; "identical announced label and
+  value across the three formats for every timer state"; reopen and switch-in bring the settings
+  window forward, a click on the menu-bar item does not; opening the popover makes "0 additional
+  reads of stored data and 0 system login-service queries".
+- **How verify:** a unit test over the state × format matrix of `TitleFormatter` and the
+  accessibility value; `AppPresentation` rule tests with the activation sources as inputs; counting
+  doubles around the popover-open path.
+
+## 11. Risks and technical debt
+
+| Risk / debt | Severity | Mitigation | Owner |
+|---|---|---|---|
+| The reset removes months of history; a defect in its sequence is the one bug in the product that destroys data | High | Confirmation with counts and cancel as default (AC-09); store-first order (ADR-0003); the failure path and the session-race path each have a test; spec §3 promises no undo, so the review pass must read the sequence line by line | Tech Lead |
+| The latch is not released on some exit path and the timer can never start again until relaunch | Medium | Released by `defer` in the one function that takes it; a test throws from every step and asserts a start succeeds afterwards | Tech Lead |
+| With the Dock icon shown, the switch-in rule misreads a menu-bar click as a switch-in and opens the settings window on every popover open | Medium | The menu-bar controller marks its own click before the popover shows; a test drives both sources. The real activation order is a manual check in the running app | Tech Lead |
+| A reopen in the first instants of a launch, before launch wiring has built the settings window, is ignored | Low | The window is built after the settings load, which is bounded by `storeOpenTimeout`; a second reopen works. Named in the user guide | Andrii R |
+| A build run from Xcode's derived-data folder, or a copy later moved, registers or loses the login item at that path; the Engineer sees off where they expected on | Medium | The window shows macOS's state (ADR-0005), never the remembered wish. The user guide says to run FocusBar from Applications. The real login is a manual check | Andrii R |
+| AC-06b — a start with the Dock icon on does not take focus — depends on how macOS activates a regular app launched at login; the test host cannot observe it | Medium | `main()` applies the policy without calling activate. Manual check at a real login, reported as unverified until run | Andrii R |
+| `LocalDataStore` deletes kinds owned by four other adapters; a future adapter that keeps derived state outside the store (a cache) would survive a reset | Low | ADR-0004's re-seed list plus the observable first-launch assertions; the completeness test covers the store only | Tech Lead |
+| The spec's KPIs rest on a 14-day dogfood window; the windows for `v0.4.0` and `v0.5.0` were never run | Medium | Reported as "not run" in the part report unless it happens (spec §7) | Andrii R |
+| Spec §8: does a reset bring first-run onboarding back? | Open question | Default: yes, as part of the first-launch state. Resolve in `specify` of `first-run-onboarding`, which must also add its flag to ADR-0004's re-seed list and to the preferences key list | Andrii R |
+| Spec §8: should a minutes-only format be offered? | Open question | Default: no. Resolve in `specify` of Month 7 (`v1.1.0`); `MenuBarTitleFormat` is an enum, so adding a case is local | Andrii R |
+| Spec §8: which login setting does onboarding write? | Open question | Default: the same one, through `LoginItemControlling`, so AC-04 holds whichever surface changed it. Resolve in `specify` of `first-run-onboarding` | Andrii R |
+
+**Accepted debt (acceptable in `v1.0.0`, plan to fix later):**
+- The two presentation preferences are not counted by the coordinator's write-failure counters
+  (ADR-0001); writes to the preferences domain report no failure to count.
+- Deleted rows remain in the database file's free pages until reused (spec §3, no secure erasure).
+- `docs/architecture-map.md` is still the greenfield bootstrap map; re-running `survey` is the fix,
+  as `today-worklog` already noted.
+
+## 12. Glossary
+
+Domain terms are canonical in [`CONTEXT.md`](./CONTEXT.md); they are repeated here only where this
+document leans on them. The last four rows are technical terms introduced by this design.
+
+| Term | Meaning |
+|---|---|
+| Engineer | The single local user of FocusBar |
+| App-chrome settings | Open at login, Dock icon and menu-bar title format |
+| Approval needed | Open at login asked for but waiting for the Engineer's approval in System Settings |
+| Local data | Everything FocusBar stores on this Mac — store and preferences; not open at login, which macOS holds |
+| Session in progress | A focus, overtime, break or paused segment; not rest and not idle |
+| Stored data not reachable this launch | The store could not be opened; FocusBar runs on this launch's data only |
+| Start latch | The flag held from confirming a reset to its end, during which every command that starts a segment is refused |
+| Presentation | Whether FocusBar runs as a menu-bar agent or as a regular app with a Dock icon |
+| Re-seed | Reloading a live model from the emptied store and preferences, as at launch |
+| Switch-in | The app becoming active by the app switcher, as opposed to a reopen or a click on its own menu-bar item |
