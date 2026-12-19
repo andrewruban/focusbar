@@ -179,15 +179,51 @@ final class SessionPersistenceCoordinator {
     /// coordinator makes. `performEnrichmentWrite`'s producers (the note, task-name, history-removal,
     /// sound-mute and worklog-preference writes — `EnrichmentWriteKind`) and `commitSettings`' `settingsStore.saveSettings` are also
     /// off this chain, deliberately: they target different stores with no ordering relationship to
-    /// the session chain. `flushBeforeExit()` does not await them either, so a ⌘Q landing inside an
-    /// in-flight `attachNote` can lose that note — narrower than it sounds, since the prompt is
-    /// re-offered next launch when the write did not land, but it is the one place spec §7's
-    /// zero-tolerance note-loss KPI is not structurally guaranteed. Stated here because a reader
-    /// following this doc's own "verify by grep" instruction WILL find those writes and must not
-    /// have to guess whether they are an oversight.
+    /// the session chain. Exit durability for them comes from elsewhere: `flushBeforeExit()` waits
+    /// for every enrichment write in flight (`drainEnrichmentWrites()`), and
+    /// `AppComposition.terminate` waits for the settings window's close commit, the one caller of
+    /// `commitSettings`. Until 2026-12-19 the first of those did not exist, and a ⌘Q landing inside
+    /// an in-flight `attachNote` could end the process before the note reached the store (fix
+    /// record `docs/features/session-flow/_fixes/2026-12-19-note-lost-on-quit.md`). Stated here
+    /// because a reader following this doc's own "verify by grep" instruction WILL find those
+    /// writes and must not have to guess whether they are an oversight.
     /// `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above for the rule.
     @ObservationIgnored
     private var pendingWrite: Task<Void, Never>?
+
+    /// How many `performEnrichmentWrite` operations have started and not yet returned or thrown,
+    /// and who is waiting for that to reach zero. A count rather than a chain like `pendingWrite`:
+    /// these writes go to other tables with no order to keep among themselves or against the
+    /// session chain, so `flushBeforeExit()` only needs to know when none is left in flight.
+    /// `@ObservationIgnored` — no view reads them; see `lastCase`'s doc above for the rule.
+    @ObservationIgnored
+    private var enrichmentWritesInFlight = 0
+    @ObservationIgnored
+    private var enrichmentWritesDrained: [CheckedContinuation<Void, Never>] = []
+
+    /// Runs one enrichment write while it is counted in `enrichmentWritesInFlight`. The count
+    /// drops on a throw as well as a return (`defer`), so a failed write never leaves the exit
+    /// flush waiting for it — pinned by `failedNoteSaveDoesNotHoldTheFlush`.
+    private func countedEnrichmentWrite(_ operation: () async throws -> Void) async throws {
+        enrichmentWritesInFlight += 1
+        defer {
+            enrichmentWritesInFlight -= 1
+            if enrichmentWritesInFlight == 0 {
+                let waiting = enrichmentWritesDrained
+                enrichmentWritesDrained = []
+                for waiter in waiting { waiter.resume() }
+            }
+        }
+        try await operation()
+    }
+
+    /// Returns once no enrichment write is in flight. Loops because a write may start while this
+    /// waits; each pass waits for the count to reach zero again.
+    private func drainEnrichmentWrites() async {
+        while enrichmentWritesInFlight > 0 {
+            await withCheckedContinuation { enrichmentWritesDrained.append($0) }
+        }
+    }
 
     /// Fired synchronously at the very top of `drainPendingOperations()`, before it reads either
     /// chain — lets a test act at the exact instant a drain begins instead of guessing with a
@@ -821,7 +857,7 @@ final class SessionPersistenceCoordinator {
             return .storeNotDurable
         }
         do {
-            try await operation()
+            try await countedEnrichmentWrite(operation)
             // Only the two kinds the Today view shows; a mute, a history removal or a task-name
             // record changes nothing on it. Past the nil-store guard above, so a no-op "success"
             // against a missing store never counts as a change.
@@ -1374,6 +1410,13 @@ final class SessionPersistenceCoordinator {
     /// (review round 19, F162). `sad.md` §5/§8 still assign the hook there; that mismatch is the
     /// deferred open question in `spec.md` §8, not a description of what ships.
     func flushBeforeExit() async {
+        // A note the Engineer has just saved is not on either chain drained below
+        // (`pendingWrite`'s "SCOPE OF THIS LIST"), so it is waited for on its own. First, and
+        // before the `controller` guard, because nothing below may return while a note is still on
+        // its way to the store: the restore guard further down returns without writing. A write
+        // that hangs is cut off by the same `terminateFlushTimeout` that bounds this whole call.
+        // Pinned by `exitFlushWaitsForAnInFlightNote` (fix record 2026-12-19-note-lost-on-quit).
+        await drainEnrichmentWrites()
         guard let controller else { return }
         // Drains any in-flight WAKE (its whole read+reconcile+write, F73) and any in-flight
         // TRANSITION write (F17), looping until neither has anything new to await (F72, F80): a
