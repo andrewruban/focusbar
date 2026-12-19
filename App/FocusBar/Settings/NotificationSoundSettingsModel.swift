@@ -51,6 +51,14 @@ final class NotificationSoundSettingsModel {
         notificationAuthorizationStatus = await notificationCenter.currentAuthorizationStatus()
     }
 
+    /// The local-data reset's re-seed (app-chrome-settings ADR-0004): the store now holds no recent
+    /// task names and no mute choice, so re-reading it shows the first-launch values — an empty
+    /// list and unmuted. A separate name from `refresh()` so the reset's list of owners reads as
+    /// the ADR names them.
+    func resetToFirstLaunch() async {
+        await refresh()
+    }
+
     /// AC-11: round-trips through `SessionEnrichmentStoring`, via the coordinator (F7). Only assigns
     /// the displayed `soundMuted` on a SUCCESSFUL write (review session-flow F9): assigning unconditionally, as this used to, showed "muted" in Settings —
     /// and kept `SoundPlayer` re-reading a store that still held the OLD value — even when the write

@@ -473,6 +473,11 @@ final class SessionPersistenceCoordinator {
         observers.append(observer)
     }
 
+    /// The rhythm a fresh install loads — what a local-data reset re-seeds the live controllers
+    /// with (app-chrome-settings ADR-0004). The same value as `deepWorkFallback`, named for that
+    /// use, so the reset and `loadSettingsAtLaunch()` cannot drift apart.
+    static var firstLaunchSettings: AppSettings { deepWorkFallback }
+
     /// The fixed MVP numbers offered when no stored rhythm can be used — a fresh install, a
     /// genuinely corrupted row, or a launch-read that threw (AC-04b).
     private static let deepWorkFallback = AppSettings(

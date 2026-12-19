@@ -35,6 +35,14 @@ final class WorklogSettingsModel {
         isKnown = true
     }
 
+    /// The local-data reset's re-seed (app-chrome-settings ADR-0004): the store now holds no
+    /// preference row, which reads as the never-saved default, overtime counted (spec AC-14 of
+    /// today-worklog). If even that read fails, the shown value stays — the same rule as
+    /// `refresh()`, whose body this is.
+    func resetToFirstLaunch() async {
+        await refresh()
+    }
+
     /// Assigns the displayed value only when the save succeeded — the rule
     /// `NotificationSoundSettingsModel.setSoundMuted` learned the hard way: showing the new value
     /// after a failed write tells the Engineer a choice is in effect that the next read will not
