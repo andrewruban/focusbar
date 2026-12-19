@@ -1,0 +1,293 @@
+{
+ "slug": "app-chrome-settings",
+ "tasks": [
+  {
+   "id": "T1",
+   "title": "Add the LocalDataResetting port and LocalDataStore: counts and one-transaction removal",
+   "layer": "infra",
+   "deps": [],
+   "acs": [
+    "AC-09",
+    "AC-13"
+   ],
+   "dod": "an on-disk store seeded with every kind in the current schema's models is empty after removeAllLocalData, the three counts match the seed, a save made to fail leaves every row in place, and the removal of 10 000 sessions, 10 000 notes and 500 task names is benchmarked",
+   "files_hint": [
+    "Packages/FocusData/Sources/FocusData/LocalDataResetting.swift",
+    "Packages/FocusData/Sources/FocusData/LocalDataStore.swift",
+    "Packages/FocusData/Tests/FocusDataTests/LocalDataStoreTests.swift",
+    "Packages/FocusData/Tests/FocusDataTests/LocalDataRemovalBenchmarkTests.swift"
+   ]
+  },
+  {
+   "id": "T2",
+   "title": "Add MenuBarTitleFormat to TitleFormatter and a format-independent accessibility value",
+   "layer": "domain",
+   "deps": [],
+   "acs": [
+    "AC-07",
+    "AC-08"
+   ],
+   "dod": "for every timer state and each of the three formats the title has the expected parts, overtime is distinct without colour, and the accessibility label and value are identical across formats and name the phase",
+   "files_hint": [
+    "App/FocusBar/MenuBar/TitleFormatter.swift",
+    "App/FocusBarTests/TitleFormatterTests.swift"
+   ]
+  },
+  {
+   "id": "T3",
+   "title": "Add AppChromePreferenceStoring and its preferences-domain adapter",
+   "layer": "infra",
+   "deps": [
+    "T2"
+   ],
+   "acs": [
+    "AC-05",
+    "AC-07",
+    "AC-09"
+   ],
+   "dod": "the Dock choice and the format round-trip through an isolated preferences suite, defaults apply when nothing is stored, an unknown stored format reads as the default, and clearing removes exactly FocusBar's own keys",
+   "files_hint": [
+    "App/FocusBar/AppChrome/AppChromePreferences.swift",
+    "App/FocusBarTests/AppChromePreferencesTests.swift"
+   ]
+  },
+  {
+   "id": "T4",
+   "title": "Add LoginItemControlling, LoginItemState and the system adapter",
+   "layer": "infra",
+   "deps": [],
+   "acs": [
+    "AC-01",
+    "AC-02",
+    "AC-03",
+    "AC-04"
+   ],
+   "dod": "the mapping from every state the system reports to on, approval needed or off is unit-tested, and a test double supports every state and a refusal of register and unregister",
+   "files_hint": [
+    "App/FocusBar/AppChrome/LoginItemControlling.swift",
+    "App/FocusBarTests/LoginItemStateTests.swift",
+    "App/FocusBarTests/Support/"
+   ]
+  },
+  {
+   "id": "T5",
+   "title": "Add PresentationApplying and the reopen / switch-in rule",
+   "layer": "infra",
+   "deps": [],
+   "acs": [
+    "AC-05",
+    "AC-06",
+    "AC-06b",
+    "AC-17"
+   ],
+   "dod": "the presentation double records each switch, and the switch-in rule opens the settings window only when no FocusBar window is visible, launch has finished and the activation did not follow a click on the menu-bar item",
+   "files_hint": [
+    "App/FocusBar/AppChrome/AppPresentation.swift",
+    "App/FocusBarTests/AppPresentationTests.swift"
+   ]
+  },
+  {
+   "id": "T6",
+   "title": "Draw the menu bar in the chosen format and apply the stored presentation at launch",
+   "layer": "app",
+   "deps": [
+    "T2",
+    "T3",
+    "T5"
+   ],
+   "acs": [
+    "AC-06",
+    "AC-06b",
+    "AC-07",
+    "AC-17"
+   ],
+   "dod": "the menu-bar item is drawn in the stored format from its first draw and within one second of a change, main() applies the stored presentation before the run loop without activating, and reopen and switch-in reach the rule of T5",
+   "files_hint": [
+    "App/FocusBar/MenuBar/MenuBarController.swift",
+    "App/FocusBar/FocusBarApp.swift",
+    "App/FocusBarTests/MenuBarControllerTests.swift",
+    "App/FocusBarTests/CompositionTests.swift"
+   ]
+  },
+  {
+   "id": "T7",
+   "title": "Add AppChromeSettingsModel: format, Dock icon and open at login",
+   "layer": "app",
+   "deps": [
+    "T3",
+    "T4",
+    "T5"
+   ],
+   "acs": [
+    "AC-01",
+    "AC-02",
+    "AC-03",
+    "AC-04",
+    "AC-05",
+    "AC-07"
+   ],
+   "dod": "the model shows the state the login double reports on every refresh, reports a refused change with the state macOS still holds, applies and remembers Dock and format changes, and offers the Login Items action only for approval needed",
+   "files_hint": [
+    "App/FocusBar/AppChrome/AppChromeSettingsModel.swift",
+    "App/FocusBarTests/AppChromeSettingsModelTests.swift"
+   ]
+  },
+  {
+   "id": "T8",
+   "title": "Add the start latch to SessionController",
+   "layer": "app",
+   "deps": [],
+   "acs": [
+    "AC-12"
+   ],
+   "dod": "while the latch is held, start, startNext and every notification route that starts a segment are refused and leave the state unchanged; Pause, Resume and Stop still work; releasing restores normal behaviour",
+   "files_hint": [
+    "App/FocusBar/Session/SessionController.swift",
+    "App/FocusBarTests/SessionControllerResetLatchTests.swift"
+   ]
+  },
+  {
+   "id": "T9",
+   "title": "Give the coordinator the reset: reachability, counts, removal, latch modes and its own first-launch reset",
+   "layer": "app",
+   "deps": [
+    "T1",
+    "T8"
+   ],
+   "acs": [
+    "AC-09",
+    "AC-12",
+    "AC-13",
+    "AC-14"
+   ],
+   "dod": "the coordinator reports reachability and restore completion, counts and removes through the reset port, and while the latch is held suppresses state-change writes, holds off-chain writes and defers wake realignment — replaying them after a failed removal and discarding them after a successful one",
+   "files_hint": [
+    "App/FocusBar/Session/SessionPersistenceCoordinator.swift",
+    "App/FocusBar/FocusBarApp.swift",
+    "App/FocusBarTests/SessionPersistenceResetTests.swift",
+    "App/FocusBarTests/Support/"
+   ]
+  },
+  {
+   "id": "T10",
+   "title": "Add resetToFirstLaunch to the settings, sound, worklog and note-prompt models",
+   "layer": "app",
+   "deps": [
+    "T3"
+   ],
+   "acs": [
+    "AC-09",
+    "AC-15"
+   ],
+   "dod": "after each model's reset it holds exactly what a first launch over an empty store holds — the default rhythm staged and on screen, the sound and worklog preferences at default, the note-prompt boundary established against an empty history",
+   "files_hint": [
+    "App/FocusBar/Settings/SettingsController.swift",
+    "App/FocusBar/Settings/SettingsView.swift",
+    "App/FocusBar/Settings/NotificationSoundSettingsModel.swift",
+    "App/FocusBar/Settings/WorklogSettingsModel.swift",
+    "App/FocusBar/Popover/NotePromptModel.swift",
+    "App/FocusBarTests/FirstLaunchResetTests.swift"
+   ]
+  },
+  {
+   "id": "T11",
+   "title": "Add LocalDataReset: refusals, confirmation counts, the fixed order and its outcomes",
+   "layer": "app",
+   "deps": [
+    "T3",
+    "T4",
+    "T7",
+    "T9",
+    "T10"
+   ],
+   "acs": [
+    "AC-09",
+    "AC-10",
+    "AC-11",
+    "AC-12",
+    "AC-13",
+    "AC-14",
+    "AC-15",
+    "AC-16"
+   ],
+   "dod": "every refusal, the cancel path, the failure path and both success outcomes produce the outcome the spec names, the latch is released on every exit including a thrown error, and after success every surface AC-09 names is in its first-launch state and no FocusBar preference is carried over",
+   "files_hint": [
+    "App/FocusBar/AppChrome/LocalDataReset.swift",
+    "App/FocusBarTests/LocalDataResetTests.swift",
+    "App/FocusBarTests/LocalDataResetCompletenessTests.swift"
+   ]
+  },
+  {
+   "id": "T12",
+   "title": "Add the App section, the reset alerts, and wire them into the settings window",
+   "layer": "ui",
+   "deps": [
+    "T6",
+    "T7",
+    "T11"
+   ],
+   "acs": [
+    "AC-01",
+    "AC-02",
+    "AC-03",
+    "AC-05",
+    "AC-07",
+    "AC-09",
+    "AC-10",
+    "AC-11",
+    "AC-13",
+    "AC-14",
+    "AC-16"
+   ],
+   "dod": "the settings window shows the App section bound to the model, the login state refreshes on every showing and on returning to the app, and the reset button drives the confirmation and outcome alerts with cancel as the default and Return bound to cancel",
+   "files_hint": [
+    "App/FocusBar/AppChrome/AppChromeSectionView.swift",
+    "App/FocusBar/Settings/SettingsView.swift",
+    "App/FocusBar/FocusBarApp.swift",
+    "App/FocusBarTests/AppChromeSectionTests.swift"
+   ]
+  },
+  {
+   "id": "T13",
+   "title": "Prove the flows through composition and the spec §6 budgets",
+   "layer": "tests",
+   "deps": [
+    "T12"
+   ],
+   "acs": [
+    "AC-04",
+    "AC-05",
+    "AC-06",
+    "AC-07",
+    "AC-08",
+    "AC-09",
+    "AC-12",
+    "AC-17"
+   ],
+   "dod": "composition-level tests cover the reset with a real on-disk store, the popover-open path makes zero stored-data reads and zero login-service queries, and every measurable §6 row has a test or a benchmark on the CI runner",
+   "files_hint": [
+    "App/FocusBarTests/AppChromeFlowTests.swift",
+    "App/FocusBarTests/AppChromeBudgetTests.swift"
+   ]
+  },
+  {
+   "id": "T14",
+   "title": "Write the app-settings user guide and update the README and roadmap",
+   "layer": "docs",
+   "deps": [
+    "T13"
+   ],
+   "acs": [
+    "AC-02",
+    "AC-09",
+    "AC-17"
+   ],
+   "dod": "the user guide explains the three settings, approval needed, what a reset removes and what it does not, how to reach FocusBar when the menu-bar item is hidden, and to run FocusBar from Applications",
+   "files_hint": [
+    "docs/user-guide/app-settings.md",
+    "README.md",
+    "ROADMAP.md"
+   ]
+  }
+ ]
+}
