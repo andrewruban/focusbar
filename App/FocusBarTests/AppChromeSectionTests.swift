@@ -145,24 +145,37 @@ import FocusData
         #expect(alert.informativeText.contains("cannot be undone"))
     }
 
-    static func key(_ characters: String, code: UInt16, modifiers: NSEvent.ModifierFlags = []) -> NSEvent {
-        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0,
+    static func key(_ characters: String, code: UInt16, modifiers: NSEvent.ModifierFlags = [],
+                    in window: NSWindow) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                         windowNumber: window.windowNumber,
                          context: nil, characters: characters, charactersIgnoringModifiers: characters,
                          isARepeat: false, keyCode: code)!
     }
 
-    @Test("Escape cancels the confirmation and is consumed; Return and other keys pass through (AC-09; review 2026-12-19, finding 5)")
+    @Test("Escape in the confirmation's window cancels it and is consumed; other keys and other windows pass through (AC-09; review 2026-12-19, finding 5, R2-2)")
     func escapeCancelsTheConfirmation() {
+        let alertWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 40, height: 40),
+                                   styleMask: [.titled], backing: .buffered, defer: false)
+        let popover = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 40, height: 40),
+                               styleMask: [.titled], backing: .buffered, defer: false)
+        for window in [alertWindow, popover] { window.isReleasedWhenClosed = false; window.orderBack(nil) }
+        defer { alertWindow.close(); popover.close() }
+        #expect(alertWindow.windowNumber > 0 && popover.windowNumber > 0, "sanity: both windows are on screen")
+
         var cancels = 0
-        let escape = Self.key("\u{1b}", code: SystemResetAlerts.escapeKeyCode)
-        #expect(SystemResetAlerts.cancelsOnEscape(escape) { cancels += 1 } == nil)
+        let escape = Self.key("\u{1b}", code: SystemResetAlerts.escapeKeyCode, in: alertWindow)
+        #expect(SystemResetAlerts.cancelsOnEscape(escape, in: alertWindow) { cancels += 1 } == nil)
         #expect(cancels == 1)
 
-        for passing in [Self.key("\r", code: 0x24), Self.key("r", code: 0x0F),
-                        Self.key("\u{1b}", code: SystemResetAlerts.escapeKeyCode, modifiers: .command)] {
-            #expect(SystemResetAlerts.cancelsOnEscape(passing) { cancels += 1 } === passing)
+        for passing in [Self.key("\r", code: 0x24, in: alertWindow), Self.key("r", code: 0x0F, in: alertWindow),
+                        Self.key("\u{1b}", code: SystemResetAlerts.escapeKeyCode, modifiers: .command, in: alertWindow),
+                        Self.key("\u{1b}", code: SystemResetAlerts.escapeKeyCode, in: popover)] {
+            #expect(SystemResetAlerts.cancelsOnEscape(passing, in: alertWindow) { cancels += 1 } === passing)
         }
-        #expect(cancels == 1, "only a plain Escape cancels")
+        #expect(SystemResetAlerts.cancelsOnEscape(escape, in: nil) { cancels += 1 } === escape,
+                "no alert window, nothing to cancel")
+        #expect(cancels == 1, "only a plain Escape in the confirmation's own window cancels")
     }
 
     // MARK: The prompt's sequence of alerts

@@ -196,6 +196,14 @@ final class MenuBarController {
     /// Whether a click's mark is waiting — read without consuming it, for a test.
     var hasOwnClickMark: Bool { ownClickAt != nil }
 
+    /// Whether a mark is set and still inside `ownClickActivationWindow` — what
+    /// `consumeOwnClickMark()` would answer, without spending it. For a check that runs before the
+    /// activation is decided (`AppComposition.refreshLoginItemOnBecomingActive`).
+    var hasRecentOwnClickMark: Bool {
+        guard let clickedAt = ownClickAt else { return false }
+        return now() - clickedAt <= Self.ownClickActivationWindow
+    }
+
     /// Answers, once, whether the activation now being handled came from a click on this item or on
     /// one of FocusBar's notifications (`markOwnActivation()`). With the Dock icon shown, either
     /// click activates FocusBar like a switch-in does, and must not open the settings window

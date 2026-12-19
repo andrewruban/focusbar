@@ -545,7 +545,7 @@ sequenceDiagram
         S->>D: read the Dock choice before the run loop
         S->>X: apply the presentation without activating
         X-->>U: a Dock icon if the choice is on - no window opens, focus stays where it was
-        Note over S,X: an activation within 2 s of the launch is the start's own and opens nothing
+        Note over S,X: an activation within 2 s of the launch finishing is the start's own and opens nothing
     end
 ```
 
@@ -723,7 +723,7 @@ Numbers are quoted from spec §6 without change.
 | With the Dock icon shown, the switch-in rule misreads a menu-bar click as a switch-in and opens the settings window on every popover open | Medium | The menu-bar controller marks its own click before the popover shows; a test drives both sources. The real activation order is a manual check in the running app | Tech Lead |
 | A reopen in the first instants of a launch, before launch wiring has built the settings window, is ignored | Low | The window is built after the settings load, which is bounded by `storeOpenTimeout`; a second reopen works. Named in the user guide | Andrii R |
 | A build run from Xcode's derived-data folder, or a copy later moved, registers or loses the login item at that path; the Engineer sees off where they expected on | Medium | The window shows macOS's state (ADR-0005), never the remembered wish. The user guide says to run FocusBar from Applications. The real login is a manual check | Andrii R |
-| AC-06b — a start with the Dock icon on does not take focus — depends on how macOS activates a regular app launched at login; the test host cannot observe it | Medium | `main()` applies the policy without calling activate; a became-active within `AppComposition.launchActivationWindow` (2 s) of launch is taken as the start's own and opens no window (review 2026-12-19, finding 3). Manual check at a real login and a Finder launch, reported as unverified until run | Andrii R |
+| AC-06b — a start with the Dock icon on does not take focus — depends on how macOS activates a regular app launched at login; the test host cannot observe it | Medium | `main()` applies the policy without calling activate; a became-active within `AppComposition.launchActivationWindow` (2 s) of `applicationDidFinishLaunching` returning is taken as the start's own and opens no window (review 2026-12-19, finding 3). Manual check at a real login and a Finder launch, reported as unverified until run | Andrii R |
 | `LocalDataStore` deletes kinds owned by four other adapters; a future adapter that keeps derived state outside the store (a cache) would survive a reset | Low | ADR-0004's re-seed list plus the observable first-launch assertions; the completeness test covers the store only | Tech Lead |
 | The spec's KPIs rest on a 14-day dogfood window; the windows for `v0.4.0` and `v0.5.0` were never run | Medium | Reported as "not run" in the part report unless it happens (spec §7) | Andrii R |
 | Spec §8: does a reset bring first-run onboarding back? | Open question | Default: yes, as part of the first-launch state. Resolve in `specify` of `first-run-onboarding`, which must also add its flag to ADR-0004's re-seed list and to the preferences key list | Andrii R |

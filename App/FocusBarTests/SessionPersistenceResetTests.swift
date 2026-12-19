@@ -218,6 +218,31 @@ import FocusData
         #expect(TimerStateCase(snapshot.state) == .focus, "the suppressed change is written once the reset gives up")
     }
 
+    @Test("a settings commit already in flight when the reset begins lands before the removal, not after it (review 2026-12-19 round 2, R2-3)")
+    func inFlightSettingsCommitIsDrainedBeforeTheRemoval() async throws {
+        let container = try makeWorklogTestContainer()
+        let settings = GatedSettingsStore(container: container)
+        let coordinator = SessionPersistenceCoordinator(
+            store: SessionStore(container: container), settingsStore: settings,
+            enrichmentStore: SessionEnrichmentStore(container: container),
+            worklogStore: WorklogStore(container: container),
+            localDataResetter: ScriptedLocalDataResetter(container: container), clock: TestClock()
+        )
+        await settings.armSaveGate()
+        let committing = Task { @MainActor in await coordinator.commitSettings(Self.edited) }
+        #expect(await eventually { await settings.isSaveHeld }, "the commit is in flight, not held")
+
+        coordinator.beginLocalDataReset()
+        let removing = Task { @MainActor in try await coordinator.removeAllLocalData() }
+        try await Task.sleep(for: .milliseconds(100))
+        await settings.release()
+        try await removing.value
+        #expect(await committing.value)
+        await coordinator.endLocalDataReset(removed: true)
+
+        #expect(try await settings.loadSettings() == nil, "the edit the reset replaced is not left in the store")
+    }
+
     @Test("a wake while held is deferred, and realigned after a failed removal")
     func wakeDeferredWhileHeld() async throws {
         let rig = try Rig()

@@ -47,3 +47,7 @@ The bundle stays an agent and the presentation is switched at runtime ([adr/0006
   `handleActivation` takes it as a required parameter. Tests: `launchActivationOpensNothing`,
   `launchActivationWindow`, the exhaustive table, and the wired flow. Unverified on a real Finder
   launch.
+- Review 2026-12-19 round 2, R2-1: the launch instant is stamped when
+  `applicationDidFinishLaunching` returns, after its synchronous store open, not when it is called
+  — a slow open (a migration) used up the 2 s first. `AppDelegate` is not reachable from a test;
+  this is checked by reading only.

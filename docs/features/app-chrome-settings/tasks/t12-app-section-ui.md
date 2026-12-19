@@ -86,3 +86,9 @@ The section is the only UI of this feature (SAD §4, UI architecture).
   icon's removal (`onDockIconChange`) when it was shown, so the settings window the reset was
   confirmed from is brought back after the policy change. Finding 9: `bringToFront()` moved out of
   the middle of `pendingCloseCommit`'s doc comment.
+- Review 2026-12-19 round 2: R2-2 — the Escape monitor acts only on events for the confirmation's
+  own window; shown as a sheet, the confirmation is modal for the settings window only, and an
+  Escape in the popover would have cancelled it unseen. R2-4 — becoming active with FocusBar's own
+  menu-bar click mark set re-reads nothing, so the popover open stays at 0 login queries with the
+  window open behind another app (`MenuBarController.hasRecentOwnClickMark`, read without spending
+  it). Tests: `escapeCancelsTheConfirmation`, `becomingActiveRefreshesLoginOnlyWithTheWindowOpen`.

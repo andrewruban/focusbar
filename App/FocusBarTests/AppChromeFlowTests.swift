@@ -288,16 +288,28 @@ import FocusData
         window.activateApp = {}
         defer { window.window?.close() }
 
+        let refresh = {
+            AppComposition.refreshLoginItemOnBecomingActive(
+                app.wiring.appChromeModel, settingsWindowController: window, menuBar: app.menuBar)
+        }
         let closed = app.login.stateQueries
-        AppComposition.refreshLoginItemOnBecomingActive(app.wiring.appChromeModel, settingsWindowController: window)
-        #expect(app.login.stateQueries == closed, "no window open — e.g. a menu-bar click with the Dock icon on")
+        refresh()
+        #expect(app.login.stateQueries == closed, "no window open")
 
         window.show()
         app.login.reportedState = .on
         let open = app.login.stateQueries
-        AppComposition.refreshLoginItemOnBecomingActive(app.wiring.appChromeModel, settingsWindowController: window)
+        refresh()
         #expect(app.login.stateQueries == open + 1)
         #expect(app.wiring.appChromeModel.loginItemState == .on)
+
+        // A click on the menu-bar item with the window open behind another app (round 2, R2-4):
+        // opening the popover adds no query, and the mark is left for the activation rule.
+        app.menuBar.markOwnActivation()
+        let clicked = app.login.stateQueries
+        refresh()
+        #expect(app.login.stateQueries == clicked, "the popover open adds no login query (spec §6)")
+        #expect(app.menuBar.hasOwnClickMark, "the mark is not spent here")
     }
 
     // MARK: Activation (AC-06, AC-17)

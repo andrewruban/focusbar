@@ -588,7 +588,37 @@ final class SessionPersistenceCoordinator {
         if localDataResetHold != .none {
             return await holdUntilLocalDataResetEnds(discarded: true) { await self.commitSettingsNow(settings) }
         }
+        settingsCommitsInFlight += 1
+        defer {
+            settingsCommitsInFlight -= 1
+            if settingsCommitsInFlight == 0 {
+                let waiting = settingsCommitsDrained
+                settingsCommitsDrained = []
+                for waiter in waiting { waiter.resume() }
+            }
+        }
         return await commitSettingsNow(settings)
+    }
+
+    /// How many settings commits have started past the reset hold and not yet returned, and who is
+    /// waiting for that to reach zero — the settings counterpart of `enrichmentWritesInFlight`. A
+    /// commit that began before `beginLocalDataReset()` is neither held nor on either chain, so
+    /// without this `removeAllLocalData()` did not wait for it, and a slow one — the settings window
+    /// keeps a timed-out commit running in the background (`SettingsWindowController.
+    /// commitOrTimeout`) and stays open to confirm a reset from — landed after the removal: the
+    /// store kept the edited rhythm while the engine and the window showed the defaults (review
+    /// 2026-12-19 round 2, R2-3). A replayed held commit is not counted: it runs only after a failed
+    /// removal. `@ObservationIgnored` — no view reads them.
+    @ObservationIgnored
+    private var settingsCommitsInFlight = 0
+    @ObservationIgnored
+    private var settingsCommitsDrained: [CheckedContinuation<Void, Never>] = []
+
+    /// Returns once no settings commit counted in `settingsCommitsInFlight` is running.
+    private func drainSettingsCommits() async {
+        while settingsCommitsInFlight > 0 {
+            await withCheckedContinuation { settingsCommitsDrained.append($0) }
+        }
     }
 
     /// `commitSettings` past the reset hold — the write itself, unchanged.
@@ -1749,7 +1779,8 @@ final class SessionPersistenceCoordinator {
 
     /// Removes every stored kind in one transaction (ADR-0002) once nothing older can land after it:
     /// the session and wake chains are drained (`drainPendingOperations()`), then every enrichment
-    /// write already in flight (`drainEnrichmentWrites()`). Writes that arrive from here on are held
+    /// write and every settings commit already in flight (`drainEnrichmentWrites()`,
+    /// `drainSettingsCommits()`). Writes that arrive from here on are held
     /// (`beginLocalDataReset()` must have run). Throws the port's failure untouched — the store is
     /// then exactly as it was — or `LocalDataResetUnavailable` with no port.
     func removeAllLocalData() async throws {
@@ -1757,6 +1788,7 @@ final class SessionPersistenceCoordinator {
         guard let localDataResetter else { throw LocalDataResetUnavailable() }
         await drainPendingOperations()
         await drainEnrichmentWrites()
+        await drainSettingsCommits()
         try await localDataResetter.removeAllLocalData()
     }
 

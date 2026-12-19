@@ -103,7 +103,10 @@ func clickableMenuBar() -> MenuBarController {
         // test host never does.
         menu.presentContextMenu = { _ in }
         menu.handleClick(isSecondary: true)
+        #expect(menu.hasRecentOwnClickMark, "a fresh mark is recent, and reading it does not spend it")
+        #expect(menu.hasRecentOwnClickMark)
         uptime += MenuBarController.ownClickActivationWindow + 0.1
+        #expect(!menu.hasRecentOwnClickMark, "an expired mark is not recent (round 2, R2-4)")
         #expect(!menu.consumeOwnClickMark())
     }
 

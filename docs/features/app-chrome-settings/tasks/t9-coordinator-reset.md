@@ -66,3 +66,8 @@ Compile-coupled: the initialiser change breaks every construction site. Match th
   `heldToggleIsNotShownAfterTheReset`.
 - Review 2026-12-19, finding 8: `wakeDeferredWhileHeld` now asserts the realignment's own effect —
   the snapshot rewritten at the wake's instant — not only the cleared flag.
+- Review 2026-12-19 round 2, R2-3: a settings commit already running when the reset begins is
+  neither held nor on either chain; it could land after the removal. Settings commits past the hold
+  are now counted (`settingsCommitsInFlight`) and `removeAllLocalData()` drains them. Test:
+  `inFlightSettingsCommitIsDrainedBeforeTheRemoval` (failed before the fix). R2-5: the
+  `terminateFlushTimeout` doc restates the quit bound as the sum of four waits, 20 s.

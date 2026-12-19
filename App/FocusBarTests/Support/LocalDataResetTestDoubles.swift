@@ -105,3 +105,31 @@ actor GatedEnrichmentStore: SessionEnrichmentStoring {
     func loadSoundMuted() async throws -> Bool { try await real.loadSoundMuted() }
     func saveSoundMuted(_ muted: Bool) async throws { try await real.saveSoundMuted(muted) }
 }
+
+/// A real `SettingsStore` whose next `saveSettings` can be held in flight until the test releases
+/// it — a settings commit already running when a reset begins (review 2026-12-19 round 2, R2-3).
+actor GatedSettingsStore: SettingsStoring {
+    private let real: SettingsStore
+    private var armed = false
+    private var gate: CheckedContinuation<Void, Never>?
+
+    init(container: ModelContainer) {
+        real = SettingsStore(container: container)
+    }
+
+    var isSaveHeld: Bool { gate != nil }
+    func armSaveGate() { armed = true }
+    func release() {
+        gate?.resume()
+        gate = nil
+    }
+
+    func loadSettings() async throws -> AppSettings? { try await real.loadSettings() }
+    func saveSettings(_ settings: AppSettings) async throws {
+        if armed {
+            armed = false
+            await withCheckedContinuation { gate = $0 }
+        }
+        try await real.saveSettings(settings)
+    }
+}
