@@ -236,7 +236,7 @@ struct PopoverSideSwitchViewTests {
 
         let popover = PopoverView.persistenceAware(
             controller: rig.controller, persistence: rig.coordinator, notePrompt: notePrompt,
-            enrichmentStore: NoOpSessionEnrichmentStoring(), onOpenSettings: { opened += 1 },
+            enrichmentStore: NoOpSessionEnrichmentStoring(), onOpenSettings: { opened += 1 }, onQuit: {},
             popoverOpens: popoverOpens, sides: sides)
 
         #expect(popover.sides === sides)
@@ -540,11 +540,11 @@ struct PopoverSideSwitchViewTests {
         let content = try #require(menuBar.popoverContentView)
         let hosted = HostedPopover(contentView: content)
         defer { hosted.close(); rig.model.hide() }
-        #expect(hosted.buttons.count == 1, "Timer side, idle: only the Settings… footer")
+        #expect(hosted.buttons.count == 2, "Timer side, idle: only the footer's two controls, quit and Settings…")
 
         wiring.popoverSides.select(.today)
         try #require(await eventually { rig.model.canCopy })
-        try #require(await eventually { hosted.buttons.count == 2 }, "Today side: the copy control and the footer")
+        try #require(await eventually { hosted.buttons.count == 3 }, "Today side: the copy control and the footer's two")
         let copy = try #require(hosted.buttons.first, "render order: the Today view comes before the footer")
         #expect(copy.isEnabled)
         copy.performClick(nil)
@@ -554,7 +554,7 @@ struct PopoverSideSwitchViewTests {
         #expect(rig.pasteboard.strings == [WorklogFixtures.mixedDayMarkdown])
 
         try fire(menuBar.onWillShowPopover)
-        #expect(await eventually { hosted.buttons.count == 1 }, "reopening must render the Timer side again")
+        #expect(await eventually { hosted.buttons.count == 2 }, "reopening must render the Timer side again")
         #expect(await eventually { hosted.segmented.first?.selectedSegment == 0 })
     }
 

@@ -95,6 +95,11 @@ struct TodayView: View {
             }
         }
         .frame(maxHeight: Self.listMaxHeight)
+        // Without this the list takes whatever height it is offered, down to none — and a shown
+        // popover offers its content the least it accepts, so the list was zero points high there
+        // while the figures above it counted the sessions (fix record 2026-12-18). `fixedSize`
+        // makes the height the content's own, which the frame above still caps.
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     /// Starts the copy. A property rather than an inline closure so a test can invoke exactly what

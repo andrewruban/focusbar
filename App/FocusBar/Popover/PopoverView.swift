@@ -31,6 +31,11 @@ struct PopoverView: View {
     /// visible", the exact state where FocusBar is not the active app and ⌘, routes to whatever
     /// IS frontmost instead.
     var onOpenSettings: (() -> Void)?
+    /// Quits the app (fix record 2026-12-18-no-way-to-quit). FocusBar has no Dock icon and no
+    /// window, and ⌘Q is a key equivalent on `NSApp.mainMenu` — routed only while FocusBar is the
+    /// active app, which it is not while the Engineer works in another one. Without a control here
+    /// the only way out was `pkill`. `nil` — partial test popovers — renders no control.
+    var onQuit: (() -> Void)?
     /// Bumped by the pre-open hook; its count keys `focusPicker`'s recent-name reload (review round
     /// 19, R19-S1). `nil` (the placeholder and partial test popovers) keys it on `0` — no per-open
     /// reload, the behaviour before this existed (reworded, review round 21, R21-Q2: this said "a
@@ -40,6 +45,9 @@ struct PopoverView: View {
     /// placeholder and partial test popovers — renders no switch and the Timer side only, which is
     /// what this view was before the Today side existed.
     var sides: PopoverSideModel?
+
+    /// The same words the app menu's ⌘Q item carries (`AppComposition.makeAppMenu`).
+    static let quitButtonTitle = "Quit FocusBar"
 
     var body: some View {
         VStack(spacing: 0) {
@@ -76,13 +84,22 @@ struct PopoverView: View {
             } else {
                 timerSide
             }
-            if let onOpenSettings {
+            // One footer row for both controls: quit leading, settings trailing, far enough apart
+            // that reaching for one is not a click on the other.
+            if onOpenSettings != nil || onQuit != nil {
                 Divider()
                 HStack {
+                    if let onQuit {
+                        Button(Self.quitButtonTitle, action: onQuit)
+                            .buttonStyle(.borderless)
+                            .font(.caption)
+                    }
                     Spacer()
-                    Button("Settings…", action: onOpenSettings)
-                        .buttonStyle(.borderless)
-                        .font(.caption)
+                    if let onOpenSettings {
+                        Button("Settings…", action: onOpenSettings)
+                            .buttonStyle(.borderless)
+                            .font(.caption)
+                    }
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
@@ -165,13 +182,14 @@ extension PopoverView {
         notePrompt: NotePromptModel,
         enrichmentStore: any SessionEnrichmentStoring,
         onOpenSettings: (() -> Void)?,
+        onQuit: @escaping () -> Void,
         popoverOpens: PopoverOpenSignal,
         sides: PopoverSideModel
     ) -> PopoverView {
         PopoverView(
             controller: controller, persistence: persistence, notePrompt: notePrompt,
-            enrichmentStore: enrichmentStore, onOpenSettings: onOpenSettings, popoverOpens: popoverOpens,
-            sides: sides
+            enrichmentStore: enrichmentStore, onOpenSettings: onOpenSettings, onQuit: onQuit,
+            popoverOpens: popoverOpens, sides: sides
         )
     }
 }

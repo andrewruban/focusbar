@@ -21,7 +21,10 @@ enum AppComposition {
     static func makeMenuBar(clock: any Clock, statusBar: NSStatusBar = .system) -> (SessionController, MenuBarController) {
         let controller = SessionController(clock: clock)
         let menuBar = MenuBarController(controller: controller, statusBar: statusBar)
-        menuBar.setPopoverContent(PopoverView(controller: controller))
+        // The quit control is on the placeholder already, not only on the popovers
+        // `wirePersistence` swaps in: a launch whose wiring is slow or never finishes is when a way
+        // out matters most (fix record 2026-12-18-no-way-to-quit).
+        menuBar.setPopoverContent(PopoverView(controller: controller, onQuit: menuBar.quitAction))
         return (controller, menuBar)
     }
 
@@ -257,7 +260,8 @@ enum AppComposition {
         let worklogSettingsModel = WorklogSettingsModel(coordinator: coordinator)
         menuBar.setPopoverContent(PopoverView.persistenceAware(
             controller: controller, persistence: coordinator, notePrompt: notePrompt,
-            enrichmentStore: enrichmentStore, onOpenSettings: nil, popoverOpens: popoverOpens,
+            enrichmentStore: enrichmentStore, onOpenSettings: nil, onQuit: menuBar.quitAction,
+            popoverOpens: popoverOpens,
             sides: popoverSides
         ))
         // today-worklog AC-17: a closed popover stops reading, and (below) every open starts on the
@@ -353,9 +357,12 @@ enum AppComposition {
         // wired until now — AC-01b's Given is "no window currently visible", the exact state where
         // a ⌘, key equivalent on `NSApp.mainMenu` is unreachable (FocusBar is not the active app).
         let openSettingsAction: () -> Void = { [weak settingsWindowController] in settingsWindowController?.show() }
+        // The status item's own menu offers settings too, from the same action instance.
+        menuBar.openSettings = openSettingsAction
         menuBar.setPopoverContent(PopoverView.persistenceAware(
             controller: controller, persistence: coordinator, notePrompt: notePrompt,
-            enrichmentStore: enrichmentStore, onOpenSettings: openSettingsAction, popoverOpens: popoverOpens,
+            enrichmentStore: enrichmentStore, onOpenSettings: openSettingsAction,
+            onQuit: menuBar.quitAction, popoverOpens: popoverOpens,
             sides: popoverSides
         ))
 
@@ -802,9 +809,14 @@ final class SettingsMenuTarget: NSObject {
 
 extension AppComposition {
     /// The app's main menu (T14, AC-01b): FocusBar has no Dock icon and no other window, so this
-    /// menu exists purely to carry the ⌘, key equivalent — macOS only routes a key equivalent
+    /// menu exists purely to carry key equivalents — ⌘, and ⌘Q. macOS only routes a key equivalent
     /// through `NSApp.mainMenu`, there is no lower-level hook for an `.accessory` app. Setting
     /// `NSApp.mainMenu` does not itself add a Dock icon or change `activationPolicy`.
+    ///
+    /// ⌘Q had no item here until fix 2026-12-18-no-way-to-quit, so it did nothing. Its action is
+    /// `terminate:` with no target: the responder chain delivers it to `NSApp`, which asks
+    /// `applicationShouldTerminate` — the flush-before-exit path. Like ⌘, it is routed only while
+    /// FocusBar is the active app; the popover's own quit control is the way out otherwise.
     @MainActor
     static func makeAppMenu(target: SettingsMenuTarget) -> NSMenu {
         let mainMenu = NSMenu()
@@ -818,6 +830,12 @@ extension AppComposition {
         settingsItem.keyEquivalentModifierMask = .command
         settingsItem.target = target
         appMenu.addItem(settingsItem)
+        appMenu.addItem(.separator())
+        let quitItem = NSMenuItem(
+            title: PopoverView.quitButtonTitle, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"
+        )
+        quitItem.keyEquivalentModifierMask = .command
+        appMenu.addItem(quitItem)
         return mainMenu
     }
 
