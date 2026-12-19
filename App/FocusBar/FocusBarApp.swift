@@ -654,9 +654,63 @@ enum AppComposition {
     /// A `ModelContainer` plus whether it is the real on-disk one.
     struct ResolvedStore {
         let container: ModelContainer
-        /// `false` when the on-disk container could not be opened and this is the in-memory
-        /// fallback — nothing written to it survives the process.
+        /// `false` when the on-disk container could not be opened, or did not open within
+        /// `storeOpenTimeout`, and this is the in-memory fallback — nothing written to it survives
+        /// the process.
         let isDurable: Bool
+    }
+
+    /// How long launch waits for the on-disk store to open before it carries on with the
+    /// in-memory fallback and AC-11's notice (fix record 2026-12-19-store-open-unbounded).
+    ///
+    /// Not spec §6's 2000 ms upgrade budget. That budget is a performance target, checked by
+    /// `RestoreLatencyTests`; this is the point past which an open is treated as hung. An open cut
+    /// off here would have finished later and been durable, and the Engineer loses this launch's
+    /// sessions to the in-memory store instead — worth it for a hang, too high a price for an open
+    /// that is merely slow on a busy disk at login. Ten seconds is the author's choice under the
+    /// owner's standing instruction, not an owner decision.
+    static let storeOpenTimeout: Duration = .seconds(10)
+
+    /// Runs `work` on a thread of its own and waits at most `timeout` for it: its result if it
+    /// finished in time, otherwise `nil`. Blocks the calling thread while it waits — the launch
+    /// sequence needs the store before it can publish the coordinator (F10 in
+    /// `applicationDidFinishLaunching`), so there is nothing else for the main thread to do.
+    ///
+    /// `work` is not stopped when the wait gives up; a `ModelContainer` open cannot be cancelled.
+    /// It runs on, and its result is dropped. If it is a migration that would have finished, it
+    /// either finishes in the background — the next launch then opens the migrated store — or is
+    /// ended with the process at quit, which is what force-quitting a launch frozen on the same
+    /// migration did before this bound existed.
+    static func resultWithin<T: Sendable>(
+        _ timeout: Duration, _ work: @escaping @Sendable () -> T?
+    ) -> T? {
+        let slot = ResultSlot<T>()
+        let finished = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            slot.store(work())
+            finished.signal()
+        }
+        let (seconds, attoseconds) = timeout.components
+        let deadline = DispatchTime.now()
+            + .nanoseconds(Int(seconds) * 1_000_000_000 + Int(attoseconds / 1_000_000_000))
+        guard finished.wait(timeout: deadline) == .success else { return nil }
+        return slot.value
+    }
+
+    /// Opens the on-disk store, migrating it to `SchemaV4` first if it is older; `nil` when it
+    /// cannot be opened. `url` as `makeStoreContainer`'s doc describes.
+    @Sendable
+    static func openOnDiskContainer(url: URL?) -> ModelContainer? {
+        let schema = Schema(versionedSchema: SchemaV4.self)
+        return if let url {
+            try? ModelContainer(
+                for: schema,
+                migrationPlan: SessionSchemaMigrationPlan.self,
+                configurations: ModelConfiguration(schema: schema, url: url)
+            )
+        } else {
+            try? ModelContainer(for: schema, migrationPlan: SessionSchemaMigrationPlan.self)
+        }
     }
 
     /// The production `ModelContainer` — resolves inside the App Sandbox container (ADR-0001),
@@ -670,23 +724,25 @@ enum AppComposition {
     /// Throws only if even the in-memory container cannot be built, which the caller handles —
     /// architecture-map §Conventions forbids `fatalError` on a recoverable path.
     ///
+    /// An open that has not finished after `openTimeout` takes the same in-memory branch, so a hung
+    /// migration ends in AC-11's notice instead of a launch that never completes (fix record
+    /// `docs/features/settings-presets/_fixes/2026-12-19-store-open-unbounded.md`; until then this
+    /// was a bare `try? ModelContainer(…)` on the main thread). `openOnDisk` is the open itself,
+    /// replaceable so `StoreOpenTimeoutTests` can stand in an open that takes as long as it likes.
+    ///
     /// `url` exists so tests can exercise this resolution without writing where the app would.
     /// Production passes `nil` and keeps SwiftData's default, sandbox-relative location — the
     /// AC-08 property that there is no explicit path is unchanged. A test that let the default
     /// apply wrote a real session store to `~/Library/Application Support/default.store` on the
     /// unsandboxed test host, i.e. outside any container and in a user-visible, shared-by-default
     /// location — the exact thing AC-08 forbids (review 2026-08-05 round 2, F27).
-    static func makeStoreContainer(url: URL? = nil) throws -> ResolvedStore {
+    static func makeStoreContainer(
+        url: URL? = nil,
+        openTimeout: Duration = storeOpenTimeout,
+        openOnDisk: @escaping @Sendable (URL?) -> ModelContainer? = openOnDiskContainer
+    ) throws -> ResolvedStore {
         let schema = Schema(versionedSchema: SchemaV4.self)
-        let onDisk: ModelContainer? = if let url {
-            try? ModelContainer(
-                for: schema,
-                migrationPlan: SessionSchemaMigrationPlan.self,
-                configurations: ModelConfiguration(schema: schema, url: url)
-            )
-        } else {
-            try? ModelContainer(for: schema, migrationPlan: SessionSchemaMigrationPlan.self)
-        }
+        let onDisk = resultWithin(openTimeout) { openOnDisk(url) }
         if let onDisk {
             return ResolvedStore(container: onDisk, isDurable: true)
         }
@@ -866,6 +922,16 @@ private final class ResumeOnce {
         self.continuation = nil
         continuation.resume()
     }
+}
+
+/// Hands `resultWithin`'s result from the worker thread to the waiting one. The lock is what
+/// makes the `@unchecked Sendable` true: the waiter can give up and return while the worker is
+/// still running, so the two threads are not otherwise ordered.
+private final class ResultSlot<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: T?
+    func store(_ value: T?) { lock.withLock { stored = value } }
+    var value: T? { lock.withLock { stored } }
 }
 
 /// Composition root and app lifecycle owner. Holds the single `SessionController` +

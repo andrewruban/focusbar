@@ -1508,7 +1508,8 @@ final class SessionPersistenceCoordinator {
     ///
     /// Uses `.historyUnavailable`, not `.writeFailure` (T8, AC-11 misattribution fix): the truth
     /// of an in-memory fallback is that the on-disk history could not be opened (or a migration
-    /// failed/overran its budget) and has NOT been discarded — not that the current session may
+    /// failed, or was still running at `AppComposition.storeOpenTimeout`) and has NOT been
+    /// discarded — not that the current session may
     /// not be saved, which is what the pre-fix code told the Engineer.
     func markStoreNotDurable() {
         isStoreDurable = false
