@@ -1,0 +1,369 @@
+diff --git a/App/FocusBar/FocusBarApp.swift b/App/FocusBar/FocusBarApp.swift
+index 52bba33..e941902 100644
+--- a/App/FocusBar/FocusBarApp.swift
++++ b/App/FocusBar/FocusBarApp.swift
+@@ -277,6 +277,9 @@ enum AppComposition {
+             popoverSides.resetToTimer()
+             guard let coordinator else { return }
+             Task { @MainActor in
++                // Before the notices are re-read, so a task name that saves now does not leave its
++                // banner on screen (fix record 2026-12-19-task-name-never-retried).
++                await coordinator.retryUnsavedTaskNames()
+                 await coordinator.refreshPendingNotice()
+                 // Flow G (AC-12): "the next time the Engineer opens the popover" — the same
+                 // pre-open refresh hook `pendingNotice` already uses.
+diff --git a/App/FocusBar/Popover/NotePromptModel.swift b/App/FocusBar/Popover/NotePromptModel.swift
+index 1fea013..6b6a7b0 100644
+--- a/App/FocusBar/Popover/NotePromptModel.swift
++++ b/App/FocusBar/Popover/NotePromptModel.swift
+@@ -93,24 +93,35 @@ final class NotePromptModel {
+     /// is a no-op. Corrected (round 4, R4-F1): this used to cite `wirePersistence` as running
+     /// "before `restore()`'s Task is even created", which was false at the production call site.
+     /// See `establishBoundaryIfNeeded()`'s own doc.
++    ///
++    /// Note status is read for every candidate in ONE store call (`resolvedSessionIDs`). It used to
++    /// be one call per session, in order, until an unresolved one turned up — and since nearly every
++    /// session is resolved, that was one call per session in the history on every popover open:
++    /// about 92 ms at 1000 sessions on the development machine (R2-F16; fix record
++    /// `docs/features/session-flow/_fixes/2026-12-19-note-prompt-refresh-unbounded.md`). The history
++    /// itself is still read whole, one fetch.
++    ///
++    /// A failed status read offers no prompt (R19-T1: a saved note must never be skipped over). The
++    /// per-session loop treated each failed read as resolved and moved on; one failed batch read
++    /// now offers nothing, which is that same rule applied to every candidate at once.
+     func refresh() async {
+         await establishBoundaryIfNeeded()
+         guard let history = try? await sessionStore.loadHistory() else {
+             pendingSession = nil
+             return
+         }
+-        for session in boundedEligibleSessions(from: history.sessions) {
+-            // Locally-resolved sessions never come back this launch — see `locallyResolved`'s doc
+-            // (round 4, R4-F2). Checked before the store round-trip: on a non-durable store the
+-            // stored answer is exactly the "still unresolved" that would re-offer the prompt.
+-            if locallyResolved.contains(session.id) { continue }
+-            let resolved = (try? await enrichmentStore.noteResolutionStatus(for: session.id)) ?? true
+-            if !resolved {
+-                pendingSession = session
+-                return
+-            }
++        // Locally-resolved sessions never come back this launch — see `locallyResolved`'s doc
++        // (round 4, R4-F2). Removed before the store read: on a non-durable store the stored answer
++        // is exactly the "still unresolved" that would re-offer the prompt.
++        let candidates = boundedEligibleSessions(from: history.sessions)
++            .filter { !locallyResolved.contains($0.id) }
++        guard !candidates.isEmpty,
++              let resolved = try? await enrichmentStore.resolvedSessionIDs(among: candidates.map(\.id))
++        else {
++            pendingSession = nil
++            return
+         }
+-        pendingSession = nil
++        pendingSession = candidates.first { !resolved.contains($0.id) }
+     }
+ 
+     /// Establishes the R2-F2 upgrade boundary, once, ever.
+diff --git a/App/FocusBar/Session/SessionPersistenceCoordinator.swift b/App/FocusBar/Session/SessionPersistenceCoordinator.swift
+index 8bf4192..af620bc 100644
+--- a/App/FocusBar/Session/SessionPersistenceCoordinator.swift
++++ b/App/FocusBar/Session/SessionPersistenceCoordinator.swift
+@@ -796,13 +796,14 @@ final class SessionPersistenceCoordinator {
+     /// once this is empty (S2-F6). `@ObservationIgnored` — no view reads it; see `lastCase`'s doc
+     /// above for the rule.
+     ///
+-    /// A kind can stay in here with no way to retry it (review round 4, R4-F12; the example
+-    /// corrected round 5, R5-F15). The stuck producer is **`.taskNameRecord`**: it is written
+-    /// automatically from `attach(to:)`'s closure when a manually-titled focus completes, and
+-    /// nothing ever retries it for that session — so one transient failure pins the shared
+-    /// `.enrichmentWriteFailure` banner and `consecutiveEnrichmentWriteFailures` until `dismissNotice`
+-    /// or a relaunch, even after later mute/history writes succeed. That is the INTENDED reading of
+-    /// S2-F6 — something really is still unsaved, so the warning should still stand.
++    /// Every kind can be retried. `.taskNameRecord` is the one the Engineer cannot retry by hand:
++    /// it is written automatically when a manually-titled focus completes. Until 2026-12-19 nothing
++    /// retried it either, so one transient failure pinned the shared `.enrichmentWriteFailure`
++    /// banner and `consecutiveEnrichmentWriteFailures` until `dismissNotice` or a relaunch, and the
++    /// name never reached the recent-task list (review round 4, R4-F12; round 5, R5-F15). A failed
++    /// name is now kept in `unsavedTaskNames` and tried again on the next popover open
++    /// (`retryUnsavedTaskNames`). While it keeps failing the warning stands — S2-F6's reading,
++    /// since something really is still unsaved.
+     ///
+     /// Round 4's version of this doc named `.note` as the stuck example. That is no longer true, and
+     /// was made untrue by R4-F2 in the same round: a `.note` failure against a DURABLE store returns
+@@ -812,6 +813,35 @@ final class SessionPersistenceCoordinator {
+     @ObservationIgnored
+     private var failingEnrichmentWriteKinds: Set<EnrichmentWriteKind> = []
+ 
++    /// Task names whose automatic record failed against a durable store, oldest first, waiting for
++    /// `retryUnsavedTaskNames`. Not kept across a relaunch: the session's own record does not
++    /// depend on it, and a name is only a suggestion for the picker. Not kept for a non-durable
++    /// store either: every retry would fail for the rest of the launch, and the degraded-store
++    /// banner already says so. `@ObservationIgnored` — no view reads it; see `lastCase`'s doc above
++    /// for the rule.
++    @ObservationIgnored
++    private var unsavedTaskNames: [String] = []
++
++    /// The automatic task-name record of a completed, manually-titled focus (AC-04), counted like
++    /// every enrichment write and, if the store rejects it, kept for `retryUnsavedTaskNames`.
++    private func recordTaskName(_ name: String) async {
++        let outcome = await performEnrichmentWrite(.taskNameRecord) {
++            try await self.enrichmentStore?.recordTaskName(name)
++        }
++        if outcome == .failed { unsavedTaskNames.append(name) }
++    }
++
++    /// Tries every kept task name again, oldest first. Called on each popover open, before the
++    /// notices are re-read, so a name that saves now takes its banner down before it is shown
++    /// (fix record `docs/features/session-flow/_fixes/2026-12-19-task-name-never-retried.md`). A
++    /// retried name is stamped as used now, not when its focus completed, so it may sort above a
++    /// name that saved in between — a small reordering of suggestions, accepted.
++    func retryUnsavedTaskNames() async {
++        let names = unsavedTaskNames
++        unsavedTaskNames = []
++        for name in names { await recordTaskName(name) }
++    }
++
+     /// The outcome of an enrichment write, distinguishing "the store rejected it" from "there is no
+     /// durable store to write to" (review round 4, R4-F2). Both are failures for
+     /// counter/banner purposes, but they differ for the Engineer: a genuine failure is worth
+@@ -943,7 +973,7 @@ final class SessionPersistenceCoordinator {
+                 // R2-F8: routed through `performEnrichmentWrite` — the one enrichment write that
+                 // used to bypass the failure counter F7 introduced for the other three.
+                 if let name = manualIntentToRecord {
+-                    _ = await self.performEnrichmentWrite(.taskNameRecord) { try await self.enrichmentStore?.recordTaskName(name) }
++                    await self.recordTaskName(name)
+                 }
+                 // R2-F3: the chained session's own stored row still has `title == nil` at this
+                 // point (the engine clears it for every chain) — this is the one write that backs
+@@ -1214,7 +1244,7 @@ final class SessionPersistenceCoordinator {
+                 // R2-F4: only once the session write above has actually landed — mirrors the live
+                 // path's own ordering (write, then the two enrichment writes).
+                 if emitted != nil, let name = manualIntentToRecordAcrossReconcile {
+-                    _ = await performEnrichmentWrite(.taskNameRecord) { try await self.enrichmentStore?.recordTaskName(name) }
++                    await recordTaskName(name)
+                 }
+             } catch {
+                 if emitted != nil { noteUnsavedCompletion() }
+@@ -1375,7 +1405,7 @@ final class SessionPersistenceCoordinator {
+             consecutiveFailures = 0
+             if let emitted {
+                 if let name = manualIntentToRecordAcrossReconcile {
+-                    _ = await performEnrichmentWrite(.taskNameRecord) { try await self.enrichmentStore?.recordTaskName(name) }
++                    await recordTaskName(name)
+                 }
+                 if let name = inheritedIntentToRecordAcrossReconcile {
+                     // On the chain (round 5, R5-F5): `chainedThrowing` above has already returned,
+diff --git a/App/FocusBarTests/NotePromptModelTests.swift b/App/FocusBarTests/NotePromptModelTests.swift
+index 1326cb0..b912850 100644
+--- a/App/FocusBarTests/NotePromptModelTests.swift
++++ b/App/FocusBarTests/NotePromptModelTests.swift
+@@ -14,14 +14,25 @@ actor FakeNotePromptEnrichmentStoring: SessionEnrichmentStoring {
+ 
+     func setFailsStatusReads(_ fails: Bool) { failsStatusReads = fails }
+ 
++    /// Every read of note status, single or batched — what `refreshReadsNoteStatusOnceWhateverTheHistory`
++    /// counts.
++    private(set) var statusReads = 0
++
+     func attachNote(_ text: String?, to sessionID: UUID) async throws {
+         resolvedIDs.insert(sessionID)
+         attachedNotes.append((sessionID, text))
+     }
+     func noteResolutionStatus(for sessionID: UUID) async throws -> Bool {
++        statusReads += 1
+         if failsStatusReads { throw StubError() }
+         return resolvedIDs.contains(sessionID)
+     }
++    func resolvedSessionIDs(among sessionIDs: [UUID]) async throws -> Set<UUID> {
++        statusReads += 1
++        if failsStatusReads { throw StubError() }
++        return resolvedIDs.intersection(sessionIDs)
++    }
++    func markResolved(_ ids: some Sequence<UUID>) { resolvedIDs.formUnion(ids) }
+     func recentTaskNames() async throws -> [String] { [] }
+     func recordTaskName(_ name: String) async throws {}
+     func removeTaskName(_ name: String) async throws {}
+@@ -104,6 +115,28 @@ actor ThrowingNotePromptEnrichmentStoring: SessionEnrichmentStoring {
+     /// `AppComposition.makeStoreContainer(url:)`, the same constructor the app launches with, at a
+     /// scratch file URL. (The ordering itself discriminated either way — reversing the adapter's
+     /// sort turned the old version red too; this corrects the claim, not a coverage hole.)
++    /// The prompt is looked for on every popover open. It read each eligible session's note status
++    /// with a store call of its own, so the cost of opening the popover grew with the history —
++    /// about 92 ms per open at 1000 noted sessions on the development machine (fix record
++    /// `docs/features/session-flow/_fixes/2026-12-19-note-prompt-refresh-unbounded.md`).
++    @Test("refresh() reads note status in one store call, however long the history")
++    func refreshReadsNoteStatusOnceWhateverTheHistory() async {
++        let sessions = (0..<40).map { _ in
++            FocusSession(id: UUID(), planned: .seconds(1500), actual: .seconds(1500), overtime: .zero, title: nil)
++        }
++        let sessionStore = SpySessionStoring()
++        await sessionStore.setStubbedHistory(HistoryLoadResult(sessions: sessions, hadDamagedRecords: false))
++        let enrichmentStore = FakeNotePromptEnrichmentStoring()
++        await enrichmentStore.markResolved(sessions.dropLast().map(\.id))
++
++        let model = NotePromptModel.forTesting(sessionStore: sessionStore, enrichmentStore: enrichmentStore, boundaryStore: FakeNotePromptBoundaryStoring())
++        await model.refresh()
++
++        #expect(model.pendingSession?.id == sessions.last?.id)
++        #expect(await enrichmentStore.statusReads == 1,
++                "refresh() made one note-status store call per session instead of one in all")
++    }
++
+     @Test("over a real on-disk SessionStore, refresh() offers the oldest unnoted focus first (AC-12)")
+     func realSessionStoreOffersTheOldestUnnotedFirst() async throws {
+         let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+diff --git a/App/FocusBarTests/TaskNameRetryTests.swift b/App/FocusBarTests/TaskNameRetryTests.swift
+new file mode 100644
+index 0000000..2913107
+--- /dev/null
++++ b/App/FocusBarTests/TaskNameRetryTests.swift
+@@ -0,0 +1,74 @@
++import Testing
++import Foundation
++import AppKit
++import FocusCore
++import FocusData
++@testable import FocusBar
++
++/// A task name that failed to save is tried again (session-flow AC-04, AC-10; fix record
++/// `docs/features/session-flow/_fixes/2026-12-19-task-name-never-retried.md`). The name is recorded
++/// automatically when a titled focus completes, and nothing ever tried it again. One failed write
++/// left the name out of the recent-task list for good and kept the "couldn't be saved" banner up
++/// until it was dismissed, the app relaunched, or another name happened to save.
++@MainActor
++@Suite("A task name that failed to save is retried", .timeLimit(.minutes(1)))
++struct TaskNameRetryTests {
++
++    private struct Rig {
++        let clock: TestClock
++        let controller: SessionController
++        let menuBar: MenuBarController
++        let enrichmentStore: SpySessionEnrichmentStoring
++        let coordinator: SessionPersistenceCoordinator
++    }
++
++    /// The production wiring, with a titled focus completed while the store refuses task names.
++    private func rigWithAFailedName(_ name: String) async throws -> Rig {
++        let clock = TestClock()
++        let (controller, menuBar) = AppComposition.makeMenuBar(clock: clock, statusBar: NSStatusBar())
++        let enrichmentStore = SpySessionEnrichmentStoring()
++        await enrichmentStore.setShouldThrowOnRecordTaskName(true)
++        let wiring = await AppComposition.wirePersistenceForTesting(
++            controller: controller, menuBar: menuBar, store: SpySessionStoring(),
++            enrichmentStore: enrichmentStore, storeIsDurable: true,
++            notePromptBoundaryStore: FakeNotePromptBoundaryStoring())
++        await wiring.restored.value
++
++        controller.start(focusDuration: .seconds(1500), title: name)
++        clock.advance(by: .seconds(1600))
++        controller.tick()
++        controller.finishOvertime()
++        await wiring.coordinator.drainPendingOperations()
++        try #require(wiring.coordinator.consecutiveEnrichmentWriteFailures == 1,
++                     "sanity: the completion's task-name write must have failed")
++        return Rig(clock: clock, controller: controller, menuBar: menuBar,
++                   enrichmentStore: enrichmentStore, coordinator: wiring.coordinator)
++    }
++
++    @Test("the next popover open saves the name and takes the banner down")
++    func nextPopoverOpenSavesTheName() async throws {
++        let rig = try await rigWithAFailedName("write the report")
++        await rig.enrichmentStore.setShouldThrowOnRecordTaskName(false)
++
++        rig.menuBar.onWillShowPopover?()
++
++        #expect(await eventually { await rig.enrichmentStore.recordedNames == ["write the report"] },
++                "the name that failed to save was not tried again when the popover opened")
++        #expect(await eventually { rig.coordinator.pendingNotice != .enrichmentWriteFailure },
++                "the banner stayed up after the name it warned about had been saved")
++    }
++
++    @Test("a name that fails again keeps the banner up and is tried at the following open too")
++    func nameThatFailsAgainIsKept() async throws {
++        let rig = try await rigWithAFailedName("write the report")
++
++        rig.menuBar.onWillShowPopover?()
++        #expect(await eventually { rig.coordinator.consecutiveEnrichmentWriteFailures == 2 },
++                "sanity: the open must have tried the name again")
++        #expect(await eventually { rig.coordinator.pendingNotice == .enrichmentWriteFailure })
++
++        await rig.enrichmentStore.setShouldThrowOnRecordTaskName(false)
++        rig.menuBar.onWillShowPopover?()
++        #expect(await eventually { await rig.enrichmentStore.recordedNames == ["write the report"] })
++    }
++}
+diff --git a/Packages/FocusData/Sources/FocusData/SessionEnrichmentStore.swift b/Packages/FocusData/Sources/FocusData/SessionEnrichmentStore.swift
+index 9ce64e6..5e89cbc 100644
+--- a/Packages/FocusData/Sources/FocusData/SessionEnrichmentStore.swift
++++ b/Packages/FocusData/Sources/FocusData/SessionEnrichmentStore.swift
+@@ -34,6 +34,14 @@ public actor SessionEnrichmentStore: SessionEnrichmentStoring {
+         return try fetchNoteRow(for: sessionID, in: context) != nil
+     }
+ 
++    /// One fetch of the note rows for `sessionIDs`, whatever their number.
++    public func resolvedSessionIDs(among sessionIDs: [UUID]) async throws -> Set<UUID> {
++        guard !sessionIDs.isEmpty else { return [] }
++        let context = ModelContext(container)
++        let descriptor = FetchDescriptor<StoredSessionNote>(predicate: #Predicate { sessionIDs.contains($0.id) })
++        return Set(try context.fetch(descriptor).map(\.id))
++    }
++
+     // MARK: Recent-task history
+ 
+     public func recentTaskNames() async throws -> [String] {
+diff --git a/Packages/FocusData/Sources/FocusData/SessionEnrichmentStoring.swift b/Packages/FocusData/Sources/FocusData/SessionEnrichmentStoring.swift
+index 8ec9ecc..c948a47 100644
+--- a/Packages/FocusData/Sources/FocusData/SessionEnrichmentStoring.swift
++++ b/Packages/FocusData/Sources/FocusData/SessionEnrichmentStoring.swift
+@@ -9,6 +9,11 @@ public protocol SessionEnrichmentStoring: Sendable {
+     /// `true` once resolved — noted (non-nil text) or explicitly skipped (nil text); `false` when
+     /// no row exists yet.
+     func noteResolutionStatus(for sessionID: UUID) async throws -> Bool
++    /// The members of `sessionIDs` that are resolved, in the sense of `noteResolutionStatus` — in
++    /// one call, so a caller checking many sessions does not pay a store round-trip for each. The
++    /// note prompt does this on every popover open (fix record session-flow
++    /// 2026-12-19-note-prompt-refresh-unbounded).
++    func resolvedSessionIDs(among sessionIDs: [UUID]) async throws -> Set<UUID>
+     /// Most-recent-first, ≤20 entries.
+     func recentTaskNames() async throws -> [String]
+     /// Case-insensitively dedupes against an existing entry (bumping it to most-recent instead of
+@@ -18,3 +23,15 @@ public protocol SessionEnrichmentStoring: Sendable {
+     func loadSoundMuted() async throws -> Bool
+     func saveSoundMuted(_ muted: Bool) async throws
+ }
++
++extension SessionEnrichmentStoring {
++    /// One `noteResolutionStatus` call per id — correct, and exactly the per-session cost the
++    /// requirement exists to avoid. It is here so the many test stand-ins that never look at notes
++    /// need not each spell it out. `SessionEnrichmentStore` answers with one fetch of its own,
++    /// pinned by `SessionEnrichmentStoreTests`.
++    public func resolvedSessionIDs(among sessionIDs: [UUID]) async throws -> Set<UUID> {
++        var resolved: Set<UUID> = []
++        for id in sessionIDs where try await noteResolutionStatus(for: id) { resolved.insert(id) }
++        return resolved
++    }
++}
+diff --git a/Packages/FocusData/Tests/FocusDataTests/SessionEnrichmentStoreTests.swift b/Packages/FocusData/Tests/FocusDataTests/SessionEnrichmentStoreTests.swift
+index c541e8b..4400010 100644
+--- a/Packages/FocusData/Tests/FocusDataTests/SessionEnrichmentStoreTests.swift
++++ b/Packages/FocusData/Tests/FocusDataTests/SessionEnrichmentStoreTests.swift
+@@ -31,6 +31,20 @@ struct SessionEnrichmentStoreTests {
+         #expect(rows.first?.noteText == "shipped the thing", "the exact text attached must be what is stored, not merely SOME text")
+     }
+ 
++    @Test("the batched read returns exactly the asked-for sessions that have a note row, a skip included")
++    func batchedResolutionMatchesTheSingleRead() async throws {
++        let store = SessionEnrichmentStore(container: try makeTestStoreContainer())
++        let noted = UUID(), skipped = UUID(), open = UUID(), notAsked = UUID()
++        try await store.attachNote("done", to: noted)
++        try await store.attachNote(nil as String?, to: skipped)
++        try await store.attachNote("not in the question", to: notAsked)
++
++        let resolved = try await store.resolvedSessionIDs(among: [noted, skipped, open])
++
++        #expect(resolved == [noted, skipped])
++        #expect(try await store.resolvedSessionIDs(among: []) == [])
++    }
++
+     @Test("attaching nil (skip) still marks the session resolved")
+     func attachNilNoteStillResolves() async throws {
+         let store = SessionEnrichmentStore(container: try makeTestStoreContainer())
