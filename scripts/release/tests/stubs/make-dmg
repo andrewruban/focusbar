@@ -1,0 +1,5 @@
+#!/bin/bash
+# Stand-in for make-dmg.sh: records the call and writes a small file where the image would go.
+echo "make-dmg $*" >> "${STUB_LOG:-/dev/null}"
+echo "not really an image" > "$2"
+echo "image: $2"
