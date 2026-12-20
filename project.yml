@@ -32,8 +32,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.focusbar.app
         PRODUCT_NAME: FocusBar
         # The latest tagged release (`CHANGELOG.md`). It read 0.1.0 through v0.4.0 and v0.5.0
-        # because nothing raised it; raise it with the tag (0.5.1: tagged v0.5.1, 2026-12-19).
-        MARKETING_VERSION: "0.5.1"
+        # because nothing raised it; raise it with the tag (0.6.0: tagged v0.6.0, 2026-12-20).
+        MARKETING_VERSION: "0.6.0"
         CURRENT_PROJECT_VERSION: "1"
         GENERATE_INFOPLIST_FILE: "NO"
         INFOPLIST_FILE: App/FocusBar/Info.plist
