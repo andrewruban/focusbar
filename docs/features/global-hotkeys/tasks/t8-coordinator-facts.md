@@ -7,7 +7,7 @@ acs: ["AC-09", "AC-14"]
 files_hint: ["App/FocusBar/Session/SessionPersistenceCoordinator.swift", "App/FocusBarTests/CoordinatorWakeSettledTests.swift"]
 owner: "Andrii R"
 estimate: "S"
-status: "todo"
+status: "done"
 ---
 
 # T8 — Add awaitWakeSettled and the history-unavailable fact to the coordinator

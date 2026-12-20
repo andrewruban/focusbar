@@ -1418,6 +1418,19 @@ final class SessionPersistenceCoordinator {
         await task.value
     }
 
+    /// Returns once no wake realignment is in flight (global-hotkeys ADR-0004, AC-09): a shortcut
+    /// press waits on this so it acts on the state the timer is in after catching up with sleep,
+    /// never on the pre-sleep one. Returns at once when nothing is pending — including when a reset
+    /// deferred the realignment (`realignAfterWake()` then sets no `pendingWake`; the reset holds
+    /// the start latch and no session runs, so there is nothing for a press to race). Loops so a
+    /// wake chained while it waited is awaited too. Waits indefinitely — the caller bounds it.
+    func awaitWakeSettled() async {
+        while let tail = pendingWake {
+            await tail.value
+            if pendingWake == tail { return }
+        }
+    }
+
     private func performWakeRealignment() async {
         guard let controller else { return }
 
