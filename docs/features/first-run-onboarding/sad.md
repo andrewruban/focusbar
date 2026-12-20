@@ -1,0 +1,322 @@
+---
+status: Draft
+owner: "Andrii R"
+reviewers: ["Tech Lead", "Security Lead"]
+updated_at: "2026-12-20"
+feature_size: "M"
+target_surfaces: [desktop-app]
+---
+
+# Software Architecture Document — first-run-onboarding
+
+## 1. Introduction and goals
+
+**Intent.** Give FocusBar one welcome window that opens on its own on a first launch only — a launch
+that can reach its stored data and finds no local data and no record of the welcome — and right
+after a successful reset of local data (spec §1, §2). It says where FocusBar lives and how to reach
+it when the menu bar hides the item, and offers a preset, the Dock icon, open at login and the
+global shortcuts, plus a button that asks macOS for notification permission there and then. Start
+applies only the choices the Engineer changed, through the same owners the settings window uses;
+Skip, Escape and closing the window apply nothing. Anything chosen that does not take effect is
+reported by opening the settings window. An Engineer who has used FocusBar never sees it.
+
+**Top-3 quality goals (full scenarios in §10):**
+
+1. **Consent and honesty** — nothing is turned on, asked or written that the Engineer did not choose
+   in the welcome, and every row shows what macOS reports (spec AC-03, AC-04, AC-05, AC-12).
+2. **A correct first-launch decision** — the welcome shows exactly on a first launch: never to an
+   Engineer with local data, never in a launch whose store cannot be opened, never twice (spec
+   AC-06, AC-13).
+3. **Reachable by everyone** — the welcome takes focus on a first launch, fits the smallest supported
+   display, is fully usable by keyboard and VoiceOver, and can always be brought back to the front
+   (spec AC-01, AC-08).
+
+**Stakeholders.**
+
+| Role | Interest | Sign-off owner? |
+|---|---|---|
+| Engineer | Sets FocusBar up once without hunting for the settings window; never nagged again | No |
+| Andrii R (owner) | Every author's decision in spec §1 and here can be reopened | Yes |
+| Tech Lead | SAD approval; the store reached only through the coordinator; `FocusCore` untouched | Yes |
+| App Review (external) | No launch at login without consent (2.4.5(iii)); no placeholder controls | No |
+
+<!-- Decision overrides (¶4) — none. -->
+
+## 2. Constraints
+
+**Technical.**
+- Swift 6 language mode, macOS 14.0+ deployment target, Xcode 26.x (CI `macos-26`).
+- SwiftUI views over `@Observable` models; AppKit for windows and activation (`NSWindow`,
+  `NSApplication.activate`). XcodeGen generates the project from `project.yml`.
+- SwiftData store behind `Packages/FocusData`; the app reaches it only through
+  `SessionPersistenceCoordinator` (CLAUDE.md). `Packages/FocusCore`'s public API is frozen.
+- The app-chrome preferences (Dock icon, menu-bar title format, global shortcuts switch, note-prompt
+  bookkeeping) live in the preferences domain, outside the store (`app-chrome-settings` ADR-0001,
+  `global-hotkeys` ADR-0005); a reset clears every key in `FocusBarPreferenceKeys.all`.
+- FocusBar is an agent app (`LSUIElement`); with the Dock icon off it has no app-switcher entry.
+- No third-party dependencies; App Sandbox on; no network.
+
+**Organisational.**
+- Month 6 slice 3 of 4; the author works under the owner's standing instruction (2026-12-17) to take
+  the recommended option, and the owner's 2026-12-20 instruction to keep going until the app is
+  ready. Merge to `main` and tags stay the owner's decision.
+- Stacked on `sdd/global-hotkeys` (PR #1, not yet merged): this slice uses its shortcuts model.
+
+**Conventions.**
+- The gate is `make vet && make test` (packages and the app bundle).
+- Tests use Swift Testing; models and pure functions over live view trees; system services behind
+  protocols with test doubles (`LoginItemControlling`, `PresentationApplying`,
+  `UserNotificationCentering`, `AppChromePreferenceStoring`).
+- Comments cite symbols, never line numbers; commits carry `SDD-Task` / `SDD-AC` trailers.
+
+**Regulatory.**
+- App Review Guideline 2.4.5(iii): no launch at login without consent. Apple HIG (Onboarding,
+  Privacy): onboarding optional, a skipped flow not shown again, permission asked in context.
+
+## 3. Context and scope
+
+FocusBar is a single-user, local-only menu-bar timer. This feature adds one window and one record;
+its boundaries are the macOS services whose truth FocusBar must show rather than remember —
+notification permission and open at login — and the window server that decides which window is in
+front of an agent app.
+
+<!-- brownfield: explorer scan 2026-12-20 — no first-launch flag exists; the closest is the
+note-prompt boundary bookkeeping in the preferences domain. Launch wiring in
+`AppComposition.completeLaunchWiring` / `wirePersistence`; reset re-seed in
+`LocalDataReset.reseedFirstLaunchState`; activation rule in `ActivationResponse`; a fresh install
+writes nothing to the store at launch (`loadSettingsAtLaunch` "no row yet", `restore()` with no
+snapshot). -->
+
+**External systems (in / out):**
+
+| Actor or system | Type | Interaction |
+|---|---|---|
+| Engineer | Person | Reads the welcome, changes choices, chooses Start or Skip; comes back to FocusBar from Finder, the Dock or the app switcher |
+| macOS notification centre | System (external) | Reports the permission state; shows its own permission request when the Engineer asks |
+| macOS login items service | System (external) | Reports and changes open at login; may require approval in System Settings |
+| macOS window server | System (external) | Activates FocusBar and orders its windows; sends a reopen when FocusBar is opened again |
+| macOS accessibility | System (external) | VoiceOver reads the welcome's controls |
+
+**C4 Context (L1):**
+
+```mermaid
+C4Context
+    title first-run-onboarding — System Context
+
+    Person(engineer, "Engineer", "Installs FocusBar and opens it for the first time")
+    System(focusbar, "FocusBar", "Menu-bar timer that shows a welcome on a first launch")
+    System_Ext(notify, "macOS notification centre", "Permission state and request")
+    System_Ext(login, "macOS login items service", "Open at login, approval")
+    System_Ext(windows, "macOS window server", "Activation, window order, reopen")
+    System_Ext(ax, "macOS accessibility", "VoiceOver")
+
+    Rel(engineer, focusbar, "Chooses in the welcome, Start or Skip")
+    Rel(focusbar, notify, "Reads permission, asks only on the button")
+    Rel(focusbar, login, "Reads state, asks to change it on Start")
+    Rel(windows, focusbar, "Delivers activation and reopen")
+    Rel(focusbar, ax, "Exposes labelled controls")
+```
+
+## 4. Solution strategy
+
+**Target surface.** `desktop-app` — the existing FocusBar app target; no new surface. UI architecture
+unchanged: a SwiftUI view over an `@Observable` model, hosted in an AppKit window like the settings
+window. Inline: one surface, no alternatives worth an ADR.
+
+**Top strategic choices (the seeds for ADRs):**
+
+1. **A first launch is decided from facts, after the launch restore** — a pure decision over three
+   facts: the store was opened durably, it holds no row of any kind of the current schema, and the
+   preferences domain holds no Engineer preference (bookkeeping excluded) and no welcome record. The
+   facts are read after `restore()` returns, through the coordinator and the preference store
+   (ADR-0001).
+2. **The welcome record lives in the preferences domain** — one key added to
+   `FocusBarPreferenceKeys.all`, so a reset clears it with the other preferences and no schema stage
+   is needed (ADR-0002).
+3. **Snapshot, diff and apply through the existing owners** — the welcome model snapshots what is in
+   effect when it opens; Start computes which choices differ and applies only those, through the
+   owners the settings window already drives (`SettingsController` and the coordinator's settings
+   commit for the rhythm, `AppChromeSettingsModel` for the Dock icon and open at login,
+   `GlobalShortcutsSettingsModel` for the shortcuts). "The same setting the settings window shows"
+   then holds by construction (ADR-0003).
+4. **A choice that did not take effect opens the settings window** — open at login refused or
+   waiting for approval, or the rhythm not saved: the settings window already shows each of these
+   with its message, so the welcome closes and opens it instead of growing a result state (ADR-0004).
+5. **One presenter owns when the welcome shows and which window comes forward** — at launch (the
+   decision of ADR-0001), after a successful reset (once the outcome alert is dismissed), and on
+   every activation that would bring the settings window forward while the welcome is open; the
+   activation rule gains a target, so the routing is a table, not a branch hidden in the delegate
+   (ADR-0005).
+6. **Notifications are a request, not a preference** — the welcome asks `NotificationManager`,
+   which spends the same one-shot request a focus start would; the row shows the authorization
+   state macOS reports (ADR-0006).
+
+## 5. Building block view
+
+The app keeps its layering: system services behind app-layer protocols, models in `@Observable`
+classes on the main actor, views in SwiftUI, windows in AppKit, the store only behind the
+coordinator. New code lives in `App/FocusBar/Onboarding/`.
+
+| Building block | Kind | Responsibility |
+|---|---|---|
+| `FirstLaunchFacts`, `FirstLaunchDecision` | value types (new) | The three facts and the pure rule `showsWelcome(facts)` (ADR-0001) |
+| `WelcomeRecord` (on `AppChromePreferenceStoring`) | preference key (new) | `welcomeFinished` read/write; listed in `FocusBarPreferenceKeys.all` (ADR-0002) |
+| `LocalDataResetting.holdsAnyLocalData()` / `LocalDataStore` | FocusData (extended) | Whether any row of any kind of the current schema exists — the same list the reset removes |
+| `SessionPersistenceCoordinator.holdsAnyLocalData()` | app (extended) | The only path to that read; throws when the store cannot be reached |
+| `WelcomeModel` | `@Observable` model (new) | Snapshot at open, the Engineer's choices, `start()` / `skip()`, the session-in-progress line, the notification row, the shortcut rows (ADR-0003, ADR-0006) |
+| `WelcomeView` | SwiftUI view (new) | One page: where FocusBar lives, presets, three switches, notifications row, Start / Skip |
+| `WelcomeWindowController` | AppKit (new) | The window: fitted size, Return/Escape, close as Skip, show with activation, bring to front |
+| `WelcomePresenter` | app (new) | Shows at launch (decision), after a reset, and routes activations while open (ADR-0005) |
+| `ActivationResponse` | app (extended) | Gains the welcome as a target for reopen and switch-in |
+| `NotificationManager` | app (extended) | `permissionState()` and `requestPermissionFromWelcome()` sharing the one-shot (ADR-0006) |
+| `LocalDataResetPrompt` | app (extended) | Calls back after a successful reset's outcome alert is dismissed |
+| `AppComposition` / `AppDelegate` | composition (extended) | Builds the presenter in the launch wiring; carries it in `LaunchTail`; routes activations |
+
+**C4 Container (L2):**
+
+```mermaid
+C4Container
+    title first-run-onboarding — containers inside FocusBar
+
+    Person(engineer, "Engineer", "First-time user")
+    System_Boundary(app, "FocusBar app") {
+        Container(presenter, "WelcomePresenter", "Swift, main actor", "When the welcome shows, which window comes forward")
+        Container(welcome, "Welcome window", "SwiftUI in AppKit window", "WelcomeView over WelcomeModel")
+        Container(owners, "Settings owners", "Swift, main actor", "SettingsController, AppChromeSettingsModel, GlobalShortcutsSettingsModel")
+        Container(coordinator, "SessionPersistenceCoordinator", "Swift, main actor", "Only path to the store")
+        Container(notifier, "NotificationManager", "Swift, main actor", "Permission state and one-shot request")
+        Container(settingsWindow, "Settings window", "SwiftUI in AppKit window", "Shows what is in effect and why")
+        ContainerDb(store, "Stored data", "FocusData over SwiftData", "History, rhythm, sound, worklog, snapshot")
+        ContainerDb(prefs, "Preferences domain", "User defaults", "Dock, format, shortcuts, welcome record")
+    }
+    System_Ext(macos, "macOS services", "Notifications, login items, window server")
+
+    Rel(engineer, welcome, "Chooses, Start or Skip")
+    Rel(presenter, coordinator, "Reads whether any local data exists")
+    Rel(presenter, prefs, "Reads and writes the welcome record")
+    Rel(presenter, welcome, "Shows, brings forward")
+    Rel(welcome, owners, "Applies changed choices on Start")
+    Rel(welcome, notifier, "Asks for permission on the button")
+    Rel(welcome, settingsWindow, "Opens it when a choice did not take effect")
+    Rel(owners, coordinator, "Commits the rhythm")
+    Rel(owners, prefs, "Writes Dock and shortcuts")
+    Rel(coordinator, store, "Reads and writes")
+    Rel(owners, macos, "Changes open at login")
+    Rel(notifier, macos, "Requests permission")
+```
+
+## 6. Runtime view
+
+Two seed flows; `sequences` adds the rest.
+
+### A first launch, Start with changes
+
+```mermaid
+sequenceDiagram
+    actor engineer as Engineer
+    participant app as AppDelegate / AppComposition
+    participant presenter as WelcomePresenter
+    participant coordinator as SessionPersistenceCoordinator
+    participant prefs as Preferences domain
+    participant model as WelcomeModel
+    participant owners as Settings owners
+
+    Note over app: launch restore has returned
+    app->>presenter: offer welcome at launch
+    presenter->>prefs: welcome record? Engineer preferences?
+    presenter->>coordinator: holds any local data?
+    coordinator-->>presenter: no
+    presenter->>model: snapshot what is in effect
+    presenter->>engineer: welcome in front, key
+    engineer->>model: picks Classic, turns the Dock icon on, Start
+    model->>owners: commit Classic's rhythm, show Dock icon
+    owners-->>model: both took effect
+    model->>prefs: welcome finished
+    model->>presenter: close
+```
+
+### A launch that is not a first launch
+
+```mermaid
+sequenceDiagram
+    participant app as AppDelegate / AppComposition
+    participant presenter as WelcomePresenter
+    participant prefs as Preferences domain
+    participant coordinator as SessionPersistenceCoordinator
+
+    Note over app: launch restore has returned
+    app->>presenter: offer welcome at launch
+    presenter->>prefs: welcome record? Engineer preferences?
+    alt record present or any Engineer preference
+        presenter-->>app: nothing to show
+    else store not durable
+        presenter-->>app: nothing to show, nothing recorded
+    else
+        presenter->>coordinator: holds any local data?
+        coordinator-->>presenter: yes
+        presenter-->>app: nothing to show
+    end
+```
+
+## 7. Deployment view
+
+<!-- N/A: no deployment change — the welcome ships inside the existing app bundle; no new
+entitlement, permission string or build setting. -->
+
+## 8. Crosscutting concepts
+
+- **Concurrency.** Every new type is `@MainActor`; the one store read (`holdsAnyLocalData`) runs on
+  the `LocalDataStore` actor and is awaited, so the main thread never blocks on disk.
+- **Activation of an agent app.** The welcome window is made key with `NSApplication.activate` only
+  when the presenter shows it (launch, reset) or brings it forward (activation routing); this is the
+  one sanctioned exception to `app-chrome-settings` AC-06b. The activation closure is injectable, as
+  in `SettingsWindowController`, so tests never activate the test host.
+- **Accessibility.** Every control carries a label and a value; Start is the default action
+  (Return), Skip the cancel action (Escape); the window's title is announced. No custom drawing.
+- **Errors.** No error is swallowed silently: a failed rhythm commit is the coordinator's existing
+  `.settingsWriteFailure` notice, a refused login change is `AppChromeSettingsModel`'s existing
+  message; the welcome reports both by opening the settings window (ADR-0004). A store read that
+  throws during the decision counts as "not reachable" — nothing shown, nothing recorded.
+- **Testing seams.** The decision is a pure function; the model takes its owners and ports by
+  protocol or closure; the window controller takes an activation closure; the presenter takes a
+  window factory. Nothing in the gate shows a real window or a real system prompt.
+- **Privacy.** The welcome shows no stored text; the one new record is a Boolean.
+
+## 9. Architecture decisions
+
+| # | Title | Status |
+|---|---|---|
+| [0001](adr/0001-decide-a-first-launch-from-every-stored-kind-and-every-engineer-preference-after-the-restore.md) | Decide a first launch from every stored kind and every Engineer preference, after the restore | Accepted |
+| [0002](adr/0002-keep-the-welcome-record-in-the-preferences-domain-cleared-by-the-reset.md) | Keep the welcome record in the preferences domain, cleared by the reset | Accepted |
+| [0003](adr/0003-apply-only-changed-choices-against-the-opening-snapshot-through-the-settings-owners.md) | Apply only changed choices, against the opening snapshot, through the settings owners | Accepted |
+| [0004](adr/0004-report-a-choice-that-did-not-take-effect-by-opening-the-settings-window.md) | Report a choice that did not take effect by opening the settings window | Accepted |
+| [0005](adr/0005-one-presenter-shows-the-welcome-and-routes-activations-to-it-while-open.md) | One presenter shows the welcome and routes activations to it while open | Accepted |
+| [0006](adr/0006-ask-for-notification-permission-through-the-one-shot-request-from-a-button.md) | Ask for notification permission through the one-shot request, from a button | Accepted |
+
+## 10. Quality requirements
+
+| Scenario | When | Then | How verified |
+|---|---|---|---|
+| Welcome shown (spec §6, AC-01) | A first launch's restore returns | The welcome window is key within ≤ 1 s from the launch restore returning to the welcome window being key | In-suite test of the launch wiring with an injected clock, on the CI runner |
+| Start applied (spec §6, AC-02) | The Engineer changes choices and chooses Start | Every changed choice in effect ≤ 1 s from Start; 0 writes of a choice whose value at Start equals the one shown when the welcome opened | Test with substitutes for the preference store, the login service and the settings store, counting writes |
+| Skip applies nothing (spec §6, AC-03) | Skip, Escape or closing the window | 0 settings, preference or login writes and 0 permission requests | Same substitutes, over the three ways of ending |
+| Permission on request only (spec §6, AC-04) | The welcome is open | 0 permission requests made by the welcome unless the button is chosen; exactly 1 when it is | Test with a substitute for the notification centre |
+| Shown only on a first launch (spec §6, AC-06, AC-13) | Any launch | The welcome shown exactly when it is a first launch, over every combination of: welcome recorded or not, each kind of local data present or absent, stored data reachable or not, and open at login off, on or waiting for approval (which decides nothing) | Unit test over the launch-state matrix |
+| Work added to a launch (spec §6) | A launch that is not a first launch | ≤ 20 ms p95 from the launch restore returning to the decision not to show the welcome, on an on-disk store holding data; the store read runs off the main thread | In-suite benchmark on the CI runner, one warm-up then p95 over at least 20 iterations |
+| Fits the smallest display (spec §6) | The welcome is laid out | The whole welcome visible without scrolling in 1280 × 800 points, less the menu bar | Test of the window's fitting size |
+| Keyboard and VoiceOver (spec §6, AC-01) | The welcome is open | Every control reachable by Tab and announced with a label and value; Return starts, Escape skips | Test over the view's controls and key handling, plus a manual VoiceOver pass reported as unmeasured until run |
+
+## 11. Risks and technical debt
+
+| Risk / debt | Severity | Mitigation / owner |
+|---|---|---|
+| The test host cannot show that the welcome really takes focus over other apps on a real first launch, nor macOS's own permission and login prompts | Medium | Manual check on a clean macOS account (spec §7); reported as unmeasured until run — owner Andrii R, due: before the `v1.0.0` tag |
+| VoiceOver's actual reading of the welcome is unverified in the suite | Medium | Labels and values asserted in tests; manual VoiceOver pass — owner Andrii R, due: before the `v1.0.0` tag |
+| A first launch at login (after a reset whose login change macOS refused, then a quit with the welcome open) opens a window at login | Low | Accepted (spec §1); FocusBar cannot tell a login start from the Engineer opening it |
+| Open at login chosen from a copy run off a disk image or the Downloads folder may not survive | Medium | Open question — spec §8, owner Andrii R, due: `specify` of release packaging |
+| The `app-chrome-settings` 2 s reset budget is flaky on the public CI runner, so this slice's PR inherits red runs unrelated to it | Medium | Carried debt from part16 — owner decision pending (Andrii R) |
+| Unsaved settings-window edits other than the four rhythm numbers stay staged in `SettingsController` when the welcome changes the preset | Low | Start rewrites only the four numbers (ADR-0003); the window saves the rest when it closes, as before |
+
+## 12. Glossary
+
+See [CONTEXT](./CONTEXT.md) — first launch, welcome, welcome finished — and the glossaries it links.
