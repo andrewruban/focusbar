@@ -4,7 +4,7 @@ owner: "Andrii R"
 reviewers: ["Tech Lead", "Security Lead"]
 updated_at: "2026-12-20"
 feature_size: "M"
-target_surfaces: []
+target_surfaces: [desktop-app]
 ---
 
 # Software Architecture Document — global-hotkeys
@@ -136,4 +136,32 @@ C4Context
     Rel(focusbar, ax, "Posts each confirmation")
     Rel(hotkeys, apps, "Delivers combinations FocusBar does not hold")
 ```
+
+## 4. Solution strategy
+
+**Target surface.** `desktop-app` — the existing FocusBar app target; no new surface. The UI
+architecture is unchanged (SwiftUI views over `@Observable` models, AppKit where SwiftUI cannot
+reach); the one new window, the confirmation panel, is AppKit because it must not activate the app
+(§8). Inline: one surface, no alternatives worth an ADR.
+
+**Top strategic choices (the seeds for ADRs):**
+
+1. **Registered combinations, behind a port** — FocusBar asks macOS's hot-key service for exactly
+   two combinations and receives nothing else, which makes AC-08 a property of the mechanism rather
+   than of a filter. The service sits behind `GlobalShortcutRegistering`, so availability, release
+   and press handling are testable with a substitute (ADR-0001).
+2. **A pure interpreter that can only issue popover actions** — a press, the timer state and the
+   pending finish request go into a value-type interpreter; out comes a `SessionAction`, a "press
+   again" request or a refusal reason. It cannot express an action the popover does not offer, so
+   AC-04 is enforced by its type, and the finish rules of AC-05 are a table test (ADR-0002).
+3. **Shortcut commands carry their own origin** — `StateChangeOrigin` gains `.shortcut`, so every
+   observer of state changes can tell a keystroke in another app from a click in the popover: the
+   notification-permission request skips it (AC-13), the restore arbitration still counts it as the
+   Engineer's (ADR-0003).
+4. **Presses are queued behind the launch restore and the wake realignment** — combinations are
+   claimed only after the restore; after a wake, queued presses wait for the realignment and are
+   applied in order, each to the state the timer is in when it is applied, while the finish window
+   is measured from the key-down times (ADR-0004).
+5. **The switch lives with the other app-chrome preferences** — one key in the preferences domain,
+   cleared and re-applied by the reset like the Dock icon and the menu-bar format (ADR-0005).
 
