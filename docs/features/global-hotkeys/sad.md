@@ -274,3 +274,7 @@ sequenceDiagram
     end
 ```
 
+## 7. Deployment view
+
+<!-- N/A: reuses the existing app bundle and its sandbox; no new entitlement, target, helper or Info.plist key. The Carbon framework is a system framework linked by the app target. -->
+
