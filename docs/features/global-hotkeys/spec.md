@@ -290,8 +290,11 @@ FocusBar never receives a key press other than its own two combinations, so noth
 another app is visible to it.
 
 While another app protects typing — a password field, a terminal's secure keyboard entry — macOS
-delivers no shortcut to FocusBar. FocusBar makes no attempt to get round this, and the settings
-window says that shortcuts do not work during protected typing.
+may deliver no shortcut to FocusBar. FocusBar neither relies on delivery there nor makes any attempt
+to get round it, and the settings window says that shortcuts may not work during protected typing.
+<!-- review 2026-12-20 F2: "delivers no shortcut" was unverified (hot keys may still arrive under
+secure input); softened to "may" — author's choice under the owner's standing instruction, not an
+owner decision. The real behaviour stays a manual check. -->
 
 ### AC-09 (US-05) — happy path
 

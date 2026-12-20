@@ -4,9 +4,11 @@ import FocusCore
 @testable import FocusBar
 
 /// T9 — global-hotkeys spec §6: a press reaches the new state within 100 ms (p95), and turning the
-/// shortcuts on claims both within 20 ms. Measured in the test host from the registrar's raw event
-/// to the controller's state change, behind the recording registrar — the system hot-key service's
-/// own delivery time is not part of the span (unmeasured; a real-app check).
+/// shortcuts on claims both within 20 ms. Both run in the test host behind the recording registrar,
+/// so they measure FocusBar's own share only: the press span starts at the registrar's raw event
+/// (the system hot-key service's delivery time is outside it), and the claim span times the
+/// controller around the double's `claim(_:)` — not `SystemHotKeyRegistrar`'s registration and
+/// clash check (review F6). The real adapter's numbers are unmeasured; a real-app check.
 @MainActor
 @Suite("Global shortcut budgets (spec §6)", .timeLimit(.minutes(1)))
 struct GlobalShortcutBudgetTests {

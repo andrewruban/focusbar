@@ -26,7 +26,7 @@ final class GlobalShortcutsSettingsModel {
     nonisolated static let refusedText = "Unavailable: another app or macOS may already be using this combination."
     nonisolated static let clashText = "Unavailable: macOS already uses this combination for one of its own shortcuts."
     nonisolated static let protectedTypingText =
-        "Shortcuts don't work while another app protects typing, such as a password field or a "
+        "Shortcuts may not work while another app protects typing, such as a password field or a "
             + "terminal's secure keyboard entry."
 
     struct Row: Equatable, Identifiable {

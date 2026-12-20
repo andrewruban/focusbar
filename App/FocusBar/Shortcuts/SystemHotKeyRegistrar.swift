@@ -3,8 +3,9 @@ import Foundation
 
 /// The `GlobalShortcutRegistering` adapter over the macOS hot-key service (`RegisterEventHotKey`)
 /// — global-hotkeys ADR-0001. That service delivers only the registered combinations, needs no
-/// permission and works in the App Sandbox (AC-08); it also delivers nothing while another app has
-/// secure keyboard entry on, which FocusBar does not try to get round.
+/// permission and works in the App Sandbox (AC-08). Whether it delivers anything while another app
+/// has secure keyboard entry on (a password field) is not verified — FocusBar neither relies on it
+/// nor tries to get round it; the shortcuts may not work there (manual check in the test plan).
 ///
 /// Its only jobs: translate a `GlobalShortcut` to the service's key code and modifier mask, turn the
 /// service's status into a `ShortcutAvailability`, check the enabled system shortcuts for a clash,
@@ -20,16 +21,6 @@ final class SystemHotKeyRegistrar: GlobalShortcutRegistering {
 
     /// "FcsB" — tags our hot keys so the handler ignores any other registration in the process.
     private static let signature: OSType = 0x4663_7342
-
-    /// Releases every held combination. Call from the app's termination path; `deinit` cannot,
-    /// being nonisolated.
-    func releaseAll() {
-        for shortcut in Array(refs.keys) { release(shortcut) }
-        if let handler {
-            RemoveEventHandler(handler)
-            self.handler = nil
-        }
-    }
 
     func claim(_ shortcut: GlobalShortcut) -> ShortcutAvailability {
         if Self.clashesWithEnabledSystemShortcut(shortcut) {
@@ -51,9 +42,16 @@ final class SystemHotKeyRegistrar: GlobalShortcutRegistering {
         return .available
     }
 
+    /// Releasing the last held combination also removes the event handler, so a released adapter
+    /// (the quit path, or the user turning the shortcuts off) leaves nothing installed;
+    /// `claim(_:)` installs it again when needed.
     func release(_ shortcut: GlobalShortcut) {
         guard let ref = refs.removeValue(forKey: shortcut) else { return }
         UnregisterEventHotKey(ref)
+        if refs.isEmpty, let handler {
+            RemoveEventHandler(handler)
+            self.handler = nil
+        }
     }
 
     // MARK: Events

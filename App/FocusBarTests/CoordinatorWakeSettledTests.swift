@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import AppKit
 import FocusCore
 @testable import FocusBar
 
@@ -14,8 +15,10 @@ struct CoordinatorWakeSettledTests {
     @Test("returns at once when no realignment is pending")
     func returnsAtOnceWithNothingPending() async {
         let coordinator = SessionPersistenceCoordinator(store: DelayedSessionStoring())
-        coordinator.attach(to: SessionController(clock: TestClock()))
+        let controller = SessionController(clock: TestClock())
+        coordinator.attach(to: controller)
         await coordinator.restore()
+        defer { withExtendedLifetime(controller) {} }
         let start = ContinuousClock.now
         await coordinator.awaitWakeSettled()
         #expect(ContinuousClock.now - start < .milliseconds(50))
@@ -45,8 +48,10 @@ struct CoordinatorWakeSettledTests {
     @Test("returns at once when a reset defers the realignment")
     func returnsAtOnceWhenAResetDefersTheWake() async {
         let coordinator = SessionPersistenceCoordinator(store: DelayedSessionStoring())
-        coordinator.attach(to: SessionController(clock: TestClock()))
+        let controller = SessionController(clock: TestClock())
+        coordinator.attach(to: controller)
         await coordinator.restore()
+        defer { withExtendedLifetime(controller) {} }
         coordinator.beginLocalDataReset()
         await coordinator.realignAfterWake()
         #expect(coordinator.isLocalDataResetWakeDeferred)
@@ -64,5 +69,29 @@ struct CoordinatorWakeSettledTests {
         let fallback = SessionPersistenceCoordinator(store: DelayedSessionStoring())
         fallback.markStoreNotDurable()
         #expect(!fallback.canReachStoredData)
+    }
+
+    /// Review F4: the wake notification used to reach `realignAfterWake()` only after a `Task`
+    /// hop, so a press handled in between found no `pendingWake` and acted on the pre-sleep state.
+    /// The observer now starts the realignment synchronously, so it is pending the moment the
+    /// notification has been delivered.
+    @Test("a realignment is pending as soon as the wake notification has been delivered")
+    func wakeIsPendingSynchronously() async throws {
+        let center = NotificationCenter()
+        let store = DelayedSessionStoring(loadDelay: .milliseconds(150))
+        let coordinator = SessionPersistenceCoordinator(store: store)
+        // Held for the test's length: the coordinator keeps its controller weakly, and a wake with
+        // no controller has nothing to realign.
+        let controller = SessionController(clock: TestClock(), tickInterval: .seconds(3600))
+        coordinator.attach(to: controller)
+        await coordinator.restore()
+        let observer = AppLifecycleObserver(coordinator: coordinator, notificationCenter: center)
+
+        center.post(name: NSWorkspace.didWakeNotification, object: nil)
+        let start = ContinuousClock.now
+        await coordinator.awaitWakeSettled()
+        #expect(ContinuousClock.now - start >= .milliseconds(100),
+                "the press-side wait returned before the wake's realignment had even begun")
+        withExtendedLifetime((observer, controller)) {}
     }
 }

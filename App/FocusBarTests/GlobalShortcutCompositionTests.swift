@@ -142,4 +142,22 @@ struct GlobalShortcutCompositionTests {
         #expect(app.wiring.globalShortcutsModel.isOn, "an open settings window shows the switch on")
         #expect(shortcuts.isActive(.startPause) && shortcuts.isActive(.finish), "claimed again, no relaunch")
     }
+
+    /// Review F1: a quit while the launch restore is still running released nothing (nothing was
+    /// held yet), then the claim task — waiting on the same restore `terminate` waits on — claimed
+    /// both for the rest of the quit.
+    @Test("a quit during the launch restore leaves nothing held when the restore then finishes")
+    func quitBeforeTheClaimStaysReleased() async throws {
+        let launch = try await GatedLaunch()
+        defer { launch.preferences.discard() }
+        _ = AppComposition.handleShouldTerminate(
+            coordinator: launch.wiring.coordinator, launchRestoreTask: launch.wiring.restored,
+            settingsWindowController: nil, globalShortcuts: launch.wiring.globalShortcuts
+        ) { _ in }
+        launch.releaseRestore()
+        await launch.wiring.globalShortcutsClaimed.value
+        #expect(launch.registrar.held.isEmpty, "the claim after the restore re-took the combinations during quit")
+        launch.wiring.globalShortcutsModel.reloadFromPreferences()   // a reset finishing during quit
+        #expect(launch.registrar.held.isEmpty)
+    }
 }

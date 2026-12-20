@@ -72,7 +72,7 @@ final class SystemKeyLabelProvider: KeyLabelProviding {
             var chars = [UniChar](repeating: 0, count: 4)
             let status = UCKeyTranslate(
                 layout, UInt16(keyCode), UInt16(kUCKeyActionDisplay), 0, UInt32(LMGetKbdType()),
-                OptionBits(kUCKeyTranslateNoDeadKeysBit), &deadKeyState, chars.count, &length, &chars
+                OptionBits(kUCKeyTranslateNoDeadKeysMask), &deadKeyState, chars.count, &length, &chars
             )
             guard status == noErr, length > 0 else { return nil }
             return String(utf16CodeUnits: chars, count: length)

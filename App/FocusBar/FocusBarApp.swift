@@ -866,6 +866,9 @@ enum AppComposition {
     ) -> NSApplication.TerminateReply {
         // global-hotkeys AC-09: first and synchronously, before any wait below, so neither
         // combination is held for the rest of the quit — whichever other app uses them gets them.
+        // `releaseAll()` also refuses every later claim, so the launch claim still waiting on the
+        // restore awaited below, or a reset finishing during the quit, cannot take them back
+        // (review F1, pinned by `GlobalShortcutCompositionTests.quitBeforeTheClaimStaysReleased`).
         shortcuts?.releaseAll()
         guard let coordinator else { return .terminateNow }
         Task { @MainActor in

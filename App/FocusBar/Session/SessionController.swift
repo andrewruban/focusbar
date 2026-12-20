@@ -54,8 +54,11 @@ final class SessionController {
     }
 
     /// Names the segment the timer is in: moves once whenever a new segment begins (or the current
-    /// one ends), on every path — a command, a tick, a `reconcile` — and never within a segment (a
-    /// tick counting down, a pause, a resume, a focus rolling into overtime). A global-shortcut
+    /// one ends), on every path — a command, a tick, a `reconcile` — and never on a command or a
+    /// tick within a segment (a tick counting down, a pause, a resume, a focus rolling into
+    /// overtime). The one exception is `reconcile` (launch restore, wake): it always moves it, even
+    /// when it lands back in the segment it left, because it cannot tell that apart from a new
+    /// segment of the same case — so a pending finish lapses across a wake. A global-shortcut
     /// "press again to finish" request records it when armed and lapses when it moves
     /// (global-hotkeys ADR-0002, AC-05), so a second press can never finish a segment the first
     /// press did not see. Observable — not `@ObservationIgnored` — because the shortcut controller

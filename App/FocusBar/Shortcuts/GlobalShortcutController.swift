@@ -31,9 +31,19 @@ final class GlobalShortcutController {
     /// Identifies the current observation of the armed request; an older one that fires after a
     /// newer arm simply stops, so a re-armed request is never watched twice.
     @ObservationIgnored private var observationToken = 0
+    /// Key-down times of finish presses received but not yet interpreted, in arrival order. The
+    /// window's lapse waits for any of them inside the window: the key-down time decides a press,
+    /// not when its turn in the queue comes (ADR-0004, review F5).
+    @ObservationIgnored private var queuedFinishKeyDowns: [ContinuousClock.Instant] = []
+    /// The window's lapse fired while such a press was queued; applied once it has been handled.
+    @ObservationIgnored private var isLapseDeferred = false
 
     /// Whether the shortcuts are on in this run — set by `setEnabled(_:)`.
     private(set) var isEnabled = false
+    /// Set for good by `releaseAll()`: the app is quitting, and nothing may claim again — not the
+    /// launch claim still waiting on the restore `terminate` also waits on, nor a reset finishing
+    /// during the quit (global-hotkeys review F1).
+    @ObservationIgnored private var isTerminating = false
     /// The outcome of the last claim per shortcut, kept only while on.
     private var availabilities: [GlobalShortcut: ShortcutAvailability] = [:]
 
@@ -65,11 +75,16 @@ final class GlobalShortcutController {
     /// Whether `shortcut` is on and held — what the popover's hints show the combination for (AC-06).
     func isActive(_ shortcut: GlobalShortcut) -> Bool { availability(of: shortcut) == .available }
 
+    /// Whether a first finish press is waiting for its second. Tests read it; the app shows the
+    /// same fact through the "press again" confirmation.
+    var isFinishPending: Bool { interpreter.pendingFinish != nil }
+
     /// On: claims both combinations — again each time, so turning on retries one that was refused
-    /// (AC-07). Off: releases both, forgets any key held down and lapses a pending finish request.
+    /// (AC-07) — except after `releaseAll()`, when it stays off. Off: releases both, forgets any key
+    /// held down and lapses a pending finish request.
     func setEnabled(_ enabled: Bool) {
-        isEnabled = enabled
-        if enabled {
+        isEnabled = enabled && !isTerminating
+        if isEnabled {
             var claimed: [GlobalShortcut: ShortcutAvailability] = [:]
             for shortcut in GlobalShortcut.allCases { claimed[shortcut] = registrar.claim(shortcut) }
             availabilities = claimed
@@ -78,8 +93,10 @@ final class GlobalShortcutController {
         }
     }
 
-    /// The quit path (AC-09): nothing stays held after FocusBar exits.
+    /// The quit path (AC-09): releases both and refuses every later claim, so neither combination
+    /// is held for the rest of the quit, whatever finishes during it.
     func releaseAll() {
+        isTerminating = true
         isEnabled = false
         releaseHeld()
     }
@@ -107,6 +124,7 @@ final class GlobalShortcutController {
         case .down(let shortcut, let instant):
             // A press delivered after the switch went off (the release races the service) is ignored.
             guard isEnabled, let press = filter.keyDown(shortcut, at: instant) else { return }
+            if press.shortcut == .finish { queuedFinishKeyDowns.append(press.at) }
             let previous = queueTail
             queueTail = Task { @MainActor [weak self] in
                 await previous?.value
@@ -118,7 +136,11 @@ final class GlobalShortcutController {
     }
 
     private func handle(_ press: ShortcutPress) async {
-        guard await wakeSettles() else {
+        let settled = await wakeSettles()
+        // From here on the press is handled synchronously, so it no longer holds the lapse back.
+        if press.shortcut == .finish, !queuedFinishKeyDowns.isEmpty { queuedFinishKeyDowns.removeFirst() }
+        defer { applyDeferredLapse() }
+        guard settled else {
             confirmation.show(ShortcutConfirmationText.catchingUpAfterSleep)
             return
         }
@@ -197,19 +219,44 @@ final class GlobalShortcutController {
     // MARK: Pending finish
 
     /// Watches the armed request so its "press again" text goes the moment it lapses (AC-05):
-    /// at the end of the window, and on any state change that ends it — a pause, the roll into
-    /// overtime, a new segment — seen through observation tracking.
+    /// at the end of the window — or, if a finish press that went down inside it is still queued,
+    /// once that press has been handled — and on any state change that ends it (a pause, the roll
+    /// into overtime, a new segment), seen through observation tracking.
     private func watchPendingFinish(armedAt: ContinuousClock.Instant) {
         pendingExpiry?.cancel()
+        isLapseDeferred = false
         let remaining = ShortcutPressInterpreter.finishWindow - (ContinuousClock.now - armedAt)
         pendingExpiry = scheduler.schedule(after: max(remaining, .zero) + .milliseconds(1)) { [weak self] in
             guard let self else { return }
-            if interpreter.expire(at: armedAt.advanced(by: ShortcutPressInterpreter.finishWindow + .milliseconds(1))) {
-                lapsePendingFinish()
+            if hasQueuedFinishPressInWindow(of: armedAt) {
+                isLapseDeferred = true
+                return
             }
+            expirePendingFinish(armedAt: armedAt)
         }
         observationToken += 1
         observeSegment(token: observationToken)
+    }
+
+    private func hasQueuedFinishPressInWindow(of armedAt: ContinuousClock.Instant) -> Bool {
+        queuedFinishKeyDowns.contains { $0 - armedAt <= ShortcutPressInterpreter.finishWindow }
+    }
+
+    private func expirePendingFinish(armedAt: ContinuousClock.Instant) {
+        if interpreter.expire(at: armedAt.advanced(by: ShortcutPressInterpreter.finishWindow + .milliseconds(1))) {
+            lapsePendingFinish()
+        }
+    }
+
+    /// After a press is handled: a lapse the window deferred for it applies now, unless another
+    /// queued press inside the window still holds it. A press that finished or re-armed left
+    /// nothing to lapse; one refused while the wake was catching up leaves the request, which
+    /// lapses here.
+    private func applyDeferredLapse() {
+        guard isLapseDeferred, let pending = interpreter.pendingFinish,
+              !hasQueuedFinishPressInWindow(of: pending.armedAt) else { return }
+        isLapseDeferred = false
+        expirePendingFinish(armedAt: pending.armedAt)
     }
 
     private func observeSegment(token: Int) {
@@ -230,6 +277,7 @@ final class GlobalShortcutController {
     }
 
     private func lapsePendingFinish() {
+        isLapseDeferred = false
         pendingExpiry?.cancel()
         pendingExpiry = nil
         confirmation.requestLapsed()

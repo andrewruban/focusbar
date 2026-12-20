@@ -25,10 +25,18 @@ final class AppLifecycleObserver {
         wakeObserver = notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification,
             object: nil,
-            queue: .main
+            // `nil`, not `.main`: with a queue the block is enqueued and runs later, leaving a
+            // window in which a shortcut press finds no realignment pending (global-hotkeys review
+            // F4). With `nil` it runs inside `post`, on the posting thread — the main thread for
+            // `NSWorkspace`'s wake notification, which is what `assumeIsolated` asserts.
+            queue: nil
         ) { [weak self] _ in
-            guard let self else { return }
-            Task { @MainActor in await self.coordinator.realignAfterWake() }
+            // Synchronously, not through a `Task` hop: the realignment must be pending before
+            // anything else runs on the main actor — see `beginWakeRealignment()`.
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.coordinator.beginWakeRealignment()
+            }
         }
     }
 

@@ -48,7 +48,7 @@ Finish does nothing, and says why, while nothing is running, between segments, o
 - **While FocusBar is opening** — the shortcuts are taken only once a running session has been
   restored, so a press in the first moments reaches whichever app had it before.
 - **During protected typing** — while a password field or a terminal's secure keyboard entry is
-  active, macOS delivers no shortcut to FocusBar, and FocusBar does not try to get round that.
+  active, the shortcuts may not reach FocusBar, and FocusBar does not try to get round that.
 
 ## The setting
 

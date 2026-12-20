@@ -79,6 +79,10 @@ CI runner, one warm-up then p95 over at least 20 iterations, printing a `BENCH` 
   with the recording registrar (T9);
 - taking both combinations at launch: ≤ 20 ms on the main thread (T9).
 
+Both run behind the recording registrar, so they time FocusBar's own share: the system service's
+delivery of a press and `SystemHotKeyRegistrar`'s real registration and clash check are outside the
+spans and stay unmeasured until the real-app check (review 2026-12-20, F6).
+
 ## CI placement
 
 Every suite above except e2e-through-UI runs in `make test` on every PR and on the CI runner. The

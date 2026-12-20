@@ -1405,9 +1405,20 @@ final class SessionPersistenceCoordinator {
     /// it after a failed removal and drops it after a successful one, when the engine is idle and
     /// there is nothing left to realign.
     func realignAfterWake() async {
+        await beginWakeRealignment()?.value
+    }
+
+    /// The synchronous half of `realignAfterWake()`: defers the realignment or chains it onto
+    /// `pendingWake` before returning, and returns the chained task (`nil` when deferred).
+    /// `AppLifecycleObserver` calls this straight from the wake notification, with no `Task` hop
+    /// first, so the realignment is pending — and `awaitWakeSettled()` waits for it — from the
+    /// moment the notification is delivered. With the hop, a shortcut press handled in between
+    /// found nothing pending and acted on the pre-sleep state (global-hotkeys review F4).
+    @discardableResult
+    func beginWakeRealignment() -> Task<Void, Never>? {
         if localDataResetHold != .none {
             isLocalDataResetWakeDeferred = true
-            return
+            return nil
         }
         let previous = pendingWake
         let task = Task { @MainActor [weak self] in
@@ -1415,7 +1426,7 @@ final class SessionPersistenceCoordinator {
             await self?.performWakeRealignment()
         }
         pendingWake = task
-        await task.value
+        return task
     }
 
     /// Returns once no wake realignment is in flight (global-hotkeys ADR-0004, AC-09): a shortcut

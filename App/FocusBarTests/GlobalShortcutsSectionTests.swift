@@ -99,6 +99,7 @@ struct GlobalShortcutsSectionTests {
 
     @Test("says that shortcuts do not work during protected typing")
     func protectedTyping() {
+        #expect(GlobalShortcutsSettingsModel.protectedTypingText.contains("may not work"))
         #expect(GlobalShortcutsSettingsModel.protectedTypingText.contains("password"))
         #expect(GlobalShortcutsSettingsModel.protectedTypingText.contains("secure keyboard entry"))
     }

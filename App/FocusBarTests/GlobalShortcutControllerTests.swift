@@ -21,10 +21,16 @@ struct GlobalShortcutControllerTests {
         let sides: PopoverSideModel
         let sut: GlobalShortcutController
 
-        init(loadDelay: Duration = .zero, wakeSettleTimeout: Duration = GlobalShortcutController.wakeSettleTimeout) async {
+        /// `storedFocusRemaining`: the store holds a running focus with that much left, captured
+        /// at the rig clock's start, which the launch restore brings back.
+        init(loadDelay: Duration = .zero, wakeSettleTimeout: Duration = GlobalShortcutController.wakeSettleTimeout,
+             storedFocusRemaining: Duration? = nil) async {
             session = SessionController(clock: clock, tickInterval: .seconds(3600))
             session.applyCommittedSettings(.mvpDefaults(focusDuration: .seconds(1500)), isLaunchSeed: true)
             store = DelayedSessionStoring(loadDelay: loadDelay)
+            if let storedFocusRemaining {
+                await store.setStubbedSnapshot(makeSnapshot(state: .focus(remaining: storedFocusRemaining), capturedAt: clock.now))
+            }
             coordinator = SessionPersistenceCoordinator(store: store)
             coordinator.attach(to: session)
             await coordinator.restore()
@@ -105,6 +111,7 @@ struct GlobalShortcutControllerTests {
         let rig = await Rig()
         rig.sut.setEnabled(true)
         await rig.press(.startPause)
+        rig.clock.advance(by: .seconds(600))
         let t0 = ContinuousClock.now
         await rig.press(.finish, at: t0)
         #expect(rig.presenter.shown.last == "Press again to end the focus early")
@@ -114,6 +121,15 @@ struct GlobalShortcutControllerTests {
             return
         }
         #expect(rig.presenter.shown.last == "Focus ended early")
+        // As the popover's End early: the partial focus is recorded (test plan AC-02, review F8).
+        let recorded = await eventually { await rig.store.recordedSessions.count == 1 }
+        #expect(recorded, "the partial focus is recorded")
+        if recorded {
+            let session = await rig.store.recordedSessions[0]
+            #expect(session.planned == .seconds(1500))
+            #expect(session.actual == .seconds(600))
+            #expect(session.overtime == .zero)
+        }
 
         // A fresh focus: a single press lapses after the window and its text goes.
         await rig.press(.startPause)
@@ -121,6 +137,73 @@ struct GlobalShortcutControllerTests {
         #expect(rig.presenter.isShowing)
         rig.scheduler.advance(by: .milliseconds(2100))
         #expect(!rig.presenter.isShowing, "the press-again text is gone at the 2 s lapse")
+    }
+
+    @Test("two finish presses in overtime finish the focus and record its overtime")
+    func overtimeFinish() async throws {
+        // A 10 s focus caught up 70 s later: 60 s into overtime (test plan AC-02, review F8).
+        let rig = await Rig(storedFocusRemaining: .seconds(10))
+        rig.sut.setEnabled(true)
+        rig.clock.advance(by: .seconds(70))
+        await rig.coordinator.realignAfterWake()
+        guard case .overtime = rig.session.state else {
+            Issue.record("expected overtime, got \(rig.session.state)")
+            return
+        }
+        let t0 = ContinuousClock.now
+        await rig.press(.finish, at: t0)
+        #expect(rig.presenter.shown.last == "Press again to finish the focus")
+        await rig.press(.finish, at: t0.advanced(by: .milliseconds(500)))
+        guard case .awaitingNext = rig.session.state else {
+            Issue.record("expected the focus finished, got \(rig.session.state)")
+            return
+        }
+        #expect(rig.presenter.shown.last == "Focus finished")
+        try #require(await eventually { await rig.store.recordedSessions.count == 1 }, "the focus is recorded")
+        let session = await rig.store.recordedSessions[0]
+        #expect(session.overtime == .seconds(60))
+        #expect(session.actual == session.planned + session.overtime)
+    }
+
+    @Test("a second press that went down inside the window finishes even when handled after it")
+    func queuedInWindowPressFinishes() async {
+        let rig = await Rig()
+        rig.sut.setEnabled(true)
+        await rig.press(.startPause)
+        let t0 = ContinuousClock.now
+        await rig.press(.finish, at: t0)
+        // The key goes down at 1.9 s, but the window's lapse fires before the queued press is
+        // handled (review F5): the key-down time decides, not the lapse timer.
+        rig.registrar.emit(.down(.finish, at: t0.advanced(by: .milliseconds(1900))))
+        rig.registrar.emit(.up(.finish))
+        rig.scheduler.advance(by: .milliseconds(2100))
+        await rig.sut.awaitPressesHandled()
+        guard case .awaitingNext = rig.session.state else {
+            Issue.record("expected the focus ended, got \(rig.session.state)")
+            return
+        }
+        #expect(rig.presenter.shown.last == "Focus ended early")
+    }
+
+    @Test("a lapse deferred for a queued press still lapses the request if that press does not finish")
+    func deferredLapseStillLapses() async throws {
+        let rig = await Rig(loadDelay: .milliseconds(600), wakeSettleTimeout: .milliseconds(50))
+        rig.sut.setEnabled(true)
+        await rig.press(.startPause)
+        let t0 = ContinuousClock.now
+        await rig.press(.finish, at: t0)
+        let waking = Task { @MainActor in await rig.coordinator.realignAfterWake() }
+        try #require(await rig.store.waitUntilLoadBegins(atLeast: 2))
+        // The queued press is refused (still catching up), so the request it held open lapses.
+        rig.registrar.emit(.down(.finish, at: t0.advanced(by: .milliseconds(1900))))
+        rig.registrar.emit(.up(.finish))
+        rig.scheduler.advance(by: .milliseconds(2100))
+        await rig.sut.awaitPressesHandled()
+        #expect(rig.presenter.shown.last == ShortcutConfirmationText.catchingUpAfterSleep)
+        // Checked while the realignment is still loading (600 ms against the 50 ms bound), so it
+        // is the deferred lapse that ended the request, not the realignment's own reconcile.
+        #expect(!rig.sut.isFinishPending, "the lapse deferred for the refused press is applied after it")
+        await waking.value
     }
 
     @Test("a pause from the popover between the presses dismisses the press-again text at once")
@@ -135,14 +218,23 @@ struct GlobalShortcutControllerTests {
         #expect(!rig.presenter.isShowing)
     }
 
-    @Test("a press waits for a pending wake realignment and then applies")
+    @Test("a press waits for a pending wake realignment and acts on the caught-up state")
     func waitsForTheWake() async throws {
-        let rig = await Rig(loadDelay: .milliseconds(150))
+        // A 10 s focus, then 300 s asleep: until the realignment lands the timer still says
+        // `.focus`, where start/pause would pause it; caught up, it is overtime, where start/pause
+        // is refused (review F7 — the press must act on the state after the realignment).
+        let rig = await Rig(loadDelay: .milliseconds(150), storedFocusRemaining: .seconds(10))
+        try #require(rig.session.state == .focus(remaining: .seconds(10)))
         rig.sut.setEnabled(true)
+        rig.clock.advance(by: .seconds(300))
         let waking = Task { @MainActor in await rig.coordinator.realignAfterWake() }
         try #require(await rig.store.waitUntilLoadBegins(atLeast: 2))
         await rig.press(.startPause)
-        #expect(rig.session.state == .focus(remaining: .seconds(1500)))
+        guard case .overtime = rig.session.state else {
+            Issue.record("expected the caught-up overtime, got \(rig.session.state)")
+            return
+        }
+        #expect(rig.presenter.shown.last == ShortcutConfirmationText.refused(.overtimeEndsWithFinishOrConvert))
         await waking.value
     }
 
