@@ -187,6 +187,56 @@ struct WelcomeModelOutcomeTests {
         #expect(!model.offersNotificationButton)
     }
 
+    /// A notifications port whose next status read can be held, so a test can land it after the
+    /// button's answer. The held read returns what it saw when it began.
+    @MainActor
+    final class GatedWelcomeNotifications: WelcomeNotificationAsking {
+        var state: NotificationPermissionState = .notAsked
+        var answer: NotificationPermissionState = .allowed
+        var holdsNextRead = false
+        private var held: CheckedContinuation<Void, Never>?
+        var isHoldingRead: Bool { held != nil }
+
+        func permissionState() async -> NotificationPermissionState {
+            let seen = state
+            if holdsNextRead {
+                holdsNextRead = false
+                await withCheckedContinuation { held = $0 }
+            }
+            return seen
+        }
+
+        func requestPermissionFromWelcome() async -> NotificationPermissionState {
+            state = answer
+            return answer
+        }
+
+        func releaseRead() {
+            held?.resume()
+            held = nil
+        }
+    }
+
+    @Test("a row read begun before the Engineer answered does not bring the button back (AC-04; review 2026-12-20, N1)")
+    func staleReadDoesNotOverwriteTheAnswer() async {
+        let gate = GatedWelcomeNotifications()
+        let rig = await WelcomeRig(notifications: gate)
+        let model = rig.openWelcome()
+        await model.loadNotificationState()
+        #expect(model.offersNotificationButton, "sanity: not asked")
+
+        gate.holdsNextRead = true
+        let staleRead = Task { await model.loadNotificationState() }   // the window became key
+        #expect(await eventually { gate.isHoldingRead })
+        await model.allowNotifications()
+        #expect(model.notificationState == .allowed)
+
+        gate.releaseRead()
+        await staleRead.value
+        #expect(model.notificationState == .allowed, "the read begun before the answer is dropped")
+        #expect(!model.offersNotificationButton)
+    }
+
     @Test("without the button the welcome asks nothing; a focus started from the popover while it is open still asks")
     func popoverFocusStillAsks() async {
         let center = FakeUserNotificationCentering()

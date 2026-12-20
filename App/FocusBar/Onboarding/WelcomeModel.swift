@@ -88,6 +88,12 @@ final class WelcomeModel {
     @ObservationIgnored var onEnd: ((WelcomeEnding) -> Void)?
 
     @ObservationIgnored private let owners: WelcomeOwners
+    /// Counts the writes to the notifications row. The row has two writers that each assign after
+    /// an `await` — a re-read when the window becomes key and the button's request — so a read begun
+    /// before the Engineer answered macOS could land after the answer and bring the button back
+    /// (review 2026-12-20, N1). The request bumps this before asking and again on its answer; a
+    /// read that finds it changed meanwhile is dropped.
+    @ObservationIgnored private var notificationWrites = 0
     /// Set by the first ending; a later Start or Skip — the window closing after Start, a second
     /// Return — does nothing, so the welcome applies and reports at most once.
     @ObservationIgnored private var hasEnded = false
@@ -133,16 +139,24 @@ final class WelcomeModel {
     /// The row offers its button only while macOS has not been asked (spec AC-04).
     var offersNotificationButton: Bool { notificationState == .notAsked }
 
-    /// Reads macOS's answer for the row. Never asks.
+    /// Reads macOS's answer for the row. Never asks. A read overtaken by a later write to the row —
+    /// the button's answer, or a newer read — is dropped (`notificationWrites`).
     func loadNotificationState() async {
-        notificationState = await owners.notifications.permissionState()
+        let started = notificationWrites
+        let state = await owners.notifications.permissionState()
+        guard started == notificationWrites else { return }
+        notificationWrites += 1
+        notificationState = state
     }
 
     /// The row's button: asks macOS through the launch's one-shot (ADR-0005), then shows its answer.
     /// Does nothing once macOS has an answer, so FocusBar never asks again by itself.
     func allowNotifications() async {
         guard notificationState == .notAsked else { return }
-        notificationState = await owners.notifications.requestPermissionFromWelcome()
+        notificationWrites += 1
+        let answer = await owners.notifications.requestPermissionFromWelcome()
+        notificationWrites += 1
+        notificationState = answer
     }
 
     /// Applies each changed choice, then ends the welcome as started with what did not take effect.

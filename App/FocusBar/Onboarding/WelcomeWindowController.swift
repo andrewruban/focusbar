@@ -87,8 +87,9 @@ final class WelcomeWindowController: NSObject, NSWindowDelegate {
 final class WelcomeWindow: NSWindow {
     var onReturn: (() -> Void)?
     var onEscape: (() -> Void)?
-    /// Whether the window is key — `isKeyWindow`, injectable because the test host never makes a
-    /// window key (its app is not active), so both answers can be tested.
+    /// Whether the window is key — `isKeyWindow`, injectable because the test host may or may not
+    /// make a window key, depending on whether its app happens to be active, so a test sets each
+    /// answer rather than relying on the host's.
     var isKeyForKeys: (NSWindow) -> Bool = { $0.isKeyWindow }
 
     /// Return or the keypad's Enter, with no modifier — only while this window is key. AppKit can
