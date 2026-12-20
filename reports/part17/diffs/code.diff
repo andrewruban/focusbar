@@ -1,0 +1,3770 @@
+diff --git a/App/FocusBar/AppChrome/AppChromePreferences.swift b/App/FocusBar/AppChrome/AppChromePreferences.swift
+index 3b3e0e6..06d900b 100644
+--- a/App/FocusBar/AppChrome/AppChromePreferences.swift
++++ b/App/FocusBar/AppChrome/AppChromePreferences.swift
+@@ -33,11 +33,24 @@ enum FocusBarPreferenceKeys {
+     static let notePromptBoundarySessionID = "session-flow.notePromptBoundarySessionID"
+     /// The global shortcuts switch (global-hotkeys ADR-0005). Absent means on.
+     static let globalShortcutsEnabled = "global-hotkeys.enabled"
++    /// The welcome record (first-run-onboarding ADR-0002): written when the welcome ends by Start,
++    /// Skip or closing. Listed below so a reset clears it and the welcome comes back (spec AC-10).
++    static let welcomeFinished = "first-run-onboarding.welcomeFinished"
+ 
+     static let all: [String] = [
+         showsDockIcon, menuBarTitleFormat, notePromptBoundaryEstablished, notePromptBoundarySessionID,
+-        globalShortcutsEnabled,
++        globalShortcutsEnabled, welcomeFinished,
+     ]
++
++    /// The keys that hold a choice the Engineer made — every key above except FocusBar's own
++    /// bookkeeping: the note-prompt boundary, which the launch establishes on its own, and the
++    /// welcome record, which the welcome writes. Their presence, whatever the value, means the
++    /// Engineer has used FocusBar before (first-run-onboarding ADR-0001, spec AC-06). Derived from
++    /// `all`, so a preference added there counts here unless it is named as bookkeeping
++    /// (`FirstLaunchDecisionTests.everyKeyIsClassified`).
++    static let engineerPreferenceKeys: [String] = all.filter {
++        ![notePromptBoundaryEstablished, notePromptBoundarySessionID, welcomeFinished].contains($0)
++    }
+ }
+ 
+ /// The Dock and menu-bar format choices (ADR-0001). Kept in the preferences domain, not the store,
+@@ -54,6 +67,14 @@ protocol AppChromePreferenceStoring: AnyObject {
+     /// the same reasons as the two above: it is read at launch whether or not the store opens, so a
+     /// launch with an unreachable history neither blocks nor loses it (spec AC-12).
+     var globalShortcutsEnabled: Bool { get set }
++    /// The welcome record (first-run-onboarding ADR-0002). Here, not in the store, so it does not
++    /// depend on the store opening: a welcome ended in a launch whose rhythm could not be saved is
++    /// still recorded (spec AC-07). Absent reads as `false`.
++    var welcomeFinished: Bool { get set }
++    /// Whether any key of `FocusBarPreferenceKeys.engineerPreferenceKeys` is present, whatever its
++    /// value — a presence check, because the getters above cannot tell "absent" from "saved at the
++    /// default", and spec AC-06 counts a value saved back to its default (ADR-0001).
++    var holdsAnyEngineerPreference: Bool { get }
+     /// Removes every key in `FocusBarPreferenceKeys.all` — the reset's preferences step
+     /// (ADR-0003). Afterwards every reader sees its first-launch default.
+     func clearFocusBarPreferences()
+@@ -90,6 +111,15 @@ final class UserDefaultsAppChromePreferences: AppChromePreferenceStoring {
+         set { defaults.set(newValue, forKey: FocusBarPreferenceKeys.globalShortcutsEnabled) }
+     }
+ 
++    var welcomeFinished: Bool {
++        get { defaults.bool(forKey: FocusBarPreferenceKeys.welcomeFinished) }
++        set { defaults.set(newValue, forKey: FocusBarPreferenceKeys.welcomeFinished) }
++    }
++
++    var holdsAnyEngineerPreference: Bool {
++        FocusBarPreferenceKeys.engineerPreferenceKeys.contains { defaults.object(forKey: $0) != nil }
++    }
++
+     func clearFocusBarPreferences() {
+         for key in FocusBarPreferenceKeys.all {
+             defaults.removeObject(forKey: key)
+diff --git a/App/FocusBar/AppChrome/AppChromeSettingsModel.swift b/App/FocusBar/AppChrome/AppChromeSettingsModel.swift
+index 00deda9..aa6e2ce 100644
+--- a/App/FocusBar/AppChrome/AppChromeSettingsModel.swift
++++ b/App/FocusBar/AppChrome/AppChromeSettingsModel.swift
+@@ -73,6 +73,14 @@ final class AppChromeSettingsModel {
+         }
+     }
+ 
++    /// Puts a refusal macOS gave elsewhere on the open-at-login row. The welcome's Start asks macOS
++    /// itself, then opens the settings window for a choice that did not take effect — whose showing
++    /// re-reads the login item and so drops the message (`refreshLoginItem()`); this puts the words
++    /// back once the window is open (first-run-onboarding AC-05).
++    func presentLoginItemMessage(_ message: String) {
++        loginItemMessage = message
++    }
++
+     func openLoginItemsSettings() {
+         loginItem.openLoginItemsSettings()
+     }
+diff --git a/App/FocusBar/AppChrome/AppPresentation.swift b/App/FocusBar/AppChrome/AppPresentation.swift
+index 64c8989..b49f1f6 100644
+--- a/App/FocusBar/AppChrome/AppPresentation.swift
++++ b/App/FocusBar/AppChrome/AppPresentation.swift
+@@ -80,15 +80,50 @@ struct ActivationFacts: Equatable, Sendable, CustomStringConvertible {
+     /// switch-in once the launch wiring had finished, and opened the settings window (review
+     /// 2026-12-19, finding 3). Decided by `AppComposition.isLaunchActivation`.
+     var isLaunchActivation: Bool
++    /// The welcome is on screen (first-run-onboarding ADR-0004). While it is, every route that would
++    /// bring the settings window forward brings the welcome forward instead (spec AC-08). Defaults to
++    /// closed, so the app-chrome-settings matrices keep their meaning unchanged.
++    var welcomeIsOpen: Bool = false
+ 
+     var description: String {
+-        "\(presentation) visible:\(hasVisibleWindow) finished:\(launchFinished) menuBarClick:\(activationFromMenuBarClick) launch:\(isLaunchActivation)"
++        "\(presentation) visible:\(hasVisibleWindow) finished:\(launchFinished) menuBarClick:\(activationFromMenuBarClick) launch:\(isLaunchActivation) welcome:\(welcomeIsOpen)"
+     }
+ }
+ 
++/// Which FocusBar window an activation brings forward (first-run-onboarding ADR-0004).
++enum ActivationTarget: Equatable, Sendable {
++    case none
++    case settings
++    case welcome
++}
++
+ /// The reopen / switch-in rule of ADR-0006, pure so every combination is a unit test.
+ enum ActivationResponse {
+ 
++    /// Which window `event` brings forward (first-run-onboarding ADR-0004, spec AC-08).
++    ///
++    /// While the welcome is open it takes the settings window's place on every route that would have
++    /// brought that window forward — also when the settings window is open too, and whether or not a
++    /// window is visible, since the welcome itself is: a reopen in either presentation, and a
++    /// switch-in with the Dock icon that is neither FocusBar's own click on the menu-bar item or a
++    /// notification nor its own start. With the welcome closed this is `showsSettingsWindow` exactly
++    /// (`WelcomePresenterTests.closedWelcomeKeepsTheSettingsRule`).
++    static func target(for event: ActivationEvent, _ facts: ActivationFacts) -> ActivationTarget {
++        guard facts.launchFinished else { return .none }
++        if facts.welcomeIsOpen {
++            switch event {
++            case .reopen:
++                return .welcome
++            case .becameActive:
++                let isSwitchIn = facts.presentation == .regular
++                    && !facts.activationFromMenuBarClick
++                    && !facts.isLaunchActivation
++                return isSwitchIn ? .welcome : .none
++            }
++        }
++        return showsSettingsWindow(for: event, facts) ? .settings : .none
++    }
++
+     /// Whether `event` brings the settings window forward.
+     ///
+     /// - A reopen always does once launch has finished, in either presentation: it is an explicit
+diff --git a/App/FocusBar/AppChrome/LocalDataResetPrompt.swift b/App/FocusBar/AppChrome/LocalDataResetPrompt.swift
+index a387012..a6d5a9e 100644
+--- a/App/FocusBar/AppChrome/LocalDataResetPrompt.swift
++++ b/App/FocusBar/AppChrome/LocalDataResetPrompt.swift
+@@ -14,7 +14,9 @@ protocol ResetAlertPresenting: AnyObject {
+ 
+ /// The settings window's "Reset local data…" action: asks `LocalDataReset`, shows the confirmation
+ /// or the refusal, and after a confirmation shows the outcome (spec AC-09 to AC-16). It never
+-/// decides anything itself; every rule lives in `LocalDataReset`.
++/// decides anything itself; every rule lives in `LocalDataReset`. Once a reset that ran has had its
++/// outcome dismissed it calls `onResetDone` (first-run-onboarding AC-10), which brings the welcome
++/// back.
+ @MainActor
+ @Observable
+ final class LocalDataResetPrompt {
+@@ -25,14 +27,22 @@ final class LocalDataResetPrompt {
+ 
+     @ObservationIgnored private let reset: LocalDataReset
+     @ObservationIgnored private let alerts: any ResetAlertPresenting
++    /// Called once per reset that ran — done, or done with open at login still on — after its
++    /// message returns, so the welcome is never put up under that message; never for a refusal, a
++    /// failure or a cancelled confirmation (`LocalDataResetPromptCallbackTests`). A required
++    /// parameter, so a composition that forgets to bring the welcome back does not compile; not
++    /// private, so a composition test can call what the wiring passed without showing the real
++    /// alerts (`WelcomeCompositionTests.resetCallbackBringsAFreshWelcome`).
++    @ObservationIgnored let onResetDone: @MainActor () -> Void
+ 
+     static let notResetTitle = "Local data was not reset"
+     static let resetTitle = "Local data was reset"
+     static let doneMessage = "FocusBar is back to its first launch."
+ 
+-    init(reset: LocalDataReset, alerts: any ResetAlertPresenting) {
++    init(reset: LocalDataReset, alerts: any ResetAlertPresenting, onResetDone: @escaping @MainActor () -> Void) {
+         self.reset = reset
+         self.alerts = alerts
++        self.onResetDone = onResetDone
+     }
+ 
+     func run() async {
+@@ -58,8 +68,10 @@ final class LocalDataResetPrompt {
+             await alerts.inform(title: Self.notResetTitle, message: LocalDataReset.failedMessage)
+         case .done:
+             await alerts.inform(title: Self.resetTitle, message: Self.doneMessage)
++            onResetDone()
+         case .doneButOpenAtLoginStillOn:
+             await alerts.inform(title: Self.resetTitle, message: LocalDataReset.openAtLoginStillOnMessage)
++            onResetDone()
+         }
+     }
+ }
+diff --git a/App/FocusBar/FocusBarApp.swift b/App/FocusBar/FocusBarApp.swift
+index 5b3de1d..56cc92f 100644
+--- a/App/FocusBar/FocusBarApp.swift
++++ b/App/FocusBar/FocusBarApp.swift
+@@ -179,6 +179,11 @@ enum AppComposition {
+         let globalShortcuts: GlobalShortcutController
+         let globalShortcutsModel: GlobalShortcutsSettingsModel
+         let globalShortcutsClaimed: Task<Void, Never>
++        /// first-run-onboarding T10: the welcome's one owner, and the launch's offer — which answers
++        /// whether the welcome was shown — exposed so a test can await the decision instead of
++        /// sleeping.
++        let welcomePresenter: WelcomePresenter
++        let welcomeOffered: Task<Bool, Never>
+     }
+ 
+     /// What the global shortcuts act on outside FocusBar (global-hotkeys ADR-0001): the system
+@@ -210,6 +215,22 @@ enum AppComposition {
+         let presentation: any PresentationApplying
+     }
+ 
++    /// What the welcome acts on outside FocusBar's own state: its window, which orders itself front
++    /// and activates the app, and the notification permission it can ask for (first-run-onboarding
++    /// SAD §8, "Testing seams"). Required by `wirePersistence`, with no default: production passes
++    /// `system(notifications:)` from `applicationDidFinishLaunching` only, with the launch's own
++    /// `NotificationManager`; a test passes a recording window and a scripted permission, so no test
++    /// puts a window in front of the owner's apps or asks macOS for permission.
++    struct WelcomeDependencies {
++        let makeWindow: @MainActor (WelcomeModel) -> any WelcomeWindowing
++        let notifications: any WelcomeNotificationAsking
++
++        @MainActor
++        static func system(notifications: NotificationManager) -> Self {
++            Self(makeWindow: { WelcomeWindowController(model: $0) }, notifications: notifications)
++        }
++    }
++
+     /// The production Today model (today-worklog T12): the system pasteboard, the autoupdating
+     /// calendar (so a time-zone or calendar change is seen at the next read without a relaunch),
+     /// and a continuous-clock sleeper for the wait until the day boundary. Separate from
+@@ -291,6 +312,7 @@ enum AppComposition {
+         todayModel: TodayModel,
+         appChrome: AppChromeDependencies,
+         globalShortcuts shortcutDependencies: GlobalShortcutDependencies,
++        welcome welcomeDependencies: WelcomeDependencies,
+         notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
+         notificationAuthorizationCenter: any UserNotificationCentering = UNUserNotificationCenter.current(),
+         /// Threaded into `SettingsWindowController`'s own `commitTimeout` (review round 8, R8-1) —
+@@ -433,8 +455,13 @@ enum AppComposition {
+                 globalShortcuts: globalShortcutsModel
+             )
+         )
++        // first-run-onboarding AC-10: a reset that ran brings the welcome back once its message is
++        // dismissed. The presenter needs the settings window, built below, so the prompt reaches it
++        // the way the alerts reach that window.
++        weak var welcomeSource: WelcomePresenter?
+         let localDataResetPrompt = LocalDataResetPrompt(
+-            reset: localDataReset, alerts: SystemResetAlerts(window: { alertWindowSource?.window })
++            reset: localDataReset, alerts: SystemResetAlerts(window: { alertWindowSource?.window }),
++            onResetDone: { welcomeSource?.showAfterReset() }
+         )
+         let appChromeSection = AppChromeSection(model: appChromeModel, resetPrompt: localDataResetPrompt)
+ 
+@@ -504,6 +531,37 @@ enum AppComposition {
+             globalShortcutsModel.apply()
+         }
+ 
++        // first-run-onboarding T10 (ADR-0004): the welcome's one owner. Each showing builds its model
++        // over the owners as they are then, so a welcome after a reset snapshots the defaults.
++        // The settings window's own commit path: the write through the coordinator, then the rhythm
++        // on the engine unless a reset intervened (`settingsCommit`'s doc).
++        let welcomeRhythmCommit = settingsCommit(coordinator: coordinator, controller: controller)
++        let welcomePresenter = WelcomePresenter(dependencies: WelcomePresenter.Dependencies(
++            preferences: appChrome.preferences,
++            storeIsDurable: { [weak coordinator] in coordinator?.canReachStoredData ?? false },
++            holdsAnyRecord: { [weak coordinator] in
++                guard let coordinator else { throw StoredDataNotReachable() }
++                return try await coordinator.holdsAnyRecord()
++            },
++            session: controller,
++            makeModel: {
++                WelcomeModel(owners: WelcomeOwners(
++                    session: controller, settingsForm: settingsFormModel, commitRhythm: welcomeRhythmCommit,
++                    appChrome: appChromeModel, shortcuts: globalShortcutsModel,
++                    notifications: welcomeDependencies.notifications))
++            },
++            makeWindow: welcomeDependencies.makeWindow,
++            showSettings: { [weak settingsWindowController] in settingsWindowController?.show() },
++            presentLoginMessage: { appChromeModel.presentLoginItemMessage($0) }
++        ))
++        welcomeSource = welcomePresenter
++        // Spec AC-06: decided once the restore has returned — after the claim, which awaits it too,
++        // so the welcome's shortcut rows show whether each combination was claimed.
++        let welcomeOffered = Task { @MainActor in
++            await globalShortcutsClaimed.value
++            return await welcomePresenter.offerAtLaunch()
++        }
++
+         return PersistenceWiring(
+             coordinator: coordinator, lifecycleObserver: observer, restored: restored,
+             settingsController: settingsController, settingsWindowController: settingsWindowController,
+@@ -512,7 +570,8 @@ enum AppComposition {
+             appChromeModel: appChromeModel, localDataReset: localDataReset,
+             localDataResetPrompt: localDataResetPrompt,
+             globalShortcuts: globalShortcuts, globalShortcutsModel: globalShortcutsModel,
+-            globalShortcutsClaimed: globalShortcutsClaimed
++            globalShortcutsClaimed: globalShortcutsClaimed,
++            welcomePresenter: welcomePresenter, welcomeOffered: welcomeOffered
+         )
+     }
+ 
+@@ -602,11 +661,24 @@ enum AppComposition {
+         notifier.onResponse = { [weak menuBar] in menuBar?.markOwnActivation() }
+     }
+ 
++    /// What `handleActivation`'s `bringWelcomeForward` is for this presenter: the presenter's
++    /// `bringToFront` while its welcome is open, `nil` otherwise — including before the launch wiring
++    /// has built it (first-run-onboarding ADR-0004).
++    @MainActor
++    static func welcomeForward(_ presenter: WelcomePresenter?) -> (@MainActor () -> Void)? {
++        guard let presenter, presenter.isOpen else { return nil }
++        return { presenter.bringToFront() }
++    }
++
++    /// - `bringWelcomeForward`: non-`nil` exactly while the welcome is open — the rule's
++    ///   `welcomeIsOpen` fact, as `showSettings`'s presence is its `launchFinished` (first-run-
++    ///   onboarding ADR-0004). Required, with no default, so a caller cannot forget the welcome.
+     @MainActor
+     @discardableResult
+     static func handleActivation(
+         _ event: ActivationEvent, presentation: AppPresentation, menuBar: MenuBarController?,
+-        hasVisibleWindow: Bool, isLaunchActivation: Bool, showSettings: (@MainActor () -> Void)?
++        hasVisibleWindow: Bool, isLaunchActivation: Bool, showSettings: (@MainActor () -> Void)?,
++        bringWelcomeForward: (@MainActor () -> Void)?
+     ) -> Bool {
+         let fromMenuBarClick = event == .becameActive && (menuBar?.consumeOwnClickMark() ?? false)
+         let facts = ActivationFacts(
+@@ -614,11 +686,21 @@ enum AppComposition {
+             hasVisibleWindow: hasVisibleWindow,
+             launchFinished: showSettings != nil,
+             activationFromMenuBarClick: fromMenuBarClick,
+-            isLaunchActivation: isLaunchActivation
++            isLaunchActivation: isLaunchActivation,
++            welcomeIsOpen: bringWelcomeForward != nil
+         )
+-        guard ActivationResponse.showsSettingsWindow(for: event, facts), let showSettings else { return false }
+-        showSettings()
+-        return true
++        switch ActivationResponse.target(for: event, facts) {
++        case .none:
++            return false
++        case .settings:
++            guard let showSettings else { return false }
++            showSettings()
++            return true
++        case .welcome:
++            guard let bringWelcomeForward else { return false }
++            bringWelcomeForward()
++            return true
++        }
+     }
+ 
+     struct LaunchTail {
+@@ -629,6 +711,11 @@ enum AppComposition {
+         let appChromeModel: AppChromeSettingsModel
+         /// Released by the quit path (global-hotkeys AC-09).
+         let globalShortcuts: GlobalShortcutController
++        /// Where activations go while the welcome is open (first-run-onboarding AC-08).
++        let welcomePresenter: WelcomePresenter
++        /// The launch's offer of the welcome, answering whether it showed — carried so a test
++        /// through this exact function can await the decision instead of sleeping.
++        let welcomeOffered: Task<Bool, Never>
+     }
+ 
+     /// `wirePersistence` above, plus `installAppMenu`, as the ONE call
+@@ -671,18 +758,20 @@ enum AppComposition {
+         enrichmentStore: any SessionEnrichmentStoring,
+         todayModel: TodayModel,
+         appChrome: AppChromeDependencies,
+-        globalShortcuts: GlobalShortcutDependencies
++        globalShortcuts: GlobalShortcutDependencies,
++        welcome: WelcomeDependencies
+     ) async -> LaunchTail {
+         let wiring = await wirePersistence(
+             controller: controller, menuBar: menuBar, coordinator: coordinator,
+             launchRestore: launchRestore, enrichmentStore: enrichmentStore, todayModel: todayModel,
+-            appChrome: appChrome, globalShortcuts: globalShortcuts
++            appChrome: appChrome, globalShortcuts: globalShortcuts, welcome: welcome
+         )
+         let target = installAppMenu(windowController: wiring.settingsWindowController)
+         return LaunchTail(
+             lifecycleObserver: wiring.lifecycleObserver, settingsController: wiring.settingsController,
+             settingsWindowController: wiring.settingsWindowController, settingsMenuTarget: target,
+-            appChromeModel: wiring.appChromeModel, globalShortcuts: wiring.globalShortcuts
++            appChromeModel: wiring.appChromeModel, globalShortcuts: wiring.globalShortcuts,
++            welcomePresenter: wiring.welcomePresenter, welcomeOffered: wiring.welcomeOffered
+         )
+     }
+ 
+@@ -1377,7 +1466,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
+                     loginItem: SystemLoginItem(),
+                     presentation: ApplicationPresentation(application: NSApplication.shared)
+                 ),
+-                globalShortcuts: .system()
++                globalShortcuts: .system(),
++                welcome: .system(notifications: notificationAndSound.notifier)
+             )
+         }
+     }
+@@ -1426,7 +1516,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
+             // and popover windows cannot, so an open popover is not a "FocusBar window" here.
+             hasVisibleWindow: app.windows.contains { $0.isVisible && $0.canBecomeMain },
+             isLaunchActivation: isLaunchActivation,
+-            showSettings: showSettings
++            showSettings: showSettings,
++            bringWelcomeForward: AppComposition.welcomeForward(launchTail?.welcomePresenter)
+         )
+     }
+ 
+diff --git a/App/FocusBar/Notifications/NotificationManager.swift b/App/FocusBar/Notifications/NotificationManager.swift
+index 7a49fde..64bcebe 100644
+--- a/App/FocusBar/Notifications/NotificationManager.swift
++++ b/App/FocusBar/Notifications/NotificationManager.swift
+@@ -35,6 +35,28 @@ extension UNUserNotificationCenter: UserNotificationCentering {
+     }
+ }
+ 
++/// What macOS allows for FocusBar's notifications, as the welcome shows it (first-run-onboarding
++/// AC-04). FocusBar has no notifications setting of its own; this is only ever a fresh reading.
++enum NotificationPermissionState: Equatable, Sendable {
++    /// macOS has not been asked yet: the welcome offers its button.
++    case notAsked
++    /// Allowed — provisional delivery included, which shows notifications quietly.
++    case allowed
++    /// Declined in macOS's prompt or turned off in System Settings, where it can be turned back on.
++    case denied
++
++    /// Any status a later macOS adds reads as denied: the row then says where to turn notifications
++    /// on, which is never wrong, rather than claiming they are on.
++    init(status: UNAuthorizationStatus) {
++        switch status {
++        case .notDetermined: self = .notAsked
++        case .authorized, .provisional: self = .allowed
++        case .denied: self = .denied
++        @unknown default: self = .denied
++        }
++    }
++}
++
+ /// What `NotificationManager` needs to know about the coordinator's fan-out, and nothing more — a
+ /// read-only seam, so the notifier holds no path to the store (review round 11, R11-F5).
+ @MainActor
+@@ -182,6 +204,22 @@ final class NotificationManager: NSObject {
+         _ = try? await center.requestAuthorization(options: [.alert])
+     }
+ 
++    /// What the welcome's notifications row shows (first-run-onboarding AC-04, ADR-0005): macOS's
++    /// answer, read fresh like every other read of it here (AC-10). Never asks.
++    func permissionState() async -> NotificationPermissionState {
++        NotificationPermissionState(status: await center.currentAuthorizationStatus())
++    }
++
++    /// The welcome's "Allow notifications" button (first-run-onboarding AC-04, ADR-0005): asks
++    /// through `requestPermissionIfNeeded()`, the same one-shot a focus start spends, then answers
++    /// with what macOS reports. So a launch asks at most once, whichever comes first — the button or
++    /// a focus started from the popover — and choosing the button again asks nothing
++    /// (`NotificationManagerWelcomeTests.welcomeRequestSpendsTheOneShot`).
++    func requestPermissionFromWelcome() async -> NotificationPermissionState {
++        await requestPermissionIfNeeded()
++        return await permissionState()
++    }
++
+     /// The coordinator's secondary-observer closure shape (T7). Invalidates the staleness token
+     /// FIRST (AC-09: a tap that arrives after ANY later transition — a manual start/cancel just as
+     /// much as a new completion — must be a no-op) — *unless a newer `observe` has already
+diff --git a/App/FocusBar/Onboarding/FirstLaunchDecision.swift b/App/FocusBar/Onboarding/FirstLaunchDecision.swift
+new file mode 100644
+index 0000000..02cf359
+--- /dev/null
++++ b/App/FocusBar/Onboarding/FirstLaunchDecision.swift
+@@ -0,0 +1,45 @@
++import Foundation
++
++/// What the stored data says at a launch, for the first-launch decision (first-run-onboarding
++/// ADR-0001). Not a `Bool`: "nothing stored" and "could not tell" must not look alike, or a launch
++/// whose store cannot be opened would show the welcome every time (spec AC-06).
++enum StoredDataFact: Equatable, Sendable {
++    /// Not read: a cheaper fact — the welcome record, an Engineer preference, a restored session —
++    /// already keeps the welcome shut (SAD §6, "A launch that is not a first launch").
++    case notRead
++    /// Stored data is not reachable this launch — the store fell back to memory, or the read threw.
++    case unreachable
++    /// The store holds no row of any kind except the live snapshot, which every quit writes.
++    case holdsNoRecord
++    /// The store holds a recorded session, a note, a recent task name, the rhythm, or the sound or
++    /// worklog preference — anything the Engineer recorded or changed.
++    case holdsARecord
++}
++
++/// Everything the first-launch decision reads, gathered after the launch restore has returned
++/// (ADR-0001). Open at login is deliberately absent: macOS holds it, not local data, so an Engineer
++/// whose only trace is open at login on is on a first launch (spec AC-06's last sentence) — a fact
++/// the rule cannot consult is one it cannot get wrong.
++struct FirstLaunchFacts: Equatable, Sendable {
++    var storedData: StoredDataFact
++    /// The restore left the timer idle: no session — running, paused, overtime, a break or resting
++    /// between segments — was restored.
++    var restoredTimerIsIdle: Bool
++    /// `AppChromePreferenceStoring.holdsAnyEngineerPreference`: a preference saved before, even at
++    /// its default value; FocusBar's own bookkeeping excluded.
++    var holdsAnyEngineerPreference: Bool
++    /// `AppChromePreferenceStoring.welcomeFinished` — Start, Skip or closing ended the welcome before.
++    var welcomeFinished: Bool
++}
++
++/// The rule of ADR-0001, pure so every combination is a unit test
++/// (`FirstLaunchDecisionTests.exactlyOneCombinationShowsTheWelcome`).
++enum FirstLaunchDecision {
++    /// A first launch is a launch with no trace of the Engineer at all, in a launch that can tell.
++    static func showsWelcome(_ facts: FirstLaunchFacts) -> Bool {
++        facts.storedData == .holdsNoRecord
++            && facts.restoredTimerIsIdle
++            && !facts.holdsAnyEngineerPreference
++            && !facts.welcomeFinished
++    }
++}
+diff --git a/App/FocusBar/Onboarding/WelcomeModel.swift b/App/FocusBar/Onboarding/WelcomeModel.swift
+new file mode 100644
+index 0000000..14d09b3
+--- /dev/null
++++ b/App/FocusBar/Onboarding/WelcomeModel.swift
+@@ -0,0 +1,257 @@
++import Foundation
++import Observation
++import FocusCore
++
++/// The four choices the welcome offers (first-run-onboarding spec AC-01). One value, so the opening
++/// snapshot and the values at Start compare choice by choice (ADR-0003).
++struct WelcomeChoices: Equatable, Sendable {
++    /// The preset the rhythm matches — `nil` when it matches none (a custom rhythm), which a first
++    /// launch never has but a welcome opened on other data could.
++    var preset: RhythmPreset?
++    var showsDockIcon: Bool
++    /// On, or waiting for approval — which counts as on, since the Engineer has asked for it
++    /// (spec AC-01; app-chrome-settings CONTEXT, "Approval needed").
++    var opensAtLogin: Bool
++    var usesGlobalShortcuts: Bool
++}
++
++/// What did not take effect after Start (spec AC-05, AC-07). Empty when everything did.
++struct WelcomeStartOutcome: Equatable, Sendable {
++    /// The rhythm could not be saved: the preset runs for this launch only, and the coordinator's
++    /// `.settingsWriteFailure` notice says so in the settings window (spec AC-07).
++    var rhythmNotSaved = false
++    /// Open at login is not as chosen — macOS refused, or waits for approval (spec AC-05).
++    var openAtLoginNotInEffect = false
++    /// macOS's refusal, in `AppChromeSettingsModel`'s words, for the settings window to show again
++    /// once it is open (its `onWillShow` re-reads the login item, which clears the message).
++    var loginMessage: String?
++
++    var everythingTookEffect: Bool { !rhythmNotSaved && !openAtLoginNotInEffect }
++}
++
++/// How the welcome ended (spec AC-02, AC-03). The presenter writes the welcome record for both.
++enum WelcomeEnding: Equatable, Sendable {
++    case started(WelcomeStartOutcome)
++    /// Skip, Escape or closing the window: nothing applied.
++    case skipped
++}
++
++/// What the welcome's notifications row asks (ADR-0005) — `NotificationManager` in the app, a fake
++/// in tests. A protocol so the row's tests need no notification centre.
++@MainActor
++protocol WelcomeNotificationAsking: AnyObject {
++    func permissionState() async -> NotificationPermissionState
++    func requestPermissionFromWelcome() async -> NotificationPermissionState
++}
++
++extension NotificationManager: WelcomeNotificationAsking {}
++
++/// The owners the settings window already drives (ADR-0003). The welcome applies through them, so
++/// each of its choices is "the same setting the settings window shows" by construction rather than
++/// by a second copy kept in step.
++@MainActor
++struct WelcomeOwners {
++    /// The rhythm in effect (`lastAppliedSettings`) and, for the session line, the timer state.
++    let session: SessionController
++    /// The settings window's form over its `SettingsController`: a changed preset is selected here
++    /// too, so unsaved rhythm edits in an open window give way to it (spec AC-12).
++    let settingsForm: SettingsFormModel
++    /// `AppComposition.settingsCommit`: the write through the coordinator — the only path to the
++    /// store — then the rhythm on the engine, under next-segment application.
++    let commitRhythm: (AppSettings) async -> Bool
++    let appChrome: AppChromeSettingsModel
++    let shortcuts: GlobalShortcutsSettingsModel
++    let notifications: any WelcomeNotificationAsking
++}
++
++/// The welcome's model (first-run-onboarding ADR-0003): a snapshot of what is in effect when it
++/// opens, the Engineer's choices, and one ending — Start applies exactly the choices whose value
++/// differs from the snapshot; Skip applies nothing.
++///
++/// The snapshot is taken once and never follows a change made in the settings window while the
++/// welcome is open (spec AC-12), so a choice the Engineer did not touch here is never written back
++/// over one they made there.
++@MainActor
++@Observable
++final class WelcomeModel {
++    /// What was in effect when the welcome opened.
++    let opening: WelcomeChoices
++    /// What macOS reported for open at login when the welcome opened, so the row can name approval
++    /// needed as such. Not re-read while the welcome is open (spec AC-05).
++    let openingLoginState: LoginItemState
++    /// The Engineer's choices so far — the view binds to these.
++    var choices: WelcomeChoices
++    /// macOS's answer for notifications, `nil` until `loadNotificationState()` has read it.
++    private(set) var notificationState: NotificationPermissionState?
++
++    /// Called once, with how the welcome ended. Set by the presenter.
++    @ObservationIgnored var onEnd: ((WelcomeEnding) -> Void)?
++
++    @ObservationIgnored private let owners: WelcomeOwners
++    /// The notifications row's write order. The row has two writers that each assign after an
++    /// `await` — a re-read when the window becomes key and the button's request — so a read begun
++    /// before the Engineer answered macOS could land after the answer and bring the button back
++    /// (review 2026-12-20, N1), and of two overlapping reads the older could land last (N3). Each
++    /// read takes a ticket when it starts and the answer one when it arrives; a write whose ticket is
++    /// not newer than the last written is dropped, so the newest information wins whatever order the
++    /// `await`s return in.
++    @ObservationIgnored private var notificationTickets = 0
++    @ObservationIgnored private var writtenNotificationTicket = 0
++    /// Set while the button's request waits for macOS's answer (`allowNotifications()`).
++    @ObservationIgnored private var isRequestingNotifications = false
++    /// Set by the first ending; a later Start or Skip — the window closing after Start, a second
++    /// Return — does nothing, so the welcome applies and reports at most once.
++    @ObservationIgnored private var hasEnded = false
++
++    init(owners: WelcomeOwners) {
++        self.owners = owners
++        // Read from macOS now: the settings window's last reading may be from before.
++        owners.appChrome.refreshLoginItem()
++        openingLoginState = owners.appChrome.loginItemState
++        let snapshot = WelcomeChoices(
++            preset: Self.preset(matching: Self.rhythmInEffect(owners.session)),
++            showsDockIcon: owners.appChrome.dockIconVisible,
++            opensAtLogin: openingLoginState != .off,
++            usesGlobalShortcuts: owners.shortcuts.isOn
++        )
++        opening = snapshot
++        choices = snapshot
++    }
++
++    /// Whether the line "a new preset applies from the next segment" shows next to the presets
++    /// (spec AC-09). Reads the controller's observable state, so a view showing it follows the timer.
++    var showsNextSegmentLine: Bool { Self.showsNextSegmentLine(for: owners.session.state) }
++
++    /// A session in progress — a focus, overtime, a break or a paused segment — and not resting
++    /// between segments or idle, where a new preset applies to the very next start anyway.
++    static func showsNextSegmentLine(for state: TimerState) -> Bool {
++        switch state {
++        case .focus, .overtime, .breakRunning, .paused: return true
++        case .idle, .awaitingNext: return false
++        }
++    }
++
++    /// Both shortcuts as the settings section lists them — action, combination in the current
++    /// layout, and why one is unavailable (spec AC-11, global-hotkeys AC-07). With the welcome's
++    /// switch turned off no row gives a reason: turning it off is what Start would apply, and a
++    /// combination FocusBar is about to release is not "unavailable".
++    var shortcutRows: [GlobalShortcutsSettingsModel.Row] {
++        let rows = owners.shortcuts.rows
++        guard !choices.usesGlobalShortcuts else { return rows }
++        return rows.map { .init(shortcut: $0.shortcut, action: $0.action, combination: $0.combination, status: nil) }
++    }
++
++    /// The row offers its button only while macOS has not been asked (spec AC-04).
++    var offersNotificationButton: Bool { notificationState == .notAsked }
++
++    /// Reads macOS's answer for the row. Never asks. Numbered when it starts, so it lands only if
++    /// nothing newer — a read started after it, or the button's answer — has landed first
++    /// (`writeNotificationState`).
++    func loadNotificationState() async {
++        let ticket = takeNotificationTicket()
++        let state = await owners.notifications.permissionState()
++        writeNotificationState(state, ticket: ticket)
++    }
++
++    /// The row's button: asks macOS through the launch's one-shot (ADR-0005), then shows its answer.
++    /// Does nothing once macOS has an answer, so FocusBar never asks again by itself, nor while its
++    /// own request is waiting for the Engineer — a second press would find the one-shot spent and
++    /// could land "not asked" just after the answer (review 2026-12-20, round 4). The answer is
++    /// numbered when it arrives, so it is newer than every read begun before the Engineer answered.
++    func allowNotifications() async {
++        guard notificationState == .notAsked, !isRequestingNotifications else { return }
++        isRequestingNotifications = true
++        defer { isRequestingNotifications = false }
++        let answer = await owners.notifications.requestPermissionFromWelcome()
++        writeNotificationState(answer, ticket: takeNotificationTicket())
++    }
++
++    private func takeNotificationTicket() -> Int {
++        notificationTickets += 1
++        return notificationTickets
++    }
++
++    /// Writes the row only if `ticket` is newer than the last one written.
++    private func writeNotificationState(_ state: NotificationPermissionState, ticket: Int) {
++        guard ticket > writtenNotificationTicket else { return }
++        writtenNotificationTicket = ticket
++        notificationState = state
++    }
++
++    /// Applies each changed choice, then ends the welcome as started with what did not take effect.
++    ///
++    /// The synchronous choices go first, so the Dock icon and the shortcuts are in effect before the
++    /// rhythm's write is awaited (spec §6, "Start applied").
++    func start() async {
++        guard !hasEnded else { return }
++        hasEnded = true
++        let chosen = choices
++        var outcome = WelcomeStartOutcome()
++        if chosen.showsDockIcon != opening.showsDockIcon {
++            owners.appChrome.setDockIconVisible(chosen.showsDockIcon)
++        }
++        if chosen.usesGlobalShortcuts != opening.usesGlobalShortcuts {
++            owners.shortcuts.setOn(chosen.usesGlobalShortcuts)
++        }
++        if chosen.opensAtLogin != opening.opensAtLogin {
++            applyOpenAtLogin(chosen.opensAtLogin, to: &outcome)
++        }
++        if chosen.preset != opening.preset, let preset = chosen.preset {
++            outcome.rhythmNotSaved = !(await commit(preset))
++        }
++        onEnd?(.started(outcome))
++    }
++
++    /// Skip, Escape or closing the window: nothing is applied and macOS is asked nothing.
++    func skip() {
++        guard !hasEnded else { return }
++        hasEnded = true
++        onEnd?(.skipped)
++    }
++
++    // MARK: Private
++
++    /// Asks macOS only when the switch differs from the state it reports now, as well as from the
++    /// opening one — so a change made in System Settings while the welcome was open is never undone
++    /// (spec AC-05). Not in effect unless macOS then reports exactly the chosen state: waiting for
++    /// approval counts as on for the switch, but is not yet the on the Engineer chose, so the
++    /// settings window opens to say where to allow it.
++    private func applyOpenAtLogin(_ on: Bool, to outcome: inout WelcomeStartOutcome) {
++        owners.appChrome.refreshLoginItem()
++        if on != (owners.appChrome.loginItemState != .off) {
++            owners.appChrome.setOpenAtLogin(on)
++            outcome.loginMessage = owners.appChrome.loginItemMessage
++        }
++        outcome.openAtLoginNotInEffect = owners.appChrome.loginItemState != (on ? .on : .off)
++    }
++
++    /// The preset's four numbers over the behaviour toggles in effect (spec AC-02). Selected in the
++    /// settings form first, so an open settings window shows the preset and its later save keeps it
++    /// instead of writing unsaved edits back over it (spec AC-12); its other staged edits stay.
++    private func commit(_ preset: RhythmPreset) async -> Bool {
++        let base = Self.rhythmInEffect(owners.session)
++        owners.settingsForm.selectPreset(preset)
++        return await owners.commitRhythm(AppSettings(
++            focusDuration: preset.focusDuration,
++            shortBreakDuration: preset.shortBreakDuration,
++            longBreakDuration: preset.longBreakDuration,
++            focusesBeforeLongBreak: preset.focusesBeforeLongBreak,
++            overtimeEnabled: base.overtimeEnabled,
++            autoStartEnabled: base.autoStartEnabled
++        ))
++    }
++
++    /// The rhythm the engine runs on — Deep Work's defaults before any was committed, as
++    /// `SessionController.start` assumes.
++    private static func rhythmInEffect(_ session: SessionController) -> AppSettings {
++        session.lastAppliedSettings ?? .mvpDefaults(focusDuration: RhythmPreset.deepWork.focusDuration)
++    }
++
++    private static func preset(matching settings: AppSettings) -> RhythmPreset? {
++        let rhythm = ActiveRhythm(
++            focusDuration: settings.focusDuration, shortBreakDuration: settings.shortBreakDuration,
++            longBreakDuration: settings.longBreakDuration, focusesBeforeLongBreak: settings.focusesBeforeLongBreak)
++        if case .preset(let preset) = rhythm { return preset }
++        return nil
++    }
++}
+diff --git a/App/FocusBar/Onboarding/WelcomePresenter.swift b/App/FocusBar/Onboarding/WelcomePresenter.swift
+new file mode 100644
+index 0000000..8e9e87a
+--- /dev/null
++++ b/App/FocusBar/Onboarding/WelcomePresenter.swift
+@@ -0,0 +1,135 @@
++import Foundation
++import FocusCore
++
++/// What the presenter needs of a welcome window — `WelcomeWindowController` in the app, a recording
++/// double in tests, so no test orders a window front (SAD §8, "Testing seams").
++@MainActor
++protocol WelcomeWindowing: AnyObject {
++    var isOpen: Bool { get }
++    func show()
++    func bringToFront()
++    func close()
++}
++
++extension WelcomeWindowController: WelcomeWindowing {}
++
++/// The one owner of when the welcome shows, which window comes forward while it is open, and the
++/// welcome record (first-run-onboarding ADR-0004).
++///
++/// - At launch, once the restore has returned, it gathers the facts of ADR-0001 and shows the
++///   welcome only on a first launch (spec AC-06).
++/// - After a successful reset, once its outcome message is dismissed, it shows a fresh welcome over
++///   the defaults now in effect (spec AC-10).
++/// - While the welcome is open, activations reach it through `bringToFront()` (spec AC-08).
++/// - It writes the welcome record on every ending — Start, Skip, Escape, closing — and on none
++///   else, so a quit with the welcome open records nothing (spec AC-03, AC-06).
++@MainActor
++final class WelcomePresenter {
++    struct Dependencies {
++        let preferences: any AppChromePreferenceStoring
++        /// `SessionPersistenceCoordinator.canReachStoredData`.
++        let storeIsDurable: () -> Bool
++        /// `SessionPersistenceCoordinator.holdsAnyRecord()` — the one store read, off the main
++        /// thread on the store's actor.
++        let holdsAnyRecord: () async throws -> Bool
++        /// Whether the restore left the timer idle is read from here.
++        let session: SessionController
++        /// A welcome over the owners as they are now — called at each showing, so a welcome shown
++        /// after a reset snapshots the defaults, not what the last one saw.
++        let makeModel: () -> WelcomeModel
++        let makeWindow: (WelcomeModel) -> any WelcomeWindowing
++        /// `SettingsWindowController.show()`, for a choice that did not take effect (spec §1).
++        let showSettings: () -> Void
++        /// Puts macOS's refusal back on the settings window's open-at-login row once it is open —
++        /// its showing re-reads the login item, which clears the message.
++        let presentLoginMessage: (String) -> Void
++    }
++
++    private let dependencies: Dependencies
++    private var model: WelcomeModel?
++    private var window: (any WelcomeWindowing)?
++
++    init(dependencies: Dependencies) {
++        self.dependencies = dependencies
++    }
++
++    var isOpen: Bool { window?.isOpen == true }
++
++    /// Gathers the first-launch facts (ADR-0001) and shows the welcome if they say so. Returns
++    /// whether it showed. Called once, after the launch restore has returned.
++    @discardableResult
++    func offerAtLaunch() async -> Bool {
++        let facts = await gatherFacts()
++        guard FirstLaunchDecision.showsWelcome(facts) else { return false }
++        show()
++        return true
++    }
++
++    /// The facts, cheap ones first: the restored state and the two preferences are read without
++    /// waiting, and the store only when they leave the decision open (SAD §6, "A launch that is not a
++    /// first launch") — so a launch after the welcome was finished reads nothing from the store
++    /// (review 2026-12-20, F4). Whether they leave it open is asked of the rule itself, as "would it
++    /// show if the store held nothing", so the rule stays in `FirstLaunchDecision` alone. A store
++    /// that is not durable is not read at all: its in-memory fallback is empty by construction
++    /// (spec AC-06, the unreachable-store bullet); a read that throws counts the same way.
++    func gatherFacts() async -> FirstLaunchFacts {
++        let preferences = dependencies.preferences
++        var facts = FirstLaunchFacts(
++            storedData: .notRead,
++            restoredTimerIsIdle: dependencies.session.state == .idle,
++            holdsAnyEngineerPreference: preferences.holdsAnyEngineerPreference,
++            welcomeFinished: preferences.welcomeFinished
++        )
++        var ifNothingStored = facts
++        ifNothingStored.storedData = .holdsNoRecord
++        guard FirstLaunchDecision.showsWelcome(ifNothingStored) else { return facts }
++        facts.storedData = .unreachable
++        if dependencies.storeIsDurable(), let holds = try? await dependencies.holdsAnyRecord() {
++            facts.storedData = holds ? .holdsARecord : .holdsNoRecord
++        }
++        return facts
++    }
++
++    /// A successful reset's outcome message has been dismissed: show a fresh welcome (spec AC-10).
++    /// A welcome still open from before the reset is replaced without recording anything — its
++    /// snapshot is of data that no longer exists, and the reset has just cleared the record anyway.
++    func showAfterReset() {
++        if let window {
++            model?.onEnd = nil
++            window.close()
++            self.window = nil
++            model = nil
++        }
++        show()
++    }
++
++    /// Brings an open welcome to the front (spec AC-08). Nothing when it is closed.
++    func bringToFront() {
++        window?.bringToFront()
++    }
++
++    // MARK: Private
++
++    private func show() {
++        let model = dependencies.makeModel()
++        let window = dependencies.makeWindow(model)
++        model.onEnd = { [weak self] ending in self?.end(ending) }
++        self.model = model
++        self.window = window
++        window.show()
++        Task { await model.loadNotificationState() }
++    }
++
++    /// Every ending records the welcome finished — in the preferences domain, so it is kept even when
++    /// the rhythm could not be saved (spec AC-07) — and closes the window. A choice that did not take
++    /// effect opens the settings window, which shows each state with its message (spec §1).
++    private func end(_ ending: WelcomeEnding) {
++        dependencies.preferences.welcomeFinished = true
++        window?.close()
++        window = nil
++        model = nil
++        guard case .started(let outcome) = ending, !outcome.everythingTookEffect else { return }
++        dependencies.showSettings()
++        if let message = outcome.loginMessage { dependencies.presentLoginMessage(message) }
++    }
++}
+diff --git a/App/FocusBar/Onboarding/WelcomeView.swift b/App/FocusBar/Onboarding/WelcomeView.swift
+new file mode 100644
+index 0000000..15df243
+--- /dev/null
++++ b/App/FocusBar/Onboarding/WelcomeView.swift
+@@ -0,0 +1,164 @@
++import SwiftUI
++import FocusCore
++
++/// The welcome's width and its sizing rule, shared by the view's tests and
++/// `WelcomeWindowController`. A window gives hosted SwiftUI content the smallest size it accepts,
++/// and a `Text` accepts almost none, so the page is pinned to a width and sized to its own height —
++/// the rule `SettingsWindowController.sized` learned from the real app.
++enum WelcomeWindowLayout {
++    static let contentWidth: CGFloat = 440
++
++    static func sized(_ content: AnyView) -> AnyView {
++        AnyView(
++            content
++                .frame(width: contentWidth, alignment: .leading)
++                .fixedSize(horizontal: false, vertical: true)
++        )
++    }
++}
++
++/// The welcome's one page (first-run-onboarding spec AC-01): where FocusBar lives and how to reach
++/// it, the preset, the Dock icon, open at login, the global shortcuts, the notifications row, and
++/// Start / Skip. Every action goes through `WelcomeModel`, where it is tested — a hosted control is
++/// not something a test can click on this host (`HostedToggleBridging`).
++///
++/// The switches reuse the settings window's own labels, so a control reads the same in both places.
++struct WelcomeView: View {
++    @Bindable var model: WelcomeModel
++
++    static let title = "Welcome to FocusBar"
++    static let whereText =
++        "FocusBar lives in the menu bar at the top of your screen: look for the timer icon near the clock. "
++            + "Click it to start a focus."
++    static let ifHiddenText =
++        "If you cannot see it — a crowded menu bar can hide it behind the camera notch — turn on the Dock icon "
++            + "below, use the global shortcuts, or open FocusBar again from Finder, Launchpad or Spotlight, "
++            + "which brings its window to the front."
++    static let presetPickerLabel = "Rhythm"
++    static let nextSegmentText = "A session is in progress: a new rhythm applies from the next segment."
++    static let notificationsHeading = "Notifications"
++    static let notificationsExplanation = "FocusBar tells you when a focus or a break ends."
++    static let allowNotificationsLabel = "Allow Notifications…"
++    static let startLabel = "Start"
++    static let skipLabel = "Skip"
++
++    /// The settings window's preset order.
++    static let presetOrder: [RhythmPreset] = RhythmPreset.allCases
++
++    /// "25 min focus, 5 min break".
++    static func presetDetail(_ preset: RhythmPreset) -> String {
++        "\(minutes(preset.focusDuration)) min focus, \(minutes(preset.shortBreakDuration)) min break"
++    }
++
++    static func notificationText(for state: NotificationPermissionState) -> String {
++        switch state {
++        case .notAsked: return "macOS has not asked yet."
++        case .allowed: return "Notifications are on."
++        case .denied: return "Notifications are off. Turn them on in System Settings › Notifications › FocusBar."
++        }
++    }
++
++    /// Approval needed, named as the settings window names it (spec AC-01; app-chrome-settings AC-03).
++    static func loginDetail(for model: WelcomeModel) -> String? {
++        model.openingLoginState == .approvalNeeded ? AppChromeSectionView.approvalNeededText : nil
++    }
++
++    /// Every control's label, in reading order — each distinct, so VoiceOver announces each by what
++    /// it does (spec §6, "Keyboard and VoiceOver").
++    static let controlLabels: [String] = [
++        presetPickerLabel, AppChromeSectionView.dockIconLabel, AppChromeSectionView.openAtLoginLabel,
++        GlobalShortcutsSettingsModel.switchLabel, allowNotificationsLabel, skipLabel, startLabel,
++    ]
++
++    var body: some View {
++        VStack(alignment: .leading, spacing: 12) {
++            Text(Self.title)
++                .font(.title2.bold())
++                .accessibilityAddTraits(.isHeader)
++            Text(Self.whereText)
++                .fixedSize(horizontal: false, vertical: true)
++            Text(Self.ifHiddenText)
++                .font(.callout)
++                .foregroundStyle(.secondary)
++                .fixedSize(horizontal: false, vertical: true)
++
++            Divider()
++
++            Picker(Self.presetPickerLabel, selection: $model.choices.preset) {
++                ForEach(Self.presetOrder, id: \.self) { preset in
++                    Text("\(preset.displayName) — \(Self.presetDetail(preset))")
++                        .tag(Optional(preset))
++                }
++            }
++            .pickerStyle(.radioGroup)
++            if model.showsNextSegmentLine {
++                Text(Self.nextSegmentText)
++                    .font(.caption)
++                    .foregroundStyle(.secondary)
++            }
++
++            Toggle(AppChromeSectionView.dockIconLabel, isOn: $model.choices.showsDockIcon)
++
++            VStack(alignment: .leading, spacing: 2) {
++                Toggle(AppChromeSectionView.openAtLoginLabel, isOn: $model.choices.opensAtLogin)
++                if let detail = Self.loginDetail(for: model) {
++                    Text(detail)
++                        .font(.caption)
++                        .foregroundStyle(.secondary)
++                        .fixedSize(horizontal: false, vertical: true)
++                }
++            }
++
++            VStack(alignment: .leading, spacing: 2) {
++                Toggle(GlobalShortcutsSettingsModel.switchLabel, isOn: $model.choices.usesGlobalShortcuts)
++                ForEach(model.shortcutRows) { row in
++                    VStack(alignment: .leading, spacing: 1) {
++                        HStack {
++                            Text(row.action)
++                            Spacer()
++                            Text(row.combination)
++                                .monospaced()
++                                .foregroundStyle(model.choices.usesGlobalShortcuts ? .primary : .secondary)
++                        }
++                        if let status = row.status {
++                            Text(status)
++                                .font(.caption)
++                                .foregroundStyle(.secondary)
++                        }
++                    }
++                    .font(.callout)
++                    .padding(.leading, 20)
++                    .accessibilityElement(children: .combine)
++                }
++            }
++
++            VStack(alignment: .leading, spacing: 4) {
++                Text(Self.notificationsHeading)
++                    .font(.subheadline)
++                Text(Self.notificationsExplanation)
++                    .font(.caption)
++                    .foregroundStyle(.secondary)
++                if model.offersNotificationButton {
++                    Button(Self.allowNotificationsLabel) { Task { await model.allowNotifications() } }
++                } else if let state = model.notificationState {
++                    Text(Self.notificationText(for: state))
++                        .font(.callout)
++                        .fixedSize(horizontal: false, vertical: true)
++                }
++            }
++
++            HStack {
++                Spacer()
++                Button(Self.skipLabel) { model.skip() }
++                    .keyboardShortcut(.cancelAction)
++                Button(Self.startLabel) { Task { await model.start() } }
++                    .keyboardShortcut(.defaultAction)
++            }
++        }
++        .padding(20)
++    }
++
++    private static func minutes(_ duration: Duration) -> Int {
++        Int(duration.components.seconds / 60)
++    }
++}
+diff --git a/App/FocusBar/Onboarding/WelcomeWindowController.swift b/App/FocusBar/Onboarding/WelcomeWindowController.swift
+new file mode 100644
+index 0000000..4a9c2a4
+--- /dev/null
++++ b/App/FocusBar/Onboarding/WelcomeWindowController.swift
+@@ -0,0 +1,117 @@
++import AppKit
++import SwiftUI
++
++/// The welcome's window (first-run-onboarding SAD §5): the page at its own size, Return and Escape,
++/// closing as Skip, shown with activation and brought forward on request.
++///
++/// It is the one window FocusBar opens on its own (spec §1, narrowing app-chrome-settings AC-06b);
++/// `WelcomePresenter` decides when. The activation is injectable, as in `SettingsWindowController`,
++/// so no test activates the test host.
++@MainActor
++final class WelcomeWindowController: NSObject, NSWindowDelegate {
++    private(set) var window: WelcomeWindow?
++    let model: WelcomeModel
++
++    /// Brings FocusBar in front of other apps — an agent app's window otherwise opens behind the
++    /// app the Engineer was in (spec AC-01, AC-08).
++    var activateApp: () -> Void = { NSApp.activate(ignoringOtherApps: true) }
++
++    /// Set while the window's own close button is closing it, so the presenter's `close()` — called
++    /// from inside that same close, through the model's ending — does not close it a second time.
++    private var isClosingFromWindow = false
++
++    init(model: WelcomeModel) {
++        self.model = model
++        super.init()
++    }
++
++    /// Whether the welcome is on screen — what the activation rule's `welcomeIsOpen` reads.
++    var isOpen: Bool { window?.isVisible == true }
++
++    /// Shows the welcome in front of other apps, with the keyboard focus in it (spec AC-01). The
++    /// window is built once and reused.
++    func show() {
++        if let window {
++            window.makeKeyAndOrderFront(nil)
++            activateApp()
++            return
++        }
++        let hosting = NSHostingController(rootView: WelcomeWindowLayout.sized(AnyView(WelcomeView(model: model))))
++        let newWindow = WelcomeWindow(contentViewController: hosting)
++        newWindow.title = WelcomeView.title
++        newWindow.styleMask = [.titled, .closable]
++        newWindow.delegate = self
++        newWindow.isReleasedWhenClosed = false
++        newWindow.onReturn = { [weak model] in Task { await model?.start() } }
++        newWindow.onEscape = { [weak model] in model?.skip() }
++        newWindow.center()
++        window = newWindow
++        newWindow.makeKeyAndOrderFront(nil)
++        activateApp()
++    }
++
++    /// Brings an open welcome back in front, its choices as they were (spec AC-08). Nothing before
++    /// it is shown.
++    func bringToFront() {
++        guard let window, window.isVisible else { return }
++        window.makeKeyAndOrderFront(nil)
++        activateApp()
++    }
++
++    /// Closes the window once the welcome has ended. Ends nothing itself.
++    func close() {
++        guard !isClosingFromWindow else { return }
++        window?.close()
++    }
++
++    /// Coming back to the welcome re-reads the notifications row: a focus started from the popover
++    /// while the welcome is open spends the one-shot request and macOS asks (spec AC-04), so the row
++    /// read at opening would still offer a button that can no longer ask (review 2026-12-20, F3).
++    /// Never asks; only reads.
++    func windowDidBecomeKey(_ notification: Notification) {
++        Task { [model] in await model.loadNotificationState() }
++    }
++
++    /// The close button, or the close command: Skip (spec AC-03).
++    func windowShouldClose(_ sender: NSWindow) -> Bool {
++        isClosingFromWindow = true
++        defer { isClosingFromWindow = false }
++        model.skip()
++        return true
++    }
++}
++
++/// The welcome's window: Return starts and Escape skips, whatever control has the focus — the page
++/// has no text field to claim either key. The SwiftUI buttons also carry `.keyboardShortcut`, for
++/// the default button's look; whichever handler a key press reaches first, the model ends once.
++final class WelcomeWindow: NSWindow {
++    var onReturn: (() -> Void)?
++    var onEscape: (() -> Void)?
++    /// Whether the window is key — `isKeyWindow`, injectable because the test host may or may not
++    /// make a window key, depending on whether its app happens to be active, so a test sets each
++    /// answer rather than relying on the host's.
++    var isKeyForKeys: (NSWindow) -> Bool = { $0.isKeyWindow }
++
++    /// Return or the keypad's Enter, with no modifier — only while this window is key. AppKit can
++    /// offer a key equivalent to windows other than the key one, and the settings window may be
++    /// key with the welcome open (spec AC-12): a Return committing a minutes field there must not
++    /// start the welcome, nor — through the hosted page's `.keyboardShortcut`s, which `super`
++    /// would reach — an Escape skip it (review 2026-12-20, F1). Not key: nothing here handles it.
++    override func performKeyEquivalent(with event: NSEvent) -> Bool {
++        guard isKeyForKeys(self) else { return false }
++        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
++        if event.type == .keyDown, modifiers.isEmpty, Self.returnKeyCodes.contains(event.keyCode) {
++            onReturn?()
++            return true
++        }
++        return super.performKeyEquivalent(with: event)
++    }
++
++    /// Escape reaches here through the responder chain when nothing in the page handles it.
++    override func cancelOperation(_ sender: Any?) {
++        onEscape?()
++    }
++
++    /// Return and the keypad's Enter.
++    static let returnKeyCodes: Set<UInt16> = [0x24, 0x4C]
++}
+diff --git a/App/FocusBar/Session/SessionPersistenceCoordinator.swift b/App/FocusBar/Session/SessionPersistenceCoordinator.swift
+index 519bf79..e932ec0 100644
+--- a/App/FocusBar/Session/SessionPersistenceCoordinator.swift
++++ b/App/FocusBar/Session/SessionPersistenceCoordinator.swift
+@@ -1715,6 +1715,21 @@ final class SessionPersistenceCoordinator {
+         return try await localDataResetter.localDataCounts()
+     }
+ 
++    /// Whether the store holds any record other than the live snapshot — the stored half of the
++    /// first-launch decision (first-run-onboarding ADR-0001, spec AC-06). The one path to that read,
++    /// like every other store access.
++    ///
++    /// Throws, rather than answering `false`, when stored data cannot be reached this launch: the
++    /// in-memory fallback is empty by construction, so reading it would call every such launch a
++    /// first launch and show the welcome each time (spec AC-06, the unreachable-store bullet). The
++    /// port is not even asked then (`FirstLaunchRecordReadTests.notDurableThrows`). Throws too with
++    /// no reset port, for `localDataCounts()`'s reason.
++    func holdsAnyRecord() async throws -> Bool {
++        guard isStoreDurable else { throw StoredDataNotReachable() }
++        guard let localDataResetter else { throw LocalDataResetUnavailable() }
++        return try await localDataResetter.holdsAnyRecord()
++    }
++
+     /// Where the coordinator stands in a reset. `.holding` from `beginLocalDataReset()` until
+     /// `endLocalDataReset` decides; `.replaying` while a failed reset's held writes are written back,
+     /// so a write arriving during the replay queues behind them instead of overtaking an older one
+@@ -2031,6 +2046,10 @@ final class SessionPersistenceCoordinator {
+ /// silent zero or a silent success (app-chrome-settings ADR-0002).
+ struct LocalDataResetUnavailable: Error, Equatable {}
+ 
++/// Thrown by `holdsAnyRecord()` in a launch whose store fell back to memory (CONTEXT, "Stored data not
++/// reachable this launch") — so the first-launch decision can tell "could not tell" from "nothing".
++struct StoredDataNotReachable: Error, Equatable {}
++
+ /// Carries an error out of the write chain's non-throwing `Task` back to the caller that owned it.
+ /// `@MainActor` throughout, so a plain reference type is sufficient.
+ @MainActor
+diff --git a/App/FocusBarTests/AppChromeFlowTests.swift b/App/FocusBarTests/AppChromeFlowTests.swift
+index ed85bc6..ed8e37b 100644
+--- a/App/FocusBarTests/AppChromeFlowTests.swift
++++ b/App/FocusBarTests/AppChromeFlowTests.swift
+@@ -26,7 +26,11 @@ import FocusData
+             set { format = newValue }
+         }
+         var globalShortcutsEnabled = true
+-        func clearFocusBarPreferences() { dock = false; format = .default; globalShortcutsEnabled = true }
++        var welcomeFinished = false
++        var holdsAnyEngineerPreference: Bool { false }
++        func clearFocusBarPreferences() {
++            dock = false; format = .default; globalShortcutsEnabled = true; welcomeFinished = false
++        }
+     }
+ 
+     /// One launch over an on-disk store, with the real local-data port — or, with `gatedRemoval`,
+@@ -75,6 +79,9 @@ import FocusData
+                 appChrome: .forTesting(preferences: preferences.preferences, loginItem: login, presentation: presentation)
+             )
+             await wiring.restored.value
++            // The launch's welcome decision reads the store too (first-run-onboarding T10); awaited
++            // here so it never runs inside a test's timed span.
++            _ = await wiring.welcomeOffered.value
+         }
+ 
+         func recordFocus(title: String, note: String?) async throws {
+@@ -205,6 +212,10 @@ import FocusData
+             appChrome: .forTesting(preferences: preferences, loginItem: login)
+         )
+         await wiring.restored.value
++        // Launch work, not the popover's: on this fresh store the launch shows the welcome, whose
++        // opening snapshot reads open at login once (first-run-onboarding T10). Awaited before the
++        // counts are taken, as the restore is.
++        #expect(await wiring.welcomeOffered.value, "sanity: a fresh store is a first launch")
+         let readsBefore = preferences.reads
+         let queriesBefore = login.stateQueries
+         let countsBefore = await resetter.countCalls
+@@ -328,25 +339,25 @@ import FocusData
+ 
+         #expect(AppComposition.handleActivation(
+             .reopen, presentation: .agent, menuBar: app.menuBar, hasVisibleWindow: false, isLaunchActivation: false,
+-            showSettings: show))
++            showSettings: show, bringWelcomeForward: nil))
+         #expect(window.window?.isVisible == true, "AC-17: a reopen shows the window even without the Dock icon")
+         window.window?.orderOut(nil)
+ 
+         #expect(AppComposition.handleActivation(
+             .becameActive, presentation: .regular, menuBar: app.menuBar, hasVisibleWindow: false, isLaunchActivation: false,
+-            showSettings: show))
++            showSettings: show, bringWelcomeForward: nil))
+         #expect(window.window?.isVisible == true, "AC-06: a switch-in with no window open shows it")
+         window.window?.orderOut(nil)
+ 
+         #expect(!AppComposition.handleActivation(
+             .becameActive, presentation: .regular, menuBar: app.menuBar, hasVisibleWindow: false, isLaunchActivation: true,
+-            showSettings: show), "AC-06b: the activation that comes with FocusBar's own start opens nothing")
++            showSettings: show, bringWelcomeForward: nil), "AC-06b: the activation that comes with FocusBar's own start opens nothing")
+         #expect(window.window?.isVisible == false)
+ 
+         app.menuBar.markOwnActivation()
+         #expect(!AppComposition.handleActivation(
+             .becameActive, presentation: .regular, menuBar: app.menuBar, hasVisibleWindow: false, isLaunchActivation: false,
+-            showSettings: show),
++            showSettings: show, bringWelcomeForward: nil),
+             "FocusBar's own click does not open the window")
+         #expect(window.window?.isVisible == false)
+     }
+diff --git a/App/FocusBarTests/AppChromePreferencesTests.swift b/App/FocusBarTests/AppChromePreferencesTests.swift
+index 9d7dd0a..a8eafd8 100644
+--- a/App/FocusBarTests/AppChromePreferencesTests.swift
++++ b/App/FocusBarTests/AppChromePreferencesTests.swift
+@@ -59,13 +59,14 @@ import Foundation
+         prefs.showsDockIcon = true
+         prefs.menuBarTitleFormat = .iconOnly
+         prefs.globalShortcutsEnabled = false
++        prefs.welcomeFinished = true
+         suite.notePromptBoundaryEstablished = true
+         suite.notePromptBoundarySessionID = UUID()
+         // Stands for what macOS remembers for the app on its own (a window frame, the menu-bar
+         // item's position): not FocusBar's, so a reset leaves it (CONTEXT, "Local data").
+         suite.set("{{0, 0}, {480, 320}}", forKey: "NSWindow Frame FocusBarSettings")
+ 
+-        #expect(Set(FocusBarPreferenceKeys.all).count == 5)
++        #expect(Set(FocusBarPreferenceKeys.all).count == 6)
+         for key in FocusBarPreferenceKeys.all {
+             #expect(suite.object(forKey: key) != nil, "precondition: \(key) was written")
+         }
+diff --git a/App/FocusBarTests/AppChromeSectionTests.swift b/App/FocusBarTests/AppChromeSectionTests.swift
+index 76721f7..158a536 100644
+--- a/App/FocusBarTests/AppChromeSectionTests.swift
++++ b/App/FocusBarTests/AppChromeSectionTests.swift
+@@ -57,7 +57,7 @@ import FocusData
+                     sessionStore: SessionStore(container: container), enrichmentStore: enrichment,
+                     coordinator: coordinator, boundaryStore: throwaway.defaults),
+                 appChrome: model, globalShortcuts: nil))
+-        let prompt = LocalDataResetPrompt(reset: reset, alerts: FakeResetAlerts())
++        let prompt = LocalDataResetPrompt(reset: reset, alerts: FakeResetAlerts(), onResetDone: {})
+         return (AppChromeSectionView(section: AppChromeSection(model: model, resetPrompt: prompt)), login, presentation, throwaway)
+     }
+ 
+@@ -182,7 +182,7 @@ import FocusData
+ 
+     static func prompt(_ rig: LocalDataResetTests.Rig) -> (LocalDataResetPrompt, FakeResetAlerts) {
+         let alerts = FakeResetAlerts()
+-        let prompt = LocalDataResetPrompt(reset: rig.reset, alerts: alerts)
++        let prompt = LocalDataResetPrompt(reset: rig.reset, alerts: alerts, onResetDone: {})
+         alerts.prompt = prompt
+         return (prompt, alerts)
+     }
+@@ -334,7 +334,7 @@ import FocusData
+ 
+         let shown = AppComposition.handleActivation(
+             .becameActive, presentation: .regular, menuBar: menuBar, hasVisibleWindow: false,
+-            isLaunchActivation: false, showSettings: {})
++            isLaunchActivation: false, showSettings: {}, bringWelcomeForward: nil)
+         #expect(!shown, "the activation a notification click caused does not open the settings window")
+     }
+ }
+diff --git a/App/FocusBarTests/CompositionPersistenceTests.swift b/App/FocusBarTests/CompositionPersistenceTests.swift
+index 9c6f385..04a667e 100644
+--- a/App/FocusBarTests/CompositionPersistenceTests.swift
++++ b/App/FocusBarTests/CompositionPersistenceTests.swift
+@@ -387,7 +387,7 @@ struct CompositionPersistenceTests {
+             controller: controller, menuBar: menuBar, coordinator: preBuilt,
+             launchRestore: launchRestore, enrichmentStore: NoOpSessionEnrichmentStoring(),
+             todayModel: AppComposition.makeTodayModelForTesting(coordinator: preBuilt),
+-            appChrome: .forTesting(), globalShortcuts: .forTesting(),
++            appChrome: .forTesting(), globalShortcuts: .forTesting(), welcome: .forTesting(),
+             notificationCenter: notificationCenter
+         )
+ 
+@@ -429,7 +429,7 @@ struct CompositionPersistenceTests {
+             controller: controller, menuBar: menuBar, coordinator: preBuiltCoordinator,
+             launchRestore: launchRestore, enrichmentStore: NoOpSessionEnrichmentStoring(),
+             todayModel: AppComposition.makeTodayModelForTesting(coordinator: preBuiltCoordinator),
+-            appChrome: .forTesting(), globalShortcuts: .forTesting(),
++            appChrome: .forTesting(), globalShortcuts: .forTesting(), welcome: .forTesting(),
+             notificationCenter: notificationCenter
+         )
+ 
+@@ -1299,7 +1299,7 @@ struct CompositionSettingsWiringTests {
+             controller: controller, menuBar: menuBar, coordinator: launch.coordinator,
+             launchRestore: launchRestore, enrichmentStore: launch.stores.enrichment,
+             todayModel: AppComposition.makeTodayModelForTesting(coordinator: launch.coordinator),
+-            appChrome: .forTesting(), globalShortcuts: .forTesting()
++            appChrome: .forTesting(), globalShortcuts: .forTesting(), welcome: .forTesting()
+         )
+         defer { tail.settingsWindowController.window?.close() }
+ 
+@@ -1555,7 +1555,7 @@ struct LaunchRestoreBoundaryOrderingTests {
+             controller: controller, menuBar: menuBar, coordinator: coordinator,
+             launchRestore: launchRestore, enrichmentStore: enrichmentStore,
+             todayModel: AppComposition.makeTodayModelForTesting(coordinator: coordinator),
+-            appChrome: .forTesting(), globalShortcuts: .forTesting()
++            appChrome: .forTesting(), globalShortcuts: .forTesting(), welcome: .forTesting()
+         )
+         defer { tail.settingsWindowController.window?.close() }
+         await launchRestore.task.value
+diff --git a/App/FocusBarTests/FirstLaunchDecisionTests.swift b/App/FocusBarTests/FirstLaunchDecisionTests.swift
+new file mode 100644
+index 0000000..10bb703
+--- /dev/null
++++ b/App/FocusBarTests/FirstLaunchDecisionTests.swift
+@@ -0,0 +1,121 @@
++import Testing
++import Foundation
++@testable import FocusBar
++
++/// first-run-onboarding T2 (ADR-0001, ADR-0002; spec AC-06, AC-13): the pure first-launch rule over
++/// its facts, the welcome record, and the preference presence check that tells an Engineer's saved
++/// choice — even one saved at its default — from FocusBar's own bookkeeping.
++@MainActor
++@Suite("First launch — the rule, the record and the presence check (first-run-onboarding T2)")
++struct FirstLaunchDecisionTests {
++
++    // MARK: The rule
++
++    @Test("of every combination of the facts, exactly one is a first launch")
++    func exactlyOneCombinationShowsTheWelcome() {
++        var showing: [FirstLaunchFacts] = []
++        var combinations = 0
++        for storedData in [StoredDataFact.notRead, .unreachable, .holdsNoRecord, .holdsARecord] {
++            for idle in [true, false] {
++                for preference in [true, false] {
++                    for finished in [true, false] {
++                        combinations += 1
++                        let facts = FirstLaunchFacts(
++                            storedData: storedData, restoredTimerIsIdle: idle,
++                            holdsAnyEngineerPreference: preference, welcomeFinished: finished)
++                        if FirstLaunchDecision.showsWelcome(facts) { showing.append(facts) }
++                    }
++                }
++            }
++        }
++        #expect(combinations == 32)
++        #expect(showing == [FirstLaunchFacts(
++            storedData: .holdsNoRecord, restoredTimerIsIdle: true,
++            holdsAnyEngineerPreference: false, welcomeFinished: false)])
++    }
++
++    @Test("each fact alone keeps the welcome shut", arguments: [
++        ("stored data not read", FirstLaunchFacts(storedData: .notRead, restoredTimerIsIdle: true, holdsAnyEngineerPreference: false, welcomeFinished: false)),
++        ("stored data not reachable this launch", FirstLaunchFacts(storedData: .unreachable, restoredTimerIsIdle: true, holdsAnyEngineerPreference: false, welcomeFinished: false)),
++        ("a record of any kind", FirstLaunchFacts(storedData: .holdsARecord, restoredTimerIsIdle: true, holdsAnyEngineerPreference: false, welcomeFinished: false)),
++        ("a session restored", FirstLaunchFacts(storedData: .holdsNoRecord, restoredTimerIsIdle: false, holdsAnyEngineerPreference: false, welcomeFinished: false)),
++        ("an Engineer preference", FirstLaunchFacts(storedData: .holdsNoRecord, restoredTimerIsIdle: true, holdsAnyEngineerPreference: true, welcomeFinished: false)),
++        ("the welcome already finished", FirstLaunchFacts(storedData: .holdsNoRecord, restoredTimerIsIdle: true, holdsAnyEngineerPreference: false, welcomeFinished: true)),
++    ])
++    func eachFactKeepsItShut(_ named: (String, FirstLaunchFacts)) {
++        #expect(!FirstLaunchDecision.showsWelcome(named.1), "\(named.0) showed the welcome")
++    }
++
++    // MARK: The welcome record
++
++    @Test("the welcome record reads false until written, is listed for the reset and cleared by it")
++    func welcomeRecord() {
++        let throwaway = ThrowawayAppChromePreferences()
++        defer { throwaway.discard() }
++        let prefs = throwaway.preferences
++        #expect(prefs.welcomeFinished == false)
++        prefs.welcomeFinished = true
++        #expect(throwaway.defaults.object(forKey: FocusBarPreferenceKeys.welcomeFinished) as? Bool == true)
++        #expect(FocusBarPreferenceKeys.all.contains(FocusBarPreferenceKeys.welcomeFinished),
++                "listed, so a reset brings the welcome back (spec AC-10)")
++        prefs.clearFocusBarPreferences()
++        #expect(prefs.welcomeFinished == false)
++    }
++
++    // MARK: The presence check
++
++    @Test("an empty preferences domain holds no Engineer preference")
++    func emptyHoldsNone() {
++        let throwaway = ThrowawayAppChromePreferences()
++        defer { throwaway.discard() }
++        #expect(throwaway.preferences.holdsAnyEngineerPreference == false)
++    }
++
++    @Test("each Engineer preference counts, even saved at its default value", arguments: [
++        "Dock icon", "menu-bar title format", "global shortcuts",
++    ])
++    func eachPreferenceAtItsDefaultCounts(_ which: String) {
++        let throwaway = ThrowawayAppChromePreferences()
++        defer { throwaway.discard() }
++        let prefs = throwaway.preferences
++        switch which {
++        case "Dock icon": prefs.showsDockIcon = false
++        case "menu-bar title format": prefs.menuBarTitleFormat = .default
++        default: prefs.globalShortcutsEnabled = true
++        }
++        #expect(prefs.holdsAnyEngineerPreference, "\(which) saved at its default was not counted")
++    }
++
++    @Test("the note-prompt bookkeeping and the welcome record are not Engineer preferences")
++    func bookkeepingIsNotCounted() {
++        let throwaway = ThrowawayAppChromePreferences()
++        defer { throwaway.discard() }
++        throwaway.defaults.notePromptBoundaryEstablished = true
++        throwaway.defaults.notePromptBoundarySessionID = UUID()
++        throwaway.preferences.welcomeFinished = true
++        #expect(throwaway.preferences.holdsAnyEngineerPreference == false)
++    }
++
++    @Test("every key FocusBar defines is either an Engineer preference or named bookkeeping")
++    func everyKeyIsClassified() {
++        let bookkeeping: Set<String> = [
++            FocusBarPreferenceKeys.notePromptBoundaryEstablished,
++            FocusBarPreferenceKeys.notePromptBoundarySessionID,
++            FocusBarPreferenceKeys.welcomeFinished,
++        ]
++        #expect(Set(FocusBarPreferenceKeys.engineerPreferenceKeys).union(bookkeeping) == Set(FocusBarPreferenceKeys.all))
++        #expect(Set(FocusBarPreferenceKeys.engineerPreferenceKeys).isDisjoint(with: bookkeeping))
++    }
++
++    @Test("the in-memory test double reports presence the way the real adapter does")
++    func inMemoryDoubleMatches() {
++        let prefs = InMemoryAppChromePreferences()
++        #expect(!prefs.holdsAnyEngineerPreference)
++        prefs.welcomeFinished = true
++        #expect(!prefs.holdsAnyEngineerPreference)
++        prefs.showsDockIcon = false
++        #expect(prefs.holdsAnyEngineerPreference)
++        prefs.clearFocusBarPreferences()
++        #expect(!prefs.holdsAnyEngineerPreference && !prefs.welcomeFinished)
++    }
++}
+diff --git a/App/FocusBarTests/FirstLaunchRecordReadTests.swift b/App/FocusBarTests/FirstLaunchRecordReadTests.swift
+new file mode 100644
+index 0000000..97fe753
+--- /dev/null
++++ b/App/FocusBarTests/FirstLaunchRecordReadTests.swift
+@@ -0,0 +1,59 @@
++import Testing
++import Foundation
++import SwiftData
++import FocusCore
++import FocusData
++@testable import FocusBar
++
++/// first-run-onboarding T1 (ADR-0001; spec AC-06, AC-13): the coordinator is the only path to the
++/// store's "holds any record" read, and a launch whose store is not durable must not be read as
++/// empty — "nothing stored" and "could not tell" must not look alike, or every such launch would
++/// show the welcome (AC-06, the unreachable-store bullet).
++@MainActor
++@Suite("Coordinator — whether any record is held (first-run-onboarding T1)", .serialized)
++struct FirstLaunchRecordReadTests {
++
++    @MainActor
++    struct Rig {
++        let container: ModelContainer
++        let resetter: ScriptedLocalDataResetter
++        let coordinator: SessionPersistenceCoordinator
++
++        init(withResetPort: Bool = true) throws {
++            container = try makeWorklogTestContainer()
++            resetter = ScriptedLocalDataResetter(container: container)
++            coordinator = SessionPersistenceCoordinator(
++                store: SessionStore(container: container), settingsStore: SettingsStore(container: container),
++                enrichmentStore: SessionEnrichmentStore(container: container),
++                worklogStore: WorklogStore(container: container),
++                localDataResetter: withResetPort ? resetter : nil, clock: TestClock()
++            )
++        }
++    }
++
++    @Test("a fresh store holds no record; a saved rhythm, even the default one, is a record")
++    func readsThroughThePort() async throws {
++        let rig = try Rig()
++        #expect(try await rig.coordinator.holdsAnyRecord() == false)
++
++        // The default rhythm, saved back: spec AC-06 counts a value saved at its default too.
++        _ = await rig.coordinator.commitSettings(.mvpDefaults(focusDuration: RhythmPreset.deepWork.focusDuration))
++        #expect(try await rig.coordinator.holdsAnyRecord())
++        #expect(await rig.resetter.recordReadCalls == 2)
++    }
++
++    @Test("a store that is not durable this launch throws instead of answering, without asking the port")
++    func notDurableThrows() async throws {
++        let rig = try Rig()
++        rig.coordinator.markStoreNotDurable()
++        await #expect(throws: (any Error).self) { try await rig.coordinator.holdsAnyRecord() }
++        #expect(await rig.resetter.recordReadCalls == 0,
++                "the in-memory fallback is empty by construction; reading it would answer 'first launch'")
++    }
++
++    @Test("with no reset port the read throws rather than answering no")
++    func noPortThrows() async throws {
++        let rig = try Rig(withResetPort: false)
++        await #expect(throws: (any Error).self) { try await rig.coordinator.holdsAnyRecord() }
++    }
++}
+diff --git a/App/FocusBarTests/LocalDataResetPromptCallbackTests.swift b/App/FocusBarTests/LocalDataResetPromptCallbackTests.swift
+new file mode 100644
+index 0000000..22e09ff
+--- /dev/null
++++ b/App/FocusBarTests/LocalDataResetPromptCallbackTests.swift
+@@ -0,0 +1,126 @@
++import Testing
++import FocusCore
++import FocusData
++@testable import FocusBar
++
++/// first-run-onboarding T9 — the reset prompt's "done" callback (spec AC-10, SAD §6 "A reset brings
++/// the welcome back"). The welcome comes back only once a reset that actually ran has had its
++/// outcome message dismissed, so it never opens under that message, and never after a reset that
++/// did not run.
++@MainActor
++@Suite(.serialized) struct LocalDataResetPromptCallbackTests {
++
++    /// Writes every alert and every callback into one timeline, so the callback's place relative to
++    /// the outcome message is read, not inferred.
++    @MainActor
++    final class TimelineAlerts: ResetAlertPresenting {
++        var confirms = true
++        /// Runs while the confirmation is up, before it is answered.
++        var whileConfirming: (() -> Void)?
++        private(set) var timeline: [String] = []
++
++        func confirmReset(counts: LocalDataCounts) async -> Bool {
++            timeline.append("confirm")
++            whileConfirming?()
++            return confirms
++        }
++
++        func inform(title: String, message: String) async {
++            timeline.append("inform: \(title)")
++            // Still up while the message shows: the callback must not have run yet.
++            timeline.append("dismissed: \(title)")
++        }
++
++        func record(_ event: String) { timeline.append(event) }
++    }
++
++    static func prompt(_ rig: LocalDataResetTests.Rig) -> (LocalDataResetPrompt, TimelineAlerts) {
++        let alerts = TimelineAlerts()
++        let prompt = LocalDataResetPrompt(reset: rig.reset, alerts: alerts, onResetDone: { alerts.record("done callback") })
++        return (prompt, alerts)
++    }
++
++    @Test("a reset that is done calls back once, after its message is dismissed (AC-10)")
++    func doneCallsBackAfterTheMessage() async throws {
++        let rig = try await LocalDataResetTests.Rig()
++        try await rig.recordOneFocus()
++        let (prompt, alerts) = Self.prompt(rig)
++        await prompt.run()
++        #expect(alerts.timeline == [
++            "confirm",
++            "inform: \(LocalDataResetPrompt.resetTitle)",
++            "dismissed: \(LocalDataResetPrompt.resetTitle)",
++            "done callback",
++        ])
++        #expect(try await rig.counts() == LocalDataResetTests.empty)
++    }
++
++    @Test("a reset done with open at login still on calls back once, after its message (AC-10)")
++    func doneWithLoginStillOnCallsBack() async throws {
++        let rig = try await LocalDataResetTests.Rig(login: .on)
++        rig.loginItem.refusesUnregister = true
++        let (prompt, alerts) = Self.prompt(rig)
++        await prompt.run()
++        #expect(alerts.timeline == [
++            "confirm",
++            "inform: \(LocalDataResetPrompt.resetTitle)",
++            "dismissed: \(LocalDataResetPrompt.resetTitle)",
++            "done callback",
++        ])
++    }
++
++    @Test("a cancelled confirmation never calls back (AC-10)")
++    func cancelNeverCallsBack() async throws {
++        let rig = try await LocalDataResetTests.Rig()
++        try await rig.recordOneFocus()
++        let (prompt, alerts) = Self.prompt(rig)
++        alerts.confirms = false
++        await prompt.run()
++        #expect(alerts.timeline == ["confirm"])
++    }
++
++    @Test("a failed reset never calls back (AC-10)")
++    func failureNeverCallsBack() async throws {
++        let rig = try await LocalDataResetTests.Rig()
++        await rig.resetter.setFailsRemoval(true)
++        let (prompt, alerts) = Self.prompt(rig)
++        await prompt.run()
++        #expect(alerts.timeline == [
++            "confirm",
++            "inform: \(LocalDataResetPrompt.notResetTitle)",
++            "dismissed: \(LocalDataResetPrompt.notResetTitle)",
++        ])
++    }
++
++    @Test("a reset refused before or at confirmation never calls back (AC-10)")
++    func refusalNeverCallsBack() async throws {
++        let before = try await LocalDataResetTests.Rig()
++        let (beforePrompt, beforeAlerts) = Self.prompt(before)
++        before.controller.start(focusDuration: .seconds(60), title: nil)
++        await beforePrompt.run()
++        #expect(beforeAlerts.timeline == [
++            "inform: \(LocalDataResetPrompt.notResetTitle)",
++            "dismissed: \(LocalDataResetPrompt.notResetTitle)",
++        ], "refused before the confirmation")
++
++        let at = try await LocalDataResetTests.Rig()
++        try await at.recordOneFocus()
++        let (atPrompt, atAlerts) = Self.prompt(at)
++        atAlerts.whileConfirming = { at.controller.startNext() }
++        await atPrompt.run()
++        #expect(atAlerts.timeline == [
++            "confirm",
++            "inform: \(LocalDataResetPrompt.notResetTitle)",
++            "dismissed: \(LocalDataResetPrompt.notResetTitle)",
++        ], "refused at the confirmation")
++    }
++
++    @Test("two resets call back once each")
++    func eachDoneResetCallsBackOnce() async throws {
++        let rig = try await LocalDataResetTests.Rig()
++        let (prompt, alerts) = Self.prompt(rig)
++        await prompt.run()
++        await prompt.run()
++        #expect(alerts.timeline.filter { $0 == "done callback" }.count == 2)
++    }
++}
+diff --git a/App/FocusBarTests/LocalDataResetTests.swift b/App/FocusBarTests/LocalDataResetTests.swift
+index 7253ebb..486d221 100644
+--- a/App/FocusBarTests/LocalDataResetTests.swift
++++ b/App/FocusBarTests/LocalDataResetTests.swift
+@@ -94,6 +94,9 @@ import FocusData
+             // The same preference `GlobalShortcutsSettingsModel.setOn(_:)` writes (its own tests
+             // pin that); the reset rig wires no shortcut controller.
+             throwaway.preferences.globalShortcutsEnabled = false
++            // The welcome record (first-run-onboarding ADR-0002), as the welcome writes it on any
++            // ending — so the reset is seen to clear it with the rest.
++            throwaway.preferences.welcomeFinished = true
+             settingsController.setFocusDuration(.seconds(37 * 60))
+             await settingsController.commitOnClose()
+             _ = await coordinator.saveSoundMuted(true)
+diff --git a/App/FocusBarTests/MenuBarAppChromeTests.swift b/App/FocusBarTests/MenuBarAppChromeTests.swift
+index a30236d..1213986 100644
+--- a/App/FocusBarTests/MenuBarAppChromeTests.swift
++++ b/App/FocusBarTests/MenuBarAppChromeTests.swift
+@@ -128,10 +128,10 @@ func clickableMenuBar() -> MenuBarController {
+         let menu = MenuBarController(controller: SessionController(clock: TestClock()), statusBar: NSStatusBar())
+         var shown = 0
+         let beforeLaunch = AppComposition.handleActivation(.reopen, presentation: .agent, menuBar: menu,
+-                                                           hasVisibleWindow: false, isLaunchActivation: false, showSettings: nil)
++                                                           hasVisibleWindow: false, isLaunchActivation: false, showSettings: nil, bringWelcomeForward: nil)
+         #expect(!beforeLaunch)
+         let afterLaunch = AppComposition.handleActivation(.reopen, presentation: .agent, menuBar: menu,
+-                                                          hasVisibleWindow: true, isLaunchActivation: false, showSettings: { shown += 1 })
++                                                          hasVisibleWindow: true, isLaunchActivation: false, showSettings: { shown += 1 }, bringWelcomeForward: nil)
+         #expect(afterLaunch)
+         #expect(shown == 1)
+     }
+@@ -142,11 +142,11 @@ func clickableMenuBar() -> MenuBarController {
+         var shown = 0
+         menu.handleClick(isSecondary: false)
+         let byClick = AppComposition.handleActivation(.becameActive, presentation: .regular, menuBar: menu,
+-                                                      hasVisibleWindow: false, isLaunchActivation: false, showSettings: { shown += 1 })
++                                                      hasVisibleWindow: false, isLaunchActivation: false, showSettings: { shown += 1 }, bringWelcomeForward: nil)
+         #expect(!byClick)
+         #expect(shown == 0)
+         let switchIn = AppComposition.handleActivation(.becameActive, presentation: .regular, menuBar: menu,
+-                                                       hasVisibleWindow: false, isLaunchActivation: false, showSettings: { shown += 1 })
++                                                       hasVisibleWindow: false, isLaunchActivation: false, showSettings: { shown += 1 }, bringWelcomeForward: nil)
+         #expect(switchIn)
+         #expect(shown == 1)
+     }
+@@ -156,7 +156,7 @@ func clickableMenuBar() -> MenuBarController {
+         let menu = clickableMenuBar()
+         menu.handleClick(isSecondary: false)
+         _ = AppComposition.handleActivation(.reopen, presentation: .regular, menuBar: menu,
+-                                            hasVisibleWindow: false, isLaunchActivation: false, showSettings: {})
++                                            hasVisibleWindow: false, isLaunchActivation: false, showSettings: {}, bringWelcomeForward: nil)
+         #expect(menu.hasOwnClickMark)
+     }
+ 
+diff --git a/App/FocusBarTests/NotificationManagerWelcomeTests.swift b/App/FocusBarTests/NotificationManagerWelcomeTests.swift
+new file mode 100644
+index 0000000..9a26a81
+--- /dev/null
++++ b/App/FocusBarTests/NotificationManagerWelcomeTests.swift
+@@ -0,0 +1,65 @@
++import Testing
++import Foundation
++import UserNotifications
++@testable import FocusBar
++
++/// first-run-onboarding T3 (ADR-0005; spec AC-04): the welcome's notifications row reads macOS's
++/// answer and asks through the same one-shot a focus start spends, so FocusBar never asks twice in a
++/// launch by itself (session-flow AC-10) and the welcome asks nothing unless its button is chosen.
++@MainActor
++@Suite("NotificationManager — the welcome's permission row (first-run-onboarding T3)")
++struct NotificationManagerWelcomeTests {
++
++    @Test("macOS's authorization status maps to what the row shows", arguments: [
++        (UNAuthorizationStatus.notDetermined, NotificationPermissionState.notAsked),
++        (.authorized, .allowed),
++        (.provisional, .allowed),
++        (.denied, .denied),
++    ])
++    func stateMapsTheStatus(_ pair: (UNAuthorizationStatus, NotificationPermissionState)) async {
++        let center = FakeUserNotificationCentering()
++        center.stubbedAuthorizationStatus = pair.0
++        let manager = NotificationManager(center: center)
++        #expect(await manager.permissionState() == pair.1)
++        #expect(center.requestAuthorizationCallCount == 0, "reading the state never asks")
++    }
++
++    @Test("the welcome's request asks once, answers with what macOS then reports, and spends the one-shot")
++    func welcomeRequestSpendsTheOneShot() async {
++        let center = FakeUserNotificationCentering()
++        center.stubbedAuthorizationStatus = .authorized
++        let manager = NotificationManager(center: center)
++
++        #expect(await manager.requestPermissionFromWelcome() == .allowed)
++        #expect(center.requestAuthorizationCallCount == 1)
++        #expect(center.lastRequestedOptions == [.alert], "the same options a focus start requests")
++        #expect(center.currentAuthorizationStatusCallCount == 1, "the answer is read fresh after the request")
++
++        // What a focus started from the popover calls next: the one-shot is spent, so no second ask.
++        await manager.requestPermissionIfNeeded()
++        // Nor does choosing the button again.
++        #expect(await manager.requestPermissionFromWelcome() == .allowed)
++        #expect(center.requestAuthorizationCallCount == 1)
++    }
++
++    @Test("after a focus start has asked this launch, the welcome's request asks nothing")
++    func focusStartFirstThenWelcome() async {
++        let center = FakeUserNotificationCentering()
++        center.stubbedAuthorizationStatus = .denied
++        let manager = NotificationManager(center: center)
++        await manager.requestPermissionIfNeeded()
++        #expect(await manager.requestPermissionFromWelcome() == .denied)
++        #expect(center.requestAuthorizationCallCount == 1)
++    }
++
++    @Test("a request that throws still spends the one-shot and answers with the state macOS reports")
++    func throwingRequest() async {
++        let center = FakeUserNotificationCentering()
++        center.stubbedAuthorizationStatus = .notDetermined
++        center.stubbedRequestAuthorizationError = CocoaError(.featureUnsupported)
++        let manager = NotificationManager(center: center)
++        #expect(await manager.requestPermissionFromWelcome() == .notAsked)
++        await manager.requestPermissionIfNeeded()
++        #expect(center.requestAuthorizationCallCount == 1)
++    }
++}
+diff --git a/App/FocusBarTests/Support/AppChromeTestDoubles.swift b/App/FocusBarTests/Support/AppChromeTestDoubles.swift
+index 30e6306..5e588b5 100644
+--- a/App/FocusBarTests/Support/AppChromeTestDoubles.swift
++++ b/App/FocusBarTests/Support/AppChromeTestDoubles.swift
+@@ -30,16 +30,33 @@ final class ThrowawayAppChromePreferences {
+ /// Preferences that live only in memory — for a composition test that wires the App section but
+ /// never reads its preferences back, so it leaves no preferences domain behind.
+ final class InMemoryAppChromePreferences: AppChromePreferenceStoring {
+-    var showsDockIcon = false
+-    var menuBarTitleFormat: MenuBarTitleFormat = .default
+-    var globalShortcutsEnabled = true
++    var showsDockIcon = false { didSet { record(FocusBarPreferenceKeys.showsDockIcon) } }
++    var menuBarTitleFormat: MenuBarTitleFormat = .default { didSet { record(FocusBarPreferenceKeys.menuBarTitleFormat) } }
++    var globalShortcutsEnabled = true { didSet { record(FocusBarPreferenceKeys.globalShortcutsEnabled) } }
++    var welcomeFinished = false { didSet { record(FocusBarPreferenceKeys.welcomeFinished) } }
+     private(set) var clearCalls = 0
++    /// Every key written, in order — first-run-onboarding's "0 writes of an unchanged choice"
++    /// (spec §6) counts these. A clear empties the presence set but not this log.
++    private(set) var writes: [String] = []
++    /// The keys present, as `UserDefaults` would hold them: written and not since cleared.
++    private var present: Set<String> = []
++
++    var holdsAnyEngineerPreference: Bool {
++        !present.isDisjoint(with: FocusBarPreferenceKeys.engineerPreferenceKeys)
++    }
+ 
+     func clearFocusBarPreferences() {
+         clearCalls += 1
+         showsDockIcon = false
+         menuBarTitleFormat = .default
+         globalShortcutsEnabled = true
++        welcomeFinished = false
++        present = []
++    }
++
++    private func record(_ key: String) {
++        writes.append(key)
++        present.insert(key)
+     }
+ }
+ 
+diff --git a/App/FocusBarTests/Support/CompositionTestWiring.swift b/App/FocusBarTests/Support/CompositionTestWiring.swift
+index 54484b2..41c526d 100644
+--- a/App/FocusBarTests/Support/CompositionTestWiring.swift
++++ b/App/FocusBarTests/Support/CompositionTestWiring.swift
+@@ -70,7 +70,8 @@ extension AppComposition {
+         notePromptBoundaryStore: any NotePromptBoundaryStoring,
+         todayModel: TodayModel? = nil,
+         appChrome: AppChromeDependencies? = nil,
+-        globalShortcuts: GlobalShortcutDependencies? = nil
++        globalShortcuts: GlobalShortcutDependencies? = nil,
++        welcome: WelcomeDependencies? = nil
+     ) async -> PersistenceWiring {
+         let coordinator = existingCoordinator ?? makePersistence(
+             controller: controller, store: store, settingsStore: settingsStore,
+@@ -100,6 +101,7 @@ extension AppComposition {
+             todayModel: todayModel ?? makeTodayModelForTesting(coordinator: coordinator),
+             appChrome: appChrome ?? .forTesting(),
+             globalShortcuts: globalShortcuts ?? .forTesting(),
++            welcome: welcome ?? .forTesting(),
+             notificationCenter: notificationCenter,
+             notificationAuthorizationCenter: notificationAuthorizationCenter,
+             settingsCommitTimeout: settingsCommitTimeout
+diff --git a/App/FocusBarTests/Support/LocalDataResetTestDoubles.swift b/App/FocusBarTests/Support/LocalDataResetTestDoubles.swift
+index 2d19428..77b2c25 100644
+--- a/App/FocusBarTests/Support/LocalDataResetTestDoubles.swift
++++ b/App/FocusBarTests/Support/LocalDataResetTestDoubles.swift
+@@ -18,6 +18,7 @@ actor ScriptedLocalDataResetter: LocalDataResetting {
+     private let real: LocalDataStore
+     private(set) var removalCalls = 0
+     private(set) var countCalls = 0
++    private(set) var recordReadCalls = 0
+     private var failsRemoval = false
+     private var removalGateArmed = false
+     private var heldRemoval: CheckedContinuation<Void, Never>?
+@@ -45,6 +46,11 @@ actor ScriptedLocalDataResetter: LocalDataResetting {
+         return try await real.localDataCounts()
+     }
+ 
++    func holdsAnyRecord() async throws -> Bool {
++        recordReadCalls += 1
++        return try await real.holdsAnyRecord()
++    }
++
+     func removeAllLocalData() async throws {
+         removalCalls += 1
+         if removalGateArmed {
+@@ -56,11 +62,12 @@ actor ScriptedLocalDataResetter: LocalDataResetting {
+     }
+ }
+ 
+-/// The reset port for a composition test that never resets: both calls fail, so a test that
++/// The reset port for a composition test that never resets: every call fails, so a test that
+ /// reaches one by accident fails loudly instead of removing a store it did not mean to.
+ struct UnavailableLocalDataResetter: LocalDataResetting {
+     func localDataCounts() async throws -> LocalDataCounts { throw LocalDataRemovalFailure() }
+     func removeAllLocalData() async throws { throw LocalDataRemovalFailure() }
++    func holdsAnyRecord() async throws -> Bool { throw LocalDataRemovalFailure() }
+ }
+ 
+ /// A real `SessionEnrichmentStore` whose `attachNote` can be held in flight until the test releases
+diff --git a/App/FocusBarTests/Support/WelcomeTestRig.swift b/App/FocusBarTests/Support/WelcomeTestRig.swift
+new file mode 100644
+index 0000000..7617487
+--- /dev/null
++++ b/App/FocusBarTests/Support/WelcomeTestRig.swift
+@@ -0,0 +1,180 @@
++import Foundation
++import FocusCore
++import FocusData
++@testable import FocusBar
++
++// Test support for first-run-onboarding T4/T5: the welcome model over the REAL settings owners —
++// `SettingsController` and `SettingsFormModel` committing through the real coordinator,
++// `AppChromeSettingsModel`, `GlobalShortcutsSettingsModel` over a real `GlobalShortcutController` —
++// with every macOS service a double, so "the same setting the settings window shows" (ADR-0003) is
++// what the tests exercise, and every write can be counted (spec §6, "Start applied", "Skip applies
++// nothing").
++
++@MainActor
++final class WelcomeRig {
++    let clock = TestClock()
++    let settingsStore: any SettingsStoring
++    let session: SessionController
++    let coordinator: SessionPersistenceCoordinator
++    let preferences = InMemoryAppChromePreferences()
++    let login: FakeLoginItem
++    let presentation = RecordingPresentation()
++    let appChrome: AppChromeSettingsModel
++    let shortcutsRig: GlobalShortcutControllerTests.Rig
++    let shortcuts: GlobalShortcutsSettingsModel
++    let settingsController: SettingsController
++    let form: SettingsFormModel
++    /// The notifications port the welcome asks — `FakeWelcomeNotifications` unless a test passes a
++    /// real `NotificationManager` over a fake centre.
++    let notifications: any WelcomeNotificationAsking
++    /// The endings the model reported, in order.
++    private(set) var endings: [WelcomeEnding] = []
++
++    /// `storedRhythm`: what the settings store holds at launch (`nil` — a fresh install, Deep Work).
++    /// `settingsStore`: a spy by default, so writes can be counted and failed; a test that needs a
++    /// real file passes a `SettingsStore` over an on-disk container.
++    init(login state: LoginItemState = .off, storedRhythm: AppSettings? = nil,
++         settingsStore: (any SettingsStoring)? = nil,
++         notifications: (any WelcomeNotificationAsking)? = nil) async {
++        self.notifications = notifications ?? FakeWelcomeNotifications()
++        let spy = SpySettingsStoring()
++        if let storedRhythm { await spy.setStubbedSettings(storedRhythm) }
++        self.settingsStore = settingsStore ?? spy
++        session = SessionController(clock: clock, tickInterval: .seconds(3600))
++        coordinator = SessionPersistenceCoordinator(store: SpySessionStoring(), settingsStore: self.settingsStore)
++        coordinator.attach(to: session)
++        await coordinator.restore()
++        let loaded = await coordinator.loadSettingsAtLaunch()
++        session.applyCommittedSettings(loaded, isLaunchSeed: true)
++        settingsController = SettingsController(loaded: loaded)
++        settingsController.onCommit = AppComposition.settingsCommit(coordinator: coordinator, controller: session)
++        form = SettingsFormModel(controller: settingsController)
++
++        login = FakeLoginItem(reporting: state)
++        appChrome = AppChromeSettingsModel(preferences: preferences, loginItem: login, presentation: presentation)
++        shortcutsRig = await GlobalShortcutControllerTests.Rig()
++        shortcuts = GlobalShortcutsSettingsModel(
++            preferences: preferences, shortcuts: shortcutsRig.sut,
++            labels: ShortcutLabels(provider: FixedKeyLabelProvider()))
++        // What the launch does once the restore has finished (global-hotkeys AC-09).
++        shortcuts.apply()
++    }
++
++    var owners: WelcomeOwners {
++        WelcomeOwners(
++            session: session, settingsForm: form,
++            commitRhythm: AppComposition.settingsCommit(coordinator: coordinator, controller: session),
++            appChrome: appChrome, shortcuts: shortcuts, notifications: notifications)
++    }
++
++    /// A welcome opened now, its endings recorded in `endings`.
++    func openWelcome() -> WelcomeModel {
++        let model = WelcomeModel(owners: owners)
++        model.onEnd = { [weak self] in self?.endings.append($0) }
++        return model
++    }
++
++    /// The settings the spy saved, in order (empty when a real store was passed).
++    func savedSettings() async -> [AppSettings] {
++        guard let spy = settingsStore as? SpySettingsStoring else { return [] }
++        return await spy.savedSettings
++    }
++
++    /// Every write the welcome could make, as one value: settings saved, preference keys written,
++    /// login items registered or unregistered, presentations applied, shortcut claims.
++    struct Writes: Equatable {
++        var settings: Int
++        var preferences: [String]
++        var loginChanges: Int
++        var presentations: Int
++        var shortcutClaims: Int
++    }
++
++    func writes() async -> Writes {
++        Writes(settings: await savedSettings().count, preferences: preferences.writes,
++               loginChanges: login.registerCalls + login.unregisterCalls,
++               presentations: presentation.applied.count, shortcutClaims: shortcutsRig.registrar.claimCount)
++    }
++}
++
++/// The welcome's notifications port with a scripted answer, counting requests.
++@MainActor
++final class FakeWelcomeNotifications: WelcomeNotificationAsking {
++    var state: NotificationPermissionState = .notAsked
++    /// What macOS answers the request with.
++    var answer: NotificationPermissionState = .allowed
++    private(set) var requests = 0
++    private(set) var stateReads = 0
++
++    func permissionState() async -> NotificationPermissionState {
++        stateReads += 1
++        return state
++    }
++
++    func requestPermissionFromWelcome() async -> NotificationPermissionState {
++        requests += 1
++        state = answer
++        return state
++    }
++}
++
++extension SpySettingsStoring {
++    func setStubbedSettings(_ settings: AppSettings?) { stubbedSettings = settings }
++}
++
++extension RhythmPreset {
++    /// The preset's four numbers over `base`'s behaviour toggles — what Start must commit.
++    func applied(to base: AppSettings) -> AppSettings {
++        AppSettings(
++            focusDuration: focusDuration, shortBreakDuration: shortBreakDuration,
++            longBreakDuration: longBreakDuration, focusesBeforeLongBreak: focusesBeforeLongBreak,
++            overtimeEnabled: base.overtimeEnabled, autoStartEnabled: base.autoStartEnabled)
++    }
++}
++
++/// A welcome window that records what it was asked to do, so no test orders a window front or
++/// activates the test host.
++@MainActor
++final class RecordingWelcomeWindow: WelcomeWindowing {
++    let model: WelcomeModel
++    private(set) var shows = 0
++    private(set) var bringsToFront = 0
++    private(set) var closes = 0
++    private(set) var isOpen = false
++    /// When `show()` was first called — where the production window becomes key.
++    private(set) var shownAt: ContinuousClock.Instant?
++
++    init(model: WelcomeModel) { self.model = model }
++    func show() {
++        shows += 1
++        isOpen = true
++        if shownAt == nil { shownAt = .now }
++    }
++    func bringToFront() { if isOpen { bringsToFront += 1 } }
++    func close() { closes += 1; isOpen = false }
++}
++
++/// The windows a composition built, in order.
++@MainActor
++final class RecordingWelcomeWindows {
++    private(set) var windows: [RecordingWelcomeWindow] = []
++    var last: RecordingWelcomeWindow? { windows.last }
++
++    func make(_ model: WelcomeModel) -> any WelcomeWindowing {
++        let window = RecordingWelcomeWindow(model: model)
++        windows.append(window)
++        return window
++    }
++}
++
++extension AppComposition.WelcomeDependencies {
++    /// A recording window and a scripted notification permission: no test puts a welcome in front
++    /// of the owner's apps, activates the test host or asks macOS for permission.
++    @MainActor
++    static func forTesting(
++        windows: RecordingWelcomeWindows = RecordingWelcomeWindows(),
++        notifications: any WelcomeNotificationAsking = FakeWelcomeNotifications()
++    ) -> Self {
++        Self(makeWindow: { windows.make($0) }, notifications: notifications)
++    }
++}
+diff --git a/App/FocusBarTests/WelcomeBudgetTests.swift b/App/FocusBarTests/WelcomeBudgetTests.swift
+new file mode 100644
+index 0000000..24433e5
+--- /dev/null
++++ b/App/FocusBarTests/WelcomeBudgetTests.swift
+@@ -0,0 +1,67 @@
++import Testing
++import Foundation
++import FocusCore
++import FocusData
++@testable import FocusBar
++
++/// first-run-onboarding spec §6 / SAD §10 — the two launch budgets, through `completeLaunchWiring`
++/// over an on-disk store:
++///
++/// - "Welcome shown": from the launch restore returning to the welcome window showing — where the
++///   production window becomes key — ≤ 1 s;
++/// - "Work added to a launch": on a launch that is not a first launch, the decision not to show the
++///   welcome — the presenter's whole offer, with its store read on the store's actor — ≤ 20 ms at
++///   the 95th percentile, one warm-up then 20 measured iterations, on a store holding a session.
++///
++/// A figure from a developer machine is reported as such; each row is closed by the CI runner's run.
++@MainActor
++@Suite(.serialized) struct WelcomeBudgetTests {
++
++    @Test("a first launch shows the welcome within 1 s of the launch restore returning")
++    func welcomeShownBudget() async throws {
++        let dir = try WelcomeCompositionTests.tempDir()
++        defer { try? FileManager.default.removeItem(at: dir) }
++        let launch = try await WelcomeCompositionTests.Launch(dir: dir)
++        defer { launch.tearDown() }
++
++        #expect(await launch.offered)
++        let restored = try #require(launch.restoreReturned.at)
++        let shown = try #require(launch.windows.last?.shownAt)
++        let ms = Self.milliseconds(shown - restored)
++        print("BENCH welcome-shown ms=\(String(format: "%.2f", ms)) budget_ms=1000")
++        #expect(ms >= 0, "shown after the restore returned")
++        #expect(ms < 1000, "welcome shown \(ms) ms after the restore exceeds the 1 s budget")
++    }
++
++    @Test("on a launch that is not a first launch, deciding not to show the welcome meets ≤ 20 ms p95")
++    func decisionBudget() async throws {
++        let iterations = 20
++        let dir = try WelcomeCompositionTests.tempDir()
++        defer { try? FileManager.default.removeItem(at: dir) }
++        try await WelcomeCompositionTests.seedASession(in: dir)
++        let launch = try await WelcomeCompositionTests.Launch(dir: dir)
++        defer { launch.tearDown() }
++        #expect(await launch.offered == false, "sanity: the launch's own offer decided not to show")
++        // Sanity: what decides is the store read — an unreachable store would also show nothing,
++        // without reading anything, and pass the budget for the wrong reason.
++        #expect(await launch.presenter.gatherFacts().storedData == .holdsARecord)
++
++        var samples: [Double] = []
++        for i in 0...iterations {
++            let start = ContinuousClock.now
++            let showed = await launch.presenter.offerAtLaunch()
++            let elapsed = ContinuousClock.now - start
++            #expect(!showed)
++            if i > 0 { samples.append(Self.milliseconds(elapsed)) }
++        }
++        #expect(launch.windows.windows.isEmpty)
++        samples.sort()
++        let p95 = samples[Int((Double(samples.count) * 0.95).rounded(.up)) - 1]
++        print("BENCH welcome-decision p95_ms=\(String(format: "%.2f", p95)) max_ms=\(String(format: "%.2f", samples.last!)) n=\(samples.count)")
++        #expect(p95 <= 20, "decision p95 \(p95) ms exceeds the 20 ms budget")
++    }
++
++    static func milliseconds(_ duration: Duration) -> Double {
++        Double(duration.components.seconds) * 1000 + Double(duration.components.attoseconds) / 1e15
++    }
++}
+diff --git a/App/FocusBarTests/WelcomeCompositionTests.swift b/App/FocusBarTests/WelcomeCompositionTests.swift
+new file mode 100644
+index 0000000..cbb452e
+--- /dev/null
++++ b/App/FocusBarTests/WelcomeCompositionTests.swift
+@@ -0,0 +1,283 @@
++import Testing
++import AppKit
++import FocusCore
++import FocusData
++@testable import FocusBar
++
++/// first-run-onboarding T10 (ADR-0004; spec AC-01, AC-06, AC-08, AC-10, AC-13) — the welcome through
++/// the composed objects: what the presenter's own suite proves with substitutes is proven here of the
++/// wiring — the real coordinator over an on-disk store, the real settings window, the reset's
++/// callback, and the activation routing the delegate performs.
++@MainActor
++@Suite(.serialized) struct WelcomeCompositionTests {
++
++    @MainActor final class Stamp { var at: ContinuousClock.Instant? }
++
++    /// One launch over an on-disk store in `dir`, through `completeLaunchWiring` — the function the
++    /// delegate's launch tail calls — or, with `.wirePersistence`, the production function under it,
++    /// for the one test that needs the reset prompt it builds. A recording welcome window, in-memory
++    /// preferences and a fake login item, so nothing reaches the owner's screen, defaults or login
++    /// items. The launch restore is timed: `restoreReturned` is stamped the moment it returns.
++    @MainActor
++    final class Launch {
++        enum Route { case completeLaunchWiring, wirePersistence }
++
++        let clock = TestClock()
++        let controller: SessionController
++        let menuBar: MenuBarController
++        let coordinator: SessionPersistenceCoordinator
++        let stores: AppComposition.LaunchStores
++        let windows = RecordingWelcomeWindows()
++        let notifications = FakeWelcomeNotifications()
++        let preferences: InMemoryAppChromePreferences
++        let login: FakeLoginItem
++        let restoreReturned: Stamp
++        /// Set on the `.completeLaunchWiring` route.
++        let tail: AppComposition.LaunchTail?
++        /// Set on the `.wirePersistence` route.
++        let wiring: AppComposition.PersistenceWiring?
++        private let originalMainMenu: NSMenu?
++
++        init(dir: URL, route: Route = .completeLaunchWiring,
++             preferences: InMemoryAppChromePreferences = InMemoryAppChromePreferences(),
++             login state: LoginItemState = .off) async throws {
++            originalMainMenu = NSApp.mainMenu
++            NSApp.mainMenu = nil
++            self.preferences = preferences
++            login = FakeLoginItem(reporting: state)
++            let made = AppComposition.makeMenuBar(clock: clock)
++            controller = made.0
++            menuBar = made.1
++            let launch = try #require(AppComposition.resolveLaunchStores(
++                controller: controller, clock: clock, url: dir.appendingPathComponent("store.sqlite")))
++            #expect(launch.resolved.isDurable, "sanity: the on-disk store opened, not the in-memory fallback")
++            coordinator = launch.coordinator
++            stores = launch.stores
++            let restore = AppComposition.makeLaunchRestoreTask(
++                coordinator: coordinator, sessionStore: stores.session, enrichmentStore: stores.enrichment,
++                notePromptBoundaryStore: FakeNotePromptBoundaryStoring())
++            let stamp = Stamp()
++            restoreReturned = stamp
++            let timed = AppComposition.LaunchRestore(
++                task: Task { @MainActor in
++                    await restore.task.value
++                    stamp.at = .now
++                },
++                notePrompt: restore.notePrompt)
++            let appChrome = AppComposition.AppChromeDependencies.forTesting(preferences: preferences, loginItem: login)
++            let welcome = AppComposition.WelcomeDependencies.forTesting(windows: windows, notifications: notifications)
++            let todayModel = AppComposition.makeTodayModelForTesting(coordinator: coordinator)
++            switch route {
++            case .completeLaunchWiring:
++                tail = await AppComposition.completeLaunchWiring(
++                    controller: controller, menuBar: menuBar, coordinator: coordinator, launchRestore: timed,
++                    enrichmentStore: stores.enrichment, todayModel: todayModel, appChrome: appChrome,
++                    globalShortcuts: .forTesting(), welcome: welcome)
++                wiring = nil
++            case .wirePersistence:
++                wiring = await AppComposition.wirePersistence(
++                    controller: controller, menuBar: menuBar, coordinator: coordinator, launchRestore: timed,
++                    enrichmentStore: stores.enrichment, todayModel: todayModel, appChrome: appChrome,
++                    globalShortcuts: .forTesting(), welcome: welcome, notificationCenter: NotificationCenter())
++                tail = nil
++            }
++        }
++
++        var presenter: WelcomePresenter { tail?.welcomePresenter ?? wiring!.welcomePresenter }
++        var settingsWindowController: SettingsWindowController {
++            tail?.settingsWindowController ?? wiring!.settingsWindowController
++        }
++        var appChromeModel: AppChromeSettingsModel { tail?.appChromeModel ?? wiring!.appChromeModel }
++        var offered: Bool { get async { await (tail?.welcomeOffered ?? wiring!.welcomeOffered).value } }
++
++        /// A completed focus, recorded through the coordinator.
++        func recordFocus() async {
++            if controller.state != .idle { controller.cancel() }
++            controller.start(focusDuration: .seconds(1), title: "alpha")
++            clock.advance(by: .seconds(2))
++            _ = controller.tick()
++            _ = controller.finishOvertime()
++            await coordinator.drainPendingOperations()
++        }
++
++        func tearDown() {
++            settingsWindowController.window?.close()
++            NSApp.mainMenu = originalMainMenu
++        }
++    }
++
++    static func tempDir() throws -> URL {
++        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
++            .appendingPathComponent("focusbar-welcome-composition-\(UUID().uuidString)", isDirectory: true)
++        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
++        return dir
++    }
++
++    /// A first launch over `dir` that records one focus, stops the timer and ends its welcome by
++    /// Skip, then is gone — leaving an on-disk store that holds a session and an idle timer, so at the
++    /// next launch the store read alone decides (review 2026-12-20, F6).
++    static func seedASession(in dir: URL) async throws {
++        let first = try await Launch(dir: dir)
++        defer { first.tearDown() }
++        #expect(await first.offered, "sanity: the seeding launch was a first launch")
++        await first.recordFocus()
++        first.controller.cancel()
++        await first.coordinator.drainPendingOperations()
++        #expect(first.controller.state == .idle)
++        first.windows.last?.model.skip()
++        #expect(try await first.stores.session.loadHistory().sessions.count == 1)
++    }
++
++    // MARK: The launch decision (AC-01, AC-06, AC-13)
++
++    @Test("a fresh store shows the welcome once, after the launch restore has returned, recording nothing (AC-01, AC-06)")
++    func freshStoreShowsTheWelcome() async throws {
++        let dir = try Self.tempDir()
++        defer { try? FileManager.default.removeItem(at: dir) }
++        let launch = try await Launch(dir: dir)
++        defer { launch.tearDown() }
++
++        #expect(await launch.offered)
++        #expect(launch.windows.windows.count == 1)
++        let window = try #require(launch.windows.last)
++        #expect(window.shows == 1)
++        #expect(launch.presenter.isOpen)
++        let restored = try #require(launch.restoreReturned.at)
++        let shown = try #require(window.shownAt)
++        #expect(restored <= shown, "decided only once the restore had returned")
++        #expect(launch.preferences.writes.isEmpty, "showing the welcome records nothing")
++        #expect(window.model.opening.preset == .deepWork, "the welcome opens over the defaults in effect")
++    }
++
++    @Test("a store holding a session from an earlier version shows no welcome and changes nothing (AC-06, AC-13)")
++    func storeWithDataShowsNoWelcome() async throws {
++        let dir = try Self.tempDir()
++        defer { try? FileManager.default.removeItem(at: dir) }
++        try await Self.seedASession(in: dir)
++
++        // No preferences at all — as an install from before the welcome existed holds none.
++        let launch = try await Launch(dir: dir)
++        defer { launch.tearDown() }
++        #expect(await launch.offered == false)
++        #expect(await launch.presenter.gatherFacts().storedData == .holdsARecord, "decided by the store read")
++        #expect(launch.windows.windows.isEmpty)
++        #expect(!launch.presenter.isOpen)
++        #expect(launch.preferences.writes.isEmpty, "the decision not to show writes nothing")
++        #expect(try await launch.stores.session.loadHistory().sessions.count == 1, "the session is untouched")
++    }
++
++    @Test("a store that is not durable shows no welcome (AC-06)")
++    func notDurableStoreShowsNoWelcome() async throws {
++        let container = try makeTestContainer()
++        let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
++        let windows = RecordingWelcomeWindows()
++        let wiring = await AppComposition.wirePersistenceForTesting(
++            controller: controller, menuBar: menuBar, store: SessionStore(container: container),
++            enrichmentStore: NoOpSessionEnrichmentStoring(), storeIsDurable: false,
++            notificationCenter: NotificationCenter(), notePromptBoundaryStore: FakeNotePromptBoundaryStoring(),
++            welcome: .forTesting(windows: windows))
++        defer { wiring.settingsWindowController.window?.close() }
++        #expect(await wiring.welcomeOffered.value == false)
++        #expect(windows.windows.isEmpty)
++    }
++
++    // MARK: A reset brings the welcome back (AC-10)
++
++    @Test("the reset prompt's done callback brings a fresh welcome over the defaults (AC-10)")
++    func resetCallbackBringsAFreshWelcome() async throws {
++        let dir = try Self.tempDir()
++        defer { try? FileManager.default.removeItem(at: dir) }
++        let launch = try await Launch(dir: dir, route: .wirePersistence)
++        defer { launch.tearDown() }
++        let wiring = try #require(launch.wiring)
++        #expect(await launch.offered)
++        let first = try #require(launch.windows.last)
++        first.model.choices.showsDockIcon = true
++        await first.model.start()
++        #expect(launch.preferences.welcomeFinished && launch.preferences.showsDockIcon)
++        await launch.recordFocus()
++
++        guard case .confirm = await wiring.localDataReset.request() else {
++            Issue.record("expected the reset to ask for confirmation"); return
++        }
++        #expect(await wiring.localDataReset.confirm() == .done)
++        #expect(!launch.preferences.welcomeFinished, "the reset cleared the welcome record")
++        // What the prompt calls once the done message is dismissed (`LocalDataResetPromptCallbackTests`).
++        wiring.localDataResetPrompt.onResetDone()
++
++        #expect(launch.windows.windows.count == 2)
++        let fresh = try #require(launch.windows.last)
++        #expect(fresh !== first && fresh.shows == 1)
++        #expect(launch.presenter.isOpen)
++        #expect(fresh.model.opening.showsDockIcon == false, "the fresh welcome snapshots the defaults")
++        #expect(fresh.model.opening.preset == .deepWork)
++    }
++
++    // MARK: Activation routing (AC-08)
++
++    @Test("while the welcome is open, a reopen brings it forward, ⌘, still opens the settings window, and once it ends a reopen shows settings again (AC-08)")
++    func activationsRouteToTheOpenWelcome() async throws {
++        let dir = try Self.tempDir()
++        defer { try? FileManager.default.removeItem(at: dir) }
++        let launch = try await Launch(dir: dir)
++        defer { launch.tearDown() }
++        #expect(await launch.offered)
++        let window = try #require(launch.windows.last)
++        var settingsShows = 0
++
++        let routed = AppComposition.handleActivation(
++            .reopen, presentation: .agent, menuBar: launch.menuBar, hasVisibleWindow: true,
++            isLaunchActivation: false, showSettings: { settingsShows += 1 },
++            bringWelcomeForward: AppComposition.welcomeForward(launch.presenter))
++        #expect(routed)
++        #expect(window.bringsToFront == 1)
++        #expect(settingsShows == 0)
++
++        let item = try #require(NSApp.mainMenu?.items.first?.submenu?.items.first { $0.keyEquivalent == "," })
++        _ = item.target?.perform(item.action, with: item)
++        #expect(launch.settingsWindowController.hasWindow, "⌘, opens the settings window with the welcome open")
++        #expect(launch.presenter.isOpen, "and leaves the welcome open")
++
++        window.model.skip()
++        #expect(AppComposition.welcomeForward(launch.presenter) == nil)
++        let afterwards = AppComposition.handleActivation(
++            .reopen, presentation: .agent, menuBar: launch.menuBar, hasVisibleWindow: false,
++            isLaunchActivation: false, showSettings: { settingsShows += 1 },
++            bringWelcomeForward: AppComposition.welcomeForward(launch.presenter))
++        #expect(afterwards && settingsShows == 1)
++        #expect(launch.preferences.welcomeFinished)
++    }
++
++    @Test("no presenter, or a closed welcome, brings nothing forward")
++    func welcomeForwardIsNilWhenClosed() async throws {
++        #expect(AppComposition.welcomeForward(nil) == nil)
++        let dir = try Self.tempDir()
++        defer { try? FileManager.default.removeItem(at: dir) }
++        try await Self.seedASession(in: dir)
++        let launch = try await Launch(dir: dir)
++        defer { launch.tearDown() }
++        #expect(await launch.offered == false)
++        #expect(AppComposition.welcomeForward(launch.presenter) == nil)
++    }
++
++    // MARK: A choice that did not take effect (spec §1, AC-02)
++
++    @Test("Start with open at login refused opens the wired settings window, showing macOS's refusal")
++    func refusedLoginOpensSettingsWithTheMessage() async throws {
++        let dir = try Self.tempDir()
++        defer { try? FileManager.default.removeItem(at: dir) }
++        let launch = try await Launch(dir: dir)
++        defer { launch.tearDown() }
++        #expect(await launch.offered)
++        launch.login.refusesRegister = true
++        let window = try #require(launch.windows.last)
++        window.model.choices.opensAtLogin = true
++        await window.model.start()
++
++        #expect(!launch.presenter.isOpen)
++        #expect(launch.preferences.welcomeFinished)
++        #expect(launch.settingsWindowController.hasWindow, "the settings window opened")
++        #expect(launch.appChromeModel.loginItemMessage == AppChromeSettingsModel.registerRefusedMessage,
++                "the refusal survives the window's re-read of the login item")
++    }
++}
+diff --git a/App/FocusBarTests/WelcomeModelOutcomeTests.swift b/App/FocusBarTests/WelcomeModelOutcomeTests.swift
+new file mode 100644
+index 0000000..d2a8530
+--- /dev/null
++++ b/App/FocusBarTests/WelcomeModelOutcomeTests.swift
+@@ -0,0 +1,354 @@
++import Testing
++import Foundation
++import SwiftData
++import FocusCore
++import FocusData
++@testable import FocusBar
++
++/// first-run-onboarding T5 (ADR-0003, ADR-0005; spec AC-04, AC-05, AC-07, AC-09): what Start reports
++/// when a choice does not take effect, the open-at-login rule, the session-in-progress line and the
++/// notifications row.
++@MainActor
++@Suite("WelcomeModel — login, outcomes, session line, notifications (first-run-onboarding T5)", .serialized)
++struct WelcomeModelOutcomeTests {
++
++    // MARK: Open at login (AC-05)
++
++    @Test("a switch turned on asks macOS once and, when macOS does it, reports everything in effect")
++    func loginTurnedOn() async {
++        let rig = await WelcomeRig(login: .off)
++        let model = rig.openWelcome()
++        model.choices.opensAtLogin = true
++        await model.start()
++        #expect(rig.login.registerCalls == 1)
++        #expect(rig.endings == [.started(WelcomeStartOutcome())])
++    }
++
++    @Test("a switch turned off after a reset asks macOS to turn it off")
++    func loginTurnedOff() async {
++        let rig = await WelcomeRig(login: .on)
++        let model = rig.openWelcome()
++        model.choices.opensAtLogin = false
++        await model.start()
++        #expect(rig.login.unregisterCalls == 1)
++        #expect(rig.endings == [.started(WelcomeStartOutcome())])
++    }
++
++    @Test("macOS is not asked when it already reports the chosen state at Start (changed in System Settings meanwhile)")
++    func loginAlreadyAsChosen() async {
++        let rig = await WelcomeRig(login: .off)
++        let model = rig.openWelcome()
++        rig.login.reportedState = .on                     // System Settings, while the welcome is open
++        model.choices.opensAtLogin = true
++        await model.start()
++        #expect(rig.login.registerCalls + rig.login.unregisterCalls == 0)
++        #expect(rig.endings == [.started(WelcomeStartOutcome())])
++    }
++
++    @Test("a switch left as it opened never asks macOS, even when macOS now differs — a change made in System Settings is never undone")
++    func loginUntouchedNeverAsks() async {
++        let rig = await WelcomeRig(login: .approvalNeeded)
++        let model = rig.openWelcome()
++        rig.login.reportedState = .off                    // System Settings, meanwhile
++        model.choices.showsDockIcon = true
++        await model.start()
++        #expect(rig.login.registerCalls + rig.login.unregisterCalls == 0)
++        #expect(rig.endings == [.started(WelcomeStartOutcome())])
++    }
++
++    @Test("macOS waiting for approval after the request is reported as not in effect, with no refusal message")
++    func loginNeedsApproval() async {
++        let rig = await WelcomeRig(login: .off)
++        rig.login.stateAfterRegister = .approvalNeeded
++        let model = rig.openWelcome()
++        model.choices.opensAtLogin = true
++        await model.start()
++        #expect(rig.endings == [.started(WelcomeStartOutcome(openAtLoginNotInEffect: true))])
++    }
++
++    @Test("macOS refusing the change is reported as not in effect, with the settings window's message")
++    func loginRefused() async {
++        let rig = await WelcomeRig(login: .off)
++        rig.login.refusesRegister = true
++        let model = rig.openWelcome()
++        model.choices.opensAtLogin = true
++        await model.start()
++        #expect(rig.endings == [.started(WelcomeStartOutcome(
++            openAtLoginNotInEffect: true, loginMessage: AppChromeSettingsModel.registerRefusedMessage))])
++    }
++
++    // MARK: The rhythm not saved (AC-07)
++
++    @Test("a rhythm that cannot be saved runs for this launch, the other choices still apply, and Start says so")
++    func rhythmNotSaved() async {
++        let spy = SpySettingsStoring()
++        await spy.setShouldThrowOnWrite(true)
++        let rig = await WelcomeRig(settingsStore: spy)
++        let model = rig.openWelcome()
++        model.choices.preset = .classic
++        model.choices.showsDockIcon = true
++        await model.start()
++        #expect(rig.endings == [.started(WelcomeStartOutcome(rhythmNotSaved: true))])
++        #expect(rig.session.lastAppliedSettings?.focusDuration == RhythmPreset.classic.focusDuration,
++                "in effect for this launch, as for a rhythm the settings window could not save")
++        #expect(rig.preferences.showsDockIcon)
++        #expect(rig.coordinator.pendingSettingsNotice == .settingsWriteFailure,
++                "the settings window's notice says the rhythm could not be saved")
++    }
++
++    @Test("both failures at once are both reported")
++    func bothFailures() async {
++        let spy = SpySettingsStoring()
++        await spy.setShouldThrowOnWrite(true)
++        let rig = await WelcomeRig(login: .off, settingsStore: spy)
++        rig.login.refusesRegister = true
++        let model = rig.openWelcome()
++        model.choices.preset = .sprint
++        model.choices.opensAtLogin = true
++        await model.start()
++        #expect(rig.endings == [.started(WelcomeStartOutcome(
++            rhythmNotSaved: true, openAtLoginNotInEffect: true,
++            loginMessage: AppChromeSettingsModel.registerRefusedMessage))])
++    }
++
++    // MARK: The session-in-progress line (AC-09)
++
++    @Test("the line shows for a focus, overtime, a break and a paused segment, not when idle or resting")
++    func lineForEveryState() {
++        let showing: [TimerState] = [
++            .focus(remaining: .seconds(60)), .overtime(elapsed: .seconds(5)),
++            .breakRunning(.shortBreak, remaining: .seconds(60)), .breakRunning(.longBreak, remaining: .seconds(60)),
++            .paused(Paused(segment: .focus, remaining: .seconds(30))),
++            .paused(Paused(segment: .shortBreak, remaining: .seconds(30))),
++        ]
++        for state in showing { #expect(WelcomeModel.showsNextSegmentLine(for: state), "\(state)") }
++        for state: TimerState in [.idle, .awaitingNext(next: .focus), .awaitingNext(next: .shortBreak)] {
++            #expect(!WelcomeModel.showsNextSegmentLine(for: state), "\(state)")
++        }
++    }
++
++    @Test("the line follows the timer while the welcome is open")
++    func lineFollowsTheTimer() async {
++        let rig = await WelcomeRig()
++        let model = rig.openWelcome()
++        #expect(!model.showsNextSegmentLine)
++        rig.session.start(focusDuration: .seconds(50 * 60), title: nil)
++        #expect(model.showsNextSegmentLine)
++        rig.session.pause()
++        #expect(model.showsNextSegmentLine)
++        rig.session.cancel()
++        #expect(!model.showsNextSegmentLine)
++    }
++
++    @Test("Start with another preset during a focus keeps the running segment and gives the next one the preset")
++    func presetAppliesFromTheNextSegment() async {
++        let rig = await WelcomeRig()
++        let model = rig.openWelcome()
++        rig.session.start(focusDuration: RhythmPreset.deepWork.focusDuration, title: nil)
++        model.choices.preset = .sprint
++        await model.start()
++        #expect(rig.session.state == .focus(remaining: RhythmPreset.deepWork.focusDuration),
++                "the running focus keeps its length")
++        rig.session.endEarly()
++        rig.session.startNext()
++        #expect(rig.session.state == .breakRunning(.shortBreak, remaining: RhythmPreset.sprint.shortBreakDuration),
++                "the next segment uses Sprint's numbers")
++    }
++
++    // MARK: The notifications row (AC-04)
++
++    @Test("not asked yet: the row offers its button, which asks once and then shows macOS's answer")
++    func buttonAsksOnce() async {
++        let rig = await WelcomeRig()
++        let fake = rig.notifications as! FakeWelcomeNotifications
++        fake.answer = .denied
++        let model = rig.openWelcome()
++        await model.loadNotificationState()
++        #expect(model.notificationState == .notAsked)
++        #expect(model.offersNotificationButton)
++        await model.allowNotifications()
++        #expect(fake.requests == 1)
++        #expect(model.notificationState == .denied)
++        #expect(!model.offersNotificationButton)
++        await model.allowNotifications()
++        #expect(fake.requests == 1, "FocusBar never asks again by itself")
++    }
++
++    @Test("an answer macOS already has is shown with no button", arguments: [
++        NotificationPermissionState.allowed, .denied,
++    ])
++    func alreadyAnswered(_ state: NotificationPermissionState) async {
++        let rig = await WelcomeRig()
++        let fake = rig.notifications as! FakeWelcomeNotifications
++        fake.state = state
++        let model = rig.openWelcome()
++        await model.loadNotificationState()
++        #expect(model.notificationState == state)
++        #expect(!model.offersNotificationButton)
++    }
++
++    /// A notifications port whose status reads can be held and released in any order, so a test can
++    /// land them out of order. A held read returns what it saw when it began.
++    @MainActor
++    final class GatedWelcomeNotifications: WelcomeNotificationAsking {
++        var state: NotificationPermissionState = .notAsked
++        var answer: NotificationPermissionState = .allowed
++        var holdsReads = false
++        private var held: [CheckedContinuation<Void, Never>?] = []
++        var heldCount: Int { held.count }
++
++        func permissionState() async -> NotificationPermissionState {
++            let seen = state
++            if holdsReads {
++                await withCheckedContinuation { held.append($0) }
++            }
++            return seen
++        }
++
++        /// Holds the first request until `releaseRequest()`, as macOS's prompt waits for the
++        /// Engineer. Like the launch's one-shot, a later request asks nothing and returns the
++        /// status as it is.
++        var holdsRequest = false
++        private var heldRequest: CheckedContinuation<Void, Never>?
++        private(set) var requests = 0
++        var isHoldingRequest: Bool { heldRequest != nil }
++
++        func requestPermissionFromWelcome() async -> NotificationPermissionState {
++            requests += 1
++            guard requests == 1 else { return state }
++            if holdsRequest { await withCheckedContinuation { heldRequest = $0 } }
++            state = answer
++            return answer
++        }
++
++        func releaseRequest() {
++            heldRequest?.resume()
++            heldRequest = nil
++        }
++
++        /// Releases the `index`-th held read (in the order they began).
++        func release(_ index: Int) {
++            held[index]?.resume()
++            held[index] = nil
++        }
++    }
++
++    @Test("a row read begun before the Engineer answered does not bring the button back (AC-04; review 2026-12-20, N1)")
++    func staleReadDoesNotOverwriteTheAnswer() async {
++        let gate = GatedWelcomeNotifications()
++        let rig = await WelcomeRig(notifications: gate)
++        let model = rig.openWelcome()
++        await model.loadNotificationState()
++        #expect(model.offersNotificationButton, "sanity: not asked")
++
++        gate.holdsReads = true
++        let staleRead = Task { await model.loadNotificationState() }   // the window became key
++        #expect(await eventually { gate.heldCount == 1 })
++        gate.holdsReads = false
++        await model.allowNotifications()
++        #expect(model.notificationState == .allowed)
++
++        gate.release(0)
++        await staleRead.value
++        #expect(model.notificationState == .allowed, "the read begun before the answer is dropped")
++        #expect(!model.offersNotificationButton)
++    }
++
++    @Test("of two overlapping row reads, the one begun later wins even when it lands last (review 2026-12-20, N3)")
++    func newerReadWins() async {
++        let gate = GatedWelcomeNotifications()
++        let rig = await WelcomeRig(notifications: gate)
++        let model = rig.openWelcome()
++        await model.loadNotificationState()
++
++        gate.holdsReads = true
++        let older = Task { await model.loadNotificationState() }        // sees .notAsked
++        #expect(await eventually { gate.heldCount == 1 })
++        gate.state = .denied                                            // answered meanwhile, elsewhere
++        let newer = Task { await model.loadNotificationState() }        // sees .denied
++        #expect(await eventually { gate.heldCount == 2 })
++
++        gate.release(0)
++        await older.value
++        gate.release(1)
++        await newer.value
++        #expect(model.notificationState == .denied)
++
++        // And landing in the other order, the older read is dropped.
++        gate.state = .allowed
++        let first = Task { await model.loadNotificationState() }        // sees .allowed
++        #expect(await eventually { gate.heldCount == 3 })
++        gate.state = .denied
++        let second = Task { await model.loadNotificationState() }       // sees .denied
++        #expect(await eventually { gate.heldCount == 4 })
++        gate.release(3)
++        await second.value
++        gate.release(2)
++        await first.value
++        #expect(model.notificationState == .denied, "the older read, landing last, is dropped")
++    }
++
++    @Test("a second press while the first request waits does nothing, and the answer stands (review 2026-12-20, round 4)")
++    func secondPressWhileWaitingDoesNothing() async {
++        let gate = GatedWelcomeNotifications()
++        gate.holdsRequest = true
++        let rig = await WelcomeRig(notifications: gate)
++        let model = rig.openWelcome()
++        await model.loadNotificationState()
++
++        let first = Task { await model.allowNotifications() }
++        #expect(await eventually { gate.isHoldingRequest })
++        await model.allowNotifications()
++        #expect(gate.requests == 1, "the second press does nothing while the first waits")
++        #expect(model.notificationState == .notAsked)
++
++        gate.releaseRequest()
++        await first.value
++        #expect(model.notificationState == .allowed)
++        #expect(!model.offersNotificationButton)
++    }
++
++    @Test("without the button the welcome asks nothing; a focus started from the popover while it is open still asks")
++    func popoverFocusStillAsks() async {
++        let center = FakeUserNotificationCentering()
++        center.stubbedAuthorizationStatus = .notDetermined
++        let notifier = NotificationManager(center: center)
++        let rig = await WelcomeRig(notifications: notifier)
++        notifier.controller = rig.session
++        rig.coordinator.addObserver(notifier.observe)
++        let model = rig.openWelcome()
++        await model.loadNotificationState()
++        #expect(center.requestAuthorizationCallCount == 0)
++
++        rig.session.start(focusDuration: .seconds(1500), title: nil)     // the popover's start
++        #expect(await eventually { center.requestAuthorizationCallCount == 1 })
++        model.skip()
++        #expect(center.requestAuthorizationCallCount == 1)
++    }
++
++    // MARK: Budget (spec §6, "Start applied")
++
++    @Test("every changed choice is in effect within 1 s of Start, over an on-disk store")
++    func startAppliedBudget() async throws {
++        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
++            .appendingPathComponent("focusbar-welcome-start-\(UUID().uuidString)", isDirectory: true)
++        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
++        defer { try? FileManager.default.removeItem(at: dir) }
++        let container = try makeTestContainer(at: dir.appendingPathComponent("store.sqlite"))
++        let rig = await WelcomeRig(login: .off, settingsStore: SettingsStore(container: container))
++        let model = rig.openWelcome()
++        model.choices = WelcomeChoices(preset: .classic, showsDockIcon: true, opensAtLogin: true, usesGlobalShortcuts: false)
++
++        let started = ContinuousClock.now
++        await model.start()
++        let elapsed = ContinuousClock.now - started
++        let ms = Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15
++        print("BENCH welcome-start-applied ms=\(String(format: "%.2f", ms)) budget_ms=1000")
++
++        #expect(elapsed < .seconds(1))
++        #expect(rig.session.lastAppliedSettings?.focusDuration == RhythmPreset.classic.focusDuration)
++        #expect(rig.preferences.showsDockIcon && rig.login.registerCalls == 1 && rig.shortcuts.isOn == false)
++        let reread = try await SettingsStore(container: container).loadSettings()
++        #expect(reread?.focusDuration == RhythmPreset.classic.focusDuration, "the preset reached the file")
++    }
++}
+diff --git a/App/FocusBarTests/WelcomeModelTests.swift b/App/FocusBarTests/WelcomeModelTests.swift
+new file mode 100644
+index 0000000..0160196
+--- /dev/null
++++ b/App/FocusBarTests/WelcomeModelTests.swift
+@@ -0,0 +1,199 @@
++import Testing
++import Foundation
++import FocusCore
++@testable import FocusBar
++
++/// first-run-onboarding T4 (ADR-0003; spec AC-01, AC-02, AC-03, AC-11, AC-12): the welcome's
++/// opening snapshot, and Start / Skip applied through the settings window's own owners, writing
++/// only what changed against the snapshot.
++@MainActor
++@Suite("WelcomeModel — snapshot, Start and Skip (first-run-onboarding T4)", .serialized)
++struct WelcomeModelTests {
++
++    // MARK: The opening snapshot (AC-01)
++
++    @Test("on a first launch the welcome opens on Deep Work, Dock off, open at login off, shortcuts on")
++    func firstLaunchSnapshot() async {
++        let rig = await WelcomeRig()
++        let model = rig.openWelcome()
++        #expect(model.opening == WelcomeChoices(
++            preset: .deepWork, showsDockIcon: false, opensAtLogin: false, usesGlobalShortcuts: true))
++        #expect(model.choices == model.opening, "the choices start as the snapshot")
++    }
++
++    @Test("open at login opens as macOS reports it; waiting for approval counts as on", arguments: [
++        (LoginItemState.off, false), (.on, true), (.approvalNeeded, true),
++    ])
++    func loginSnapshot(_ pair: (LoginItemState, Bool)) async {
++        let rig = await WelcomeRig(login: pair.0)
++        let model = rig.openWelcome()
++        #expect(model.opening.opensAtLogin == pair.1)
++        #expect(model.openingLoginState == pair.0, "the row can name approval needed as such")
++    }
++
++    @Test("a rhythm that matches no preset opens with no preset selected")
++    func customRhythmSelectsNoPreset() async {
++        let custom = AppSettings.mvpDefaults(focusDuration: .seconds(37 * 60))
++        let rig = await WelcomeRig(storedRhythm: custom)
++        #expect(rig.openWelcome().opening.preset == nil)
++    }
++
++    // MARK: Start (AC-02)
++
++    @Test("Start with nothing changed writes nothing and ends as started, everything in effect")
++    func unchangedStartWritesNothing() async {
++        let rig = await WelcomeRig()
++        let before = await rig.writes()
++        let model = rig.openWelcome()
++        await model.start()
++        #expect(await rig.writes() == before)
++        #expect(rig.endings == [.started(WelcomeStartOutcome())])
++        #expect(WelcomeStartOutcome().everythingTookEffect)
++    }
++
++    @Test("a changed preset commits its four numbers through the settings commit, keeping the toggles")
++    func presetIsCommitted() async {
++        // Non-default toggles, so "kept" is distinguishable from "reset to the defaults".
++        let stored = AppSettings(
++            focusDuration: RhythmPreset.deepWork.focusDuration,
++            shortBreakDuration: RhythmPreset.deepWork.shortBreakDuration,
++            longBreakDuration: RhythmPreset.deepWork.longBreakDuration,
++            focusesBeforeLongBreak: RhythmPreset.deepWork.focusesBeforeLongBreak,
++            overtimeEnabled: false, autoStartEnabled: true)
++        let rig = await WelcomeRig(storedRhythm: stored)
++        let model = rig.openWelcome()
++        model.choices.preset = .classic
++        await model.start()
++
++        let expected = RhythmPreset.classic.applied(to: stored)
++        #expect(await rig.savedSettings() == [expected])
++        #expect(rig.session.lastAppliedSettings == expected, "in effect on the engine, under next-segment application")
++        #expect(rig.settingsController.stagedSettings == expected, "a settings window opened afterwards shows it")
++        #expect(rig.form.focusText == "25")
++        #expect(rig.endings == [.started(WelcomeStartOutcome())])
++    }
++
++    @Test("a changed Dock icon is saved and applied before Start returns")
++    func dockIsApplied() async {
++        let rig = await WelcomeRig()
++        let model = rig.openWelcome()
++        model.choices.showsDockIcon = true
++        await model.start()
++        #expect(rig.preferences.showsDockIcon)
++        #expect(rig.presentation.applied == [.regular])
++        #expect(rig.appChrome.dockIconVisible, "the settings window's own model shows it")
++        #expect(await rig.savedSettings().isEmpty)
++    }
++
++    @Test("shortcuts turned off are saved and both combinations released; the settings section shows off")
++    func shortcutsAreReleased() async {
++        let rig = await WelcomeRig()
++        #expect(rig.shortcutsRig.registrar.held == Set(GlobalShortcut.allCases), "precondition: claimed at launch")
++        let model = rig.openWelcome()
++        model.choices.usesGlobalShortcuts = false
++        await model.start()
++        #expect(rig.shortcutsRig.registrar.held.isEmpty)
++        #expect(rig.preferences.globalShortcutsEnabled == false)
++        #expect(rig.shortcuts.isOn == false, "AC-11: the same setting the settings window shows")
++    }
++
++    // MARK: Skip (AC-03)
++
++    @Test("Skip applies nothing, whatever was changed in the welcome")
++    func skipAppliesNothing() async {
++        let rig = await WelcomeRig()
++        let before = await rig.writes()
++        let model = rig.openWelcome()
++        model.choices = WelcomeChoices(preset: .sprint, showsDockIcon: true, opensAtLogin: true, usesGlobalShortcuts: false)
++        model.skip()
++        #expect(await rig.writes() == before)
++        #expect((rig.notifications as? FakeWelcomeNotifications)?.requests == 0, "macOS is asked for nothing")
++        #expect(rig.endings == [.skipped])
++        #expect(rig.session.lastAppliedSettings?.focusDuration == RhythmPreset.deepWork.focusDuration)
++    }
++
++    @Test("the welcome ends once: Start then Skip, or Skip then Start, reports one ending and applies at most once")
++    func endsOnce() async {
++        let rig = await WelcomeRig()
++        let started = rig.openWelcome()
++        started.choices.showsDockIcon = true
++        await started.start()
++        started.skip()
++        await started.start()
++        #expect(rig.endings.count == 1)
++        #expect(rig.presentation.applied.count == 1)
++
++        let rig2 = await WelcomeRig()
++        let skipped = rig2.openWelcome()
++        skipped.choices.showsDockIcon = true
++        skipped.skip()
++        await skipped.start()
++        #expect(rig2.endings == [.skipped])
++        #expect(rig2.presentation.applied.isEmpty)
++    }
++
++    // MARK: The settings window open at the same time (AC-12)
++
++    @Test("a Dock icon turned on in the settings window stays on when Start changes something else")
++    func settingsWindowChangeIsKept() async {
++        let rig = await WelcomeRig()
++        let model = rig.openWelcome()
++        rig.appChrome.setDockIconVisible(true)          // in the settings window, meanwhile
++        model.choices.preset = .sprint
++        await model.start()
++        #expect(rig.preferences.showsDockIcon)
++        #expect(rig.preferences.writes.filter { $0 == FocusBarPreferenceKeys.showsDockIcon }.count == 1,
++                "only the settings window wrote it; Start never writes back a value it did not change")
++        #expect(model.choices.showsDockIcon == false, "the welcome does not follow the settings window")
++    }
++
++    @Test("the welcome's own change wins over the settings window's for the same choice")
++    func welcomeChangeWinsForTheSameChoice() async {
++        let rig = await WelcomeRig()
++        let model = rig.openWelcome()
++        rig.shortcuts.setOn(false)                       // in the settings window, meanwhile
++        model.choices.usesGlobalShortcuts = false        // the same choice, in the welcome
++        rig.shortcuts.setOn(true)                        // changed back in the window before Start
++        await model.start()
++        #expect(rig.shortcuts.isOn == false)
++        #expect(rig.shortcutsRig.registrar.held.isEmpty)
++    }
++
++    @Test("a rhythm saved in the settings window is kept when the welcome's preset is untouched")
++    func savedRhythmIsKept() async {
++        let rig = await WelcomeRig()
++        let model = rig.openWelcome()
++        rig.form.selectPreset(.classic)
++        await rig.settingsController.commitOnClose()     // the window closed, saving Classic
++        model.choices.showsDockIcon = true
++        await model.start()
++        #expect(await rig.savedSettings().count == 1, "only the window's own save")
++        #expect(rig.session.lastAppliedSettings?.focusDuration == RhythmPreset.classic.focusDuration)
++    }
++
++    @Test("a preset changed in the welcome replaces unsaved rhythm edits in the open settings window")
++    func presetReplacesUnsavedEdits() async {
++        let rig = await WelcomeRig()
++        let model = rig.openWelcome()
++        rig.form.focusText = "37"
++        rig.form.commitFocusText()                       // staged in the window, not saved
++        model.choices.preset = .sprint
++        await model.start()
++        #expect(rig.settingsController.focusDuration == RhythmPreset.sprint.focusDuration)
++        #expect(rig.form.focusText == "15", "the window shows the preset")
++        await rig.settingsController.commitOnClose()     // the window's later save keeps the preset
++        #expect(await rig.savedSettings().last?.focusDuration == RhythmPreset.sprint.focusDuration)
++    }
++
++    @Test("without a preset change, unsaved rhythm edits stay for the settings window to save")
++    func unsavedEditsStayWithoutAPresetChange() async {
++        let rig = await WelcomeRig()
++        let model = rig.openWelcome()
++        rig.form.focusText = "37"
++        rig.form.commitFocusText()
++        model.choices.showsDockIcon = true
++        await model.start()
++        #expect(rig.settingsController.focusDuration == .seconds(37 * 60))
++        #expect(await rig.savedSettings().isEmpty)
++    }
++}
+diff --git a/App/FocusBarTests/WelcomePresenterTests.swift b/App/FocusBarTests/WelcomePresenterTests.swift
+new file mode 100644
+index 0000000..8ada86b
+--- /dev/null
++++ b/App/FocusBarTests/WelcomePresenterTests.swift
+@@ -0,0 +1,287 @@
++import Testing
++import AppKit
++import FocusCore
++@testable import FocusBar
++
++/// first-run-onboarding T8 (ADR-0001, ADR-0004; spec AC-02, AC-03, AC-05, AC-06, AC-07, AC-08,
++/// AC-10, AC-13): the activation rule's welcome target, and the presenter that decides when the
++/// welcome shows, writes its record on every ending, and opens the settings window when a choice did
++/// not take effect.
++@MainActor
++@Suite("WelcomePresenter and the activation target (first-run-onboarding T8)", .serialized)
++struct WelcomePresenterTests {
++
++    // MARK: Doubles (the window double is `RecordingWelcomeWindow`, in Support/WelcomeTestRig.swift)
++
++    @MainActor
++    final class Rig {
++        let welcome: WelcomeRig
++        var storeIsDurable = true
++        /// What the store read answers; `nil` throws.
++        var holdsRecord: Bool? = false
++        private(set) var recordReads = 0
++        private(set) var windows: [RecordingWelcomeWindow] = []
++        private(set) var settingsShows = 0
++        private(set) var loginMessages: [String] = []
++        private(set) var presenter: WelcomePresenter!
++
++        init(login: LoginItemState = .off) async {
++            welcome = await WelcomeRig(login: login)
++            makePresenter()
++        }
++
++        /// A new presenter over the same preferences and owners — the next launch's.
++        func makePresenter() {
++            presenter = WelcomePresenter(dependencies: .init(
++                preferences: welcome.preferences,
++                storeIsDurable: { [unowned self] in storeIsDurable },
++                holdsAnyRecord: { [unowned self] in
++                    recordReads += 1
++                    guard let holdsRecord else { throw StoredDataNotReachable() }
++                    return holdsRecord
++                },
++                session: welcome.session,
++                makeModel: { [unowned self] in WelcomeModel(owners: welcome.owners) },
++                makeWindow: { [unowned self] model in
++                    let window = RecordingWelcomeWindow(model: model)
++                    windows.append(window)
++                    return window
++                },
++                showSettings: { [unowned self] in settingsShows += 1 },
++                presentLoginMessage: { [unowned self] in loginMessages.append($0) }
++            ))
++        }
++
++        var window: RecordingWelcomeWindow? { windows.last }
++        var model: WelcomeModel? { windows.last?.model }
++    }
++
++    // MARK: The activation target (AC-08)
++
++    static func facts(presentation: AppPresentation = .regular, visible: Bool = true, finished: Bool = true,
++                      ownClick: Bool = false, launch: Bool = false, welcome: Bool) -> ActivationFacts {
++        ActivationFacts(presentation: presentation, hasVisibleWindow: visible, launchFinished: finished,
++                        activationFromMenuBarClick: ownClick, isLaunchActivation: launch, welcomeIsOpen: welcome)
++    }
++
++    @Test("while the welcome is open, a reopen targets it in both presentations, also with the settings window open")
++    func reopenTargetsTheWelcome() {
++        for presentation in [AppPresentation.agent, .regular] {
++            #expect(ActivationResponse.target(for: .reopen, Self.facts(presentation: presentation, welcome: true)) == .welcome)
++        }
++    }
++
++    @Test("while the welcome is open, a switch-in with the Dock icon targets it even though a window is visible")
++    func switchInTargetsTheWelcome() {
++        #expect(ActivationResponse.target(for: .becameActive, Self.facts(visible: true, welcome: true)) == .welcome)
++    }
++
++    @Test("the own menu-bar click, the launch's own activation, an agent activation and an unfinished launch target nothing")
++    func whatTargetsNothing() {
++        #expect(ActivationResponse.target(for: .becameActive, Self.facts(ownClick: true, welcome: true)) == .none)
++        #expect(ActivationResponse.target(for: .becameActive, Self.facts(launch: true, welcome: true)) == .none)
++        #expect(ActivationResponse.target(for: .becameActive, Self.facts(presentation: .agent, welcome: true)) == .none)
++        #expect(ActivationResponse.target(for: .reopen, Self.facts(finished: false, welcome: true)) == .none)
++    }
++
++    @Test("with the welcome closed the target is the settings window exactly when the existing rule says so")
++    func closedWelcomeKeepsTheSettingsRule() {
++        for facts in ActivationResponseTests.everyFacts {
++            for event in [ActivationEvent.reopen, .becameActive] {
++                let expected: ActivationTarget = ActivationResponse.showsSettingsWindow(for: event, facts) ? .settings : .none
++                #expect(ActivationResponse.target(for: event, facts) == expected, "\(event) \(facts)")
++            }
++        }
++    }
++
++    @Test("handleActivation brings the welcome forward instead of the settings window while it is open")
++    func handleActivationRoutesToTheWelcome() {
++        var settings = 0
++        var welcome = 0
++        let shown = AppComposition.handleActivation(
++            .reopen, presentation: .agent, menuBar: nil, hasVisibleWindow: true, isLaunchActivation: false,
++            showSettings: { settings += 1 }, bringWelcomeForward: { welcome += 1 })
++        #expect(shown && welcome == 1 && settings == 0)
++
++        let closed = AppComposition.handleActivation(
++            .reopen, presentation: .agent, menuBar: nil, hasVisibleWindow: false, isLaunchActivation: false,
++            showSettings: { settings += 1 }, bringWelcomeForward: nil)
++        #expect(closed && settings == 1 && welcome == 1)
++    }
++
++    // MARK: When it shows (AC-06, AC-13)
++
++    @Test("a first launch shows the welcome once and reads the notifications row")
++    func firstLaunchShows() async {
++        let rig = await Rig()
++        #expect(await rig.presenter.offerAtLaunch())
++        #expect(rig.windows.count == 1 && rig.window?.shows == 1)
++        #expect(rig.presenter.isOpen)
++        #expect(await eventually { rig.model?.notificationState == .notAsked })
++    }
++
++    @Test("open at login off, on or waiting for approval decides nothing", arguments: [
++        LoginItemState.off, .on, .approvalNeeded,
++    ])
++    func loginDecidesNothing(_ state: LoginItemState) async {
++        let rig = await Rig(login: state)
++        #expect(await rig.presenter.offerAtLaunch())
++    }
++
++    @Test("a stored record of any kind keeps it shut: an upgrader with local data sees no welcome and nothing changes")
++    func recordKeepsItShut() async {
++        let rig = await Rig()
++        rig.holdsRecord = true
++        let before = await rig.welcome.writes()
++        #expect(await rig.presenter.offerAtLaunch() == false)
++        #expect(rig.windows.isEmpty)
++        #expect(await rig.welcome.writes() == before, "the rhythm, the Dock icon and open at login as they were")
++        #expect(rig.welcome.preferences.welcomeFinished == false)
++    }
++
++    @Test("an Engineer preference, the welcome record or a restored session keeps it shut")
++    func otherTracesKeepItShut() async {
++        let preference = await Rig()
++        preference.welcome.preferences.showsDockIcon = false   // saved at its default
++        #expect(await preference.presenter.offerAtLaunch() == false)
++
++        let finished = await Rig()
++        finished.welcome.preferences.welcomeFinished = true
++        #expect(await finished.presenter.offerAtLaunch() == false)
++
++        let restored = await Rig()
++        restored.welcome.session.start(focusDuration: .seconds(1500), title: nil)
++        #expect(await restored.presenter.offerAtLaunch() == false)
++
++        #expect(preference.windows.isEmpty && finished.windows.isEmpty && restored.windows.isEmpty)
++        // Each decides without the store read (SAD §6; review 2026-12-20, F4).
++        #expect(preference.recordReads == 0 && finished.recordReads == 0 && restored.recordReads == 0)
++        #expect(await finished.presenter.gatherFacts().storedData == .notRead)
++    }
++
++    @Test("an unreachable store shows nothing and records nothing, and is not read")
++    func unreachableStore() async {
++        let rig = await Rig()
++        rig.storeIsDurable = false
++        #expect(await rig.presenter.offerAtLaunch() == false)
++        #expect(rig.recordReads == 0)
++        #expect(rig.welcome.preferences.welcomeFinished == false)
++
++        let throwing = await Rig()
++        throwing.holdsRecord = nil
++        #expect(await throwing.presenter.offerAtLaunch() == false, "a read that throws counts as not reachable")
++        #expect(throwing.welcome.preferences.welcomeFinished == false)
++    }
++
++    // MARK: Endings (AC-02, AC-03, AC-05, AC-07)
++
++    @Test("Start and Skip both record the welcome finished and close the window")
++    func everyEndingRecords() async {
++        let started = await Rig()
++        await started.presenter.offerAtLaunch()
++        await started.model?.start()
++        #expect(started.welcome.preferences.welcomeFinished)
++        #expect(started.window?.closes == 1 && !started.presenter.isOpen)
++
++        let skipped = await Rig()
++        await skipped.presenter.offerAtLaunch()
++        skipped.model?.skip()
++        #expect(skipped.welcome.preferences.welcomeFinished)
++        #expect(skipped.window?.closes == 1)
++    }
++
++    @Test("a Start where everything took effect opens nothing else")
++    func successfulStartOpensNothing() async {
++        let rig = await Rig()
++        await rig.presenter.offerAtLaunch()
++        rig.model?.choices.showsDockIcon = true
++        await rig.model?.start()
++        #expect(rig.settingsShows == 0)
++    }
++
++    @Test("open at login refused opens the settings window and puts the message back once it is open")
++    func refusedLoginOpensSettings() async {
++        let rig = await Rig(login: .off)
++        rig.welcome.login.refusesRegister = true
++        await rig.presenter.offerAtLaunch()
++        rig.model?.choices.opensAtLogin = true
++        await rig.model?.start()
++        #expect(rig.settingsShows == 1)
++        #expect(rig.loginMessages == [AppChromeSettingsModel.registerRefusedMessage])
++        #expect(rig.welcome.preferences.welcomeFinished)
++    }
++
++    @Test("approval needed opens the settings window with no refusal message")
++    func approvalOpensSettings() async {
++        let rig = await Rig(login: .off)
++        rig.welcome.login.stateAfterRegister = .approvalNeeded
++        await rig.presenter.offerAtLaunch()
++        rig.model?.choices.opensAtLogin = true
++        await rig.model?.start()
++        #expect(rig.settingsShows == 1 && rig.loginMessages.isEmpty)
++    }
++
++    @Test("a rhythm not saved keeps the record and opens the settings window")
++    func rhythmNotSavedOpensSettings() async {
++        let rig = await Rig()
++        await (rig.welcome.settingsStore as! SpySettingsStoring).setShouldThrowOnWrite(true)
++        await rig.presenter.offerAtLaunch()
++        rig.model?.choices.preset = .classic
++        await rig.model?.start()
++        #expect(rig.welcome.preferences.welcomeFinished, "the record does not depend on the stored data")
++        #expect(rig.settingsShows == 1)
++    }
++
++    // MARK: Quitting with it open (AC-06)
++
++    @Test("a quit with the welcome open records nothing; the next launch shows it again while still a first launch")
++    func quitWithItOpen() async {
++        let rig = await Rig()
++        await rig.presenter.offerAtLaunch()
++        rig.makePresenter()                                  // quit, launch again
++        #expect(rig.welcome.preferences.welcomeFinished == false)
++        #expect(await rig.presenter.offerAtLaunch())
++        #expect(rig.windows.count == 2)
++
++        let changed = await Rig()
++        await changed.presenter.offerAtLaunch()
++        changed.welcome.appChrome.setDockIconVisible(true)  // the settings window, while it was open
++        changed.makePresenter()
++        #expect(await changed.presenter.offerAtLaunch() == false, "something was changed: not a first launch")
++    }
++
++    // MARK: After a reset (AC-10)
++
++    @Test("after a reset the welcome shows a fresh snapshot of what is now in effect")
++    func showsAfterReset() async {
++        let rig = await Rig()
++        rig.welcome.preferences.welcomeFinished = true
++        rig.welcome.appChrome.setDockIconVisible(true)
++        // The reset: preferences cleared, the App section re-read.
++        rig.welcome.preferences.clearFocusBarPreferences()
++        rig.welcome.appChrome.resetToFirstLaunch()
++        rig.presenter.showAfterReset()
++        #expect(rig.window?.shows == 1)
++        #expect(rig.model?.opening.showsDockIcon == false, "the defaults now in effect")
++    }
++
++    @Test("a reset while the welcome is open replaces it with a fresh one, recording nothing")
++    func resetWhileOpen() async {
++        let rig = await Rig()
++        await rig.presenter.offerAtLaunch()
++        let first = rig.window
++        rig.presenter.showAfterReset()
++        #expect(first?.closes == 1)
++        #expect(rig.windows.count == 2 && rig.window?.shows == 1)
++        #expect(rig.welcome.preferences.welcomeFinished == false)
++    }
++
++    @Test("bringToFront reaches the open welcome only")
++    func bringToFront() async {
++        let rig = await Rig()
++        rig.presenter.bringToFront()
++        await rig.presenter.offerAtLaunch()
++        rig.presenter.bringToFront()
++        #expect(rig.window?.bringsToFront == 1)
++    }
++}
+diff --git a/App/FocusBarTests/WelcomeViewTests.swift b/App/FocusBarTests/WelcomeViewTests.swift
+new file mode 100644
+index 0000000..2a9247c
+--- /dev/null
++++ b/App/FocusBarTests/WelcomeViewTests.swift
+@@ -0,0 +1,128 @@
++import Testing
++import AppKit
++import SwiftUI
++import FocusCore
++@testable import FocusBar
++
++/// first-run-onboarding T6 (spec AC-01, AC-09, AC-11; §6 "Fits the smallest supported display",
++/// "Keyboard and VoiceOver"): the welcome's one page. What only VoiceOver itself can show — how it
++/// reads each control — is the manual check in `test-plan.md`; the test host computes no
++/// accessibility tree (`findAllButtons`' doc).
++@MainActor
++@Suite("WelcomeView — one page, labelled controls (first-run-onboarding T6)", .serialized)
++struct WelcomeViewTests {
++
++    // MARK: Where FocusBar lives (AC-01, US-03)
++
++    @Test("the page says FocusBar lives in the menu bar and names the three ways back")
++    func whereItLives() {
++        #expect(WelcomeView.whereText.contains("menu bar"))
++        let ways = WelcomeView.ifHiddenText
++        #expect(ways.contains("Dock"), "turn on the Dock icon")
++        #expect(ways.contains("global shortcuts"), "use the global shortcuts")
++        for place in ["Finder", "Launchpad", "Spotlight"] {
++            #expect(ways.contains(place), "open FocusBar again from \(place)")
++        }
++    }
++
++    // MARK: Presets (AC-01)
++
++    @Test("each preset is listed with its focus and break lengths, in the settings window's order")
++    func presetsWithLengths() {
++        #expect(WelcomeView.presetOrder == RhythmPreset.allCases)
++        #expect(WelcomeView.presetDetail(.classic) == "25 min focus, 5 min break")
++        #expect(WelcomeView.presetDetail(.deepWork) == "50 min focus, 10 min break")
++        #expect(WelcomeView.presetDetail(.sprint) == "15 min focus, 3 min break")
++    }
++
++    @Test("the session line has its own text, shown only while the model says so")
++    func sessionLine() async {
++        let rig = await WelcomeRig()
++        let model = rig.openWelcome()
++        #expect(!WelcomeView.nextSegmentText.isEmpty)
++        #expect(!model.showsNextSegmentLine)
++        rig.session.start(focusDuration: .seconds(1500), title: nil)
++        #expect(model.showsNextSegmentLine)
++    }
++
++    // MARK: Shortcut rows (AC-11)
++
++    @Test("both shortcuts are named as the settings window names them, an unavailable one with its reason")
++    func shortcutRows() async {
++        let rig = await WelcomeRig()
++        rig.shortcutsRig.registrar.outcomes[.finish] = .refusedBySystem
++        rig.shortcuts.apply()
++        let model = rig.openWelcome()
++        #expect(model.shortcutRows == rig.shortcuts.rows, "the same rows the settings section shows")
++        #expect(model.shortcutRows.first { $0.shortcut == .finish }?.status == GlobalShortcutsSettingsModel.refusedText)
++        #expect(model.shortcutRows.first { $0.shortcut == .startPause }?.status == nil)
++    }
++
++    @Test("with the welcome's switch turned off, no row claims a combination is unavailable")
++    func rowsWithTheSwitchOff() async {
++        let rig = await WelcomeRig()
++        rig.shortcutsRig.registrar.outcomes[.finish] = .refusedBySystem
++        rig.shortcuts.apply()
++        let model = rig.openWelcome()
++        model.choices.usesGlobalShortcuts = false
++        #expect(model.shortcutRows.allSatisfy { $0.status == nil })
++        #expect(model.shortcutRows.map(\.combination) == rig.shortcuts.rows.map(\.combination))
++    }
++
++    // MARK: Notifications row (AC-04)
++
++    @Test("the notifications row has a text for each answer and a button only while not asked")
++    func notificationTexts() {
++        #expect(WelcomeView.notificationText(for: .allowed).contains("on"))
++        #expect(WelcomeView.notificationText(for: .denied).contains("System Settings"),
++                "off, and where to turn them on")
++        #expect(!WelcomeView.allowNotificationsLabel.isEmpty)
++    }
++
++    @Test("approval needed is named as such on the open-at-login row")
++    func approvalNeededText() async {
++        let rig = await WelcomeRig(login: .approvalNeeded)
++        let model = rig.openWelcome()
++        #expect(WelcomeView.loginDetail(for: model) == AppChromeSectionView.approvalNeededText)
++        let off = await WelcomeRig(login: .off)
++        #expect(WelcomeView.loginDetail(for: off.openWelcome()) == nil)
++    }
++
++    // MARK: Labels and keys (AC-01, §6)
++
++    @Test("every control carries its own label; Start and Skip are named")
++    func labels() {
++        let labels = WelcomeView.controlLabels
++        #expect(labels.count == Set(labels).count, "no two controls share a label: \(labels)")
++        #expect(labels.allSatisfy { !$0.isEmpty })
++        for expected in [WelcomeView.startLabel, WelcomeView.skipLabel, WelcomeView.presetPickerLabel,
++                         AppChromeSectionView.dockIconLabel, AppChromeSectionView.openAtLoginLabel,
++                         GlobalShortcutsSettingsModel.switchLabel, WelcomeView.allowNotificationsLabel] {
++            #expect(labels.contains(expected), "\(expected)")
++        }
++    }
++
++    // Return and Escape are not asserted here: on this host a bordered SwiftUI `Button` does not
++    // bridge to an `NSButton` at all (measured while writing this suite: `findAllButtons` found
++    // none), so its key equivalent cannot be read. `WelcomeWindowControllerTests` asserts the
++    // window's own handling of both keys instead, which is what the Engineer's key press reaches.
++
++    // MARK: Size (§6)
++
++    @Test("the whole page fits 1280 × 800 less the menu bar, whatever size it is offered")
++    func fitsTheSmallestDisplay() async {
++        let rig = await WelcomeRig(login: .approvalNeeded)
++        let model = rig.openWelcome()
++        rig.session.start(focusDuration: .seconds(1500), title: nil)     // the session line shown too
++        await model.loadNotificationState()
++        let hosting = NSHostingController(rootView: WelcomeWindowLayout.sized(AnyView(WelcomeView(model: model))))
++        let smallest = hosting.sizeThatFits(in: .zero)
++        let largest = hosting.sizeThatFits(in: NSSize(width: 10_000, height: 10_000))
++        // The menu bar is 24 pt, 37 pt on a display with a camera housing; the window's title bar
++        // takes 28 pt more.
++        #expect(smallest.width <= 1280 && smallest.height <= 800 - 37 - 28, "\(smallest)")
++        #expect(abs(smallest.width - WelcomeWindowLayout.contentWidth) < 0.5, "\(smallest)")
++        #expect(abs(largest.width - smallest.width) < 0.5 && abs(largest.height - smallest.height) < 0.5,
++                "the page's size must not depend on the size offered: \(smallest) against \(largest)")
++    }
++}
+diff --git a/App/FocusBarTests/WelcomeWindowControllerTests.swift b/App/FocusBarTests/WelcomeWindowControllerTests.swift
+new file mode 100644
+index 0000000..15adb6e
+--- /dev/null
++++ b/App/FocusBarTests/WelcomeWindowControllerTests.swift
+@@ -0,0 +1,132 @@
++import Testing
++import AppKit
++import SwiftUI
++@testable import FocusBar
++
++/// first-run-onboarding T7 (spec AC-01, AC-03, AC-08; SAD §8 "Activation of an agent app"): the
++/// welcome's window. The app's activation is injected, as in `SettingsWindowController`, so no test
++/// activates the test host; the window's on-screen frame is not asserted, since this host leaves a
++/// shown window's content one point wide (`SettingsWindowControllerTests`' sizing test).
++@MainActor
++@Suite("WelcomeWindowController — the window (first-run-onboarding T7)", .serialized)
++struct WelcomeWindowControllerTests {
++
++    @MainActor
++    final class Rig {
++        let welcome: WelcomeRig
++        let model: WelcomeModel
++        let sut: WelcomeWindowController
++        private(set) var activations = 0
++
++        init() async {
++            welcome = await WelcomeRig()
++            model = welcome.openWelcome()
++            sut = WelcomeWindowController(model: model)
++            sut.activateApp = { [unowned self] in activations += 1 }
++        }
++
++        func returnKey(in window: NSWindow) -> NSEvent {
++            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
++                             windowNumber: window.windowNumber, context: nil, characters: "\r",
++                             charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!
++        }
++    }
++
++    @Test("show() hosts the page at its own size, titled, and activates the app once")
++    func showHostsThePage() async throws {
++        let rig = await Rig()
++        defer { rig.sut.close() }
++        rig.sut.show()
++        let window = try #require(rig.sut.window)
++        #expect(window.title == WelcomeView.title)
++        #expect(rig.activations == 1)
++        #expect(rig.sut.isOpen)
++        let hosting = try #require(window.contentViewController as? NSHostingController<AnyView>)
++        #expect(abs(hosting.sizeThatFits(in: .zero).width - WelcomeWindowLayout.contentWidth) < 0.5)
++        rig.sut.show()
++        #expect(rig.sut.window === window, "one window, reused")
++    }
++
++    @Test("closing the window ends the welcome as Skip, once")
++    func closeIsSkip() async throws {
++        let rig = await Rig()
++        rig.sut.show()
++        let window = try #require(rig.sut.window)
++        #expect(rig.sut.windowShouldClose(window))
++        #expect(rig.welcome.endings == [.skipped])
++        rig.sut.close()
++        #expect(rig.welcome.endings == [.skipped], "closing after the ending ends nothing again")
++        #expect(!rig.sut.isOpen)
++    }
++
++    @Test("Escape skips")
++    func escapeSkips() async throws {
++        let rig = await Rig()
++        defer { rig.sut.close() }
++        rig.sut.show()
++        let window = try #require(rig.sut.window)
++        window.cancelOperation(nil)
++        #expect(rig.welcome.endings == [.skipped])
++    }
++
++    @Test("Return starts")
++    func returnStarts() async throws {
++        let rig = await Rig()
++        defer { rig.sut.close() }
++        rig.sut.show()
++        let window = try #require(rig.sut.window)
++        window.isKeyForKeys = { _ in true }      // the host never makes it key
++        #expect(window.performKeyEquivalent(with: rig.returnKey(in: window)))
++        #expect(await eventually { rig.welcome.endings == [.started(WelcomeStartOutcome())] })
++    }
++
++    @Test("Return pressed while another window is key ends nothing (review 2026-12-20, F1)")
++    func returnElsewhereEndsNothing() async throws {
++        let rig = await Rig()
++        defer { rig.sut.close() }
++        rig.sut.show()
++        let window = try #require(rig.sut.window)
++        // The default check is the window's own key state (the host makes a window key or not
++        // depending on whether its app happens to be active, so that state is read, not assumed).
++        #expect(window.isKeyForKeys(window) == window.isKeyWindow)
++        window.isKeyForKeys = { _ in false }     // the settings window has the key focus
++        #expect(!window.performKeyEquivalent(with: rig.returnKey(in: window)), "not handled here")
++        try await Task.sleep(for: .milliseconds(50))
++        #expect(rig.welcome.endings.isEmpty)
++        #expect(rig.sut.isOpen)
++    }
++
++    @Test("becoming key again re-reads the notifications row, so an answer given meanwhile drops the button (AC-04; review 2026-12-20, F3)")
++    func becomingKeyRereadsNotifications() async throws {
++        let rig = await Rig()
++        defer { rig.sut.close() }
++        let fake = try #require(rig.welcome.notifications as? FakeWelcomeNotifications)
++        await rig.model.loadNotificationState()
++        #expect(rig.model.offersNotificationButton, "sanity: not asked when it opened")
++        rig.sut.show()
++        let window = try #require(rig.sut.window)
++
++        fake.state = .allowed            // e.g. a focus started from the popover, and macOS asked
++        rig.sut.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: window))
++        #expect(await eventually { rig.model.notificationState == .allowed })
++        #expect(!rig.model.offersNotificationButton)
++        #expect(fake.requests == 0, "re-reading never asks")
++    }
++
++    @Test("bringing it forward keeps the choices made so far and activates the app")
++    func bringToFrontKeepsChoices() async throws {
++        let rig = await Rig()
++        defer { rig.sut.close() }
++        rig.sut.bringToFront()
++        #expect(rig.activations == 0, "nothing to bring forward before it is shown")
++        rig.sut.show()
++        let window = try #require(rig.sut.window)
++        rig.model.choices.preset = .sprint
++        rig.model.choices.showsDockIcon = true
++        rig.sut.bringToFront()
++        #expect(rig.activations == 2)
++        #expect(rig.sut.window === window)
++        #expect(rig.model.choices.preset == .sprint && rig.model.choices.showsDockIcon)
++        #expect(rig.welcome.endings.isEmpty)
++    }
++}
+diff --git a/Packages/FocusData/Sources/FocusData/LocalDataResetting.swift b/Packages/FocusData/Sources/FocusData/LocalDataResetting.swift
+index f3a17e4..2d782d2 100644
+--- a/Packages/FocusData/Sources/FocusData/LocalDataResetting.swift
++++ b/Packages/FocusData/Sources/FocusData/LocalDataResetting.swift
+@@ -29,4 +29,13 @@ public protocol LocalDataResetting: Sendable {
+     /// Removes every row of every kind of the current schema, all-or-nothing: either the call
+     /// returns and nothing is left, or it throws and nothing was removed.
+     func removeAllLocalData() async throws
++
++    /// Whether any row of any kind of the current schema other than the live snapshot exists — the
++    /// stored half of "a first launch" (first-run-onboarding ADR-0001). The live snapshot is left
++    /// out because every quit writes an idle one (`flushBeforeExit`), so its presence says nothing
++    /// about the Engineer; any other row — a session, a note, a recent task name, the rhythm, the
++    /// sound or worklog preference, even one saved back to its default — does (spec AC-06).
++    /// Read-only. Same holder rule as the rest of this port: the coordinator's
++    /// `holdsAnyRecord()` is the only caller.
++    func holdsAnyRecord() async throws -> Bool
+ }
+diff --git a/Packages/FocusData/Sources/FocusData/LocalDataStore.swift b/Packages/FocusData/Sources/FocusData/LocalDataStore.swift
+index 7d23949..a142ada 100644
+--- a/Packages/FocusData/Sources/FocusData/LocalDataStore.swift
++++ b/Packages/FocusData/Sources/FocusData/LocalDataStore.swift
+@@ -36,6 +36,25 @@ public actor LocalDataStore: LocalDataResetting {
+         )
+     }
+ 
++    /// The reset's own kind list less the live snapshot, so a kind added by a later schema stage is
++    /// counted without this file changing (`LocalDataRecordReadTests.everyOtherKindCounts` enumerates
++    /// the same list). A count capped at one row per kind, stopping at the first kind that has one:
++    /// at a launch that is not a first launch this answers on its first non-empty kind, which keeps
++    /// the read inside spec §6's 20 ms budget on a store holding data.
++    public func holdsAnyRecord() async throws -> Bool {
++        let context = ModelContext(container)
++        for type in Self.currentModels where type != StoredLiveSnapshot.self {
++            if try Self.holdsARow(of: type, in: context) { return true }
++        }
++        return false
++    }
++
++    private static func holdsARow<T: PersistentModel>(of type: T.Type, in context: ModelContext) throws -> Bool {
++        var descriptor = FetchDescriptor<T>()
++        descriptor.fetchLimit = 1
++        return try context.fetchCount(descriptor) > 0
++    }
++
+     public func removeAllLocalData() async throws {
+         let context = ModelContext(container)
+         // Never saved behind our back: the one save below is the only write.
+diff --git a/Packages/FocusData/Tests/FocusDataTests/LocalDataRecordReadTests.swift b/Packages/FocusData/Tests/FocusDataTests/LocalDataRecordReadTests.swift
+new file mode 100644
+index 0000000..dc04cf5
+--- /dev/null
++++ b/Packages/FocusData/Tests/FocusDataTests/LocalDataRecordReadTests.swift
+@@ -0,0 +1,84 @@
++import Foundation
++import Testing
++import SwiftData
++@testable import FocusData
++
++/// first-run-onboarding T1 (ADR-0001): `LocalDataStore.holdsAnyRecord()` — whether the store holds a
++/// row of any kind of the current schema other than the live snapshot. The live snapshot is left out
++/// because every quit writes an idle one (`flushBeforeExit`), so it is bookkeeping, not a trace of
++/// the Engineer (spec AC-06). Real on-disk stores, for the reason `LocalDataStoreTests` gives.
++@Suite("LocalDataStore — whether any record is held (first-run-onboarding T1)", .serialized)
++struct LocalDataRecordReadTests {
++
++    @Test("an empty store, and one holding only the live snapshot, hold no record")
++    func emptyAndSnapshotOnlyHoldNothing() async throws {
++        try await withStore { container in
++            #expect(try await LocalDataStore(container: container).holdsAnyRecord() == false)
++
++            let context = ModelContext(container)
++            context.insert(StoredLiveSnapshot(schemaVersion: 1, snapshotData: Data([1, 2, 3])))
++            try context.save()
++            #expect(try await LocalDataStore(container: container).holdsAnyRecord() == false,
++                    "the idle snapshot every quit writes must not count as the Engineer's data")
++        }
++    }
++
++    @Test("one row of any other kind of the current schema is a record, each kind alone")
++    func everyOtherKindCounts() async throws {
++        // The kinds seeded below must be exactly the current schema less the live snapshot, so a
++        // kind added by a later schema stage fails here until it is seeded — and, since the store
++        // reads the same list, is counted there without that file changing.
++        let seeded = Set(Self.seeders.map(\.kind))
++        let expected = Set(SessionSchemaMigrationPlan.schemas.last!.models
++            .map { String(describing: $0) }
++            .filter { $0 != String(describing: StoredLiveSnapshot.self) })
++        #expect(seeded == expected, "seeders out of step with the schema: \(seeded.symmetricDifference(expected))")
++
++        for seeder in Self.seeders {
++            try await withStore { container in
++                let context = ModelContext(container)
++                // A snapshot alongside, as a real store would have after any quit.
++                context.insert(StoredLiveSnapshot(schemaVersion: 1, snapshotData: Data([1])))
++                seeder.insert(context)
++                try context.save()
++                #expect(try await LocalDataStore(container: container).holdsAnyRecord(),
++                        "\(seeder.kind) alone was not counted")
++            }
++        }
++    }
++
++    // MARK: Fixtures
++
++    private struct Seeder {
++        let kind: String
++        let insert: (ModelContext) -> Void
++    }
++
++    private static var seeders: [Seeder] { [
++        Seeder(kind: String(describing: StoredFocusSession.self)) {
++            $0.insert(makeStoredFocusSession(id: UUID(), title: "task", completedAt: Date(timeIntervalSince1970: 1_700_000_000)))
++        },
++        Seeder(kind: String(describing: StoredSettings.self)) { $0.insert(makeStoredSettings()) },
++        Seeder(kind: String(describing: StoredSessionNote.self)) {
++            $0.insert(StoredSessionNote(id: UUID(), noteText: "note"))
++        },
++        Seeder(kind: String(describing: StoredRecentTask.self)) {
++            $0.insert(StoredRecentTask(name: "task", lastUsedAt: Date(timeIntervalSince1970: 1_700_000_000)))
++        },
++        Seeder(kind: String(describing: StoredNotificationSoundPreference.self)) {
++            // The default value: a preference saved back to its default still counts (spec AC-06).
++            $0.insert(StoredNotificationSoundPreference(soundMuted: false))
++        },
++        Seeder(kind: String(describing: StoredWorklogPreference.self)) {
++            $0.insert(makeStoredWorklogPreference(overtimeCountsAsFocus: true))
++        },
++    ] }
++
++    private func withStore(_ body: (ModelContainer) async throws -> Void) async throws {
++        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
++            .appendingPathComponent("focusbar-record-read-\(UUID().uuidString)", isDirectory: true)
++        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
++        defer { try? FileManager.default.removeItem(at: dir) }
++        try await body(try makeStoreContainer(at: dir.appendingPathComponent("store.sqlite")))
++    }
++}
