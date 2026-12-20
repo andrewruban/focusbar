@@ -32,12 +32,14 @@ final class ThrowawayAppChromePreferences {
 final class InMemoryAppChromePreferences: AppChromePreferenceStoring {
     var showsDockIcon = false
     var menuBarTitleFormat: MenuBarTitleFormat = .default
+    var globalShortcutsEnabled = true
     private(set) var clearCalls = 0
 
     func clearFocusBarPreferences() {
         clearCalls += 1
         showsDockIcon = false
         menuBarTitleFormat = .default
+        globalShortcutsEnabled = true
     }
 }
 

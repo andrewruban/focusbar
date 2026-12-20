@@ -409,7 +409,8 @@ enum AppComposition {
                 persistence: coordinator,
                 notificationSoundModel: notificationSoundModel,
                 worklogModel: worklogSettingsModel,
-                appChrome: appChromeSection
+                appChrome: appChromeSection,
+                globalShortcuts: nil
             ))
         }
         alertWindowSource = settingsWindowController

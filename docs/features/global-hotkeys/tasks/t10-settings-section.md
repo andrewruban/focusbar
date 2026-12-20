@@ -7,7 +7,7 @@ acs: ["AC-06", "AC-07", "AC-08", "AC-12"]
 files_hint: ["App/FocusBar/Shortcuts/GlobalShortcutsSection.swift", "App/FocusBar/Settings/SettingsView.swift", "App/FocusBar/AppChrome/AppChromePreferences.swift", "App/FocusBarTests/GlobalShortcutsSectionTests.swift"]
 owner: "Andrii R"
 estimate: "M"
-status: "todo"
+status: "done"
 ---
 
 # T10 — Add the shortcuts settings section and the preference key

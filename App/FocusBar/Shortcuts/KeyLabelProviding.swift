@@ -1,5 +1,6 @@
 import Carbon.HIToolbox
 import Foundation
+import Observation
 
 /// Names a physical key by the character it types (global-hotkeys AC-15). The shortcut stays on its
 /// key code whatever the input source; only its LABEL follows the layout.
@@ -76,5 +77,27 @@ final class SystemKeyLabelProvider: KeyLabelProviding {
             guard status == noErr, length > 0 else { return nil }
             return String(utf16CodeUnits: chars, count: length)
         }
+    }
+}
+
+/// The shortcuts' on-screen labels for views: wraps a `KeyLabelProviding` and bumps an observed
+/// revision on every input-source change, so the settings window and the popover's hints re-read
+/// their labels the moment the layout changes (AC-15).
+@MainActor
+@Observable
+final class ShortcutLabels {
+    private(set) var revision = 0
+    @ObservationIgnored private let provider: any KeyLabelProviding
+
+    init(provider: any KeyLabelProviding) {
+        self.provider = provider
+        provider.onChange = { [weak self] in self?.revision += 1 }
+    }
+
+    /// "⌃⌥⌘P" — read inside a view body, this registers the revision, so the view re-renders on a
+    /// layout change.
+    func combination(for shortcut: GlobalShortcut) -> String {
+        _ = revision
+        return shortcut.combinationLabel(using: provider)
     }
 }

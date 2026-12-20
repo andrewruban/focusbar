@@ -58,13 +58,14 @@ import Foundation
         let prefs = UserDefaultsAppChromePreferences(defaults: suite)
         prefs.showsDockIcon = true
         prefs.menuBarTitleFormat = .iconOnly
+        prefs.globalShortcutsEnabled = false
         suite.notePromptBoundaryEstablished = true
         suite.notePromptBoundarySessionID = UUID()
         // Stands for what macOS remembers for the app on its own (a window frame, the menu-bar
         // item's position): not FocusBar's, so a reset leaves it (CONTEXT, "Local data").
         suite.set("{{0, 0}, {480, 320}}", forKey: "NSWindow Frame FocusBarSettings")
 
-        #expect(Set(FocusBarPreferenceKeys.all).count == 4)
+        #expect(Set(FocusBarPreferenceKeys.all).count == 5)
         for key in FocusBarPreferenceKeys.all {
             #expect(suite.object(forKey: key) != nil, "precondition: \(key) was written")
         }
@@ -76,6 +77,7 @@ import Foundation
         }
         #expect(suite.string(forKey: "NSWindow Frame FocusBarSettings") != nil)
         #expect(prefs.showsDockIcon == false && prefs.menuBarTitleFormat == .iconAndTime)
+        #expect(prefs.globalShortcutsEnabled == true, "absent reads as on")
         #expect(suite.notePromptBoundaryEstablished == false && suite.notePromptBoundarySessionID == nil)
     }
 

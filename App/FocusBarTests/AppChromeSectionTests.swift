@@ -123,7 +123,7 @@ import FocusData
             let host = NSHostingView(rootView: SettingsView(
                 model: SettingsFormModel(controller: settings), sessionController: controller,
                 storedRhythmAtLaunch: settings.stagedSettings, persistence: nil,
-                notificationSoundModel: nil, worklogModel: nil, appChrome: appChrome))
+                notificationSoundModel: nil, worklogModel: nil, appChrome: appChrome, globalShortcuts: nil))
             host.layout()
             return host.fittingSize.height
         }

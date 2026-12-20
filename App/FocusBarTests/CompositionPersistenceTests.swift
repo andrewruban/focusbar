@@ -1852,7 +1852,8 @@ struct CompositionEnrichmentSurfaceTests {
             sessionController: app.controller, storedRhythmAtLaunch: rhythm,
             persistence: app.wiring.coordinator, notificationSoundModel: nil,
             worklogModel: app.wiring.worklogSettingsModel,
-            appChrome: AppChromeSection(model: app.wiring.appChromeModel, resetPrompt: app.wiring.localDataResetPrompt)
+            appChrome: AppChromeSection(model: app.wiring.appChromeModel, resetPrompt: app.wiring.localDataResetPrompt),
+            globalShortcuts: nil
         ))
         withoutSection.layout()
 
