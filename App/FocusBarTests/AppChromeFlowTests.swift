@@ -332,25 +332,25 @@ import FocusData
 
         #expect(AppComposition.handleActivation(
             .reopen, presentation: .agent, menuBar: app.menuBar, hasVisibleWindow: false, isLaunchActivation: false,
-            showSettings: show))
+            showSettings: show, bringWelcomeForward: nil))
         #expect(window.window?.isVisible == true, "AC-17: a reopen shows the window even without the Dock icon")
         window.window?.orderOut(nil)
 
         #expect(AppComposition.handleActivation(
             .becameActive, presentation: .regular, menuBar: app.menuBar, hasVisibleWindow: false, isLaunchActivation: false,
-            showSettings: show))
+            showSettings: show, bringWelcomeForward: nil))
         #expect(window.window?.isVisible == true, "AC-06: a switch-in with no window open shows it")
         window.window?.orderOut(nil)
 
         #expect(!AppComposition.handleActivation(
             .becameActive, presentation: .regular, menuBar: app.menuBar, hasVisibleWindow: false, isLaunchActivation: true,
-            showSettings: show), "AC-06b: the activation that comes with FocusBar's own start opens nothing")
+            showSettings: show, bringWelcomeForward: nil), "AC-06b: the activation that comes with FocusBar's own start opens nothing")
         #expect(window.window?.isVisible == false)
 
         app.menuBar.markOwnActivation()
         #expect(!AppComposition.handleActivation(
             .becameActive, presentation: .regular, menuBar: app.menuBar, hasVisibleWindow: false, isLaunchActivation: false,
-            showSettings: show),
+            showSettings: show, bringWelcomeForward: nil),
             "FocusBar's own click does not open the window")
         #expect(window.window?.isVisible == false)
     }

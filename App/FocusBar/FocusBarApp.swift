@@ -602,11 +602,15 @@ enum AppComposition {
         notifier.onResponse = { [weak menuBar] in menuBar?.markOwnActivation() }
     }
 
+    /// - `bringWelcomeForward`: non-`nil` exactly while the welcome is open — the rule's
+    ///   `welcomeIsOpen` fact, as `showSettings`'s presence is its `launchFinished` (first-run-
+    ///   onboarding ADR-0004). Required, with no default, so a caller cannot forget the welcome.
     @MainActor
     @discardableResult
     static func handleActivation(
         _ event: ActivationEvent, presentation: AppPresentation, menuBar: MenuBarController?,
-        hasVisibleWindow: Bool, isLaunchActivation: Bool, showSettings: (@MainActor () -> Void)?
+        hasVisibleWindow: Bool, isLaunchActivation: Bool, showSettings: (@MainActor () -> Void)?,
+        bringWelcomeForward: (@MainActor () -> Void)?
     ) -> Bool {
         let fromMenuBarClick = event == .becameActive && (menuBar?.consumeOwnClickMark() ?? false)
         let facts = ActivationFacts(
@@ -614,11 +618,21 @@ enum AppComposition {
             hasVisibleWindow: hasVisibleWindow,
             launchFinished: showSettings != nil,
             activationFromMenuBarClick: fromMenuBarClick,
-            isLaunchActivation: isLaunchActivation
+            isLaunchActivation: isLaunchActivation,
+            welcomeIsOpen: bringWelcomeForward != nil
         )
-        guard ActivationResponse.showsSettingsWindow(for: event, facts), let showSettings else { return false }
-        showSettings()
-        return true
+        switch ActivationResponse.target(for: event, facts) {
+        case .none:
+            return false
+        case .settings:
+            guard let showSettings else { return false }
+            showSettings()
+            return true
+        case .welcome:
+            guard let bringWelcomeForward else { return false }
+            bringWelcomeForward()
+            return true
+        }
     }
 
     struct LaunchTail {
@@ -1426,7 +1440,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // and popover windows cannot, so an open popover is not a "FocusBar window" here.
             hasVisibleWindow: app.windows.contains { $0.isVisible && $0.canBecomeMain },
             isLaunchActivation: isLaunchActivation,
-            showSettings: showSettings
+            showSettings: showSettings,
+            bringWelcomeForward: nil
         )
     }
 

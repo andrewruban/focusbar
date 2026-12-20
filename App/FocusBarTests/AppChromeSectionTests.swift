@@ -334,7 +334,7 @@ import FocusData
 
         let shown = AppComposition.handleActivation(
             .becameActive, presentation: .regular, menuBar: menuBar, hasVisibleWindow: false,
-            isLaunchActivation: false, showSettings: {})
+            isLaunchActivation: false, showSettings: {}, bringWelcomeForward: nil)
         #expect(!shown, "the activation a notification click caused does not open the settings window")
     }
 }
