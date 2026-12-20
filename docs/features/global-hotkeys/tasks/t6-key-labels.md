@@ -7,7 +7,7 @@ acs: ["AC-15"]
 files_hint: ["App/FocusBar/Shortcuts/KeyLabelProviding.swift", "App/FocusBarTests/KeyLabelTests.swift"]
 owner: "Andrii R"
 estimate: "S"
-status: "todo"
+status: "done"
 ---
 
 # T6 — Add KeyLabelProviding and the Latin-layout adapter

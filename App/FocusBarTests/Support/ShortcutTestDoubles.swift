@@ -26,3 +26,20 @@ final class RecordingShortcutRegistrar: GlobalShortcutRegistering {
         onEvent?(event)
     }
 }
+
+/// A `KeyLabelProviding` with a fixed layout: `characters` maps a key code to what it types.
+@MainActor
+final class FixedKeyLabelProvider: KeyLabelProviding {
+    var characters: [UInt32: String]
+    var onChange: (() -> Void)?
+
+    init(characters: [UInt32: String] = [0x23: "p", 0x03: "f"]) { self.characters = characters }
+
+    func character(forKeyCode keyCode: UInt32) -> String? { characters[keyCode] }
+
+    /// Simulates an input-source switch.
+    func change(to characters: [UInt32: String]) {
+        self.characters = characters
+        onChange?()
+    }
+}
