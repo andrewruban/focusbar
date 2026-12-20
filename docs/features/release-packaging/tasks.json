@@ -1,0 +1,213 @@
+{
+ "slug": "release-packaging",
+ "tasks": [
+  {
+   "id": "T1",
+   "title": "Add the icon master script, the AppIcon catalog and the App Store plist keys",
+   "layer": "ui",
+   "deps": [],
+   "acs": [
+    "AC-12"
+   ],
+   "dod": "`make-app-icon.swift` writes the ten PNGs at their exact pixel sizes and its `--check` mode passes on them and fails, naming the size, on a PNG altered beyond the \u00a74 tolerance; `AppIconTests` show the built app names `AppIcon` and the catalog lists ten correctly sized PNGs; `Info.plist` carries `LSApplicationCategoryType` (productivity) and `ITSAppUsesNonExemptEncryption` false; `make app-icon` regenerates.",
+   "files_hint": [
+    "scripts/release/make-app-icon.swift",
+    "App/FocusBar/Assets.xcassets",
+    "App/FocusBar/Info.plist",
+    "project.yml",
+    "App/FocusBarTests/AppIconTests.swift",
+    "Makefile"
+   ]
+  },
+  {
+   "id": "T2",
+   "title": "Add lib.sh (version, tag check, build number, named steps) and the release suite runner",
+   "layer": "app",
+   "deps": [],
+   "acs": [
+    "AC-03",
+    "AC-04",
+    "AC-14"
+   ],
+   "dod": "Release-suite cases show: a version tag of three whole numbers is accepted and `v1.0`, `v1.0.0-rc1`, `1.0.0` are refused; a mismatch stops naming both numbers and that the release PR must raise the version; a non-three-number `MARKETING_VERSION` is refused; the build number equals `git rev-list --count HEAD` and a shallow clone is refused; a failing named step prints `stopped at: <step>` and exits non-zero; `make test-release` runs the suite and `make test` includes it.",
+   "files_hint": [
+    "scripts/release/lib.sh",
+    "scripts/release/tests/run.sh",
+    "scripts/release/tests/lib_tests.sh",
+    "Makefile"
+   ]
+  },
+  {
+   "id": "T3",
+   "title": "Add build-app.sh and make-dmg.sh for test and release modes",
+   "layer": "app",
+   "deps": [
+    "T2"
+   ],
+   "acs": [
+    "AC-01",
+    "AC-07",
+    "AC-10",
+    "AC-14"
+   ],
+   "dod": "The release suite builds one test build: its signed entitlements are exactly the declared ones (no `get-task-allow`), `CFBundleVersion` is the commit count, the signature is ad hoc with the hardened runtime; the image mounts read-only and holds exactly FocusBar.app, an `Applications` link to `/Applications` and the read-me whose name asks to drag FocusBar to Applications and whose text says open at login needs Applications; release mode refuses to start without an identity.",
+   "files_hint": [
+    "scripts/release/build-app.sh",
+    "scripts/release/make-dmg.sh",
+    "scripts/release/dmg-read-me.txt",
+    "scripts/release/tests/build_tests.sh"
+   ]
+  },
+  {
+   "id": "T4",
+   "title": "Add check-release.sh and its broken-copy cases",
+   "layer": "app",
+   "deps": [
+    "T1",
+    "T3"
+   ],
+   "acs": [
+    "AC-01",
+    "AC-07",
+    "AC-11",
+    "AC-12"
+   ],
+   "dod": "The release check passes the good test build and fails, naming the check, on each re-signed broken copy: unsigned, extra entitlement, `get-task-allow`, no sandbox, other bundle identifier, no icon renditions, wrong version, wrong build number, ad hoc checked as a release, image without the Applications link, image over the size limit; it prints one line per check, the image size and its own timing.",
+   "files_hint": [
+    "scripts/release/check-release.sh",
+    "scripts/release/tests/check_tests.sh"
+   ]
+  },
+  {
+   "id": "T5",
+   "title": "Add test-build.sh and make test-build",
+   "layer": "app",
+   "deps": [
+    "T4"
+   ],
+   "acs": [
+    "AC-06"
+   ],
+   "dod": "`make test-build` makes an image whose name says test build and not for distribution, runs the release check in test mode on it, prints each check, the total time and the closing message that a signed release needs the Maintainer's credentials; the release suite builds through it once and reuses the output for the broken-copy cases.",
+   "files_hint": [
+    "scripts/release/test-build.sh",
+    "scripts/release/tests/run.sh",
+    "Makefile"
+   ]
+  },
+  {
+   "id": "T6",
+   "title": "Add release.sh: credentials, sign, notarize and staple the app, then the image, checksum and toolchain",
+   "layer": "app",
+   "deps": [
+    "T4"
+   ],
+   "acs": [
+    "AC-02",
+    "AC-04",
+    "AC-05"
+   ],
+   "dod": "Release-suite cases with stand-ins for `xcrun` and `security`: a missing Developer ID stops at signing; missing notarization credentials stop at notarizing the app; an Invalid notarization stops at the named step and prints Apple's issue summaries; an Accepted one staples; a tag that differs from the version stops before building; no credential value appears in any output; the checksum and toolchain files are written only after the stapled check passes.",
+   "files_hint": [
+    "scripts/release/release.sh",
+    "scripts/release/tests/release_tests.sh",
+    "scripts/release/tests/stubs"
+   ]
+  },
+  {
+   "id": "T7",
+   "title": "Add draft-release.sh and ci-keychain.sh",
+   "layer": "app",
+   "deps": [
+    "T2"
+   ],
+   "acs": [
+    "AC-02",
+    "AC-05"
+   ],
+   "dod": "Release-suite cases with a stand-in `gh`: no release \u2192 draft created with the image, checksum and toolchain; an earlier draft \u2192 deleted then created; a published release \u2192 stops naming it, nothing changed. With a stand-in `security`: setup creates, unlocks and imports into a temporary keychain and adds it to the search list; teardown deletes it and restores the list; neither prints a secret.",
+   "files_hint": [
+    "scripts/release/draft-release.sh",
+    "scripts/release/ci-keychain.sh",
+    "scripts/release/tests/draft_tests.sh",
+    "scripts/release/tests/stubs"
+   ]
+  },
+  {
+   "id": "T8",
+   "title": "Add setup-toolchain.sh, the release workflow and ReleaseWorkflowTests",
+   "layer": "wiring",
+   "deps": [
+    "T6",
+    "T7"
+   ],
+   "acs": [
+    "AC-02",
+    "AC-03",
+    "AC-05"
+   ],
+   "dod": "`ReleaseWorkflowTests` pass on `release.yml` and fail on each mutation: an added branch, pull-request or dispatch trigger; a `uses:` without a 40-hex commit; a job that builds without `setup-toolchain.sh`; the release job without the `release` environment; a secret in a `run:` line; `set -x`; a missing main-line check; checkout without full history. `setup-toolchain.sh` names Xcode 26.6 by path and XcodeGen 2.49.1 with its SHA-256 sum.",
+   "files_hint": [
+    "scripts/release/setup-toolchain.sh",
+    ".github/workflows/release.yml",
+    "App/FocusBarTests/ReleaseWorkflowTests.swift"
+   ]
+  },
+  {
+   "id": "T9",
+   "title": "Add ShippedCodePrivacyTests and the privacy policy",
+   "layer": "tests",
+   "deps": [],
+   "acs": [
+    "AC-08"
+   ],
+   "dod": "`ShippedCodePrivacyTests` pass on `App/FocusBar` and `Packages/*/Sources` and fail, naming the file, the call and the claim, for a planted networking call, logging call or package dependency from outside the repository; `PRIVACY.md` states no data collected, everything kept on the Mac, no network connection, and names the gate checks that back each claim.",
+   "files_hint": [
+    "App/FocusBarTests/ShippedCodePrivacyTests.swift",
+    "PRIVACY.md"
+   ]
+  },
+  {
+   "id": "T10",
+   "title": "Rewrite the runbook, add the install guide and ReleaseDocumentsTests for both",
+   "layer": "docs",
+   "deps": [
+    "T5",
+    "T6",
+    "T7",
+    "T8"
+   ],
+   "acs": [
+    "AC-10",
+    "AC-11",
+    "AC-13"
+   ],
+   "dod": "`ReleaseDocumentsTests` show every code-formatted repository path and make command in the runbook exists, and fail naming a planted missing one; the install guide has the four fixed headings (installing from the disk image, the first open, open at login needs Applications, macOS asks about existing data) and the test fails naming a missing heading; the runbook carries the Maintainer's one-time setup (environment, reviewer, tag pattern, tag rule, secrets, Developer-role key), the test build, the tag release, the App Store steps, rollback, evidence; no appcast.",
+   "files_hint": [
+    "docs/deployment/README.md",
+    "docs/user-guide/install.md",
+    "App/FocusBarTests/ReleaseDocumentsTests.swift"
+   ]
+  },
+  {
+   "id": "T11",
+   "title": "Add the App Store listing draft, the support page, and the listing checks",
+   "layer": "docs",
+   "deps": [
+    "T9",
+    "T10"
+   ],
+   "acs": [
+    "AC-09"
+   ],
+   "dod": "`ReleaseDocumentsTests` show the listing has every field AC-09 names, each feature traced to an existing spec in a folder with a part report, every address a main-line file address of an existing file, and no placeholder token, failing on each planted break; `SUPPORT.md` sends Engineers to the public repository's issues with no personal e-mail address; README links the install guide; `ci.yml`'s header comment is corrected.",
+   "files_hint": [
+    "docs/app-store/listing.md",
+    "SUPPORT.md",
+    "README.md",
+    ".github/workflows/ci.yml",
+    "App/FocusBarTests/ReleaseDocumentsTests.swift"
+   ]
+  }
+ ]
+}
