@@ -57,7 +57,7 @@ struct CompositionPersistenceTests {
         ))
 
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: SystemClock())
-        let coordinator = AppComposition.makePersistence(controller: controller, store: store, settingsStore: nil, enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: true)
+        let coordinator = AppComposition.makePersistence(controller: controller, store: store, settingsStore: nil, enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), localDataResetter: UnavailableLocalDataResetter(), clock: SystemClock(), storeIsDurable: true)
 
         #expect(menuBar.statusItem.button?.attributedTitle.string.contains("Ready") == true, "starts idle before restore runs")
 
@@ -376,7 +376,7 @@ struct CompositionPersistenceTests {
         // BEFORE any `await`.
         let preBuilt = AppComposition.makePersistence(
             controller: controller, store: store, settingsStore: nil,
-            enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: true
+            enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), localDataResetter: UnavailableLocalDataResetter(), clock: SystemClock(), storeIsDurable: true
         )
         let launchRestore = AppComposition.makeLaunchRestoreTask(
             coordinator: preBuilt, sessionStore: store, enrichmentStore: NoOpSessionEnrichmentStoring(),
@@ -387,6 +387,7 @@ struct CompositionPersistenceTests {
             controller: controller, menuBar: menuBar, coordinator: preBuilt,
             launchRestore: launchRestore, enrichmentStore: NoOpSessionEnrichmentStoring(),
             todayModel: AppComposition.makeTodayModelForTesting(coordinator: preBuilt),
+            appChrome: .forTesting(),
             notificationCenter: notificationCenter
         )
 
@@ -413,7 +414,7 @@ struct CompositionPersistenceTests {
         let notificationCenter = NotificationCenter()
         let preBuiltCoordinator = AppComposition.makePersistence(
             controller: controller, store: store, settingsStore: nil,
-            enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: true
+            enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), localDataResetter: UnavailableLocalDataResetter(), clock: SystemClock(), storeIsDurable: true
         )
 
         // Mirrors what `applicationDidFinishLaunching` now does: build + publish the restore task
@@ -428,6 +429,7 @@ struct CompositionPersistenceTests {
             controller: controller, menuBar: menuBar, coordinator: preBuiltCoordinator,
             launchRestore: launchRestore, enrichmentStore: NoOpSessionEnrichmentStoring(),
             todayModel: AppComposition.makeTodayModelForTesting(coordinator: preBuiltCoordinator),
+            appChrome: .forTesting(),
             notificationCenter: notificationCenter
         )
 
@@ -562,7 +564,7 @@ struct CompositionPersistenceTests {
         // it [weak self]; discarding the only strong reference deallocates it immediately and
         // silently no-ops every subsequent write, exactly as it would in production if
         // AppDelegate didn't retain it (this is why AppDelegate stores it in a property).
-        let coordinator = AppComposition.makePersistence(controller: controller, store: store, settingsStore: nil, enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: true)
+        let coordinator = AppComposition.makePersistence(controller: controller, store: store, settingsStore: nil, enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), localDataResetter: UnavailableLocalDataResetter(), clock: SystemClock(), storeIsDurable: true)
         _ = coordinator
 
         controller.start(focusDuration: .seconds(1500), title: nil)
@@ -693,7 +695,7 @@ struct CompositionSettingsWiringTests {
         let (controller, menuBar) = AppComposition.makeMenuBar(clock: TestClock())
         let coordinator = AppComposition.makePersistence(
             controller: controller, store: SessionStore(container: container),
-            settingsStore: settingsStore, enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: true
+            settingsStore: settingsStore, enrichmentStore: NoOpSessionEnrichmentStoring(), worklogStore: UnavailableWorklogStore(), localDataResetter: UnavailableLocalDataResetter(), clock: SystemClock(), storeIsDurable: true
         )
         // Forces the exact ordering `wirePersistence`'s own structure allows but does not
         // guarantee (review round 10, R10-4): the restore fully completes — the segment is
@@ -1205,8 +1207,8 @@ struct CompositionSettingsWiringTests {
     /// The sibling gap the test above leaves open (review round 15, stage-1 + stage-2, independently
     /// found): it discards `resolveLaunchStores`' third return value (the coordinator) entirely, so
     /// nothing exercises whether `storeIsDurable: resolved.isDurable` and `settingsStore:
-    /// stores.settings` at `resolveLaunchStores`' own `makePersistence(controller:store:settingsStore:
-    /// worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable:)` call are threaded through correctly, rather than a hardcoded `true`
+    /// stores.settings` at `resolveLaunchStores`' own `makePersistence(...)` call are threaded
+    /// through correctly, rather than a hardcoded `true`
     /// or a dropped/`nil` settings store — both mutation-proven this round to leave `make test`
     /// green through the OTHER test alone. Both are exactly the F02 class of defect (AC-10/AC-11):
     /// a hardcoded `storeIsDurable: true` means a genuinely degraded launch never warns the
@@ -1295,7 +1297,8 @@ struct CompositionSettingsWiringTests {
         let tail = await AppComposition.completeLaunchWiring(
             controller: controller, menuBar: menuBar, coordinator: launch.coordinator,
             launchRestore: launchRestore, enrichmentStore: launch.stores.enrichment,
-            todayModel: AppComposition.makeTodayModelForTesting(coordinator: launch.coordinator)
+            todayModel: AppComposition.makeTodayModelForTesting(coordinator: launch.coordinator),
+            appChrome: .forTesting()
         )
         defer { tail.settingsWindowController.window?.close() }
 
@@ -1550,7 +1553,8 @@ struct LaunchRestoreBoundaryOrderingTests {
         let tail = await AppComposition.completeLaunchWiring(
             controller: controller, menuBar: menuBar, coordinator: coordinator,
             launchRestore: launchRestore, enrichmentStore: enrichmentStore,
-            todayModel: AppComposition.makeTodayModelForTesting(coordinator: coordinator)
+            todayModel: AppComposition.makeTodayModelForTesting(coordinator: coordinator),
+            appChrome: .forTesting()
         )
         defer { tail.settingsWindowController.window?.close() }
         await launchRestore.task.value
@@ -1840,10 +1844,15 @@ struct CompositionEnrichmentSurfaceTests {
         let app = try await launch(in: dir) { _, _ in }
         let rhythm = try #require(app.controller.lastAppliedSettings, "sanity: launch seeds the applied rhythm")
 
+        // Every other section the wired window renders is rendered here too, so the height can
+        // differ only by the Notifications & Sound section: the Worklog and App sections each add
+        // height of their own, and without them here the comparison held with that section gone.
         let withoutSection = NSHostingView(rootView: SettingsView(
             model: SettingsFormModel(controller: app.wiring.settingsController),
             sessionController: app.controller, storedRhythmAtLaunch: rhythm,
-            persistence: app.wiring.coordinator, notificationSoundModel: nil, worklogModel: nil
+            persistence: app.wiring.coordinator, notificationSoundModel: nil,
+            worklogModel: app.wiring.worklogSettingsModel,
+            appChrome: AppChromeSection(model: app.wiring.appChromeModel, resetPrompt: app.wiring.localDataResetPrompt)
         ))
         withoutSection.layout()
 
@@ -1871,6 +1880,11 @@ struct CompositionEnrichmentSurfaceTests {
     /// overtime-as-focus checkbox (today-worklog T13: `SettingsView.body` renders that section after
     /// the history) — 8 with one seeded name, 7 with none, on a host where a checkbox `Toggle` is an
     /// `NSButton`. The mute checkbox is the sixth either way: the worklog checkbox comes after it.
+    /// After all of them comes the "App" section (app-chrome-settings T12), whose buttons are
+    /// measured on the host (`HostedToggleBridging.appChromeSectionButtons`) and added to every
+    /// count in this doc. Before they were, its "Reset local data…" button — which bridges on the
+    /// development host — stood in for the seeded task's "×", and the poll could end with the
+    /// history not yet loaded and still match.
     ///
     /// The count was 7 until the Worklog section was wired into this window, and this test was not
     /// updated with it: the development host does not bridge checkboxes, so the count there is 4
@@ -1901,7 +1915,11 @@ struct CompositionEnrichmentSurfaceTests {
         // `NotificationSoundSettingsModel.refresh()` assigns the names and the mute value across
         // two separate awaits — a poll on the names alone can end between them.
         let checkboxesBridge = HostedToggleBridging.checkboxToggleIsAnNSButton
-        let expectedButtonCount = 3 + HostedToggleBridging.checkboxButtons(for: 4) + 1
+        // The App section renders last (app-chrome-settings T12), after every control indexed below.
+        let appSectionButtons = HostedToggleBridging.appChromeSectionButtons(AppChromeSection(
+            model: app.wiring.appChromeModel, resetPrompt: app.wiring.localDataResetPrompt))
+        #expect(appSectionButtons >= 1, "sanity: the section's \"Reset local data…\" button bridges")
+        let expectedButtonCount = 3 + HostedToggleBridging.checkboxButtons(for: 4) + 1 + appSectionButtons
         let loaded = await eventually {
             content.layoutSubtreeIfNeeded()
             let buttons = findAllButtons(in: content)
@@ -1915,7 +1933,7 @@ struct CompositionEnrichmentSurfaceTests {
         )
         try #require(
             buttons.count == expectedButtonCount,
-            "presets ×3, one removal button for the seeded task, and — where this host bridges checkboxes — rhythm checkboxes ×2, mute ×1 and the worklog checkbox ×1"
+            "presets ×3, one removal button for the seeded task, the App section's own, and — where this host bridges checkboxes — rhythm checkboxes ×2, mute ×1 and the worklog checkbox ×1"
         )
         if checkboxesBridge {
             #expect(buttons[5].state == .on, "the mute checkbox must read the seeded muted value back from the launch's real enrichment store")

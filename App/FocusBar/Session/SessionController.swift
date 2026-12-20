@@ -77,6 +77,10 @@ final class SessionController {
     /// override would keep feeding `startNext()`/auto-start for the rest of the cycle (review
     /// 2026-08-22, F1).
     func start(focusDuration: Duration, title: String?) {
+        // Refused before anything is read or mutated while a reset holds the latch — see
+        // `takeStartLatch()`. Returning before `refresh()` also means no state change is emitted, so
+        // the coordinator has nothing to write for a start that did not happen.
+        guard startLatch == nil else { return }
         // The un-seeded fallback's focus duration must NEVER be the override itself — production
         // always seeds `lastAppliedSettings` before any `start` can be reached (T14's `wirePersistence`
         // guarantee), but if it somehow weren't, using `focusDuration` here would re-latch the very
@@ -116,7 +120,12 @@ final class SessionController {
 
     func pause() { engine.pause(); refresh() }
     func resume() { engine.resume(); refresh() }
-    func startNext() { try? engine.startNext(); refresh() }
+    /// Refused while a reset holds the latch (`takeStartLatch()`), before `refresh()`, so a refused
+    /// call emits no state change.
+    func startNext() {
+        guard startLatch == nil else { return }
+        try? engine.startNext(); refresh()
+    }
     func cancel() { engine.cancel(); refresh() }
 
     /// End the current segment early (AC-04 reconciled edge, sad §11): a running **focus** records a
@@ -132,6 +141,8 @@ final class SessionController {
 
     /// Dispatch a state-valid action to its engine command. `start` is excluded — it needs the
     /// picked duration + title and is issued via `start(focusDuration:title:)` from the picker (T7).
+    /// `.startNext` reaches the latch check inside `startNext()`, so the popover's button and a
+    /// notification action are refused alike while a reset holds the latch.
     func perform(_ action: SessionAction) {
         switch action {
         case .start: break
@@ -147,6 +158,45 @@ final class SessionController {
 
     /// The commands valid in the current state — the popover (T8) renders only these (AC-04).
     var validActions: Set<SessionAction> { SessionAction.validActions(for: state) }
+
+    // MARK: Session-start latch (app-chrome-settings ADR-0003)
+
+    /// Proof of holding the session-start latch. Only `takeStartLatch()` makes one, and only the
+    /// token that took the latch releases it, so a stale token — one from a reset that already
+    /// finished — cannot release a later reset's latch.
+    struct StartLatchToken: Equatable {
+        fileprivate let id = UUID()
+    }
+
+    /// The token of the current holder, `nil` when nobody holds the latch. `@ObservationIgnored`:
+    /// no view reads it — the reset alerts are driven by the reset sequence, not by this.
+    @ObservationIgnored private var startLatch: StartLatchToken?
+
+    /// Whether a reset currently holds the latch.
+    var isStartLatched: Bool { startLatch != nil }
+
+    /// Takes the latch, or returns `nil` if it is already held. While it is held, every command
+    /// that starts a segment — `start(focusDuration:title:)`, `startNext()` and `perform(.startNext)`,
+    /// the routes the popover and notification actions use — is refused without touching the
+    /// engine. Nothing else is: Pause, Resume and Stop keep working (ADR-0003 rejects a maintenance
+    /// mode that would refuse them).
+    ///
+    /// The reset takes it on the main actor at confirmation, before its first `await`, and holds it
+    /// until its last step, so no session can begin between the "no session in progress" check and
+    /// the store being emptied (spec AC-12). The engine itself is untouched: FocusCore is frozen,
+    /// and the latch is a property of who may command it, not of the timer.
+    func takeStartLatch() -> StartLatchToken? {
+        guard startLatch == nil else { return nil }
+        let token = StartLatchToken()
+        startLatch = token
+        return token
+    }
+
+    /// Releases the latch if `token` is the one that holds it; any other token does nothing.
+    func releaseStartLatch(_ token: StartLatchToken) {
+        guard startLatch == token else { return }
+        startLatch = nil
+    }
 
     /// The one timer-driven entry point — `origin: .timer`, so the persistence coordinator does not
     /// mistake a tick for Engineer input (F112). Every other command defaults to `.command`.

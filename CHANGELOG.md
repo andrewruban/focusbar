@@ -5,6 +5,25 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ## [Unreleased]
 
+### Added — App settings (Month 6, slice 1 of 4: `app-chrome-settings`)
+
+The settings window gains an **App** section. **Not yet seen in the running app**: every behaviour
+is pinned by tests in the test host, and what only a real run can show is listed in the feature's
+changelog and review record.
+
+- **Open at login**, always showing what macOS reports, including "waiting for your approval" with
+  a button that opens System Settings › General › Login Items.
+- **Show in the Dock and app switcher** (off by default), switched at once without a relaunch. With
+  it on, clicking the Dock icon or switching in with ⌘-Tab opens the settings window.
+- **Menu bar shows**: icon and time, time only, or icon only.
+- **Reset local data…** removes every session, note, recent task name, the live snapshot and every
+  setting, turns open at login off, and returns FocusBar to its first launch without a relaunch,
+  after a confirmation that names each count and defaults to Cancel. It is refused while a session
+  is in progress or the stored data is unreachable; a failed removal changes nothing.
+
+No schema change. Feature changelog: `docs/features/app-chrome-settings/changelog.md`; user guide:
+`docs/user-guide/app-settings.md`.
+
 ## [v0.5.1] — 2026-12-19 — "Carried debts"
 
 A patch release on top of `v0.5.0`: four debts the part reports had carried for several parts,

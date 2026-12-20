@@ -68,11 +68,12 @@ extension AppComposition {
         restoreTask existingRestoreTask: Task<Void, Never>? = nil,
         settingsCommitTimeout: Duration = AppComposition.terminateRestoreTimeout,
         notePromptBoundaryStore: any NotePromptBoundaryStoring,
-        todayModel: TodayModel? = nil
+        todayModel: TodayModel? = nil,
+        appChrome: AppChromeDependencies? = nil
     ) async -> PersistenceWiring {
         let coordinator = existingCoordinator ?? makePersistence(
             controller: controller, store: store, settingsStore: settingsStore,
-            enrichmentStore: enrichmentStore, worklogStore: UnavailableWorklogStore(), clock: SystemClock(), storeIsDurable: storeIsDurable
+            enrichmentStore: enrichmentStore, worklogStore: UnavailableWorklogStore(), localDataResetter: UnavailableLocalDataResetter(), clock: SystemClock(), storeIsDurable: storeIsDurable
         )
         let launchRestore: LaunchRestore
         if let existingRestoreTask {
@@ -96,6 +97,7 @@ extension AppComposition {
             controller: controller, menuBar: menuBar, coordinator: coordinator,
             launchRestore: launchRestore, enrichmentStore: enrichmentStore,
             todayModel: todayModel ?? makeTodayModelForTesting(coordinator: coordinator),
+            appChrome: appChrome ?? .forTesting(),
             notificationCenter: notificationCenter,
             notificationAuthorizationCenter: notificationAuthorizationCenter,
             settingsCommitTimeout: settingsCommitTimeout

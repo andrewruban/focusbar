@@ -15,9 +15,11 @@ protocol NotePromptBoundaryStoring: AnyObject {
     var notePromptBoundarySessionID: UUID? { get set }
 }
 
+/// The keys live in `FocusBarPreferenceKeys`, the one list a local-data reset clears
+/// (app-chrome-settings AC-09); a literal here would be a key the reset could not see.
 extension UserDefaults: NotePromptBoundaryStoring {
-    private static let boundaryEstablishedKey = "session-flow.notePromptBoundaryEstablished"
-    private static let boundarySessionIDKey = "session-flow.notePromptBoundarySessionID"
+    private static let boundaryEstablishedKey = FocusBarPreferenceKeys.notePromptBoundaryEstablished
+    private static let boundarySessionIDKey = FocusBarPreferenceKeys.notePromptBoundarySessionID
 
     var notePromptBoundaryEstablished: Bool {
         get { bool(forKey: Self.boundaryEstablishedKey) }
@@ -189,6 +191,27 @@ final class NotePromptModel {
         }
         boundaryEstablishment = task
         await task.value
+    }
+
+    /// The local-data reset's re-seed (app-chrome-settings ADR-0004): forgets the boundary and
+    /// establishes it again against the history as it now stands — empty — so every session from
+    /// here on is eligible for the prompt, as on a fresh install.
+    ///
+    /// The boundary pair is cleared through `boundaryStore` here, not only by the reset's
+    /// preferences step: the two keys are the same (`FocusBarPreferenceKeys`), but this model's
+    /// store is whatever it was given, and the "once, ever" guard must reopen for THIS store. The
+    /// per-instance memo (`boundaryEstablishment`, R5-F1) is cleared too — after awaiting it, in
+    /// case one is somehow still running — or the guard would return the old, finished task and
+    /// never establish again. The R5-F1 rule still holds: this re-establishes through the one
+    /// production instance, `LaunchRestore.notePrompt`; it builds no second model.
+    func resetToFirstLaunch() async {
+        if let inFlight = boundaryEstablishment { await inFlight.value }
+        boundaryEstablishment = nil
+        boundaryStore.notePromptBoundaryEstablished = false
+        boundaryStore.notePromptBoundarySessionID = nil
+        pendingSession = nil
+        locallyResolved = []
+        await establishBoundaryIfNeeded()
     }
 
     /// Applies the (by now already-established) R2-F2 boundary — see
