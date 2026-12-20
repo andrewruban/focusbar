@@ -38,20 +38,27 @@ key labels (AC-15) must all be testable in a host that cannot deliver a real pre
 
 ## Considered options
 
-1. **A `GlobalShortcutRegistering` port with a system adapter** (`SystemHotKeyRegistrar`): claim and
-   release a `GlobalShortcut`, report the outcome (granted, refused by the service, clashing with an
-   enabled macOS system shortcut), deliver key-down / key-up with a time. A recording double in the
-   test target grants or refuses per shortcut and emits presses.
-2. **Call the hot-key service directly from the shortcut controller**, with no protocol; test the
-   press handling by calling the controller's handler, and leave registration to manual checks.
+Both options put the service behind a protocol, as the SAD §2 convention requires; they differ in
+what the protocol speaks.
+
+1. **A port in the feature's own terms** (`GlobalShortcutRegistering`, adapter
+   `SystemHotKeyRegistrar`): claim and release a `GlobalShortcut`; the outcome is an availability
+   value (granted, refused by the service, clashing with an enabled macOS system shortcut); raw
+   key-down / key-up events arrive with a time. The adapter does the service-specific work —
+   translating status codes, looking up system shortcuts — and nothing else. A recording double
+   grants or refuses per shortcut and emits events.
+2. **A thin port in the service's terms** — key code, modifier mask, the service's status code and
+   hot-key identifier — with the meaning of each status and the system-shortcut lookup decided in
+   the shortcut controller.
 
 ## Decision outcome
 
-**Chosen:** Option 1. Availability, release and status honesty are where AC-07, AC-06 and AC-09
-can fail silently; option 2 leaves exactly those to manual checks and makes the "0 held after quit"
-and "0 shown available while not held" rows unmeasurable in the suite. The adapter also owns the two
-service-specific facts the rest of the app must not know: a press is a key-down after a key-up (SAD
-§8), and an enabled system shortcut on the same combination counts as unavailable.
+**Chosen:** Option 1. With option 2 the meaning of the service's status codes — exactly where AC-07
+can fail silently — lives in the controller and is tested only through codes the test invents;
+with option 1 the suite drives every availability the feature can show, and the "0 held after quit"
+and "0 shown available while not held" rows are measured against the double. The adapter forwards
+raw events only: what counts as a press (a key-down after a key-up) is decided by the pure
+`ShortcutPressFilter`, so that rule is tested in the suite too (SAD §8).
 
 ## Consequences
 
@@ -61,8 +68,9 @@ service-specific facts the rest of the app must not know: a press is a key-down 
 - A future replacement of the C-era service (SAD §11) is one adapter.
 
 **Negative**
-- The adapter itself — the C callback, the event handler, the system-shortcut lookup — is
-  exercised only in the running app; the suite tests everything around it.
+- The adapter itself — the C callback, the event handler, the status translation, the
+  system-shortcut lookup — is exercised only in the running app; the suite tests everything around
+  it.
 - Other apps' non-exclusive registrations of the same combination stay invisible (SAD §8, §11).
 
 **Neutral**

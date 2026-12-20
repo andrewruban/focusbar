@@ -28,8 +28,8 @@ own two combinations.
    the popover offers, finish cannot happen from one press, a held key or a press that lands in a
    different segment, and presses never race the launch restore or the wake realignment.
 3. **Every received press is answered at once** — the new state, the pending second press or the
-   reason for a refusal is on screen and spoken within the press budget, whatever the menu-bar
-   format and over full-screen apps.
+   reason for a refusal is on screen within the press budget and announced to assistive technology,
+   whatever the menu-bar format and over full-screen apps.
 
 **Stakeholders.**
 
@@ -65,8 +65,10 @@ name "the author, under the owner's standing instruction" as decider.
   `NotificationManager.observationPlan(for:origin:)` (a focus reached by `.command` requests
   notification permission), by `SoundPlayer.soundToPlay(for:origin:)` (only `.timer` plays) and by
   the coordinator (`.command` bumps `userCommandGeneration`, which arbitrates restore races).
-- The launch restore runs in `AppComposition.makeLaunchRestoreTask`; `AppComposition.terminate`
-  awaits it, the reset end and the settings commit under one timeout. The wake realignment
+- The launch restore runs in `AppComposition.makeLaunchRestoreTask`. `AppComposition.terminate`
+  awaits, in sequence and each under its own bound, the restore, the end of a reset in progress, the
+  settings window's close-commit, and then the exit flush (`terminateFlushTimeout`'s doc: the bounds
+  are sequential, not shared). Releasing the combinations is added to that path. The wake realignment
   (`SessionPersistenceCoordinator.realignAfterWake()`) is `async`, chained on `pendingWake`, and is
   deferred while a reset holds the store.
 - The preferences outside the store live in `UserDefaults.standard` under `FocusBarPreferenceKeys`;
@@ -150,10 +152,13 @@ reach); the one new window, the confirmation panel, is AppKit because it must no
    two combinations and receives nothing else, which makes AC-08 a property of the mechanism rather
    than of a filter. The service sits behind `GlobalShortcutRegistering`, so availability, release
    and press handling are testable with a substitute (ADR-0001).
-2. **A pure interpreter that can only issue popover actions** — a press, the timer state and the
-   pending finish request go into a value-type interpreter; out comes a `SessionAction`, a "press
-   again" request or a refusal reason. It cannot express an action the popover does not offer, so
-   AC-04 is enforced by its type, and the finish rules of AC-05 are a table test (ADR-0002).
+2. **A pure interpreter that can only issue popover actions** — a press, the timer facts and the
+   pending finish request go into a value-type interpreter; out comes a `ShortcutCommand` (start for
+   the stored length, pause, resume, start next, end early, finish overtime — a type with no Stop and
+   no Convert to Break), a "press again" request or a refusal reason. Every command it returns is
+   also checked against `SessionAction.validActions(for:)`, and both rules are covered by a table
+   test over every state, so AC-04 holds by type and by check; the finish rules of AC-05 are the
+   same table (ADR-0002).
 3. **Shortcut commands carry their own origin** — `StateChangeOrigin` gains `.shortcut`, so every
    observer of state changes can tell a keystroke in another app from a click in the popover: the
    notification-permission request skips it (AC-13), the restore arbitration still counts it as the
@@ -169,16 +174,17 @@ reach); the one new window, the confirmation panel, is AppKit because it must no
 
 The app keeps its layering: system services behind app-layer protocols, models in `@Observable`
 classes on the main actor, the composition root in `AppComposition`. The new code is one folder,
-`App/FocusBar/Shortcuts/`, plus small changes to five existing types. Nothing changes in
-`FocusCore` or `FocusData`.
+`App/FocusBar/Shortcuts/`, plus changes to the eleven existing files listed below. Nothing changes
+in `FocusCore` or `FocusData`.
 
 **Internal decomposition:**
 
 ```
 App/FocusBar/Shortcuts/
 ├── GlobalShortcut.swift                 enum startPause / finish: physical key code, modifiers, US letter
-├── GlobalShortcutRegistering.swift      port: claim / release a shortcut, press events (down, up, time)
-├── SystemHotKeyRegistrar.swift          adapter: the macOS hot-key service + system-shortcut clash check
+├── GlobalShortcutRegistering.swift      port: claim / release a shortcut → availability; raw key-down / key-up events with a time
+├── SystemHotKeyRegistrar.swift          adapter: the macOS hot-key service + system-shortcut clash check; forwards raw events only
+├── ShortcutPressFilter.swift            pure: raw down/up events → presses (a key-down while already down is a repeat, dropped)
 ├── KeyLabelProviding.swift              port + adapter: label a physical key from the Latin layout
 ├── ShortcutPressInterpreter.swift       pure: press × timer facts × pending finish → outcome
 ├── GlobalShortcutController.swift       @MainActor: owns registrar, interpreter, press queue, status
@@ -186,13 +192,22 @@ App/FocusBar/Shortcuts/
 ├── ShortcutConfirmationPanel.swift      adapter: non-activating panel + accessibility announcement
 └── GlobalShortcutsSection.swift         settings model + section view (switch, list, status)
 
-Changed:
-  Session/SessionController.swift        StateChangeOrigin.shortcut; commands issued with that origin
-  Session/SessionPersistenceCoordinator  engineer-origin test covers .shortcut; awaitWakeSettled();
-                                         read-only history-unavailable fact
-  Notifications/NotificationManager      unchanged rule (.command only) — doc names .shortcut
-  Popover/PopoverView.swift              PopoverSideModel exposes the typed task name of the draft
-  Popover/ControlsView, FocusPickerView  help text + accessibility hint while a shortcut is usable
+Changed (eleven files):
+  Session/SessionController.swift        StateChangeOrigin.shortcut; commands issued with that origin;
+                                         an observable segmentGeneration bumped at every new segment,
+                                         including one entered through reconcile (ADR-0002)
+  Session/SessionPersistenceCoordinator  exhaustive switch on origin (.command and .shortcut bump the
+                                         Engineer generation); awaitWakeSettled(); read-only
+                                         history-unavailable fact
+  Notifications/NotificationManager      observationPlan switches exhaustively: permission for
+                                         .command only, delivery for .timer only
+  Sound/SoundPlayer.swift                soundToPlay switches exhaustively: .timer only
+  Popover/PopoverView.swift              PopoverSideModel exposes the draft's typed task name; a
+                                         shortcut start that leaves idle calls discardTimerDraft(),
+                                         a refused one keeps the draft (spec AC-01)
+  Popover/ControlsView.swift             help text + accessibility hint while a shortcut is usable
+  Popover/FocusPickerView.swift          the same, on the stored-length Start button
+  Settings/SettingsView.swift            hosts the new shortcuts section
   AppChrome/AppChromePreferences.swift   FocusBarPreferenceKeys.globalShortcutsEnabled (in `all`)
   AppChrome/LocalDataReset.swift         re-applies the switch after the preferences are cleared
   FocusBarApp.swift                      wiring after the restore; release in `terminate`
@@ -200,29 +215,33 @@ Changed:
 
 **C4 Container (L2):**
 
+One container per declared surface: the `desktop-app` is the FocusBar app process; the global
+shortcuts, session control and UI named in the tree above are components inside it. The
+preferences domain is drawn as the datastore it is.
+
 ```mermaid
 C4Container
     title global-hotkeys — Containers
 
     Person(engineer, "Engineer")
 
-    Container_Boundary(app, "FocusBar (desktop-app)") {
-        Container(shortcuts, "Global shortcuts", "Swift, AppKit, Carbon hot-key API", "Claims the two combinations, interprets presses, confirms them")
-        Container(session, "Session control", "Swift, main actor", "SessionController and the persistence coordinator")
-        Container(ui, "Popover, menu bar and settings", "SwiftUI + AppKit", "Shows state, the switch and each shortcut's status")
+    System_Boundary(fb, "FocusBar") {
+        Container(app, "FocusBar app", "desktop-app: Swift 6, SwiftUI + AppKit, Carbon hot-key API", "Menu-bar timer; claims the two combinations, interprets presses, issues popover actions, shows and announces confirmations")
         ContainerDb(prefs, "Preferences domain", "UserDefaults", "The global shortcuts switch, with the other app-chrome preferences")
+        ContainerDb(store, "Session store", "SwiftData", "Session history; untouched by this feature")
     }
 
     System_Ext(hotkeys, "macOS hot-key service", "Grants and delivers combinations")
+    System_Ext(input, "macOS input sources", "Latin keyboard layout for labels")
     System_Ext(ax, "macOS accessibility", "VoiceOver")
 
     Rel(engineer, hotkeys, "Presses the combinations")
-    Rel(hotkeys, shortcuts, "Delivers key-down / key-up")
-    Rel(shortcuts, session, "Issues popover actions with origin .shortcut")
-    Rel(session, ui, "State changes")
-    Rel(ui, shortcuts, "Switch on / off")
-    Rel(shortcuts, prefs, "Reads and writes the switch")
-    Rel(shortcuts, ax, "Announces the confirmation")
+    Rel(hotkeys, app, "Delivers key-down / key-up of the two combinations")
+    Rel(app, hotkeys, "Claims and releases")
+    Rel(app, input, "Reads the layout")
+    Rel(app, prefs, "Reads and writes the switch")
+    Rel(app, store, "Unchanged session writes")
+    Rel(app, ax, "Announces the confirmation")
 ```
 
 ## 6. Runtime view
@@ -239,7 +258,7 @@ sequenceDiagram
     participant Panel as Confirmation panel
     Engineer->>HotKeys: presses Control-Option-Command-P
     HotKeys->>Shortcuts: key-down (start/pause, time)
-    Shortcuts->>Shortcuts: queue press; wait for wake realignment if one is pending
+    Shortcuts->>Shortcuts: queue the press, then wait up to 2 s for a pending wake realignment
     Shortcuts->>Interp: press + timer facts + pending finish
     Interp-->>Shortcuts: perform .pause (lapses any pending finish)
     Shortcuts->>Session: pause, origin .shortcut
@@ -269,7 +288,7 @@ sequenceDiagram
         Session-->>Shortcuts: resting, partial focus recorded
         Shortcuts->>Panel: "Focus ended early · recorded"
     else request lapsed (time, pause, roll into overtime, start/pause press)
-        Interp-->>Shortcuts: request dropped; the next press is handled afresh
+        Interp-->>Shortcuts: request dropped, the next press is handled afresh
         Shortcuts->>Panel: dismiss the "press again" confirmation at the lapse
     end
 ```
@@ -284,11 +303,12 @@ sequenceDiagram
 |---|---|---|
 | Key privacy (AC-08) | The only key input FocusBar receives from other apps is the two registered combinations. No global or local key-event monitor and no event tap is added; `addGlobalMonitorForEvents` stays mouse-down only (`MenuBarController.watchOutsideClicks`). A source-level test fails if a key-event mask is passed to a global monitor or an event tap appears in `App/FocusBar` | ADR-0001; §10 QG-1 |
 | Physical keys and labels (AC-06, AC-15) | Each shortcut is a virtual key code (the US-P and US-F positions) plus Control, Option and Command, so input-source switches never change it. Its label is the character that key types in the current ASCII-capable layout, re-read when the input source changes; the US letter when there is none | `GlobalShortcut`, `KeyLabelProviding` |
-| What counts as a press (AC-05) | A key-down after a key-up of the same shortcut. A key-down while the shortcut is already down — a repeat, whether or not the service sends repeats — is dropped before the interpreter and shows nothing. The press time is the key-down's time | `SystemHotKeyRegistrar`, ADR-0002 |
+| What counts as a press (AC-05) | A key-down after a key-up of the same shortcut. A key-down while the shortcut is already down — a repeat, whether or not the service sends repeats — is dropped before the interpreter and shows nothing. The press time is the key-down's time. The adapter forwards raw events only; the rule lives in the pure `ShortcutPressFilter`, tested in the suite | `ShortcutPressFilter`, ADR-0001 |
+| Same segment (AC-05) | A finish request records the timer's state case and `SessionController.segmentGeneration` when armed; it lapses when either changes — the roll into overtime, a pause, a new segment entered through a tick or a reconcile — as well as at 2 s and on a start/pause press. The controller watches both through observation tracking, so the "press again" confirmation is dismissed the moment the request lapses, not at the next press | ADR-0002 |
 | Availability (AC-07) | A shortcut is available only when the service granted it and no enabled macOS system shortcut uses the same combination; anything else is unavailable, with one plain-language reason. Other apps' claims that macOS does not refuse cannot be seen (spec §8 OQ — answered here: only refusals and system-shortcut clashes are reported). Retried at launch and when the switch is turned on | `GlobalShortcutController`, ADR-0001 |
 | Confirmation surface (AC-03, AC-14) | One borderless, non-activating panel, owned for the app's lifetime: never key, never main, ignores the mouse, joins all Spaces and shows over full-screen apps, placed on the screen holding the pointer. One text at a time: a newer confirmation replaces the current one and restarts its lifetime (2 s, 4 s with the history notice; the "press again" text until its request lapses). The text is posted as a high-priority accessibility announcement. The task name is never shown (spec §6.1) | `ShortcutConfirmation`, `ShortcutConfirmationPanel` |
 | Command origin | Shortcut commands reach `SessionController` with origin `.shortcut`; every consumer of `StateChangeOrigin` decides explicitly what `.shortcut` means (an exhaustive switch, not `== .command`) | ADR-0003 |
-| Ordering and gating | Presses are handled one at a time in arrival order on the main actor; combinations are claimed after the launch restore; each press waits for a pending wake realignment | ADR-0004 |
+| Ordering and gating | Presses are handled one at a time in arrival order on the main actor; combinations are claimed after the launch restore; each press waits for a pending wake realignment for at most 2 s, and a press still waiting then is refused with "FocusBar is catching up after sleep — press again", so a stuck realignment never holds the queue | ADR-0004 |
 | Preferences and reset | The switch is `FocusBarPreferenceKeys.globalShortcutsEnabled`, default on when absent, in `FocusBarPreferenceKeys.all`; the reset clears it and the controller re-applies the default | ADR-0005 |
 | Testing | Doubles in `App/FocusBarTests/Support/`: a recording registrar (grant / refuse per shortcut, emit presses), a fixed key-label provider, a recording confirmation presenter, an injected clock. Real-app checks (§10) are reported as unmeasured until run | — |
 | Internationalisation | English only, like the rest of the app | — |
@@ -323,8 +343,9 @@ ADR files live under `docs/features/global-hotkeys/adr/NNNN-<title>.md`.
   more than 2 s apart, across a pause, a start/pause press or the roll into overtime, or in
   different segments"; "0 cases of a shortcut shown available while not held, over every outcome
   the system's shortcut service can report" (spec §6).
-- **How verify:** a table test over press sequence × timer state on `ShortcutPressInterpreter`;
-  the recording registrar refusing each combination in turn; composition tests that no combination
+- **How verify:** a table test over press sequence × timer state on `ShortcutPressInterpreter`
+  (including segment-generation changes); a unit test on `ShortcutPressFilter` for held keys and
+  repeats; the recording registrar refusing each combination in turn; composition tests that no combination
   is claimed before the restore task completes and that a press during a pending wake realignment
   is applied after it.
 
@@ -349,6 +370,7 @@ ADR files live under `docs/features/global-hotkeys/adr/NNNN-<title>.md`.
 | Spec AC-08 says macOS delivers no shortcut during protected typing; whether registered hot keys are withheld under secure input has not been checked on this macOS | Medium | Manual check in the running app with a terminal's secure keyboard entry and a password field before ship; if presses do arrive, AC-08's sentence and the settings text are corrected — the feature still observes nothing else | Andrii R |
 | Another app's non-exclusive registration of the same combination is invisible to FocusBar; the Engineer then sees "available" while the other app may receive the press | Medium | Settings text says another app may use a combination; system-shortcut clashes are detected; the switch is the way out (spec §3) | Andrii R |
 | The test host cannot deliver real presses, show the panel over another app's full-screen window or switch input sources | Medium | Everything behind the ports is tested with doubles; a manual checklist (§10 QG-1, QG-3) is run and reported in the part report, unmeasured until then | Andrii R |
+| A wake realignment that hangs would hold the press queue; `realignAfterWake()` itself has no time limit | Low | Each press waits at most 2 s and is then refused with a "press again" confirmation (ADR-0004); the realignment's own lack of a bound is pre-existing and unchanged | Andrii R |
 | `LocalDataResetCompletenessTests` checks only keys listed in `FocusBarPreferenceKeys.all`; a key added outside it would survive a reset unseen | Low | The new key is added to `all` and the controller's own test reads the key through `FocusBarPreferenceKeys` | Andrii R |
 | The spec §7 dogfood window (14 days) is not run, like those of the earlier releases | Low | Carried as debt and reported as "not run" | Andrii R |
 

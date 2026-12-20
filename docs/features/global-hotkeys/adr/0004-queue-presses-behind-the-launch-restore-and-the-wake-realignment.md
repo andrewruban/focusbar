@@ -35,7 +35,8 @@ window must be measured on the Engineer's presses, not on when FocusBar got roun
 
 1. **Claim after the restore; queue presses in arrival order** on the main actor, each awaiting
    `SessionPersistenceCoordinator.awaitWakeSettled()` (returns at once when no realignment is
-   pending) before the interpreter sees it; the press carries its key-down time.
+   pending) for at most 2 s before the interpreter sees it; a press still waiting then is refused
+   with "FocusBar is catching up after sleep — press again". The press carries its key-down time.
 2. **Claim after the restore; refuse presses during a pending realignment** with a "try again"
    confirmation instead of waiting.
 
@@ -56,8 +57,8 @@ two slow ones or the reverse.
 **Negative**
 - A new coordinator method (`awaitWakeSettled()`), which must also return when a realignment is
   deferred by a reset (`isLocalDataResetWakeDeferred`) — otherwise presses would wait for the reset.
-- A realignment that hangs holds the queue; it is bounded by the coordinator's existing restore
-  timeout path.
+- `realignAfterWake()` has no time limit of its own, so the 2 s bound on each press's wait is what
+  keeps a hung realignment from holding the queue; a press refused that way must be pressed again.
 
 **Neutral**
 - Presses during the launch never reach FocusBar at all: the combinations are not yet claimed, so

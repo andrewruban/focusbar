@@ -28,20 +28,26 @@ re-seeds the first-launch state in place after `clearFocusBarPreferences()`.
 - Spec AC-11: a reset turns the shortcuts back on and re-claims them, without a relaunch.
 - `LocalDataResetCompletenessTests` checks every key in `FocusBarPreferenceKeys.all`.
 
+Where the switch is kept is forced by spec AC-12 — outside the stored history, in the preferences
+domain, as `FocusBarPreferenceKeys.globalShortcutsEnabled` (absent meaning on, listed in `all`) —
+so the options are about how a reset's clearing of that key reaches the claimed combinations.
+
 ## Considered options
 
-1. **A key in the preferences domain** — `FocusBarPreferenceKeys.globalShortcutsEnabled`, absent
-   meaning on, listed in `all`; written on each change; after the reset's preferences step the
-   shortcut controller re-reads it (now absent, so on) and claims the combinations.
-2. **A row in the store**, written through the coordinator, with the switch defaulting to on when
-   the store cannot be opened.
+1. **The reset's re-seed step tells the shortcut controller** — after the preferences step, and only
+   when the data was removed, `LocalDataReset` calls the controller's re-apply, which re-reads the
+   key (now absent, so on), claims the combinations and updates the settings model.
+2. **The shortcut controller observes the preferences domain** for changes to its key and re-applies
+   whenever the value changes, whoever changed it.
 
 ## Decision outcome
 
-**Chosen:** Option 1. Option 2 cannot remember the switch in an unreachable-store launch (AC-12)
-and would add a schema stage for one boolean; it would also make the shortcuts wait for the store
-open at launch. Option 1 is the existing pattern, and the reset's existing re-seed step is where
-the re-claim hooks in.
+**Chosen:** Option 1. It runs at a known point in the reset's fixed order (`app-chrome-settings`
+ADR-0003) — after the data is gone and only then — and a failed reset never reaches it. Option 2
+ties the controller to change notifications of a shared defaults domain that every other
+preference writes to, and its re-apply would run at whatever moment the notification arrives
+rather than at a fixed step; the existing re-seed step already re-applies the Dock icon and format
+the same explicit way.
 
 ## Consequences
 
