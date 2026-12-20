@@ -16,7 +16,7 @@ TESTING_FLAGS := -Xswiftc -F -Xswiftc $(FW) \
                  -Xlinker -rpath -Xlinker $(FW) \
                  -Xlinker -rpath -Xlinker $(INTEROP)
 
-.PHONY: test test-packages test-app test-release app-icon vet build app-build run run-signed app-path report verify-report-series
+.PHONY: test test-packages test-app test-release test-build app-icon vet build app-build run run-signed app-path report verify-report-series
 
 # `test` is the gate. It must cover BOTH the SwiftPM packages and the app-level bundle
 # (App/FocusBarTests) — the app suite is where the persistence coordinator, the composition
@@ -94,6 +94,12 @@ test-app:
 # The release suite — see `test` above and the header of scripts/release/tests/run.sh.
 test-release:
 	scripts/release/tests/run.sh
+
+# The Maintainer's one command for a checked test build (release-packaging AC-06): an ad-hoc
+# Release build in a disk image named as a test build, with the release check run on it. Needs no
+# credentials and is not for distribution; run the gate first. See docs/deployment/README.md.
+test-build:
+	scripts/release/test-build.sh
 
 # Regenerates the app icon's ten PNGs and its Contents.json from the master drawing
 # (release-packaging AC-12). Commit the result with the change to the drawing; the release suite's

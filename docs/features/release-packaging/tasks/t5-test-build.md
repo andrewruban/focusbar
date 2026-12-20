@@ -7,7 +7,7 @@ acs: ["AC-06"]
 files_hint: ["scripts/release/test-build.sh", "scripts/release/tests/run.sh", "Makefile"]
 owner: "Andrii R"
 estimate: "S"
-status: "todo"
+status: "done"
 ---
 
 # T5 — Add test-build.sh and make test-build

@@ -4,19 +4,24 @@
 
 FIXTURE_DIR="$SUITE_TMP/fixtures"
 
-# Builds the fixture if this run has not yet, and sets FIXTURE_APP and FIXTURE_DMG.
+# Builds the fixture if this run has not yet, through `make test-build`'s own script, and sets
+# FIXTURE_APP, FIXTURE_DMG and FIXTURE_LOG (that command's whole output).
 fixture_test_build() {
     FIXTURE_APP="$FIXTURE_DIR/FocusBar.app"
     FIXTURE_DMG="$FIXTURE_DIR/FocusBar-test.dmg"
+    FIXTURE_LOG="$FIXTURE_DIR/test-build.log"
     if [ -f "$FIXTURE_DIR/.done" ]; then
         return 0
     fi
     mkdir -p "$FIXTURE_DIR"
-    local built
-    built=$("$REPO_ROOT/scripts/release/build-app.sh" --test | sed -n 's/^app: //p')
-    [ -d "$built" ] || fail "build-app.sh --test produced no app"
+    TEST_BUILD_OUT="$FIXTURE_DIR/out" "$REPO_ROOT/scripts/release/test-build.sh" > "$FIXTURE_LOG" 2>&1 \
+        || fail "test-build.sh failed: $(tail -20 "$FIXTURE_LOG")"
+    local built image
+    built=$(sed -n 's/^app: //p' "$FIXTURE_LOG" | tail -1)
+    image=$(sed -n 's/^image: //p' "$FIXTURE_LOG" | tail -1)
+    [ -d "$built" ] && [ -f "$image" ] || fail "test-build.sh named no app or image"
     ditto "$built" "$FIXTURE_APP"
-    "$REPO_ROOT/scripts/release/make-dmg.sh" "$FIXTURE_APP" "$FIXTURE_DMG" >/dev/null
+    cp "$image" "$FIXTURE_DMG"
     touch "$FIXTURE_DIR/.done"
 }
 
