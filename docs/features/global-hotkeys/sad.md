@@ -225,3 +225,52 @@ C4Container
     Rel(shortcuts, ax, "Announces the confirmation")
 ```
 
+## 6. Runtime view
+
+**Critical flow 1: a start/pause press from another app**
+
+```mermaid
+sequenceDiagram
+    actor Engineer
+    participant HotKeys as macOS hot-key service
+    participant Shortcuts as GlobalShortcutController
+    participant Interp as ShortcutPressInterpreter
+    participant Session as SessionController
+    participant Panel as Confirmation panel
+    Engineer->>HotKeys: presses Control-Option-Command-P
+    HotKeys->>Shortcuts: key-down (start/pause, time)
+    Shortcuts->>Shortcuts: queue press; wait for wake realignment if one is pending
+    Shortcuts->>Interp: press + timer facts + pending finish
+    Interp-->>Shortcuts: perform .pause (lapses any pending finish)
+    Shortcuts->>Session: pause, origin .shortcut
+    Session-->>Shortcuts: new state (focus paused, 12:34)
+    Shortcuts->>Panel: show "Focus paused · 12:34" (replaces any earlier one)
+    Panel-->>Engineer: confirmation on the pointer's display, announced
+```
+
+**Critical flow 2: finish by two presses**
+
+```mermaid
+sequenceDiagram
+    actor Engineer
+    participant Shortcuts as GlobalShortcutController
+    participant Interp as ShortcutPressInterpreter
+    participant Session as SessionController
+    participant Panel as Confirmation panel
+    Engineer->>Shortcuts: finish key-down at t0 (focus running)
+    Shortcuts->>Interp: press + facts
+    Interp-->>Shortcuts: arm finish request (segment, t0)
+    Shortcuts->>Panel: "Press again to end the focus early" for 2 s
+    alt second key-down before t0 + 2 s, same focus, no pause or start/pause press between
+        Engineer->>Shortcuts: finish key-down at t1
+        Shortcuts->>Interp: press + facts
+        Interp-->>Shortcuts: perform .endEarly
+        Shortcuts->>Session: endEarly, origin .shortcut
+        Session-->>Shortcuts: resting, partial focus recorded
+        Shortcuts->>Panel: "Focus ended early · recorded"
+    else request lapsed (time, pause, roll into overtime, start/pause press)
+        Interp-->>Shortcuts: request dropped; the next press is handled afresh
+        Shortcuts->>Panel: dismiss the "press again" confirmation at the lapse
+    end
+```
+
