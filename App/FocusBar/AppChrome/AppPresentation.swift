@@ -80,14 +80,49 @@ struct ActivationFacts: Equatable, Sendable, CustomStringConvertible {
     /// switch-in once the launch wiring had finished, and opened the settings window (review
     /// 2026-12-19, finding 3). Decided by `AppComposition.isLaunchActivation`.
     var isLaunchActivation: Bool
+    /// The welcome is on screen (first-run-onboarding ADR-0004). While it is, every route that would
+    /// bring the settings window forward brings the welcome forward instead (spec AC-08). Defaults to
+    /// closed, so the app-chrome-settings matrices keep their meaning unchanged.
+    var welcomeIsOpen: Bool = false
 
     var description: String {
-        "\(presentation) visible:\(hasVisibleWindow) finished:\(launchFinished) menuBarClick:\(activationFromMenuBarClick) launch:\(isLaunchActivation)"
+        "\(presentation) visible:\(hasVisibleWindow) finished:\(launchFinished) menuBarClick:\(activationFromMenuBarClick) launch:\(isLaunchActivation) welcome:\(welcomeIsOpen)"
     }
+}
+
+/// Which FocusBar window an activation brings forward (first-run-onboarding ADR-0004).
+enum ActivationTarget: Equatable, Sendable {
+    case none
+    case settings
+    case welcome
 }
 
 /// The reopen / switch-in rule of ADR-0006, pure so every combination is a unit test.
 enum ActivationResponse {
+
+    /// Which window `event` brings forward (first-run-onboarding ADR-0004, spec AC-08).
+    ///
+    /// While the welcome is open it takes the settings window's place on every route that would have
+    /// brought that window forward — also when the settings window is open too, and whether or not a
+    /// window is visible, since the welcome itself is: a reopen in either presentation, and a
+    /// switch-in with the Dock icon that is neither FocusBar's own click on the menu-bar item or a
+    /// notification nor its own start. With the welcome closed this is `showsSettingsWindow` exactly
+    /// (`WelcomePresenterTests.closedWelcomeKeepsTheSettingsRule`).
+    static func target(for event: ActivationEvent, _ facts: ActivationFacts) -> ActivationTarget {
+        guard facts.launchFinished else { return .none }
+        if facts.welcomeIsOpen {
+            switch event {
+            case .reopen:
+                return .welcome
+            case .becameActive:
+                let isSwitchIn = facts.presentation == .regular
+                    && !facts.activationFromMenuBarClick
+                    && !facts.isLaunchActivation
+                return isSwitchIn ? .welcome : .none
+            }
+        }
+        return showsSettingsWindow(for: event, facts) ? .settings : .none
+    }
 
     /// Whether `event` brings the settings window forward.
     ///

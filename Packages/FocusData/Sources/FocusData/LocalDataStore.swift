@@ -36,6 +36,25 @@ public actor LocalDataStore: LocalDataResetting {
         )
     }
 
+    /// The reset's own kind list less the live snapshot, so a kind added by a later schema stage is
+    /// counted without this file changing (`LocalDataRecordReadTests.everyOtherKindCounts` enumerates
+    /// the same list). A count capped at one row per kind, stopping at the first kind that has one:
+    /// at a launch that is not a first launch this answers on its first non-empty kind, which keeps
+    /// the read inside spec §6's 20 ms budget on a store holding data.
+    public func holdsAnyRecord() async throws -> Bool {
+        let context = ModelContext(container)
+        for type in Self.currentModels where type != StoredLiveSnapshot.self {
+            if try Self.holdsARow(of: type, in: context) { return true }
+        }
+        return false
+    }
+
+    private static func holdsARow<T: PersistentModel>(of type: T.Type, in context: ModelContext) throws -> Bool {
+        var descriptor = FetchDescriptor<T>()
+        descriptor.fetchLimit = 1
+        return try context.fetchCount(descriptor) > 0
+    }
+
     public func removeAllLocalData() async throws {
         let context = ModelContext(container)
         // Never saved behind our back: the one save below is the only write.

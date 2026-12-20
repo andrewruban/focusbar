@@ -94,6 +94,9 @@ import FocusData
             // The same preference `GlobalShortcutsSettingsModel.setOn(_:)` writes (its own tests
             // pin that); the reset rig wires no shortcut controller.
             throwaway.preferences.globalShortcutsEnabled = false
+            // The welcome record (first-run-onboarding ADR-0002), as the welcome writes it on any
+            // ending — so the reset is seen to clear it with the rest.
+            throwaway.preferences.welcomeFinished = true
             settingsController.setFocusDuration(.seconds(37 * 60))
             await settingsController.commitOnClose()
             _ = await coordinator.saveSoundMuted(true)

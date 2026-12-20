@@ -26,7 +26,11 @@ import FocusData
             set { format = newValue }
         }
         var globalShortcutsEnabled = true
-        func clearFocusBarPreferences() { dock = false; format = .default; globalShortcutsEnabled = true }
+        var welcomeFinished = false
+        var holdsAnyEngineerPreference: Bool { false }
+        func clearFocusBarPreferences() {
+            dock = false; format = .default; globalShortcutsEnabled = true; welcomeFinished = false
+        }
     }
 
     /// One launch over an on-disk store, with the real local-data port — or, with `gatedRemoval`,
@@ -75,6 +79,9 @@ import FocusData
                 appChrome: .forTesting(preferences: preferences.preferences, loginItem: login, presentation: presentation)
             )
             await wiring.restored.value
+            // The launch's welcome decision reads the store too (first-run-onboarding T10); awaited
+            // here so it never runs inside a test's timed span.
+            _ = await wiring.welcomeOffered.value
         }
 
         func recordFocus(title: String, note: String?) async throws {
@@ -205,6 +212,10 @@ import FocusData
             appChrome: .forTesting(preferences: preferences, loginItem: login)
         )
         await wiring.restored.value
+        // Launch work, not the popover's: on this fresh store the launch shows the welcome, whose
+        // opening snapshot reads open at login once (first-run-onboarding T10). Awaited before the
+        // counts are taken, as the restore is.
+        #expect(await wiring.welcomeOffered.value, "sanity: a fresh store is a first launch")
         let readsBefore = preferences.reads
         let queriesBefore = login.stateQueries
         let countsBefore = await resetter.countCalls
@@ -328,25 +339,25 @@ import FocusData
 
         #expect(AppComposition.handleActivation(
             .reopen, presentation: .agent, menuBar: app.menuBar, hasVisibleWindow: false, isLaunchActivation: false,
-            showSettings: show))
+            showSettings: show, bringWelcomeForward: nil))
         #expect(window.window?.isVisible == true, "AC-17: a reopen shows the window even without the Dock icon")
         window.window?.orderOut(nil)
 
         #expect(AppComposition.handleActivation(
             .becameActive, presentation: .regular, menuBar: app.menuBar, hasVisibleWindow: false, isLaunchActivation: false,
-            showSettings: show))
+            showSettings: show, bringWelcomeForward: nil))
         #expect(window.window?.isVisible == true, "AC-06: a switch-in with no window open shows it")
         window.window?.orderOut(nil)
 
         #expect(!AppComposition.handleActivation(
             .becameActive, presentation: .regular, menuBar: app.menuBar, hasVisibleWindow: false, isLaunchActivation: true,
-            showSettings: show), "AC-06b: the activation that comes with FocusBar's own start opens nothing")
+            showSettings: show, bringWelcomeForward: nil), "AC-06b: the activation that comes with FocusBar's own start opens nothing")
         #expect(window.window?.isVisible == false)
 
         app.menuBar.markOwnActivation()
         #expect(!AppComposition.handleActivation(
             .becameActive, presentation: .regular, menuBar: app.menuBar, hasVisibleWindow: false, isLaunchActivation: false,
-            showSettings: show),
+            showSettings: show, bringWelcomeForward: nil),
             "FocusBar's own click does not open the window")
         #expect(window.window?.isVisible == false)
     }

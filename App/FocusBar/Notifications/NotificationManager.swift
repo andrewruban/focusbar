@@ -35,6 +35,28 @@ extension UNUserNotificationCenter: UserNotificationCentering {
     }
 }
 
+/// What macOS allows for FocusBar's notifications, as the welcome shows it (first-run-onboarding
+/// AC-04). FocusBar has no notifications setting of its own; this is only ever a fresh reading.
+enum NotificationPermissionState: Equatable, Sendable {
+    /// macOS has not been asked yet: the welcome offers its button.
+    case notAsked
+    /// Allowed — provisional delivery included, which shows notifications quietly.
+    case allowed
+    /// Declined in macOS's prompt or turned off in System Settings, where it can be turned back on.
+    case denied
+
+    /// Any status a later macOS adds reads as denied: the row then says where to turn notifications
+    /// on, which is never wrong, rather than claiming they are on.
+    init(status: UNAuthorizationStatus) {
+        switch status {
+        case .notDetermined: self = .notAsked
+        case .authorized, .provisional: self = .allowed
+        case .denied: self = .denied
+        @unknown default: self = .denied
+        }
+    }
+}
+
 /// What `NotificationManager` needs to know about the coordinator's fan-out, and nothing more — a
 /// read-only seam, so the notifier holds no path to the store (review round 11, R11-F5).
 @MainActor
@@ -180,6 +202,22 @@ final class NotificationManager: NSObject {
         // requesting `.sound` authorization surfaced an inert "Play sound for notifications" toggle
         // in System Settings that described a capability the app never uses.
         _ = try? await center.requestAuthorization(options: [.alert])
+    }
+
+    /// What the welcome's notifications row shows (first-run-onboarding AC-04, ADR-0005): macOS's
+    /// answer, read fresh like every other read of it here (AC-10). Never asks.
+    func permissionState() async -> NotificationPermissionState {
+        NotificationPermissionState(status: await center.currentAuthorizationStatus())
+    }
+
+    /// The welcome's "Allow notifications" button (first-run-onboarding AC-04, ADR-0005): asks
+    /// through `requestPermissionIfNeeded()`, the same one-shot a focus start spends, then answers
+    /// with what macOS reports. So a launch asks at most once, whichever comes first — the button or
+    /// a focus started from the popover — and choosing the button again asks nothing
+    /// (`NotificationManagerWelcomeTests.welcomeRequestSpendsTheOneShot`).
+    func requestPermissionFromWelcome() async -> NotificationPermissionState {
+        await requestPermissionIfNeeded()
+        return await permissionState()
     }
 
     /// The coordinator's secondary-observer closure shape (T7). Invalidates the staleness token

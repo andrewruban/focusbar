@@ -387,7 +387,7 @@ struct CompositionPersistenceTests {
             controller: controller, menuBar: menuBar, coordinator: preBuilt,
             launchRestore: launchRestore, enrichmentStore: NoOpSessionEnrichmentStoring(),
             todayModel: AppComposition.makeTodayModelForTesting(coordinator: preBuilt),
-            appChrome: .forTesting(), globalShortcuts: .forTesting(),
+            appChrome: .forTesting(), globalShortcuts: .forTesting(), welcome: .forTesting(),
             notificationCenter: notificationCenter
         )
 
@@ -429,7 +429,7 @@ struct CompositionPersistenceTests {
             controller: controller, menuBar: menuBar, coordinator: preBuiltCoordinator,
             launchRestore: launchRestore, enrichmentStore: NoOpSessionEnrichmentStoring(),
             todayModel: AppComposition.makeTodayModelForTesting(coordinator: preBuiltCoordinator),
-            appChrome: .forTesting(), globalShortcuts: .forTesting(),
+            appChrome: .forTesting(), globalShortcuts: .forTesting(), welcome: .forTesting(),
             notificationCenter: notificationCenter
         )
 
@@ -1299,7 +1299,7 @@ struct CompositionSettingsWiringTests {
             controller: controller, menuBar: menuBar, coordinator: launch.coordinator,
             launchRestore: launchRestore, enrichmentStore: launch.stores.enrichment,
             todayModel: AppComposition.makeTodayModelForTesting(coordinator: launch.coordinator),
-            appChrome: .forTesting(), globalShortcuts: .forTesting()
+            appChrome: .forTesting(), globalShortcuts: .forTesting(), welcome: .forTesting()
         )
         defer { tail.settingsWindowController.window?.close() }
 
@@ -1555,7 +1555,7 @@ struct LaunchRestoreBoundaryOrderingTests {
             controller: controller, menuBar: menuBar, coordinator: coordinator,
             launchRestore: launchRestore, enrichmentStore: enrichmentStore,
             todayModel: AppComposition.makeTodayModelForTesting(coordinator: coordinator),
-            appChrome: .forTesting(), globalShortcuts: .forTesting()
+            appChrome: .forTesting(), globalShortcuts: .forTesting(), welcome: .forTesting()
         )
         defer { tail.settingsWindowController.window?.close() }
         await launchRestore.task.value
