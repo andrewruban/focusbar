@@ -24,6 +24,9 @@ final class WelcomeRig {
     let shortcuts: GlobalShortcutsSettingsModel
     let settingsController: SettingsController
     let form: SettingsFormModel
+    /// The notifications port the welcome asks — `FakeWelcomeNotifications` unless a test passes a
+    /// real `NotificationManager` over a fake centre.
+    let notifications: any WelcomeNotificationAsking
     /// The endings the model reported, in order.
     private(set) var endings: [WelcomeEnding] = []
 
@@ -31,7 +34,9 @@ final class WelcomeRig {
     /// `settingsStore`: a spy by default, so writes can be counted and failed; a test that needs a
     /// real file passes a `SettingsStore` over an on-disk container.
     init(login state: LoginItemState = .off, storedRhythm: AppSettings? = nil,
-         settingsStore: (any SettingsStoring)? = nil) async {
+         settingsStore: (any SettingsStoring)? = nil,
+         notifications: (any WelcomeNotificationAsking)? = nil) async {
+        self.notifications = notifications ?? FakeWelcomeNotifications()
         let spy = SpySettingsStoring()
         if let storedRhythm { await spy.setStubbedSettings(storedRhythm) }
         self.settingsStore = settingsStore ?? spy
@@ -59,7 +64,7 @@ final class WelcomeRig {
         WelcomeOwners(
             session: session, settingsForm: form,
             commitRhythm: AppComposition.settingsCommit(coordinator: coordinator, controller: session),
-            appChrome: appChrome, shortcuts: shortcuts)
+            appChrome: appChrome, shortcuts: shortcuts, notifications: notifications)
     }
 
     /// A welcome opened now, its endings recorded in `endings`.
@@ -89,6 +94,27 @@ final class WelcomeRig {
         Writes(settings: await savedSettings().count, preferences: preferences.writes,
                loginChanges: login.registerCalls + login.unregisterCalls,
                presentations: presentation.applied.count, shortcutClaims: shortcutsRig.registrar.claimCount)
+    }
+}
+
+/// The welcome's notifications port with a scripted answer, counting requests.
+@MainActor
+final class FakeWelcomeNotifications: WelcomeNotificationAsking {
+    var state: NotificationPermissionState = .notAsked
+    /// What macOS answers the request with.
+    var answer: NotificationPermissionState = .allowed
+    private(set) var requests = 0
+    private(set) var stateReads = 0
+
+    func permissionState() async -> NotificationPermissionState {
+        stateReads += 1
+        return state
+    }
+
+    func requestPermissionFromWelcome() async -> NotificationPermissionState {
+        requests += 1
+        state = answer
+        return state
     }
 }
 

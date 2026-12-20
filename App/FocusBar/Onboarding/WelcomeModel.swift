@@ -36,6 +36,16 @@ enum WelcomeEnding: Equatable, Sendable {
     case skipped
 }
 
+/// What the welcome's notifications row asks (ADR-0005) — `NotificationManager` in the app, a fake
+/// in tests. A protocol so the row's tests need no notification centre.
+@MainActor
+protocol WelcomeNotificationAsking: AnyObject {
+    func permissionState() async -> NotificationPermissionState
+    func requestPermissionFromWelcome() async -> NotificationPermissionState
+}
+
+extension NotificationManager: WelcomeNotificationAsking {}
+
 /// The owners the settings window already drives (ADR-0003). The welcome applies through them, so
 /// each of its choices is "the same setting the settings window shows" by construction rather than
 /// by a second copy kept in step.
@@ -51,6 +61,7 @@ struct WelcomeOwners {
     let commitRhythm: (AppSettings) async -> Bool
     let appChrome: AppChromeSettingsModel
     let shortcuts: GlobalShortcutsSettingsModel
+    let notifications: any WelcomeNotificationAsking
 }
 
 /// The welcome's model (first-run-onboarding ADR-0003): a snapshot of what is in effect when it
@@ -70,6 +81,8 @@ final class WelcomeModel {
     let openingLoginState: LoginItemState
     /// The Engineer's choices so far — the view binds to these.
     var choices: WelcomeChoices
+    /// macOS's answer for notifications, `nil` until `loadNotificationState()` has read it.
+    private(set) var notificationState: NotificationPermissionState?
 
     /// Called once, with how the welcome ended. Set by the presenter.
     @ObservationIgnored var onEnd: ((WelcomeEnding) -> Void)?
@@ -94,6 +107,34 @@ final class WelcomeModel {
         choices = snapshot
     }
 
+    /// Whether the line "a new preset applies from the next segment" shows next to the presets
+    /// (spec AC-09). Reads the controller's observable state, so a view showing it follows the timer.
+    var showsNextSegmentLine: Bool { Self.showsNextSegmentLine(for: owners.session.state) }
+
+    /// A session in progress — a focus, overtime, a break or a paused segment — and not resting
+    /// between segments or idle, where a new preset applies to the very next start anyway.
+    static func showsNextSegmentLine(for state: TimerState) -> Bool {
+        switch state {
+        case .focus, .overtime, .breakRunning, .paused: return true
+        case .idle, .awaitingNext: return false
+        }
+    }
+
+    /// The row offers its button only while macOS has not been asked (spec AC-04).
+    var offersNotificationButton: Bool { notificationState == .notAsked }
+
+    /// Reads macOS's answer for the row. Never asks.
+    func loadNotificationState() async {
+        notificationState = await owners.notifications.permissionState()
+    }
+
+    /// The row's button: asks macOS through the launch's one-shot (ADR-0005), then shows its answer.
+    /// Does nothing once macOS has an answer, so FocusBar never asks again by itself.
+    func allowNotifications() async {
+        guard notificationState == .notAsked else { return }
+        notificationState = await owners.notifications.requestPermissionFromWelcome()
+    }
+
     /// Applies each changed choice, then ends the welcome as started with what did not take effect.
     ///
     /// The synchronous choices go first, so the Dock icon and the shortcuts are in effect before the
@@ -109,6 +150,9 @@ final class WelcomeModel {
         if chosen.usesGlobalShortcuts != opening.usesGlobalShortcuts {
             owners.shortcuts.setOn(chosen.usesGlobalShortcuts)
         }
+        if chosen.opensAtLogin != opening.opensAtLogin {
+            applyOpenAtLogin(chosen.opensAtLogin, to: &outcome)
+        }
         if chosen.preset != opening.preset, let preset = chosen.preset {
             outcome.rhythmNotSaved = !(await commit(preset))
         }
@@ -123,6 +167,20 @@ final class WelcomeModel {
     }
 
     // MARK: Private
+
+    /// Asks macOS only when the switch differs from the state it reports now, as well as from the
+    /// opening one — so a change made in System Settings while the welcome was open is never undone
+    /// (spec AC-05). Not in effect unless macOS then reports exactly the chosen state: waiting for
+    /// approval counts as on for the switch, but is not yet the on the Engineer chose, so the
+    /// settings window opens to say where to allow it.
+    private func applyOpenAtLogin(_ on: Bool, to outcome: inout WelcomeStartOutcome) {
+        owners.appChrome.refreshLoginItem()
+        if on != (owners.appChrome.loginItemState != .off) {
+            owners.appChrome.setOpenAtLogin(on)
+            outcome.loginMessage = owners.appChrome.loginItemMessage
+        }
+        outcome.openAtLoginNotInEffect = owners.appChrome.loginItemState != (on ? .on : .off)
+    }
 
     /// The preset's four numbers over the behaviour toggles in effect (spec AC-02). Selected in the
     /// settings form first, so an open settings window shows the preset and its later save keeps it
