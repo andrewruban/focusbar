@@ -429,7 +429,7 @@ struct SessionPersistenceCoordinatorChainedIntentTests {
     /// `chainedFocusPersistsInheritedIntentOntoItsOwnRecord` above drives the LIVE call site only
     /// (review round 6, R6-F6; tense corrected, round 8, R8-F6). This drives the chained focus's completion through
     /// `coordinator.realignAfterWake()` instead of `controller.tick()`, so the write comes from the
-    /// reconcile branch `66a414a` wrapped in `chainedThrowing` per R5-F5. Deleting that branch turns
+    /// reconcile branch `14c5ce2` wrapped in `chainedThrowing` per R5-F5. Deleting that branch turns
     /// this red. Unwrapping the `chainedThrowing` does NOT (corrected, review round 7, R7-F6 — round
     /// 6 claimed it did): the bare write still finishes before `realignAfterWake()` returns. The
     /// chain link is pinned separately, by

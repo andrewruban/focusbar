@@ -62,12 +62,17 @@ final class SoundPlayer {
     /// `NotificationManager.observationPlan`'s carve-out (a manually-issued
     /// `finishOvertime`/`convertToBreak` is the Engineer's own action, not a segment boundary, and
     /// must not sound again for the same focus). A pure function (review round 9, R9-F7), pinned for
-    /// every state and both origins by `SoundPlayerTests.soundToPlayIsNilForEveryCommand`, so the
+    /// every state by `SoundPlayerTests.soundToPlayIsNilForEveryCommand` (`.command`/`.timer`) and
+    /// `ShortcutOriginTests.shortcutPlaysNoSound` (`.shortcut`), so the
     /// carve-out is asserted without a barrier: a delayed `.command` leak used to outrun every
     /// barrier test (mutation S2n).
     nonisolated static func soundToPlay(for state: TimerState, origin: SessionController.StateChangeOrigin) -> SystemSound? {
-        guard origin == .timer else { return nil }
-        return completionSound(for: state)
+        // Exhaustive, never `==` (global-hotkeys ADR-0003): a shortcut press is the Engineer's own
+        // action, like a popover command, and never a live boundary.
+        switch origin {
+        case .timer: return completionSound(for: state)
+        case .command, .shortcut: return nil
+        }
     }
 
     /// A segment reaching `.overtime` or `.awaitingNext` (the two "waiting for the Engineer" cases)

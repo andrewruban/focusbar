@@ -31,9 +31,12 @@ enum FocusBarPreferenceKeys {
     /// `NotePromptModel`'s upgrade boundary (session-flow R2-F2).
     static let notePromptBoundaryEstablished = "session-flow.notePromptBoundaryEstablished"
     static let notePromptBoundarySessionID = "session-flow.notePromptBoundarySessionID"
+    /// The global shortcuts switch (global-hotkeys ADR-0005). Absent means on.
+    static let globalShortcutsEnabled = "global-hotkeys.enabled"
 
     static let all: [String] = [
         showsDockIcon, menuBarTitleFormat, notePromptBoundaryEstablished, notePromptBoundarySessionID,
+        globalShortcutsEnabled,
     ]
 }
 
@@ -47,6 +50,10 @@ enum FocusBarPreferenceKeys {
 protocol AppChromePreferenceStoring: AnyObject {
     var showsDockIcon: Bool { get set }
     var menuBarTitleFormat: MenuBarTitleFormat { get set }
+    /// The global shortcuts switch (global-hotkeys ADR-0005) — here rather than in the store for
+    /// the same reasons as the two above: it is read at launch whether or not the store opens, so a
+    /// launch with an unreachable history neither blocks nor loses it (spec AC-12).
+    var globalShortcutsEnabled: Bool { get set }
     /// Removes every key in `FocusBarPreferenceKeys.all` — the reset's preferences step
     /// (ADR-0003). Afterwards every reader sees its first-launch default.
     func clearFocusBarPreferences()
@@ -74,6 +81,13 @@ final class UserDefaultsAppChromePreferences: AppChromePreferenceStoring {
                 .flatMap(MenuBarTitleFormat.init(rawValue:)) ?? .default
         }
         set { defaults.set(newValue.rawValue, forKey: FocusBarPreferenceKeys.menuBarTitleFormat) }
+    }
+
+    /// Absent reads as `true`: the shortcuts are on by default (spec AC-06), including straight
+    /// after a reset removed the key (AC-11).
+    var globalShortcutsEnabled: Bool {
+        get { defaults.object(forKey: FocusBarPreferenceKeys.globalShortcutsEnabled) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: FocusBarPreferenceKeys.globalShortcutsEnabled) }
     }
 
     func clearFocusBarPreferences() {

@@ -65,7 +65,7 @@ import FocusData
             worklog = WorklogSettingsModel(coordinator: coordinator)
             let owners = LocalDataReset.FirstLaunchOwners(
                 settingsController: settingsController, settingsForm: form,
-                sound: sound, worklog: worklog, notePrompt: notePrompt, appChrome: appChrome)
+                sound: sound, worklog: worklog, notePrompt: notePrompt, appChrome: appChrome, globalShortcuts: nil)
             reset = LocalDataReset(
                 controller: controller, coordinator: coordinator,
                 preferences: throwaway.preferences, owners: owners)
@@ -91,6 +91,9 @@ import FocusData
         func changeEverySetting() async {
             appChrome.setDockIconVisible(true)
             appChrome.setFormat(.timeOnly)
+            // The same preference `GlobalShortcutsSettingsModel.setOn(_:)` writes (its own tests
+            // pin that); the reset rig wires no shortcut controller.
+            throwaway.preferences.globalShortcutsEnabled = false
             settingsController.setFocusDuration(.seconds(37 * 60))
             await settingsController.commitOnClose()
             _ = await coordinator.saveSoundMuted(true)

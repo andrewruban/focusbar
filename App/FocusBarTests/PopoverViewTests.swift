@@ -170,10 +170,14 @@ struct PopoverViewTests {
             controller: controller, persistence: coordinator, notePrompt: notePrompt,
             enrichmentStore: StubEnrichmentStoring(), onOpenSettings: { opened += 1 }, onQuit: { quits += 1 },
             popoverOpens: popoverOpens,
-            sides: PopoverSideModel(today: AppComposition.makeTodayModelForTesting(coordinator: coordinator))
+            sides: PopoverSideModel(today: AppComposition.makeTodayModelForTesting(coordinator: coordinator)),
+            shortcutHints: ShortcutHints(isActive: { _ in true }, combination: { _ in "⌃⌥⌘X" })
         )
 
         #expect(popover.persistence === coordinator)
+        #expect(popover.shortcutHints?.hint(for: .pause) == "Global shortcut: ⌃⌥⌘X")
+        #expect(popover.focusPicker.shortcutHints?.hint(for: .start) == "Global shortcut: ⌃⌥⌘X",
+                "the picker's stored-length Start gets the popover's hints")
         #expect(popover.notePrompt === notePrompt)
         #expect(popover.focusPicker.enrichmentStore is StubEnrichmentStoring)
         // The picker's name reload is keyed on the signal's count (review round 19, R19-S1).

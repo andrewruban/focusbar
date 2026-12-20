@@ -25,7 +25,8 @@ import FocusData
             get { reads += 1; return format }
             set { format = newValue }
         }
-        func clearFocusBarPreferences() { dock = false; format = .default }
+        var globalShortcutsEnabled = true
+        func clearFocusBarPreferences() { dock = false; format = .default; globalShortcutsEnabled = true }
     }
 
     /// One launch over an on-disk store, with the real local-data port — or, with `gatedRemoval`,

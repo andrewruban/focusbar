@@ -51,6 +51,10 @@ final class LocalDataReset {
         let worklog: WorklogSettingsModel
         let notePrompt: NotePromptModel
         let appChrome: AppChromeSettingsModel
+        /// global-hotkeys AC-11: re-applies the shortcuts switch once the preferences are cleared,
+        /// so they are on again without a relaunch. `nil` only where no shortcut controller is
+        /// wired (a test rig); required, so the composition cannot drop it silently.
+        let globalShortcuts: GlobalShortcutsSettingsModel?
     }
 
     /// `true` from confirmation until the outcome is known — the settings window disables the
@@ -127,6 +131,7 @@ final class LocalDataReset {
         await owners.sound.resetToFirstLaunch()
         await owners.worklog.resetToFirstLaunch()
         await owners.notePrompt.resetToFirstLaunch()
+        owners.globalShortcuts?.reloadFromPreferences()
     }
 
     private func refusalNow() -> Refusal? {
