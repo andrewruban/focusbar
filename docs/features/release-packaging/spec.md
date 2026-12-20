@@ -187,7 +187,10 @@ signed app before anything is sent to Apple. It then has Apple notarize the app 
 ticket, puts it in a disk image that is signed, notarized and stapled too, and runs the release check
 again on the stapled app and image. Only then does it create a draft release for the tag with the
 disk image, its checksum, and the toolchain it was built with. Nothing is published: the Maintainer
-reads the draft and publishes it
+reads the draft and publishes it. Nothing is uploaded until every check has passed, so a run that
+stops leaves no draft; the Maintainer may run the workflow again for the same tag, and a re-run
+replaces a draft an earlier run made for that tag but stops, naming it, if that tag's release is
+already published
 
 ### AC-03 (US-02) — error
 
@@ -195,7 +198,10 @@ reads the draft and publishes it
 commit whose app still says 0.6.0, for example
 **When** the Maintainer pushes it
 **Then** the release stops before building, says both numbers and that the release pull request
-must raise the app's version first, and creates no draft release
+must raise the app's version first, and creates no draft release. The numbers match only when they
+are the same characters once the tag's leading `v` is removed — `v1.0` does not match 1.0.0, and the
+app's version must itself be three whole numbers. A tag that starts with `v` but is not a version tag
+(`v1.0.0-rc1`, for one) starts no release at all
 
 ### AC-04 (US-02) — error
 
@@ -214,11 +220,20 @@ change to the release workflow on a branch, a version tag pushed by anyone other
 or a version tag on a commit that is not on the main line
 **When** that work runs in the repository's automation
 **Then** the release credentials are not available to it and no release is made: only the Maintainer
-can cause a release, and only from a commit already merged into the main line. A workflow changed on
-a branch or in a pull request never runs with the credentials. Every step the release workflow takes
-from outside the repository is fixed to one exact version that cannot change under it, and the gate
-fails naming any step that is not. No credential is ever printed in a log or written into a build, a
-disk image or a release
+can cause a release, and only from a commit already merged into the main line. The credentials are
+kept in the repository's release environment, which gives them only to a run for a version tag and
+only after the Maintainer approves that run; a tag rule lets only the Maintainer create version
+tags; and the workflow stops, naming the commit, before any step that uses the credentials if the
+tagged commit is not on the main line. So a workflow changed on a branch or in a pull request never
+runs with the credentials, and a tag someone else pushed waits for an approval it does not get. Every
+step the release workflow takes from outside the repository is fixed to one exact version that cannot
+change under it — each action it uses by its full commit identifier, each tool it installs by an
+exact version, and the Xcode it builds with by an exact version — and the gate fails naming any step
+that is not. No credential is ever printed in a log or written into a build, a disk image or a
+release. The gate checks what the repository holds: the workflow's trigger, environment, main-line
+check, pinned steps and that it never prints a credential. The release environment and the tag rule
+are repository settings; the runbook lists them as the Maintainer's setup, and they are reported as
+unchecked until the Maintainer has made them
 
 ### AC-06 (US-03) — happy path
 
@@ -226,7 +241,9 @@ disk image or a release
 **When** they run the one command the runbook names for a test build
 **Then** a disk image is made whose name says it is a test build, its app signed only ad hoc, and
 the release check runs on it and says, check by check, what passed; the command ends by saying that
-the image is not for distribution and that a signed release needs the Maintainer's credentials
+the image is not for distribution and that a signed release needs the Maintainer's credentials. The
+command does not run the gate — it checks packaging, not behaviour — and the runbook says to run the
+gate first
 
 ### AC-07 (US-01, US-02, US-06) — domain invariant
 
@@ -236,25 +253,30 @@ before it is sent to Apple and again after its ticket is stapled
 **Then** it passes only if:
 - the signature is valid — for a signed release, made by the Maintainer's Developer ID with the
   hardened runtime and a secure timestamp; for a test build, ad hoc;
-- the App Sandbox is in effect, and the build carries exactly the entitlements FocusBar declares and
-  no other;
+- the App Sandbox is in effect, and the build's entitlements are exactly the ones FocusBar's
+  entitlements file declares, key for key and value for value, with none added — including the ones
+  the build tools add on their own unless told not to, such as permission for a debugger to attach;
 - its bundle identifier is FocusBar's own, and it carries the icon;
 - its version is the one expected — the tag's for a signed release, the one the source declares for
   a test build — and its build number is set;
+- the disk image is no larger than the limit in §6;
 - after stapling, the app and the disk image each carry their notarization ticket and macOS's own
   assessment accepts them.
 
 Any failure stops the build and names the check that failed. **What ships is sandboxed, signed by the
-Maintainer and is FocusBar**, and no other build leaves
+Maintainer and is FocusBar.** A test build passes the same checks with an ad-hoc signature and no
+notarization; its image's name says it is a test build, and it is never attached to a release
 
 ### AC-08 (US-05) — domain invariant
 
 **Given** FocusBar's privacy policy, which says FocusBar collects no data, keeps everything on the
 Engineer's Mac and makes no network connection, and the listing's privacy answer that it does not
 collect data
-**When** FocusBar's code gains a way to make a network connection, to send analytics or crash
-reports, or to write debug logs
-**Then** the gate fails and names the code and the claim it breaks. **The policy states only what a
+**When** the code that ships in FocusBar — the app and the packages it builds from, not their tests —
+gains a way to make a network connection, to send analytics or crash reports, or to write a log,
+whether to the console or to macOS's log at any level
+**Then** the gate fails and names the code and the claim it breaks; the entitlements check (AC-07)
+keeps a network permission out of the built app. **The policy states only what a
 check proves**: a change that needs the network has to change the policy, the listing's privacy
 answer and the check together
 
@@ -265,9 +287,12 @@ answer and the check together
 **Then** it holds the name, subtitle, description, keywords, the Productivity category, the
 privacy answer, the age rating answers, and the addresses of the privacy policy and the support
 page; the description says what the Engineer gets, feature by feature, rather than calling
-FocusBar a productivity tool, and every feature it names is one a shipped feature spec describes;
-it lists the screenshots to take, at a size the store accepts, on a clean account. The gate fails if
-the draft holds placeholder text or an address whose page does not exist in the repository
+FocusBar a productivity tool, and every feature it names is traced to the feature spec that
+describes it, in a feature folder of the repository that has a part report; it lists the screenshots
+to take, at a size the store accepts, on a clean account. Each address is a file address on the
+public repository's main line. The gate fails if the draft holds placeholder text — a word in angle
+brackets, or "TBD", "TODO", "lorem" or "XXX" — names a feature without a trace or with a trace to a
+spec that is not in the repository, or holds an address whose file does not exist in the repository
 
 ### AC-10 (US-01) — cross-context
 
@@ -286,8 +311,12 @@ an ad-hoc build made on their own Mac, a test build, or an earlier release
 **When** the Engineer installs a signed release and opens it
 **Then** FocusBar finds the same history and settings: the release keeps FocusBar's bundle
 identifier, so it uses the same sandbox container; macOS may ask once whether to let the newly signed
-FocusBar open its data, and the install guide says what that question means. A build whose bundle
-identifier differs never leaves the build step (AC-07)
+FocusBar open its data, and the install guide says what that question means and to allow it. If the
+Engineer refuses, FocusBar cannot open its stored data and takes its existing path for that case: it
+runs for that session without saving and says so, and the stored data is left as it was. A build
+whose bundle identifier differs never leaves the build step (AC-07). Data written by a build that
+ran without the sandbox — a build from Xcode with signing off, which no Engineer was ever given — is
+out of scope
 
 ### AC-12 (US-07) — happy path
 
@@ -295,17 +324,21 @@ identifier differs never leaves the build step (AC-07)
 **When** macOS shows FocusBar — in Finder, Launchpad, the Dock and the app switcher when the Dock icon
 is on, the About panel, notifications, and the disk image
 **Then** it shows FocusBar's own icon, drawn for FocusBar, at every size macOS asks for, from one
-master drawing kept with the source so it can be regenerated
+master drawing kept with the source so it can be regenerated. The gate renders the master again and
+fails, naming the size, if a committed icon image does not match the rendering at that size
 
 ### AC-13 (US-02, US-04) — domain invariant
 
 **Given** the deployment runbook and the install guide
 **When** the gate runs
 **Then** every script, file and command of FocusBar's that the runbook names exists in the
-repository, and the gate fails naming any that does not. **The runbook names only what exists** —
-the old runbook named a disk-image script and an export file that never did. The install guide
-exists and covers installing from the disk image, the first open, open at login needing FocusBar in
-Applications, and macOS's question about existing data; the gate fails naming a part it lacks
+repository, and the gate fails naming any that does not. The runbook names them in code formatting;
+the gate takes each code-formatted repository path and each make command from the runbook and checks
+that the file or the make target exists. **The runbook names only what exists** — the old runbook
+named a disk-image script and an export file that never did. The install guide exists and has a
+section, each under its own fixed heading, for installing from the disk image, the first open, open
+at login needing FocusBar in Applications, and macOS's question about existing data; the gate fails
+naming a heading it lacks
 
 ### AC-14 (US-02, US-06) — domain invariant
 
@@ -313,19 +346,21 @@ Applications, and macOS's question about existing data; the gate fails naming a 
 **When** the release workflow builds the second
 **Then** its build number is greater than the first's, without the Maintainer setting it, so the
 App Store accepts it and an Engineer's Mac sees it as newer; the build number is the same for
-every build of the same commit
+every build of the same commit. The build number is the count of commits in the history of the
+commit being built — a commit merged later into the main line always has more — and a test build
+gets its number by the same rule
 
 ## 6. Non-functional requirements
 
 | Aspect | Target | Measurement |
 |---|---|---|
 | Test build (AC-06) | ≤ 10 min from the command to the checked image, from a clean build folder | the command's own timing, on the development machine; reported as a developer-machine figure |
-| Release check (AC-07) | ≤ 60 s on a built app and image | the check's own timing, in the test build and in the release workflow's log |
+| Release check (AC-07) | ≤ 60 s on a built app and image | the check's own timing, in the test build and in the release workflow's log; reported, not enforced — a timing limit would fail a release on a slow machine |
 | Tag to draft release (AC-02) | ≤ 45 min, Apple's notarization wait included | the release workflow's run time; **unmeasured until the Maintainer's first tag** |
-| Disk image size | ≤ 25 MB | the release check prints it; test build on the development machine, then each release |
+| Disk image size | ≤ 25 MB — over it, the release check fails (AC-07) | the release check prints it; test build on the development machine, then each release |
 | Credentials exposed (AC-05) | 0 in logs, builds, images, releases | a check over the release workflow that it never prints a credential, plus the platform's secret masking; the test build's image searched for any credential-shaped string |
-| Pull-request CI time added | ≤ 5 min per run | the CI run's step timings, compared with run 50636579606 |
-| Icon (AC-12) | all 10 sizes macOS asks for (16–512 pt at 1× and 2×), each a rendering of the one master | a test over the built app's icon resources |
+| Pull-request CI time added | ≤ 5 min per run — pull-request CI makes a test build and runs the release check and its own tests on it | the CI run's step timings, compared with run 50636579606 |
+| Icon (AC-12) | all 10 sizes macOS asks for (16–512 pt at 1× and 2×), each a rendering of the one master | a check over the built app's icon, and the gate's re-rendering of the master compared with each committed image |
 
 > What only the Maintainer's account can show — a real signature, notarization, Gatekeeper on a clean
 > Mac, macOS's question about an existing container — is checked by the Maintainer and reported as
@@ -337,8 +372,9 @@ every build of the same commit
   Mac. The release credentials are secret: whoever holds them can publish software as the
   Maintainer.
 - **Personal data touched:** None. The privacy policy states that FocusBar collects none.
-- **AuthZ/AuthN impact:** One new boundary — the release credentials, available only to the release
-  workflow, for the Maintainer's version tag on a commit merged into the main line (AC-05). FocusBar still runs under the
+- **AuthZ/AuthN impact:** One new boundary — the release credentials, kept in the repository's
+  release environment and given only to a release run for a version tag the Maintainer approved, on
+  a commit merged into the main line (AC-05). FocusBar still runs under the
   App Sandbox, now in every build that leaves the build step (AC-07), and makes no network call
   (AC-08).
 - **Abuse cases:**
@@ -382,5 +418,12 @@ every build of the same commit
   — owner: Andrii R (default taken by the author under the standing instruction), due: after the
   first clean-account runs, before `v1.0.0` is published
 - [ ] Does macOS ask before a Developer-ID-signed FocusBar opens the container an ad-hoc build
-  created, and does it keep the data? Default now: assumed to ask once and keep it (AC-11); the install
-  guide says so. — owner: Andrii R (Maintainer), due: the first signed build on the dogfood Mac
+  created, does it keep the data, and does a refusal leave FocusBar on its store-could-not-open
+  path? Default now: assumed to ask once and keep it, and a refusal assumed to take that path
+  (AC-11); the install guide says so. — owner: Andrii R (Maintainer), due: the first signed build on
+  the dogfood Mac
+- [ ] The release runs the whole gate (AC-02), and two of the gate's reset-latency benchmarks fail on
+  most runs of the repository's hosted runner (a debt carried from `app-chrome-settings`). With the
+  gate as it is, most release runs would stop there. Default now: the release keeps the whole gate —
+  no test is skipped or loosened for it; the Maintainer settles the budget or re-runs before the
+  first tag. — owner: Andrii R (Maintainer), due: before the first version tag
