@@ -267,6 +267,240 @@ sequenceDiagram
     end
 ```
 
+### Flows added by `sequences`
+
+Added 2026-12-20, one per remaining runtime path of spec §4–§5; the two seed flows above are
+unchanged. Participants are the building blocks of §5.
+
+### Skip, Escape or closing the window
+
+```mermaid
+sequenceDiagram
+    actor engineer as Engineer
+    participant window as WelcomeWindowController
+    participant model as WelcomeModel
+    participant presenter as WelcomePresenter
+    participant prefs as Preferences domain
+
+    Note over engineer,window: the welcome is open, choices may have been changed
+    alt Skip button or Escape
+        engineer->>model: skip
+    else red close button or the close command
+        engineer->>window: close
+        window->>model: skip
+    end
+    model->>presenter: ended by Skip, nothing applied
+    presenter->>prefs: welcome finished
+    presenter->>window: close
+    Note over model: no owner called, no permission request, no login change
+```
+
+### Allowing notifications from the welcome
+
+```mermaid
+sequenceDiagram
+    actor engineer as Engineer
+    participant model as WelcomeModel
+    participant notifier as NotificationManager
+    participant macos as macOS notification centre
+
+    model->>notifier: permission state when the welcome opens
+    alt not asked yet
+        notifier-->>model: not asked
+        engineer->>model: chooses the allow button
+        model->>notifier: request from the welcome
+        Note over notifier: spends the launch's one-shot before awaiting
+        notifier->>macos: request authorization
+        macos->>engineer: macOS's own request
+        engineer->>macos: allows or declines
+        macos-->>notifier: answer
+        notifier-->>model: allowed or denied
+        model->>engineer: row shows macOS's answer, where to change it if off
+    else already answered, for example after a reset
+        notifier-->>model: allowed or denied
+        model->>engineer: row shows that answer, no button
+    end
+    Note over notifier: a later focus start in this launch does not ask again
+```
+
+### Start when a choice does not take effect
+
+```mermaid
+sequenceDiagram
+    actor engineer as Engineer
+    participant model as WelcomeModel
+    participant owners as Settings owners
+    participant macos as macOS login items service
+    participant coordinator as SessionPersistenceCoordinator
+    participant presenter as WelcomePresenter
+    participant settings as Settings window
+
+    engineer->>model: changed preset and open at login, Start
+    model->>owners: commit the preset's rhythm
+    owners->>coordinator: commit settings
+    alt store refuses the write
+        coordinator-->>owners: not saved, rhythm-not-saved notice queued
+        Note over owners: the preset runs for this launch only
+    else saved
+        coordinator-->>owners: saved
+    end
+    model->>owners: read macOS's login state now
+    alt switch differs from the opening and the current state
+        owners->>macos: turn open at login on or off
+        macos-->>owners: done, approval needed, or refused
+    end
+    model->>presenter: ended by Start, with what did not take effect
+    presenter->>presenter: write the welcome record
+    alt everything took effect
+        presenter->>engineer: welcome closed, nothing else opens
+    else rhythm not saved, login refused, or approval needed
+        presenter->>settings: show
+        settings->>engineer: each message where that setting is shown
+    end
+```
+
+### Start with the settings window open, and the shortcuts switch
+
+```mermaid
+sequenceDiagram
+    actor engineer as Engineer
+    participant model as WelcomeModel
+    participant owners as Settings owners
+    participant settings as Settings window
+
+    Note over model: opening snapshot taken when the welcome opened
+    engineer->>settings: turns the Dock icon on, edits the rhythm without closing
+    engineer->>model: picks Sprint, turns the shortcuts off, Start
+    model->>model: changed against the snapshot: preset, shortcuts
+    model->>owners: commit Sprint's rhythm
+    alt the settings window holds unsaved rhythm edits
+        model->>owners: replace the four staged numbers with Sprint's
+        owners->>settings: shows Sprint, its later save keeps it
+    end
+    model->>owners: shortcuts off
+    Note over owners: both combinations released
+    Note over owners: the Dock icon stays on, the welcome did not change it
+```
+
+### Coming back to FocusBar while the welcome is open
+
+```mermaid
+sequenceDiagram
+    actor engineer as Engineer
+    participant macos as macOS window server
+    participant app as AppDelegate
+    participant rule as ActivationResponse
+    participant presenter as WelcomePresenter
+
+    Note over engineer: the welcome is behind another app
+    alt opens FocusBar again from Finder, Launchpad or Spotlight
+        macos->>app: reopen
+    else Dock icon click or the app switcher, with the Dock icon shown
+        macos->>app: became active
+    end
+    app->>rule: event and facts, welcome open
+    alt not FocusBar's own menu-bar or notification click
+        rule-->>app: welcome
+        app->>presenter: bring the welcome to the front
+        presenter->>engineer: welcome in front, choices kept
+    else own menu-bar click
+        rule-->>app: none
+        Note over app: the popover opens as usual
+    end
+```
+
+### A session in progress while the welcome is open
+
+```mermaid
+sequenceDiagram
+    actor engineer as Engineer
+    participant model as WelcomeModel
+    participant controller as SessionController
+    participant owners as Settings owners
+
+    engineer->>controller: starts a focus from the popover or a shortcut
+    controller-->>model: state is a session in progress
+    model->>engineer: line next to the presets, a new preset applies from the next segment
+    alt Engineer chooses Start with another preset
+        model->>owners: commit the preset's rhythm
+        Note over controller: running segment keeps its length, next one uses the preset
+    else the session ends or rests first
+        controller-->>model: idle or resting
+        model->>engineer: the line disappears
+    end
+```
+
+### A reset brings the welcome back
+
+```mermaid
+sequenceDiagram
+    actor engineer as Engineer
+    participant prompt as LocalDataResetPrompt
+    participant reset as LocalDataReset
+    participant presenter as WelcomePresenter
+
+    engineer->>prompt: confirms the reset in the settings window
+    prompt->>reset: confirm
+    alt done, or done with open at login still on
+        reset-->>prompt: done
+        Note over reset: welcome record cleared with the other preferences
+        prompt->>engineer: the reset is done message
+        engineer->>prompt: dismisses it
+        prompt->>presenter: show after reset
+        presenter->>engineer: welcome in front of the settings window, defaults, login as macOS reports
+    else failed or refused
+        reset-->>prompt: not reset
+        prompt->>engineer: the not-reset message
+        Note over presenter: the welcome does not open
+    end
+```
+
+### Quitting with the welcome open
+
+```mermaid
+sequenceDiagram
+    actor engineer as Engineer
+    participant app as AppDelegate / AppComposition
+    participant coordinator as SessionPersistenceCoordinator
+    participant presenter as WelcomePresenter
+
+    Note over engineer: the welcome is open, not finished
+    engineer->>app: quits
+    app->>coordinator: flush before exit
+    Note over coordinator: saves the idle live snapshot, bookkeeping
+    Note over presenter: no welcome record written
+    engineer->>app: opens FocusBar again
+    app->>presenter: offer welcome at launch
+    alt the Engineer recorded or changed nothing while it was open
+        presenter->>engineer: the welcome opens again
+    else something was recorded or changed
+        Note over presenter: not a first launch, nothing opens
+    end
+```
+
+### Coverage
+
+| Spec item | Where it is shown |
+|---|---|
+| US-01 Set FocusBar up in one step | A first launch, Start with changes · Start when a choice does not take effect · Start with the settings window open |
+| US-02 Skip it and start | Skip, Escape or closing the window |
+| US-03 Know where FocusBar lives | A first launch (the welcome's content) · Coming back while the welcome is open |
+| US-04 Decide permissions and startup myself | Allowing notifications · Start when a choice does not take effect |
+| US-05 Never see it again unless I start over | A launch that is not a first launch · A reset brings the welcome back · Quitting with the welcome open |
+| AC-01 | A first launch, Start with changes (welcome in front, key); the welcome's content is static — non-runtime, verified by the view's tests |
+| AC-02 | A first launch, Start with changes |
+| AC-03 | Skip, Escape or closing the window |
+| AC-04 | Allowing notifications from the welcome |
+| AC-05 | Start when a choice does not take effect (login branch) |
+| AC-06 | A launch that is not a first launch · Quitting with the welcome open |
+| AC-07 | Start when a choice does not take effect (store branch) |
+| AC-08 | Coming back to FocusBar while the welcome is open |
+| AC-09 | A session in progress while the welcome is open |
+| AC-10 | A reset brings the welcome back |
+| AC-11 | Start with the settings window open, and the shortcuts switch (release); unavailable labels are static — verified by the view's tests |
+| AC-12 | Start with the settings window open, and the shortcuts switch |
+| AC-13 | A launch that is not a first launch (record or preference branch) |
+
 ## 7. Deployment view
 
 <!-- N/A: no deployment change — the welcome ships inside the existing app bundle; no new
