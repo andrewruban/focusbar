@@ -186,4 +186,13 @@ struct ShortcutPressInterpreterTests {
         }
         #expect(notice == shows)
     }
+
+    @Test("lapse drops a pending request and reports it once")
+    func lapseDropsThePending() {
+        var sut = ShortcutPressInterpreter()
+        _ = sut.interpret(Self.press(.finish, 0), facts: Self.facts(Self.focus))
+        #expect(sut.lapse() == true)
+        #expect(sut.lapse() == false)
+        #expect(sut.pendingFinish == nil)
+    }
 }

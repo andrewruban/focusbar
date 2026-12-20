@@ -261,6 +261,11 @@ final class PopoverSideModel {
         return made
     }
 
+    /// The task name typed into the live draft — trimmed, `nil` when blank or when there is no
+    /// draft — exactly what the picker's own start button would pass (`FocusPickerModel.titleOrNil`).
+    /// A global-shortcut start reads it (global-hotkeys AC-01).
+    var draftTitle: String? { draft?.titleOrNil }
+
     /// The draft became a session. The next idle picker starts empty, as it did when leaving idle
     /// removed the picker view and its state with it.
     func discardTimerDraft() {

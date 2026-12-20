@@ -130,6 +130,14 @@ struct ShortcutPressInterpreter {
         return true
     }
 
+    /// Drops the pending request outright — the shortcuts were turned off. Returns true when there
+    /// was one.
+    mutating func lapse() -> Bool {
+        guard pendingFinish != nil else { return false }
+        pendingFinish = nil
+        return true
+    }
+
     // MARK: Private
 
     private func startPause(_ facts: ShortcutTimerFacts) -> ShortcutOutcome {

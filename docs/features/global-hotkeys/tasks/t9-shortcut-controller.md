@@ -7,7 +7,7 @@ acs: ["AC-01", "AC-02", "AC-03", "AC-04", "AC-05", "AC-06", "AC-07", "AC-09", "A
 files_hint: ["App/FocusBar/Shortcuts/GlobalShortcutController.swift", "App/FocusBar/Popover/PopoverView.swift", "App/FocusBarTests/GlobalShortcutControllerTests.swift", "App/FocusBarTests/GlobalShortcutBudgetTests.swift"]
 owner: "Andrii R"
 estimate: "L"
-status: "todo"
+status: "done"
 ---
 
 # T9 — Add GlobalShortcutController: queue, interpreter, registrar, draft and status
