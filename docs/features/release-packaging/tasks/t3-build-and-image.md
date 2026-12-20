@@ -7,7 +7,7 @@ acs: ["AC-01", "AC-07", "AC-10", "AC-14"]
 files_hint: ["scripts/release/build-app.sh", "scripts/release/make-dmg.sh", "scripts/release/dmg-read-me.txt", "scripts/release/tests/build_tests.sh"]
 owner: "Andrii R"
 estimate: "M"
-status: "todo"
+status: "done"
 ---
 
 # T3 — Add build-app.sh and make-dmg.sh for test and release modes

@@ -7,7 +7,7 @@
 |---|---|---|---|---|---|---|
 | T1 | Add the icon master script, the AppIcon catalog and the App Store plist keys | ui | Andrii R | M | — | done |
 | T2 | Add lib.sh (version, tag check, build number, named steps) and the release suite runner | app | Andrii R | M | — | done |
-| T3 | Add build-app.sh and make-dmg.sh for test and release modes | app | Andrii R | M | T2 | todo |
+| T3 | Add build-app.sh and make-dmg.sh for test and release modes | app | Andrii R | M | T2 | done |
 | T4 | Add check-release.sh and its broken-copy cases | app | Andrii R | L | T1, T3 | todo |
 | T5 | Add test-build.sh and make test-build | app | Andrii R | S | T4 | todo |
 | T6 | Add release.sh: credentials, sign, notarize and staple the app, then the image, checksum and toolchain | app | Andrii R | L | T4 | todo |
