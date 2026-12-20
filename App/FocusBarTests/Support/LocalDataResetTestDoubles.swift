@@ -18,6 +18,7 @@ actor ScriptedLocalDataResetter: LocalDataResetting {
     private let real: LocalDataStore
     private(set) var removalCalls = 0
     private(set) var countCalls = 0
+    private(set) var recordReadCalls = 0
     private var failsRemoval = false
     private var removalGateArmed = false
     private var heldRemoval: CheckedContinuation<Void, Never>?
@@ -45,6 +46,11 @@ actor ScriptedLocalDataResetter: LocalDataResetting {
         return try await real.localDataCounts()
     }
 
+    func holdsAnyRecord() async throws -> Bool {
+        recordReadCalls += 1
+        return try await real.holdsAnyRecord()
+    }
+
     func removeAllLocalData() async throws {
         removalCalls += 1
         if removalGateArmed {
@@ -56,11 +62,12 @@ actor ScriptedLocalDataResetter: LocalDataResetting {
     }
 }
 
-/// The reset port for a composition test that never resets: both calls fail, so a test that
+/// The reset port for a composition test that never resets: every call fails, so a test that
 /// reaches one by accident fails loudly instead of removing a store it did not mean to.
 struct UnavailableLocalDataResetter: LocalDataResetting {
     func localDataCounts() async throws -> LocalDataCounts { throw LocalDataRemovalFailure() }
     func removeAllLocalData() async throws { throw LocalDataRemovalFailure() }
+    func holdsAnyRecord() async throws -> Bool { throw LocalDataRemovalFailure() }
 }
 
 /// A real `SessionEnrichmentStore` whose `attachNote` can be held in flight until the test releases

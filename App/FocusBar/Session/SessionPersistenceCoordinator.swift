@@ -1715,6 +1715,21 @@ final class SessionPersistenceCoordinator {
         return try await localDataResetter.localDataCounts()
     }
 
+    /// Whether the store holds any record other than the live snapshot — the stored half of the
+    /// first-launch decision (first-run-onboarding ADR-0001, spec AC-06). The one path to that read,
+    /// like every other store access.
+    ///
+    /// Throws, rather than answering `false`, when stored data cannot be reached this launch: the
+    /// in-memory fallback is empty by construction, so reading it would call every such launch a
+    /// first launch and show the welcome each time (spec AC-06, the unreachable-store bullet). The
+    /// port is not even asked then (`FirstLaunchRecordReadTests.notDurableThrows`). Throws too with
+    /// no reset port, for `localDataCounts()`'s reason.
+    func holdsAnyRecord() async throws -> Bool {
+        guard isStoreDurable else { throw StoredDataNotReachable() }
+        guard let localDataResetter else { throw LocalDataResetUnavailable() }
+        return try await localDataResetter.holdsAnyRecord()
+    }
+
     /// Where the coordinator stands in a reset. `.holding` from `beginLocalDataReset()` until
     /// `endLocalDataReset` decides; `.replaying` while a failed reset's held writes are written back,
     /// so a write arriving during the replay queues behind them instead of overtaking an older one
@@ -2030,6 +2045,10 @@ final class SessionPersistenceCoordinator {
 /// Thrown by the coordinator's reset methods when it was built without a reset port — never a
 /// silent zero or a silent success (app-chrome-settings ADR-0002).
 struct LocalDataResetUnavailable: Error, Equatable {}
+
+/// Thrown by `holdsAnyRecord()` in a launch whose store fell back to memory (CONTEXT, "Stored data not
+/// reachable this launch") — so the first-launch decision can tell "could not tell" from "nothing".
+struct StoredDataNotReachable: Error, Equatable {}
 
 /// Carries an error out of the write chain's non-throwing `Task` back to the caller that owned it.
 /// `@MainActor` throughout, so a plain reference type is sufficient.
