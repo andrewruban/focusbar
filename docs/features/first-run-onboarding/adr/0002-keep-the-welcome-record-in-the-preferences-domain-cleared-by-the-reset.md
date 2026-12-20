@@ -16,29 +16,32 @@ ticket: "first-run-onboarding"
 
 ## Context
 
-"Welcome finished" (CONTEXT) must survive relaunches, be removed by a reset (it is local data), and
-be written even when the rhythm cannot be saved (spec AC-07). FocusBar keeps two kinds of local
-data: the SwiftData store, behind the coordinator, and the preferences domain, where the app-chrome
-preferences and the shortcuts switch live and which the reset clears through
+"Welcome finished" (CONTEXT) must survive relaunches, be removed by a reset (it is local data, spec
+AC-10), and be kept even when the rhythm cannot be saved (spec AC-07). The spec rules out the store
+for it (AC-07: "the record does not depend on the stored data"). FocusBar's preferences domain holds
+the app-chrome preferences and the shortcuts switch, and the reset clears exactly the keys listed in
 `FocusBarPreferenceKeys.all`.
 
 ## Decision drivers
 
-- Spec AC-07: the record does not depend on the stored data.
-- Spec AC-10 and `app-chrome-settings` AC-09: a reset removes it, so the welcome comes back.
-- No schema stage for one Boolean.
+- Spec AC-06, AC-07, AC-10.
+- `app-chrome-settings` §6 "Reset completeness": 0 FocusBar preferences carried over.
 
 ## Considered options
 
-1. **One key in the preferences domain**, added to `FocusBarPreferenceKeys.all`, read and written
-   through `AppChromePreferenceStoring`.
-2. **A new kind in the store** (a `SchemaV5` stage) — a migration for one Boolean, and a record
-   that fails with the store, so AC-07's "kept even though the rhythm is not" would not hold.
+1. **A Boolean key, listed in `FocusBarPreferenceKeys.all`**, read and written through
+   `AppChromePreferenceStoring.welcomeFinished`.
+2. **The version of the welcome last finished** (an integer, absent meaning none) — would let a later
+   release show a revised welcome to Engineers who finished an older one, at the cost of a comparison
+   the spec does not ask for.
+3. **A Boolean key outside the reset's list**, kept across a reset — the welcome would then not come
+   back after a reset, which spec AC-10 requires; listed only to record why the key is in the list.
 
 ## Decision outcome
 
-**Chosen:** Option 1. The reset clears it with no new code path, the completeness test that
-enumerates `FocusBarPreferenceKeys.all` covers it, and it is written whatever the store does.
+**Chosen:** Option 1. The spec says "never shown again"; a revised welcome is a future decision, and a
+Boolean migrates to Option 2 later by reading `true` as version 1. Being in the list, the reset clears
+it with no new code, and the completeness test that enumerates the list covers it.
 
 ## Consequences
 

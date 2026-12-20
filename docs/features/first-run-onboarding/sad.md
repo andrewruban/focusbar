@@ -83,9 +83,11 @@ front of an agent app.
 <!-- brownfield: explorer scan 2026-12-20 — no first-launch flag exists; the closest is the
 note-prompt boundary bookkeeping in the preferences domain. Launch wiring in
 `AppComposition.completeLaunchWiring` / `wirePersistence`; reset re-seed in
-`LocalDataReset.reseedFirstLaunchState`; activation rule in `ActivationResponse`; a fresh install
+`LocalDataReset.reseedFirstLaunchState`; activation rule in `ActivationResponse`. A fresh install
 writes nothing to the store at launch (`loadSettingsAtLaunch` "no row yet", `restore()` with no
-snapshot). -->
+snapshot), but every quit saves a live snapshot, idle included (`flushBeforeExit`), and closing the
+settings window saves the rhythm shown in it even when unchanged (`SettingsController.commitOnClose`);
+the preference getters cannot tell "never set" from "set back to the default". -->
 
 **External systems (in / out):**
 
@@ -125,11 +127,12 @@ window. Inline: one surface, no alternatives worth an ADR.
 
 **Top strategic choices (the seeds for ADRs):**
 
-1. **A first launch is decided from facts, after the launch restore** — a pure decision over three
-   facts: the store was opened durably, it holds no row of any kind of the current schema, and the
-   preferences domain holds no Engineer preference (bookkeeping excluded) and no welcome record. The
-   facts are read after `restore()` returns, through the coordinator and the preference store
-   (ADR-0001).
+1. **A first launch is decided from facts, after the launch restore** — a pure decision over five
+   facts: the store was opened durably; it holds no record of any kind of the current schema other
+   than the live snapshot, which every quit writes; the restore left the timer idle; the preferences
+   domain holds no Engineer preference (a presence check — bookkeeping excluded); no welcome record.
+   The facts are read after `restore()` returns, through the coordinator, the controller and the
+   preference store (ADR-0001).
 2. **The welcome record lives in the preferences domain** — one key added to
    `FocusBarPreferenceKeys.all`, so a reset clears it with the other preferences and no schema stage
    is needed (ADR-0002).
@@ -139,17 +142,21 @@ window. Inline: one surface, no alternatives worth an ADR.
    commit for the rhythm, `AppChromeSettingsModel` for the Dock icon and open at login,
    `GlobalShortcutsSettingsModel` for the shortcuts). "The same setting the settings window shows"
    then holds by construction (ADR-0003).
-4. **A choice that did not take effect opens the settings window** — open at login refused or
-   waiting for approval, or the rhythm not saved: the settings window already shows each of these
-   with its message, so the welcome closes and opens it instead of growing a result state (ADR-0004).
-5. **One presenter owns when the welcome shows and which window comes forward** — at launch (the
-   decision of ADR-0001), after a successful reset (once the outcome alert is dismissed), and on
-   every activation that would bring the settings window forward while the welcome is open; the
-   activation rule gains a target, so the routing is a table, not a branch hidden in the delegate
-   (ADR-0005).
-6. **Notifications are a request, not a preference** — the welcome asks `NotificationManager`,
+4. **One presenter owns when the welcome shows, which window comes forward, and the record** — at
+   launch (the decision of ADR-0001), after a successful reset once its outcome message is dismissed,
+   and on every activation that would bring the settings window forward while the welcome is open.
+   The activation rule gains a `welcomeIsOpen` fact and a target, so the routing is a table, not a
+   branch hidden in the delegate; the presenter writes the welcome record on the window's end
+   callback, for every way of ending (ADR-0004).
+5. **Notifications are a request, not a preference** — the welcome asks `NotificationManager`,
    which spends the same one-shot request a focus start would; the row shows the authorization
-   state macOS reports (ADR-0006).
+   state macOS reports (ADR-0005).
+
+**Fixed by the spec, inline (no ADR).** A choice that did not take effect — open at login refused or
+waiting for approval, the rhythm not saved — closes the welcome and opens the settings window, which
+already shows each state with its message (spec §1, AC-05, AC-07). The open-at-login row reuses
+`AppChromeSettingsModel.loginItemMessage`; the rhythm notice is the coordinator's existing
+`.settingsWriteFailure`.
 
 ## 5. Building block view
 
@@ -159,17 +166,18 @@ coordinator. New code lives in `App/FocusBar/Onboarding/`.
 
 | Building block | Kind | Responsibility |
 |---|---|---|
-| `FirstLaunchFacts`, `FirstLaunchDecision` | value types (new) | The three facts and the pure rule `showsWelcome(facts)` (ADR-0001) |
-| `WelcomeRecord` (on `AppChromePreferenceStoring`) | preference key (new) | `welcomeFinished` read/write; listed in `FocusBarPreferenceKeys.all` (ADR-0002) |
-| `LocalDataResetting.holdsAnyLocalData()` / `LocalDataStore` | FocusData (extended) | Whether any row of any kind of the current schema exists — the same list the reset removes |
-| `SessionPersistenceCoordinator.holdsAnyLocalData()` | app (extended) | The only path to that read; throws when the store cannot be reached |
-| `WelcomeModel` | `@Observable` model (new) | Snapshot at open, the Engineer's choices, `start()` / `skip()`, the session-in-progress line, the notification row, the shortcut rows (ADR-0003, ADR-0006) |
+| `FirstLaunchFacts`, `FirstLaunchDecision` | value types (new) | The five facts and the pure rule `showsWelcome(facts)` (ADR-0001) |
+| `AppChromePreferenceStoring.welcomeFinished` | preference key (new) | The welcome record; its key listed in `FocusBarPreferenceKeys.all` (ADR-0002) |
+| `AppChromePreferenceStoring.holdsAnyEngineerPreference` | preference presence check (new) | Whether any key of `FocusBarPreferenceKeys.all` other than the note-prompt bookkeeping and the welcome record is present, whatever its value (ADR-0001) |
+| `LocalDataResetting.holdsAnyRecord()` / `LocalDataStore` | FocusData (extended) | Whether any row of any kind of the current schema other than the live snapshot exists — the reset's own kind list, less the snapshot every quit writes |
+| `SessionPersistenceCoordinator.holdsAnyRecord()` | app (extended) | The only path to that read; throws when the store cannot be reached |
+| `WelcomeModel` | `@Observable` model (new) | Snapshot at open, the Engineer's choices, `start()` / `skip()` ending through one callback, the session-in-progress line, the notification row, the shortcut rows (ADR-0003, ADR-0005) |
 | `WelcomeView` | SwiftUI view (new) | One page: where FocusBar lives, presets, three switches, notifications row, Start / Skip |
 | `WelcomeWindowController` | AppKit (new) | The window: fitted size, Return/Escape, close as Skip, show with activation, bring to front |
-| `WelcomePresenter` | app (new) | Shows at launch (decision), after a reset, and routes activations while open (ADR-0005) |
-| `ActivationResponse` | app (extended) | Gains the welcome as a target for reopen and switch-in |
-| `NotificationManager` | app (extended) | `permissionState()` and `requestPermissionFromWelcome()` sharing the one-shot (ADR-0006) |
-| `LocalDataResetPrompt` | app (extended) | Calls back after a successful reset's outcome alert is dismissed |
+| `WelcomePresenter` | app (new) | Shows at launch (decision), after a reset, routes activations while open, writes the welcome record on every ending (ADR-0004) |
+| `ActivationFacts` / `ActivationResponse` | app (extended) | Gains `welcomeIsOpen` and a target (`none`, `settings`, `welcome`) for reopen and switch-in |
+| `NotificationManager` | app (extended) | `permissionState()` and `requestPermissionFromWelcome()` sharing the one-shot (ADR-0005) |
+| `LocalDataResetPrompt` | app (extended) | Calls back once a successful reset's outcome message is dismissed |
 | `AppComposition` / `AppDelegate` | composition (extended) | Builds the presenter in the launch wiring; carries it in `LaunchTail`; routes activations |
 
 **C4 Container (L2):**
@@ -192,9 +200,9 @@ C4Container
     System_Ext(macos, "macOS services", "Notifications, login items, window server")
 
     Rel(engineer, welcome, "Chooses, Start or Skip")
-    Rel(presenter, coordinator, "Reads whether any local data exists")
-    Rel(presenter, prefs, "Reads and writes the welcome record")
-    Rel(presenter, welcome, "Shows, brings forward")
+    Rel(presenter, coordinator, "Reads whether any record exists")
+    Rel(presenter, prefs, "Reads preferences, writes the welcome record")
+    Rel(presenter, welcome, "Shows, brings forward, hears its end")
     Rel(welcome, owners, "Applies changed choices on Start")
     Rel(welcome, notifier, "Asks for permission on the button")
     Rel(welcome, settingsWindow, "Opens it when a choice did not take effect")
@@ -221,18 +229,19 @@ sequenceDiagram
     participant model as WelcomeModel
     participant owners as Settings owners
 
-    Note over app: launch restore has returned
+    Note over app: launch restore has returned, timer idle
     app->>presenter: offer welcome at launch
-    presenter->>prefs: welcome record? Engineer preferences?
-    presenter->>coordinator: holds any local data?
+    presenter->>prefs: welcome record? any Engineer preference present?
+    presenter->>coordinator: holds any record besides the live snapshot?
     coordinator-->>presenter: no
     presenter->>model: snapshot what is in effect
     presenter->>engineer: welcome in front, key
     engineer->>model: picks Classic, turns the Dock icon on, Start
     model->>owners: commit Classic's rhythm, show Dock icon
     owners-->>model: both took effect
-    model->>prefs: welcome finished
-    model->>presenter: close
+    model->>presenter: ended by Start
+    presenter->>prefs: welcome finished
+    presenter->>engineer: welcome closed
 ```
 
 ### A launch that is not a first launch
@@ -246,13 +255,13 @@ sequenceDiagram
 
     Note over app: launch restore has returned
     app->>presenter: offer welcome at launch
-    presenter->>prefs: welcome record? Engineer preferences?
-    alt record present or any Engineer preference
+    presenter->>prefs: welcome record? any Engineer preference present?
+    alt record present, an Engineer preference present, or a session restored
         presenter-->>app: nothing to show
     else store not durable
         presenter-->>app: nothing to show, nothing recorded
     else
-        presenter->>coordinator: holds any local data?
+        presenter->>coordinator: holds any record besides the live snapshot?
         coordinator-->>presenter: yes
         presenter-->>app: nothing to show
     end
@@ -275,8 +284,8 @@ entitlement, permission string or build setting. -->
   (Return), Skip the cancel action (Escape); the window's title is announced. No custom drawing.
 - **Errors.** No error is swallowed silently: a failed rhythm commit is the coordinator's existing
   `.settingsWriteFailure` notice, a refused login change is `AppChromeSettingsModel`'s existing
-  message; the welcome reports both by opening the settings window (ADR-0004). A store read that
-  throws during the decision counts as "not reachable" — nothing shown, nothing recorded.
+  message; the welcome reports both by opening the settings window (§4, fixed by the spec). A store
+  read that throws during the decision counts as "not reachable" — nothing shown, nothing recorded.
 - **Testing seams.** The decision is a pure function; the model takes its owners and ports by
   protocol or closure; the window controller takes an activation closure; the presenter takes a
   window factory. Nothing in the gate shows a real window or a real system prompt.
@@ -286,12 +295,14 @@ entitlement, permission string or build setting. -->
 
 | # | Title | Status |
 |---|---|---|
-| [0001](adr/0001-decide-a-first-launch-from-every-stored-kind-and-every-engineer-preference-after-the-restore.md) | Decide a first launch from every stored kind and every Engineer preference, after the restore | Accepted |
+| [0001](adr/0001-decide-a-first-launch-after-the-restore-from-records-the-restored-state-and-engineer-preferences.md) | Decide a first launch after the restore, from records, the restored state and Engineer preferences | Accepted |
 | [0002](adr/0002-keep-the-welcome-record-in-the-preferences-domain-cleared-by-the-reset.md) | Keep the welcome record in the preferences domain, cleared by the reset | Accepted |
 | [0003](adr/0003-apply-only-changed-choices-against-the-opening-snapshot-through-the-settings-owners.md) | Apply only changed choices, against the opening snapshot, through the settings owners | Accepted |
-| [0004](adr/0004-report-a-choice-that-did-not-take-effect-by-opening-the-settings-window.md) | Report a choice that did not take effect by opening the settings window | Accepted |
-| [0005](adr/0005-one-presenter-shows-the-welcome-and-routes-activations-to-it-while-open.md) | One presenter shows the welcome and routes activations to it while open | Accepted |
-| [0006](adr/0006-ask-for-notification-permission-through-the-one-shot-request-from-a-button.md) | Ask for notification permission through the one-shot request, from a button | Accepted |
+| [0004](adr/0004-one-presenter-shows-the-welcome-and-routes-activations-to-it-while-open.md) | One presenter shows the welcome and routes activations to it while open | Accepted |
+| [0005](adr/0005-ask-for-notification-permission-through-the-shared-one-shot-request.md) | Ask for notification permission through the shared one-shot request | Accepted |
+
+The critic pass (2026-12-20) removed a sixth ADR — reporting a failed choice by opening the settings
+window — as fixed by the spec; it is recorded inline in §4.
 
 ## 10. Quality requirements
 
@@ -301,7 +312,7 @@ entitlement, permission string or build setting. -->
 | Start applied (spec §6, AC-02) | The Engineer changes choices and chooses Start | Every changed choice in effect ≤ 1 s from Start; 0 writes of a choice whose value at Start equals the one shown when the welcome opened | Test with substitutes for the preference store, the login service and the settings store, counting writes |
 | Skip applies nothing (spec §6, AC-03) | Skip, Escape or closing the window | 0 settings, preference or login writes and 0 permission requests | Same substitutes, over the three ways of ending |
 | Permission on request only (spec §6, AC-04) | The welcome is open | 0 permission requests made by the welcome unless the button is chosen; exactly 1 when it is | Test with a substitute for the notification centre |
-| Shown only on a first launch (spec §6, AC-06, AC-13) | Any launch | The welcome shown exactly when it is a first launch, over every combination of: welcome recorded or not, each kind of local data present or absent, stored data reachable or not, and open at login off, on or waiting for approval (which decides nothing) | Unit test over the launch-state matrix |
+| Shown only on a first launch (spec §6, AC-06, AC-13) | Any launch | The welcome shown exactly when it is a first launch, over every combination of: welcome recorded or not, each kind of local data present or absent, stored data reachable or not, and open at login off, on or waiting for approval (which decides nothing) | Unit test over the launch-state matrix, including an idle live snapshot (bookkeeping) and each Engineer preference saved at its default (counts) |
 | Work added to a launch (spec §6) | A launch that is not a first launch | ≤ 20 ms p95 from the launch restore returning to the decision not to show the welcome, on an on-disk store holding data; the store read runs off the main thread | In-suite benchmark on the CI runner, one warm-up then p95 over at least 20 iterations |
 | Fits the smallest display (spec §6) | The welcome is laid out | The whole welcome visible without scrolling in 1280 × 800 points, less the menu bar | Test of the window's fitting size |
 | Keyboard and VoiceOver (spec §6, AC-01) | The welcome is open | Every control reachable by Tab and announced with a label and value; Return starts, Escape skips | Test over the view's controls and key handling, plus a manual VoiceOver pass reported as unmeasured until run |
@@ -314,8 +325,9 @@ entitlement, permission string or build setting. -->
 | VoiceOver's actual reading of the welcome is unverified in the suite | Medium | Labels and values asserted in tests; manual VoiceOver pass — owner Andrii R, due: before the `v1.0.0` tag |
 | A first launch at login (after a reset whose login change macOS refused, then a quit with the welcome open) opens a window at login | Low | Accepted (spec §1); FocusBar cannot tell a login start from the Engineer opening it |
 | Open at login chosen from a copy run off a disk image or the Downloads folder may not survive | Medium | Open question — spec §8, owner Andrii R, due: `specify` of release packaging |
-| The `app-chrome-settings` 2 s reset budget is flaky on the public CI runner, so this slice's PR inherits red runs unrelated to it | Medium | Carried debt from part16 — owner decision pending (Andrii R) |
+| The `app-chrome-settings` 2 s reset budget is flaky on the public CI runner, so this slice's PR inherits red runs unrelated to it | Medium | Carried debt from part16 — owner decision (Andrii R), due: before the `v1.0.0` tag |
 | Unsaved settings-window edits other than the four rhythm numbers stay staged in `SettingsController` when the welcome changes the preset | Low | Start rewrites only the four numbers (ADR-0003); the window saves the rest when it closes, as before |
+| Opening and closing the settings window during the welcome saves the rhythm (commit-on-close writes even when unchanged), so a welcome left open at quit does not come back | Low | Accepted — spec AC-06 counts a value saved back to its default (ADR-0001, Negative) |
 
 ## 12. Glossary
 

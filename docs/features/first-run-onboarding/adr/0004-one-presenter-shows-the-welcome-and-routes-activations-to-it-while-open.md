@@ -7,7 +7,7 @@ feature_size: "M"
 ticket: "first-run-onboarding"
 ---
 
-# 0005 — One presenter shows the welcome and routes activations to it while open
+# 0004 — One presenter shows the welcome and routes activations to it while open
 
 - **Status:** Accepted
 - **Date:** 2026-12-20
@@ -32,10 +32,13 @@ switch-in should bring the settings window forward, and the reset's outcome aler
 ## Considered options
 
 1. **A `WelcomePresenter` built by the launch wiring and carried in `LaunchTail`**, with
-   `offerAtLaunch()`, `showAfterReset()` and `isShowing`; `ActivationResponse` gains a target
-   (`none`, `settings`, `welcome`) so "the welcome while it is open, else the settings window" is a
-   table over the existing facts; `LocalDataResetPrompt` calls the presenter once a successful
-   reset's alert is dismissed.
+   `offerAtLaunch()`, `showAfterReset()`, `isShowing`, and the window's end callback, where it writes
+   the welcome record for Start, Skip, Escape and closing alike. `ActivationFacts` gains
+   `welcomeIsOpen`, and `ActivationResponse` returns a target (`none`, `settings`, `welcome`): with the
+   welcome open, a reopen and a switch-in not caused by FocusBar's own menu-bar or notification click
+   target the welcome whatever `hasVisibleWindow` says — the welcome itself is a visible window, so the
+   existing `.becameActive` rule would otherwise answer "none" (spec AC-08's app-switcher case).
+   `LocalDataResetPrompt` calls the presenter once a successful reset's outcome message is dismissed.
 2. **A floating-level welcome window** that cannot fall behind — it would cover the Engineer's other
    apps and still not answer a reopen.
 3. **Branches in `AppDelegate`** — untestable, as the delegate's launch block does not run in tests.
@@ -51,7 +54,10 @@ table test like `ActivationResponse` already has, and the delegate keeps one cal
 - The welcome is reachable again by every route that reaches the settings window.
 
 **Negative**
-- `ActivationResponse` grows a third outcome; its table test grows with it.
+- `ActivationResponse` grows a third outcome and `ActivationFacts` a sixth fact; the table test grows
+  with them.
+- After a reset the welcome waits for the Engineer to dismiss the outcome message (spec AC-10), so
+  the message and the welcome never compete for the front.
 
 ## Links
 

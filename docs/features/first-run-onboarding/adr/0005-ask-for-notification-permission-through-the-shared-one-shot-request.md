@@ -7,7 +7,7 @@ feature_size: "M"
 ticket: "first-run-onboarding"
 ---
 
-# 0006 — Ask for notification permission through the one-shot request, from a button
+# 0005 — Ask for notification permission through the shared one-shot request
 
 - **Status:** Accepted
 - **Date:** 2026-12-20
@@ -29,18 +29,23 @@ shows its prompt only until it has been answered.
 
 ## Considered options
 
-1. **A button that spends the same one-shot request** — `NotificationManager` gains
-   `permissionState()` (not asked, allowed, denied) and a request entry for the welcome that sets
-   the same `hasRequestedPermission` flag before awaiting, so a later focus start does not ask again
-   in this launch.
-2. **A switch stored as a preference** — "off" would only hold back the prompt while macOS might
-   allow notifications; "on" would claim what macOS may refuse.
-3. **Ask when the welcome opens** — a prompt the Engineer did not ask for, against the HIG.
+The spec fixes a button that asks macOS and a row that shows macOS's answer (AC-04). The options
+are about who owns the request.
+
+1. **`NotificationManager` owns it, with one shared one-shot** — it gains `permissionState()` (not
+   asked, allowed, denied) and `requestPermissionFromWelcome()`, which sets the same
+   `hasRequestedPermission` flag before awaiting, as `requestPermissionIfNeeded` does; a focus start
+   later in the launch then does not ask again.
+2. **A separate one-shot for the welcome** — the welcome's request leaves the flag alone, so the
+   first focus start in the same launch calls the request again. macOS shows nothing the second time,
+   but FocusBar would have asked twice in its own bookkeeping, and spec §6 counts requests.
+3. **The welcome talks to the notification centre itself** — a second owner of the permission
+   logic, beside the one session-flow AC-10 already tests.
 
 ## Decision outcome
 
-**Chosen:** Option 1. The welcome shows only what macOS reports, and the request is the existing
-one, so session-flow AC-10's "never asks again by itself" keeps one owner.
+**Chosen:** Option 1. One owner, one flag: session-flow AC-10's "never asks again by itself" keeps a
+single implementation, and the welcome's request is the same request a focus start would make.
 
 ## Consequences
 

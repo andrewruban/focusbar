@@ -112,7 +112,9 @@ so that none of them reads as an owner decision; any of them can be reopened:
   cannot tell a start at login from the Engineer opening it, and a first launch is where the
   welcome belongs.
 - **A reset brings the welcome back at once**, as the first-launch state `app-chrome-settings`
-  AC-09 returns to (closing its §8 first question), without waiting for the next launch.
+  AC-09 returns to (closing its §8 first question), without waiting for the next launch — as soon as
+  the Engineer has dismissed the reset's outcome message, so the two never compete for the front
+  (tightened at `design`, 2026-12-20).
 - **When a choice made in the welcome does not fully take effect** — open at login waiting for
   approval or refused, or the rhythm not saved — FocusBar opens the settings window, which already
   shows what is in effect and how to fix it, carrying the message for what went wrong, instead of
@@ -271,8 +273,10 @@ by Skip, by Start with the switch left as it was, or by any launch
 - once the welcome has been recorded as finished;
 - when FocusBar holds any local data — a recorded session, a note, a recent task name, a session to
   restore, or any setting or preference saved before, by this version or an earlier one, even one
-  saved back to its default value. The bookkeeping FocusBar writes on its own while starting — the
-  note prompt's starting point — is not counted; anything the Engineer records or changes is;
+  saved back to its default value; closing the settings window saves the rhythm shown in it, so it
+  counts too. The bookkeeping FocusBar writes on its own — the note prompt's starting point while
+  starting, the idle timer state it keeps at every quit — is not counted; anything the Engineer
+  records or changes is;
 - in a launch whose stored data — the history and rhythm settings that can fail to open — is not
   reachable. The welcome is neither shown nor recorded as finished in that launch. Preferences kept
   outside the stored data (the Dock icon, the menu-bar title format, the global shortcuts setting)
@@ -323,7 +327,8 @@ next-segment application says
 
 **Given** an Engineer who has finished or skipped the welcome
 **When** the Engineer resets local data and the reset succeeds
-**Then** the welcome opens at once, as on a first launch, in front of the settings window — showing
+**Then** the welcome opens as soon as the Engineer has dismissed the message that the reset is done —
+without waiting for the next launch — as on a first launch, in front of the settings window, showing
 the defaults that are now in effect and open at login as macOS reports it, which may still be on
 when macOS did not accept turning it off (`app-chrome-settings` AC-16). When a reset fails or is
 refused, the welcome does not open
