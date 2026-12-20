@@ -341,3 +341,18 @@ ADR files live under `docs/features/global-hotkeys/adr/NNNN-<title>.md`.
   `canBecomeKey`/`canBecomeMain` false and its style non-activating, asserted; the claim time
   measured in-suite. Over a full-screen app and with VoiceOver: by hand, unmeasured until run.
 
+## 11. Risks and technical debt
+
+| Risk / debt | Severity | Mitigation | Owner |
+|---|---|---|---|
+| The hot-key service is a C-era API (Carbon); Apple has kept it working in sandboxed apps but could change it | Medium | Behind `GlobalShortcutRegistering` (ADR-0001): a replacement adapter is one file; the rest of the feature is untouched | Andrii R |
+| Spec AC-08 says macOS delivers no shortcut during protected typing; whether registered hot keys are withheld under secure input has not been checked on this macOS | Medium | Manual check in the running app with a terminal's secure keyboard entry and a password field before ship; if presses do arrive, AC-08's sentence and the settings text are corrected — the feature still observes nothing else | Andrii R |
+| Another app's non-exclusive registration of the same combination is invisible to FocusBar; the Engineer then sees "available" while the other app may receive the press | Medium | Settings text says another app may use a combination; system-shortcut clashes are detected; the switch is the way out (spec §3) | Andrii R |
+| The test host cannot deliver real presses, show the panel over another app's full-screen window or switch input sources | Medium | Everything behind the ports is tested with doubles; a manual checklist (§10 QG-1, QG-3) is run and reported in the part report, unmeasured until then | Andrii R |
+| `LocalDataResetCompletenessTests` checks only keys listed in `FocusBarPreferenceKeys.all`; a key added outside it would survive a reset unseen | Low | The new key is added to `all` and the controller's own test reads the key through `FocusBarPreferenceKeys` | Andrii R |
+| The spec §7 dogfood window (14 days) is not run, like those of the earlier releases | Low | Carried as debt and reported as "not run" | Andrii R |
+
+**Accepted debt (acceptable in v1, plan to fix later):**
+- No remapping (spec §3): an Engineer whose combination clashes turns both shortcuts off.
+- The confirmation is English only, like the rest of the app.
+
