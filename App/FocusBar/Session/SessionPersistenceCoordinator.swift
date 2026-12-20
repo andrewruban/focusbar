@@ -399,8 +399,9 @@ final class SessionPersistenceCoordinator {
     /// `TransitionFanOutTracking` — see `fannedOutWriteGeneration`.
     var hasTransitionAwaitingFanOut: Bool { fannedOutWriteGeneration != owedWriteGeneration }
 
-    /// Bumped on the subset of the above that the ENGINEER caused — `StateChangeOrigin.command`,
-    /// i.e. everything except the tick loop.
+    /// Bumped on the subset of the above that the ENGINEER caused — `StateChangeOrigin.command` or
+    /// `.shortcut` (a global-shortcut press, global-hotkeys ADR-0003), i.e. everything except the
+    /// tick loop.
     ///
     /// **`restore()`'s counter.** Its question is different: "did the Engineer act during my read?"
     /// — used to tell "nothing has happened yet" from "the Engineer already acted", so a session
@@ -1026,7 +1027,13 @@ final class SessionPersistenceCoordinator {
             // ...but only a COMMAND is the Engineer acting. A case-crossing tick owes a write while
             // being nobody's action, and `restore()` must not read it as "the Engineer already
             // acted" (round 10, F112). See both counters' docs for the two questions they answer.
-            if origin == .command { self.userCommandGeneration += 1 }
+            // An exhaustive switch, not `== .command`: a shortcut press is the Engineer acting too
+            // (global-hotkeys ADR-0003), and the next origin added must be decided here, not
+            // silently left out of the restore arbitration.
+            switch origin {
+            case .command, .shortcut: self.userCommandGeneration += 1
+            case .timer: break
+            }
 
             // Writes are chained rather than fired independently, so they land in the order the
             // transitions happened and so `flushBeforeExit()` has a single handle to await
@@ -1197,7 +1204,7 @@ final class SessionPersistenceCoordinator {
             // The status item and popover are live while the read above was in flight, so the
             // Engineer may have started a focus in that window; applying the stored snapshot now
             // would clobber it. `userCommandGeneration > 0` is the sole signal (review F16, round 5
-            // F54) — ticks never bump it (`origin == .timer` is excluded, round 10 F112), and a
+            // F54) — ticks never bump it (`.timer` is the one origin the bump's switch excludes, round 10 F112), and a
             // racing wake can't either: `performWakeRealignment` refuses to run until
             // `hasCompletedRestore` is true, which this call has not yet set (its OWN guard, round
             // 11 F128 — see that guard's doc; not this function's `hasCompletedRestore` guard above,

@@ -36,13 +36,37 @@ final class SessionController {
     /// see `SessionPersistenceCoordinator.owedWriteGeneration` / `userCommandGeneration`
     /// (review 2026-08-06 round 10, F112).
     ///
-    /// Only these two cases exist: a controlled `reconcile` is filtered out earlier by the
-    /// coordinator's `isApplyingControlledReconcile` flag, so it never reaches an origin check.
+    /// A controlled `reconcile` has no case here: it is filtered out earlier by the coordinator's
+    /// `isApplyingControlledReconcile` flag, so it never reaches an origin check. Every consumer
+    /// switches over this enum exhaustively rather than comparing with `==`, so adding a case is a
+    /// compile error at each place that must decide what it means (global-hotkeys ADR-0003).
     enum StateChangeOrigin {
-        /// An Engineer-issued command — every `SessionController` method except `tick()`.
+        /// An Engineer-issued command from the popover or a notification action — every
+        /// `SessionController` method except `tick()`, called outside `issuingFromShortcut(_:)`.
         case command
         /// The tick loop firing. Advances state truthfully, but nobody asked it to.
         case timer
+        /// An Engineer-issued command from a global-shortcut press — the same methods as
+        /// `.command`, called inside `issuingFromShortcut(_:)`. Still the Engineer acting (the
+        /// coordinator counts it for the restore arbitration), but it must not raise the
+        /// notification-permission request (global-hotkeys AC-13).
+        case shortcut
+    }
+
+    /// The origin a command's `refresh()` reports when it does not name one. `.command` except for
+    /// the synchronous extent of `issuingFromShortcut(_:)`. `@ObservationIgnored`: no view reads it.
+    @ObservationIgnored private var commandOrigin: StateChangeOrigin = .command
+
+    /// Runs `body` — one or more ordinary commands — with their state changes reported as
+    /// `.shortcut`. Scoped rather than a per-method parameter so no command method needs a second
+    /// signature, and restored by `defer` so a command that is refused (and emits nothing) cannot
+    /// leak the origin into the next popover command.
+    @discardableResult
+    func issuingFromShortcut<T>(_ body: () -> T) -> T {
+        let previous = commandOrigin
+        commandOrigin = .shortcut
+        defer { commandOrigin = previous }
+        return body()
     }
 
     /// The persistence observation seam (session-persistence, T6): called after every `refresh()`
@@ -591,9 +615,11 @@ final class SessionController {
     }
 
     private func refresh(
-        emitting session: FocusSession? = nil, origin: StateChangeOrigin = .command,
+        emitting session: FocusSession? = nil, origin explicitOrigin: StateChangeOrigin? = nil,
         consultsAutoStart: Bool = false
     ) {
+        // Only `tick()` names an origin; every command takes the scoped one (see `commandOrigin`).
+        let origin = explicitOrigin ?? commandOrigin
         let wasActive = hasActiveSegment
         let priorCase = segmentCase(of: state)
         // Captured BEFORE any reset below — this is "was the segment that's completing (if any) a

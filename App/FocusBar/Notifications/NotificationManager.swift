@@ -199,8 +199,9 @@ final class NotificationManager: NSObject {
     /// segment ended; it simply carries no button that would be guaranteed to no-op.
     ///
     /// **The `.command` carve-out is decided here, synchronously, never inside the `Task`** (review
-    /// round 9, R9-F7). `observationPlan(for:origin:)` — a pure function, pinned for every state and
-    /// both origins by `NotificationManagerTests.observationPlanNeverDeliversForACommand` — turns
+    /// round 9, R9-F7). `observationPlan(for:origin:)` — a pure function, pinned for every state by
+    /// `NotificationManagerTests.observationPlanNeverDeliversForACommand` (`.command`/`.timer`) and
+    /// `ShortcutOriginTests.shortcutFocusRequestsNoPermission` (`.shortcut`) — turns
     /// the event into what is owed, and `run(_:generation:)` spawns the `Task` from that plan alone:
     /// neither `state` nor `origin` is in its scope, so nothing in the `Task` can deliver for a
     /// `.command` event. The carve-out used to be a `guard origin == .timer` inside the `Task`, where
@@ -220,7 +221,8 @@ final class NotificationManager: NSObject {
     struct ObservationPlan: Equatable {
         /// AC-10: "requested only at a focus start" — a MANUAL start (`.command`-origin arrival at
         /// `.focus`; a chained/auto-started one is `.timer`-origin and already covered by the manual
-        /// start that began its chain). `requestPermissionIfNeeded()` is itself a one-shot no matter
+        /// start that began its chain). A `.shortcut`-origin start is manual too but never prompts
+        /// (global-hotkeys AC-13): the request waits for the next `.command` start. `requestPermissionIfNeeded()` is itself a one-shot no matter
         /// how many focuses this is set for — spent before its `await`, so even while the first
         /// request is in flight (review round 16, R16-T1:
         /// `secondManualStartDuringAHeldPermissionRequestDoesNotRequestAgain`).
@@ -234,9 +236,18 @@ final class NotificationManager: NSObject {
     nonisolated static func observationPlan(
         for state: TimerState, origin: SessionController.StateChangeOrigin
     ) -> ObservationPlan {
-        let isManualFocusStart: Bool
-        if case .focus = state, origin == .command { isManualFocusStart = true } else { isManualFocusStart = false }
-        return ObservationPlan(requestsPermission: isManualFocusStart, deliverable: origin == .timer ? state : nil)
+        // Exhaustive per origin, never `==` (global-hotkeys ADR-0003): a `.shortcut` focus start is
+        // manual but must not prompt (AC-13) — the request waits for the next `.command` start.
+        let isFocus: Bool
+        if case .focus = state { isFocus = true } else { isFocus = false }
+        switch origin {
+        case .command:
+            return ObservationPlan(requestsPermission: isFocus, deliverable: nil)
+        case .shortcut:
+            return ObservationPlan(requestsPermission: false, deliverable: nil)
+        case .timer:
+            return ObservationPlan(requestsPermission: false, deliverable: state)
+        }
     }
 
     /// Spawns the one `Task` an observation needs, from its plan alone — see `observe`'s doc for why

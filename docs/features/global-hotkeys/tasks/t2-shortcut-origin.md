@@ -7,7 +7,7 @@ acs: ["AC-13"]
 files_hint: ["App/FocusBar/Session/SessionController.swift", "App/FocusBar/Session/SessionPersistenceCoordinator.swift", "App/FocusBar/Notifications/NotificationManager.swift", "App/FocusBar/Sound/SoundPlayer.swift", "App/FocusBarTests/ShortcutOriginTests.swift"]
 owner: "Andrii R"
 estimate: "M"
-status: "todo"
+status: "done"
 ---
 
 # T2 — Add StateChangeOrigin.shortcut with exhaustive consumers
