@@ -5,6 +5,25 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ## [Unreleased]
 
+### Added — Global shortcuts (Month 6, slice 2 of 4: `global-hotkeys`)
+
+Two system-wide shortcuts, on by default. **Not yet seen in the running app**: every behaviour is
+pinned by tests in the test host, and what only a real run can show is listed in the feature's
+[changelog](docs/features/global-hotkeys/changelog.md) and
+[review record](docs/features/global-hotkeys/_review/review-2026-12-20.md) (three rounds, PASS).
+
+- **⌃⌥⌘P** starts, pauses or resumes, exactly as the popover's button for the moment would.
+- **⌃⌥⌘F, pressed twice within two seconds,** ends a focus early or finishes overtime.
+- Each press shows a short confirmation that takes no focus and is read by VoiceOver.
+- After a wake, presses wait for the timer to catch up. At launch, the shortcuts are taken only
+  after a running session is restored.
+- **Settings → Global shortcuts** has one switch for both, shows which combinations are
+  unavailable and why, and labels them in the current keyboard layout. The popover's buttons show
+  the matching combination.
+- Both combinations are released at quit. No permission is asked for, and FocusBar receives no other
+  key press. During protected typing (password fields, secure keyboard entry) the shortcuts may not
+  work.
+
 ## [v0.6.0] — 2026-12-20 — "App settings"
 
 The first of Month 6's four slices, released on its own. It is not `v1.0.0`: that tag is the

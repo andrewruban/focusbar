@@ -217,9 +217,13 @@ Legend for per-month blocks: **Core** = `FocusCore` engine; **App** = SwiftUI/Ap
   (launch at login, Dock icon, menu-bar format, reset local data) reviewed (two rounds, PASS),
   merged via PR #17 at `cf2e883` and tagged **`v0.6.0`** on the merge commit of its release PR; not
   yet run as a real app. `v0.6.0` is an interim tag, not the launch — the author's choice under the
-  owner's standing instruction. `global-hotkeys`, `first-run-onboarding` and release packaging
-  (code-sign, notarization, App Store — needs the owner's Apple Developer account) not started;
-  `v1.0.0` waits for all three. Report `reports/part15/`; `CHANGELOG.md` `[v0.6.0]`.
+  owner's standing instruction. Report `reports/part15/`; `CHANGELOG.md` `[v0.6.0]`.
+  `global-hotkeys` (⌃⌥⌘P start/pause/resume, ⌃⌥⌘F twice to finish, no remapping UI, released at
+  quit, no permission) has been reviewed in three rounds (PASS) and is shipped on
+  `sdd/global-hotkeys` for its PR to `main`. It has not yet been run as a real app. Report
+  `reports/part16/`; `CHANGELOG.md` `[Unreleased]`. `first-run-onboarding` and release packaging
+  (code-sign, notarization, App Store — needs the owner's Apple Developer account) have not started;
+  `v1.0.0` waits for both.
 
 ### Month 7 — `v1.1.0` — Floating widget (S1)
 
