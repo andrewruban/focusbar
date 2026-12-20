@@ -305,3 +305,39 @@ sequenceDiagram
 
 ADR files live under `docs/features/global-hotkeys/adr/NNNN-<title>.md`.
 
+## 10. Quality requirements
+
+**QG-1. Private and permission-free by construction**
+- **When:** the Engineer uses the shortcuts from installation onwards, turns the switch off, or quits.
+- **Then:** "0 key presses other than the two combinations reach FocusBar; 0 permission prompts";
+  "both combinations released or taken ≤ 1 s from the switch, 0 combinations held after off"; "0
+  combinations held after the quit sequence" (spec §6).
+- **How verify:** the source-level check of §8 (no key-event global monitor, no event tap); the
+  recording registrar counting held combinations after the switch and after `AppComposition.terminate`;
+  by hand in the running app — a press from another app, no prompt, a password field — reported as
+  unmeasured until run.
+
+**QG-2. No press leaves the timer in a state the Engineer did not choose**
+- **When:** any sequence of presses, holds and timer-driven changes in any state.
+- **Then:** "0 finishes from a single press, from a held combination's repeats, from two presses
+  more than 2 s apart, across a pause, a start/pause press or the roll into overtime, or in
+  different segments"; "0 cases of a shortcut shown available while not held, over every outcome
+  the system's shortcut service can report" (spec §6).
+- **How verify:** a table test over press sequence × timer state on `ShortcutPressInterpreter`;
+  the recording registrar refusing each combination in turn; composition tests that no combination
+  is claimed before the restore task completes and that a press during a pending wake realignment
+  is applied after it.
+
+**QG-3. Every received press is answered at once**
+- **When:** a press reaches FocusBar.
+- **Then:** "≤ 100 ms p95 from FocusBar receiving the press to the menu-bar title and the
+  confirmation reflecting the new state"; "dismissed 2 s after shown (4 s with AC-14's notice)
+  unless replaced sooner; the "press again" confirmation dismissed at the moment its request lapses;
+  0 changes of the active app or key window caused by it"; "≤ 20 ms on the main thread to take both
+  combinations" (spec §6).
+- **How verify:** an in-suite benchmark driving `GlobalShortcutController` with the recording
+  registrar, one warm-up then p95 over at least 20 iterations on the CI runner, printing a `BENCH`
+  line; the confirmation model's dismissal times read from an injected clock; the panel's
+  `canBecomeKey`/`canBecomeMain` false and its style non-activating, asserted; the claim time
+  measured in-suite. Over a full-screen app and with VoiceOver: by hand, unmeasured until run.
+
