@@ -79,3 +79,17 @@ final class ManualDelayScheduler: DelayScheduling {
         for item in due { item.action() }
     }
 }
+
+extension AppComposition.GlobalShortcutDependencies {
+    /// Doubles for all four: no test claims the owner's real combinations, reads their input
+    /// source, shows a panel over their screen or waits on a real clock.
+    @MainActor
+    static func forTesting(
+        registrar: any GlobalShortcutRegistering = RecordingShortcutRegistrar(),
+        labelProvider: any KeyLabelProviding = FixedKeyLabelProvider(),
+        presenter: any ConfirmationPresenting = RecordingConfirmationPresenter(),
+        scheduler: any DelayScheduling = ManualDelayScheduler()
+    ) -> Self {
+        Self(registrar: registrar, labelProvider: labelProvider, presenter: presenter, scheduler: scheduler)
+    }
+}

@@ -7,7 +7,7 @@ acs: ["AC-09", "AC-11", "AC-12"]
 files_hint: ["App/FocusBar/FocusBarApp.swift", "App/FocusBar/AppChrome/LocalDataReset.swift", "App/FocusBarTests/GlobalShortcutCompositionTests.swift"]
 owner: "Andrii R"
 estimate: "M"
-status: "todo"
+status: "done"
 ---
 
 # T12 — Wire the shortcuts after the launch restore, release them at quit, re-apply after a reset

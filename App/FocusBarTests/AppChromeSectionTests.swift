@@ -56,7 +56,7 @@ import FocusData
                 notePrompt: NotePromptModel(
                     sessionStore: SessionStore(container: container), enrichmentStore: enrichment,
                     coordinator: coordinator, boundaryStore: throwaway.defaults),
-                appChrome: model))
+                appChrome: model, globalShortcuts: nil))
         let prompt = LocalDataResetPrompt(reset: reset, alerts: FakeResetAlerts())
         return (AppChromeSectionView(section: AppChromeSection(model: model, resetPrompt: prompt)), login, presentation, throwaway)
     }

@@ -65,7 +65,7 @@ import FocusData
             worklog = WorklogSettingsModel(coordinator: coordinator)
             let owners = LocalDataReset.FirstLaunchOwners(
                 settingsController: settingsController, settingsForm: form,
-                sound: sound, worklog: worklog, notePrompt: notePrompt, appChrome: appChrome)
+                sound: sound, worklog: worklog, notePrompt: notePrompt, appChrome: appChrome, globalShortcuts: nil)
             reset = LocalDataReset(
                 controller: controller, coordinator: coordinator,
                 preferences: throwaway.preferences, owners: owners)

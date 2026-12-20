@@ -387,7 +387,7 @@ struct CompositionPersistenceTests {
             controller: controller, menuBar: menuBar, coordinator: preBuilt,
             launchRestore: launchRestore, enrichmentStore: NoOpSessionEnrichmentStoring(),
             todayModel: AppComposition.makeTodayModelForTesting(coordinator: preBuilt),
-            appChrome: .forTesting(),
+            appChrome: .forTesting(), globalShortcuts: .forTesting(),
             notificationCenter: notificationCenter
         )
 
@@ -429,7 +429,7 @@ struct CompositionPersistenceTests {
             controller: controller, menuBar: menuBar, coordinator: preBuiltCoordinator,
             launchRestore: launchRestore, enrichmentStore: NoOpSessionEnrichmentStoring(),
             todayModel: AppComposition.makeTodayModelForTesting(coordinator: preBuiltCoordinator),
-            appChrome: .forTesting(),
+            appChrome: .forTesting(), globalShortcuts: .forTesting(),
             notificationCenter: notificationCenter
         )
 
@@ -509,7 +509,8 @@ struct CompositionPersistenceTests {
             _ = AppComposition.handleShouldTerminate(
                 coordinator: wiring.coordinator,
                 launchRestoreTask: wiring.restored,
-                settingsWindowController: windowController
+                settingsWindowController: windowController,
+                globalShortcuts: wiring.globalShortcuts
             ) { _ in
                 replyCount += 1
                 resume()
@@ -1298,7 +1299,7 @@ struct CompositionSettingsWiringTests {
             controller: controller, menuBar: menuBar, coordinator: launch.coordinator,
             launchRestore: launchRestore, enrichmentStore: launch.stores.enrichment,
             todayModel: AppComposition.makeTodayModelForTesting(coordinator: launch.coordinator),
-            appChrome: .forTesting()
+            appChrome: .forTesting(), globalShortcuts: .forTesting()
         )
         defer { tail.settingsWindowController.window?.close() }
 
@@ -1554,7 +1555,7 @@ struct LaunchRestoreBoundaryOrderingTests {
             controller: controller, menuBar: menuBar, coordinator: coordinator,
             launchRestore: launchRestore, enrichmentStore: enrichmentStore,
             todayModel: AppComposition.makeTodayModelForTesting(coordinator: coordinator),
-            appChrome: .forTesting()
+            appChrome: .forTesting(), globalShortcuts: .forTesting()
         )
         defer { tail.settingsWindowController.window?.close() }
         await launchRestore.task.value
@@ -1845,7 +1846,7 @@ struct CompositionEnrichmentSurfaceTests {
         let rhythm = try #require(app.controller.lastAppliedSettings, "sanity: launch seeds the applied rhythm")
 
         // Every other section the wired window renders is rendered here too, so the height can
-        // differ only by the Notifications & Sound section: the Worklog and App sections each add
+        // differ only by the Notifications & Sound section: the Worklog, Global shortcuts and App sections each add
         // height of their own, and without them here the comparison held with that section gone.
         let withoutSection = NSHostingView(rootView: SettingsView(
             model: SettingsFormModel(controller: app.wiring.settingsController),
@@ -1853,7 +1854,7 @@ struct CompositionEnrichmentSurfaceTests {
             persistence: app.wiring.coordinator, notificationSoundModel: nil,
             worklogModel: app.wiring.worklogSettingsModel,
             appChrome: AppChromeSection(model: app.wiring.appChromeModel, resetPrompt: app.wiring.localDataResetPrompt),
-            globalShortcuts: nil
+            globalShortcuts: app.wiring.globalShortcutsModel
         ))
         withoutSection.layout()
 

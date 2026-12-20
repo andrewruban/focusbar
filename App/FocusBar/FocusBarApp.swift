@@ -173,6 +173,30 @@ enum AppComposition {
         let appChromeModel: AppChromeSettingsModel
         let localDataReset: LocalDataReset
         let localDataResetPrompt: LocalDataResetPrompt
+        /// global-hotkeys T12: the shortcut controller, the settings section's model, and the task
+        /// that claims the combinations once the launch restore has finished (AC-09) — exposed so a
+        /// test can await the claim instead of sleeping.
+        let globalShortcuts: GlobalShortcutController
+        let globalShortcutsModel: GlobalShortcutsSettingsModel
+        let globalShortcutsClaimed: Task<Void, Never>
+    }
+
+    /// What the global shortcuts act on outside FocusBar (global-hotkeys ADR-0001): the system
+    /// hot-key service, the input sources, the confirmation's on-screen surface and its clock.
+    /// Required by `wirePersistence`, with no default: production passes the real ones from
+    /// `applicationDidFinishLaunching` only; a test passes doubles, so no test claims the owner's
+    /// real combinations or shows a panel over their screen.
+    struct GlobalShortcutDependencies {
+        let registrar: any GlobalShortcutRegistering
+        let labelProvider: any KeyLabelProviding
+        let presenter: any ConfirmationPresenting
+        let scheduler: any DelayScheduling
+
+        @MainActor
+        static func system() -> Self {
+            Self(registrar: SystemHotKeyRegistrar(), labelProvider: SystemKeyLabelProvider(),
+                 presenter: ShortcutConfirmationPanel(), scheduler: TaskDelayScheduler())
+        }
     }
 
     /// What the "App" settings section acts on outside FocusBar's own state: the preferences
@@ -266,6 +290,7 @@ enum AppComposition {
         /// the Engineer's real clipboard with it.
         todayModel: TodayModel,
         appChrome: AppChromeDependencies,
+        globalShortcuts shortcutDependencies: GlobalShortcutDependencies,
         notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
         notificationAuthorizationCenter: any UserNotificationCentering = UNUserNotificationCenter.current(),
         /// Threaded into `SettingsWindowController`'s own `commitTimeout` (review round 8, R8-1) —
@@ -312,12 +337,26 @@ enum AppComposition {
         // is shared: the side the Engineer sees must be the side the hooks reset.
         let popoverSides = PopoverSideModel(today: todayModel)
         let worklogSettingsModel = WorklogSettingsModel(coordinator: coordinator)
+        // global-hotkeys T12: built before the first popover swap so both swaps carry the hints.
+        // Nothing is claimed here — see `globalShortcutsClaimed` below.
+        let shortcutLabels = ShortcutLabels(provider: shortcutDependencies.labelProvider)
+        let globalShortcuts = GlobalShortcutController(
+            session: controller, persistence: coordinator, registrar: shortcutDependencies.registrar,
+            sides: popoverSides,
+            confirmation: ShortcutConfirmation(presenter: shortcutDependencies.presenter,
+                                               scheduler: shortcutDependencies.scheduler),
+            scheduler: shortcutDependencies.scheduler
+        )
+        let globalShortcutsModel = GlobalShortcutsSettingsModel(
+            preferences: appChrome.preferences, shortcuts: globalShortcuts, labels: shortcutLabels
+        )
+        let shortcutHints = ShortcutHints(shortcuts: globalShortcuts, labels: shortcutLabels)
         menuBar.setPopoverContent(PopoverView.persistenceAware(
             controller: controller, persistence: coordinator, notePrompt: notePrompt,
             enrichmentStore: enrichmentStore, onOpenSettings: nil, onQuit: menuBar.quitAction,
             popoverOpens: popoverOpens,
             sides: popoverSides,
-            shortcutHints: nil
+            shortcutHints: shortcutHints
         ))
         // today-worklog AC-17: a closed popover stops reading, and (below) every open starts on the
         // Timer side. Both go through the same call; the pre-open one is what the guarantee rests
@@ -390,7 +429,8 @@ enum AppComposition {
             owners: LocalDataReset.FirstLaunchOwners(
                 settingsController: settingsController, settingsForm: settingsFormModel,
                 sound: notificationSoundModel, worklog: worklogSettingsModel,
-                notePrompt: notePrompt, appChrome: appChromeModel
+                notePrompt: notePrompt, appChrome: appChromeModel,
+                globalShortcuts: globalShortcutsModel
             )
         )
         let localDataResetPrompt = LocalDataResetPrompt(
@@ -411,7 +451,7 @@ enum AppComposition {
                 notificationSoundModel: notificationSoundModel,
                 worklogModel: worklogSettingsModel,
                 appChrome: appChromeSection,
-                globalShortcuts: nil
+                globalShortcuts: globalShortcutsModel
             ))
         }
         alertWindowSource = settingsWindowController
@@ -453,8 +493,16 @@ enum AppComposition {
             enrichmentStore: enrichmentStore, onOpenSettings: openSettingsAction,
             onQuit: menuBar.quitAction, popoverOpens: popoverOpens,
             sides: popoverSides,
-            shortcutHints: nil
+            shortcutHints: shortcutHints
         ))
+
+        // AC-09: the combinations are claimed only once any running session has been restored, so
+        // a press can never race the restore. A launch whose store could not be opened still
+        // finishes its restore and claims them (AC-12).
+        let globalShortcutsClaimed = Task { @MainActor in
+            await restored.value
+            globalShortcutsModel.apply()
+        }
 
         return PersistenceWiring(
             coordinator: coordinator, lifecycleObserver: observer, restored: restored,
@@ -462,7 +510,9 @@ enum AppComposition {
             settingsFormModel: settingsFormModel, openSettingsAction: openSettingsAction,
             todayModel: todayModel, popoverSides: popoverSides, worklogSettingsModel: worklogSettingsModel,
             appChromeModel: appChromeModel, localDataReset: localDataReset,
-            localDataResetPrompt: localDataResetPrompt
+            localDataResetPrompt: localDataResetPrompt,
+            globalShortcuts: globalShortcuts, globalShortcutsModel: globalShortcutsModel,
+            globalShortcutsClaimed: globalShortcutsClaimed
         )
     }
 
@@ -577,6 +627,8 @@ enum AppComposition {
         let settingsWindowController: SettingsWindowController
         let settingsMenuTarget: SettingsMenuTarget
         let appChromeModel: AppChromeSettingsModel
+        /// Released by the quit path (global-hotkeys AC-09).
+        let globalShortcuts: GlobalShortcutController
     }
 
     /// `wirePersistence` above, plus `installAppMenu`, as the ONE call
@@ -618,18 +670,19 @@ enum AppComposition {
         launchRestore: LaunchRestore,
         enrichmentStore: any SessionEnrichmentStoring,
         todayModel: TodayModel,
-        appChrome: AppChromeDependencies
+        appChrome: AppChromeDependencies,
+        globalShortcuts: GlobalShortcutDependencies
     ) async -> LaunchTail {
         let wiring = await wirePersistence(
             controller: controller, menuBar: menuBar, coordinator: coordinator,
             launchRestore: launchRestore, enrichmentStore: enrichmentStore, todayModel: todayModel,
-            appChrome: appChrome
+            appChrome: appChrome, globalShortcuts: globalShortcuts
         )
         let target = installAppMenu(windowController: wiring.settingsWindowController)
         return LaunchTail(
             lifecycleObserver: wiring.lifecycleObserver, settingsController: wiring.settingsController,
             settingsWindowController: wiring.settingsWindowController, settingsMenuTarget: target,
-            appChromeModel: wiring.appChromeModel
+            appChromeModel: wiring.appChromeModel, globalShortcuts: wiring.globalShortcuts
         )
     }
 
@@ -808,8 +861,12 @@ enum AppComposition {
         awaitingSettingsCommit settingsCommit: Task<Void, Never>? = nil,
         restoreTimeout: Duration = terminateRestoreTimeout,
         flushTimeout: Duration = terminateFlushTimeout,
+        releasing shortcuts: GlobalShortcutController? = nil,
         reply: @escaping @MainActor (Bool) -> Void
     ) -> NSApplication.TerminateReply {
+        // global-hotkeys AC-09: first and synchronously, before any wait below, so neither
+        // combination is held for the rest of the quit — whichever other app uses them gets them.
+        shortcuts?.releaseAll()
         guard let coordinator else { return .terminateNow }
         Task { @MainActor in
             await awaitWithTimeout(restored, timeout: restoreTimeout)
@@ -842,12 +899,14 @@ enum AppComposition {
         coordinator: SessionPersistenceCoordinator?,
         launchRestoreTask: Task<Void, Never>?,
         settingsWindowController: SettingsWindowController?,
+        globalShortcuts: GlobalShortcutController?,
         reply: @escaping @MainActor (Bool) -> Void
     ) -> NSApplication.TerminateReply {
         terminate(
             coordinator: coordinator,
             awaiting: launchRestoreTask,
             awaitingSettingsCommit: settingsWindowController?.pendingCloseCommit,
+            releasing: globalShortcuts,
             reply: reply
         )
     }
@@ -1314,7 +1373,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     preferences: UserDefaultsAppChromePreferences(defaults: .standard),
                     loginItem: SystemLoginItem(),
                     presentation: ApplicationPresentation(application: NSApplication.shared)
-                )
+                ),
+                globalShortcuts: .system()
             )
         }
     }
@@ -1371,7 +1431,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppComposition.handleShouldTerminate(
             coordinator: persistenceCoordinator,
             launchRestoreTask: launchRestoreTask,
-            settingsWindowController: launchTail?.settingsWindowController
+            settingsWindowController: launchTail?.settingsWindowController,
+            globalShortcuts: launchTail?.globalShortcuts
         ) { success in
             NSApp.reply(toApplicationShouldTerminate: success)
         }
