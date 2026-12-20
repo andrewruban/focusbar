@@ -7,7 +7,7 @@
 |---|---|---|---|---|---|---|
 | T1 | Add GlobalShortcut and the pure ShortcutPressFilter | domain | Andrii R | S | — | done |
 | T2 | Add StateChangeOrigin.shortcut with exhaustive consumers | app | Andrii R | M | — | done |
-| T3 | Add an observable segmentGeneration to SessionController | app | Andrii R | S | T2 | todo |
+| T3 | Add an observable segmentGeneration to SessionController | app | Andrii R | S | T2 | done |
 | T4 | Add ShortcutPressInterpreter and ShortcutCommand | domain | Andrii R | M | T1 | todo |
 | T5 | Add the GlobalShortcutRegistering port, its recording double and the system hot-key adapter | ports | Andrii R | M | T1 | todo |
 | T6 | Add KeyLabelProviding and the Latin-layout adapter | ports | Andrii R | S | T1 | todo |

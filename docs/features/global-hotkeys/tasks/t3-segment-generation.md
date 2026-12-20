@@ -7,7 +7,7 @@ acs: ["AC-05"]
 files_hint: ["App/FocusBar/Session/SessionController.swift", "App/FocusBarTests/SegmentGenerationTests.swift"]
 owner: "Andrii R"
 estimate: "S"
-status: "todo"
+status: "done"
 ---
 
 # T3 — Add an observable segmentGeneration to SessionController

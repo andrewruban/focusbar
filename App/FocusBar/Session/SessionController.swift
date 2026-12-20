@@ -53,6 +53,15 @@ final class SessionController {
         case shortcut
     }
 
+    /// Names the segment the timer is in: moves once whenever a new segment begins (or the current
+    /// one ends), on every path — a command, a tick, a `reconcile` — and never within a segment (a
+    /// tick counting down, a pause, a resume, a focus rolling into overtime). A global-shortcut
+    /// "press again to finish" request records it when armed and lapses when it moves
+    /// (global-hotkeys ADR-0002, AC-05), so a second press can never finish a segment the first
+    /// press did not see. Observable — not `@ObservationIgnored` — because the shortcut controller
+    /// watches it through observation tracking to dismiss a lapsed request at once.
+    private(set) var segmentGeneration = 0
+
     /// The origin a command's `refresh()` reports when it does not name one. `.command` except for
     /// the synchronous extent of `issuingFromShortcut(_:)`. `@ObservationIgnored`: no view reads it.
     @ObservationIgnored private var commandOrigin: StateChangeOrigin = .command
@@ -552,7 +561,11 @@ final class SessionController {
     /// entry point (AC-09: the engine is the authority; the app never recomputes or overrides).
     @discardableResult func reconcile(_ snapshot: Snapshot) -> FocusSession? {
         let emitted = engine.reconcile(snapshot)
-        refresh(emitting: emitted)
+        // Always a new segment: a wake that crossed whole segments while asleep can land on the
+        // very case it left (`.focus → … → .focus`), so the case alone cannot prove continuity.
+        // Over-counting only lapses a pending finish request; under-counting could finish the
+        // wrong segment (global-hotkeys AC-05).
+        refresh(emitting: emitted, beginsNewSegment: true)
         return emitted
     }
 
@@ -616,7 +629,7 @@ final class SessionController {
 
     private func refresh(
         emitting session: FocusSession? = nil, origin explicitOrigin: StateChangeOrigin? = nil,
-        consultsAutoStart: Bool = false
+        consultsAutoStart: Bool = false, beginsNewSegment: Bool = false
     ) {
         // Only `tick()` names an origin; every command takes the scoped one (see `commandOrigin`).
         let origin = explicitOrigin ?? commandOrigin
@@ -659,7 +672,12 @@ final class SessionController {
         // `isOneShotOverrideSegment` immediately AFTER calling this, so its own override is not wiped
         // out by this reset.
         let newCase = segmentCase(of: state)
-        if priorCase != newCase, !isContinuationOfSameSegment(priorCase, newCase) {
+        let isCaseBoundary = priorCase != newCase && !isContinuationOfSameSegment(priorCase, newCase)
+        // The case boundary suffices for commands and ticks: each crosses at most one boundary
+        // per call, so every new segment they begin changes the case. Only `reconcile` can land
+        // on the case it left, and it says so through `beginsNewSegment`.
+        if beginsNewSegment || isCaseBoundary { segmentGeneration += 1 }
+        if isCaseBoundary {
             rhythmAtSegmentStart = lastAppliedSettings
             isOneShotOverrideSegment = false
             // Default: a genuine new focus boundary reached WITHOUT going through
