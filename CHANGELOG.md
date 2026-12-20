@@ -43,7 +43,9 @@ launch on a clean macOS user account can make, are listed in the
   data could not be opened. A successful **Reset local data…** brings it back at once.
 - While it is open, reopening FocusBar brings it forward in place of the settings window.
 
-No schema change: the welcome's record is one preference, cleared by a reset. User guide:
+No schema change: the welcome's record is one preference, cleared by a reset. Reviewed
+independently in four rounds (PASS, [review record](docs/features/first-run-onboarding/_review/review-2026-12-20.md));
+feature changelog `docs/features/first-run-onboarding/changelog.md`; user guide
 `docs/user-guide/first-launch.md`.
 
 ## [v0.6.0] — 2026-12-20 — "App settings"

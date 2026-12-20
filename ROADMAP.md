@@ -223,9 +223,10 @@ Legend for per-month blocks: **Core** = `FocusCore` engine; **App** = SwiftUI/Ap
   `sdd/global-hotkeys` for its PR to `main`. It has not yet been run as a real app. Report
   `reports/part16/`; `CHANGELOG.md` `[Unreleased]`. `first-run-onboarding` (the welcome on a first
   launch: where FocusBar lives, preset, Dock icon, open at login, global shortcuts, notifications;
-  never shown on an upgrade; back after a reset) is implemented on `sdd/first-run-onboarding`,
-  stacked on `sdd/global-hotkeys`; it has not yet been run as a real app, and its clean-account
-  checks (`docs/user-guide/first-launch.md`) have not been run. Release packaging (code-sign,
+  never shown on an upgrade; back after a reset) has been reviewed in four rounds (PASS) and is
+  shipped on `sdd/first-run-onboarding`, stacked on `sdd/global-hotkeys`, for its PR to `main`. It
+  has not yet been run as a real app, and its clean-account checks
+  (`docs/user-guide/first-launch.md`) have not been run. Release packaging (code-sign,
   notarization, App Store — needs the owner's Apple Developer account) has not started; `v1.0.0`
   waits for it.
 
