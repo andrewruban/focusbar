@@ -88,12 +88,15 @@ final class WelcomeModel {
     @ObservationIgnored var onEnd: ((WelcomeEnding) -> Void)?
 
     @ObservationIgnored private let owners: WelcomeOwners
-    /// Counts the writes to the notifications row. The row has two writers that each assign after
-    /// an `await` — a re-read when the window becomes key and the button's request — so a read begun
+    /// The notifications row's write order. The row has two writers that each assign after an
+    /// `await` — a re-read when the window becomes key and the button's request — so a read begun
     /// before the Engineer answered macOS could land after the answer and bring the button back
-    /// (review 2026-12-20, N1). The request bumps this before asking and again on its answer; a
-    /// read that finds it changed meanwhile is dropped.
-    @ObservationIgnored private var notificationWrites = 0
+    /// (review 2026-12-20, N1), and of two overlapping reads the older could land last (N3). Each
+    /// read takes a ticket when it starts and the answer one when it arrives; a write whose ticket is
+    /// not newer than the last written is dropped, so the newest information wins whatever order the
+    /// `await`s return in.
+    @ObservationIgnored private var notificationTickets = 0
+    @ObservationIgnored private var writtenNotificationTicket = 0
     /// Set by the first ending; a later Start or Skip — the window closing after Start, a second
     /// Return — does nothing, so the welcome applies and reports at most once.
     @ObservationIgnored private var hasEnded = false
@@ -139,24 +142,34 @@ final class WelcomeModel {
     /// The row offers its button only while macOS has not been asked (spec AC-04).
     var offersNotificationButton: Bool { notificationState == .notAsked }
 
-    /// Reads macOS's answer for the row. Never asks. A read overtaken by a later write to the row —
-    /// the button's answer, or a newer read — is dropped (`notificationWrites`).
+    /// Reads macOS's answer for the row. Never asks. Numbered when it starts, so it lands only if
+    /// nothing newer — a read started after it, or the button's answer — has landed first
+    /// (`writeNotificationState`).
     func loadNotificationState() async {
-        let started = notificationWrites
+        let ticket = takeNotificationTicket()
         let state = await owners.notifications.permissionState()
-        guard started == notificationWrites else { return }
-        notificationWrites += 1
-        notificationState = state
+        writeNotificationState(state, ticket: ticket)
     }
 
     /// The row's button: asks macOS through the launch's one-shot (ADR-0005), then shows its answer.
-    /// Does nothing once macOS has an answer, so FocusBar never asks again by itself.
+    /// Does nothing once macOS has an answer, so FocusBar never asks again by itself. The answer is
+    /// numbered when it arrives, so it is newer than every read begun before the Engineer answered.
     func allowNotifications() async {
         guard notificationState == .notAsked else { return }
-        notificationWrites += 1
         let answer = await owners.notifications.requestPermissionFromWelcome()
-        notificationWrites += 1
-        notificationState = answer
+        writeNotificationState(answer, ticket: takeNotificationTicket())
+    }
+
+    private func takeNotificationTicket() -> Int {
+        notificationTickets += 1
+        return notificationTickets
+    }
+
+    /// Writes the row only if `ticket` is newer than the last one written.
+    private func writeNotificationState(_ state: NotificationPermissionState, ticket: Int) {
+        guard ticket > writtenNotificationTicket else { return }
+        writtenNotificationTicket = ticket
+        notificationState = state
     }
 
     /// Applies each changed choice, then ends the welcome as started with what did not take effect.

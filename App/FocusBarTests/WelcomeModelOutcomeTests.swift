@@ -187,21 +187,20 @@ struct WelcomeModelOutcomeTests {
         #expect(!model.offersNotificationButton)
     }
 
-    /// A notifications port whose next status read can be held, so a test can land it after the
-    /// button's answer. The held read returns what it saw when it began.
+    /// A notifications port whose status reads can be held and released in any order, so a test can
+    /// land them out of order. A held read returns what it saw when it began.
     @MainActor
     final class GatedWelcomeNotifications: WelcomeNotificationAsking {
         var state: NotificationPermissionState = .notAsked
         var answer: NotificationPermissionState = .allowed
-        var holdsNextRead = false
-        private var held: CheckedContinuation<Void, Never>?
-        var isHoldingRead: Bool { held != nil }
+        var holdsReads = false
+        private var held: [CheckedContinuation<Void, Never>?] = []
+        var heldCount: Int { held.count }
 
         func permissionState() async -> NotificationPermissionState {
             let seen = state
-            if holdsNextRead {
-                holdsNextRead = false
-                await withCheckedContinuation { held = $0 }
+            if holdsReads {
+                await withCheckedContinuation { held.append($0) }
             }
             return seen
         }
@@ -211,9 +210,10 @@ struct WelcomeModelOutcomeTests {
             return answer
         }
 
-        func releaseRead() {
-            held?.resume()
-            held = nil
+        /// Releases the `index`-th held read (in the order they began).
+        func release(_ index: Int) {
+            held[index]?.resume()
+            held[index] = nil
         }
     }
 
@@ -225,16 +225,51 @@ struct WelcomeModelOutcomeTests {
         await model.loadNotificationState()
         #expect(model.offersNotificationButton, "sanity: not asked")
 
-        gate.holdsNextRead = true
+        gate.holdsReads = true
         let staleRead = Task { await model.loadNotificationState() }   // the window became key
-        #expect(await eventually { gate.isHoldingRead })
+        #expect(await eventually { gate.heldCount == 1 })
+        gate.holdsReads = false
         await model.allowNotifications()
         #expect(model.notificationState == .allowed)
 
-        gate.releaseRead()
+        gate.release(0)
         await staleRead.value
         #expect(model.notificationState == .allowed, "the read begun before the answer is dropped")
         #expect(!model.offersNotificationButton)
+    }
+
+    @Test("of two overlapping row reads, the one begun later wins even when it lands last (review 2026-12-20, N3)")
+    func newerReadWins() async {
+        let gate = GatedWelcomeNotifications()
+        let rig = await WelcomeRig(notifications: gate)
+        let model = rig.openWelcome()
+        await model.loadNotificationState()
+
+        gate.holdsReads = true
+        let older = Task { await model.loadNotificationState() }        // sees .notAsked
+        #expect(await eventually { gate.heldCount == 1 })
+        gate.state = .denied                                            // answered meanwhile, elsewhere
+        let newer = Task { await model.loadNotificationState() }        // sees .denied
+        #expect(await eventually { gate.heldCount == 2 })
+
+        gate.release(0)
+        await older.value
+        gate.release(1)
+        await newer.value
+        #expect(model.notificationState == .denied)
+
+        // And landing in the other order, the older read is dropped.
+        gate.state = .allowed
+        let first = Task { await model.loadNotificationState() }        // sees .allowed
+        #expect(await eventually { gate.heldCount == 3 })
+        gate.state = .denied
+        let second = Task { await model.loadNotificationState() }       // sees .denied
+        #expect(await eventually { gate.heldCount == 4 })
+        gate.release(3)
+        await second.value
+        gate.release(2)
+        await first.value
+        #expect(model.notificationState == .denied, "the older read, landing last, is dropped")
     }
 
     @Test("without the button the welcome asks nothing; a focus started from the popover while it is open still asks")
