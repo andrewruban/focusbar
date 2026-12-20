@@ -2,7 +2,7 @@
 
 ## Scope
 
-`git diff 70b784c75b1c6230973d0ae670bcf98d6b8a725c..HEAD` (the whole feature branch against its
+`git diff 7ffbd12b0a6421e7500271bef873728080d7e4ed..HEAD` (the whole feature branch against its
 base). Three independent, clean-context reviewers ran in parallel, all re-reading round 14's record
 (`review-2026-08-30.md`) first, with instructions not to trust prior "fixed" claims without
 re-verifying. This round's particular focus: whether AC-12's new behavioral mechanism (round 14)

@@ -2,7 +2,7 @@
 
 ## Scope
 
-`git diff 70b784c75b1c6230973d0ae670bcf98d6b8a725c..HEAD` (the whole feature branch against its
+`git diff 7ffbd12b0a6421e7500271bef873728080d7e4ed..HEAD` (the whole feature branch against its
 base). Three independent, clean-context reviewers ran in parallel, each explicitly told that
 `REVIEW_CLEAN` was a legitimate outcome and not to manufacture findings — fifteen consecutive
 rounds of findings is not evidence that a sixteenth must also find something. All three re-read

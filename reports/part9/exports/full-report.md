@@ -1,9 +1,9 @@
 # FocusBar — Technical Report — Part 9
 
-> **Milestone:** none — a gate repair on `main` after `v0.4.0` · **Status:** merged to `main` via PR #9 at `b9ed59d` (2026-12-17); no tag, no version change (see §9)
+> **Milestone:** none — a gate repair on `main` after `v0.4.0` · **Status:** merged to `main` via PR #9 at `6eb83d7` (2026-12-17); no tag, no version change (see §9)
 > **Feature:** `gate-fix` (no SDD feature folder) · **Size:** XS · **Surface:** test code and the gate script; no production code
-> **Head:** `c099196` — the fix's source as one committed step, squashed from PR #9 (`3da4fcc`, `8da9f4b`)
-> onto `90262f6` · **Feature range:** `HEAD^..HEAD`
+> **Head:** `523df3d` — the fix's source as one committed step, squashed from PR #9 (`02623d2`, `7d0843e`)
+> onto `684b9ae` · **Feature range:** `HEAD^..HEAD`
 > This single file **is** this part's report — narrative + the curated key source code inline. Parts
 > are numbered per shipped feature/release, not keyed to calendar time — see
 > `docs/conventions/part-reports.md`.
@@ -27,10 +27,10 @@ No production code changes.
 
 | Tree | FocusCore | FocusData | App bundle | `make vet && make test` |
 |---|---|---|---|---|
-| Before — `90262f6` | 89 passed | 63 passed | 515 tests: 511 passed, **4 failed**, 0 skipped | exit 2 |
-| After — `c099196` | 89 passed | 63 passed | 515 tests: 514 passed, 0 failed, **1 skipped** | exit 0, no test-host restart |
+| Before — `684b9ae` | 89 passed | 63 passed | 515 tests: 511 passed, **4 failed**, 0 skipped | exit 2 |
+| After — `523df3d` | 89 passed | 63 passed | 515 tests: 514 passed, 0 failed, **1 skipped** | exit 0, no test-host restart |
 
-On CI, run 50102370550 (2026-12-17, the `macos-26` runner, at `3da4fcc`) finished with both jobs
+On CI, run 50102370550 (2026-12-17, the `macos-26` runner, at `02623d2`) finished with both jobs
 successful.
 
 **What it costs.** On a host that does not bridge checkboxes, nothing proves that a rendered
@@ -263,7 +263,7 @@ those categories have nothing to show.
 - **Gate command:** `make vet && make test`, packages *and* the app bundle, followed by
   `scripts/check-test-run.sh` (no test-host restart).
 - **Before and after**, both run for this report on the development machine (Apple M4 Pro, macOS
-  27.2.1, Xcode 26.6), 2026-12-18: the table in §1. The four failures at `90262f6` were:
+  27.2.1, Xcode 26.6), 2026-12-18: the table in §1. The four failures at `684b9ae` were:
 
   | Test | Found | Expected |
   |---|---|---|
@@ -272,8 +272,8 @@ those categories have nothing to show.
   | `hostedRemovalButtonRemovesExactlyThatEntry` | 6 buttons | 9 |
   | `wiredSettingsWindowReadsTheRealEnrichmentStore` | 4 buttons | 7, with the mute checkbox on |
 
-- **CI:** run 50102370550 on the `macos-26` runner, at `3da4fcc`, concluded `success` in both jobs
-  (re-read for this report). Commit `8da9f4b` records that this run passed 515 of 515 app-bundle
+- **CI:** run 50102370550 on the `macos-26` runner, at `02623d2`, concluded `success` in both jobs
+  (re-read for this report). Commit `7d0843e` records that this run passed 515 of 515 app-bundle
   tests with none skipped, on macOS 26.7.3 with Xcode 26.6 build 17F113; the run's log was not
   re-read for this report.
 
@@ -308,12 +308,12 @@ Nobody independent checked the claim in §4 that a wrong probe can only fail lou
 so there is no behaviour in the running app that it could alter.
 
 **Covered by tests only:**
-- The gate on the development machine at `c099196`: exit 0, 514 of 515 app-bundle tests passed, one
+- The gate on the development machine at `523df3d`: exit 0, 514 of 515 app-bundle tests passed, one
   skipped, no test-host restart.
-- CI on the `macos-26` runner at `3da4fcc`: both jobs successful.
+- CI on the `macos-26` runner at `02623d2`: both jobs successful.
 
 **Deferred (honest).**
-- **The applied patch was gated on one host only.** `c099196` was built and tested on the
+- **The applied patch was gated on one host only.** `523df3d` was built and tested on the
   development machine. CI ran the feature branch, not this squashed commit; the two have identical
   test sources, but the squash itself has never run on a host that bridges checkboxes.
 - **The earlier parts' gates were not re-run for this report.** The stored series was checked for
@@ -330,17 +330,17 @@ so there is no behaviour in the running app that it could alter.
 
 | Step | State |
 |---|---|
-| Implementation | ✅ `3da4fcc` + `8da9f4b` on `fix/gate-macos27-ci` |
+| Implementation | ✅ `02623d2` + `7d0843e` on `fix/gate-macos27-ci` |
 | Review | ⚠️ none beyond the PR (§7) |
-| Gate (`make vet && make test`) | ✅ exit 0 at `c099196`, run for this report |
+| Gate (`make vet && make test`) | ✅ exit 0 at `523df3d`, run for this report |
 | Changelog | — none: no user-visible change |
 | PR | ✅ PR #9 → `main` |
-| Merge to `main` | ✅ `b9ed59d`, 2026-12-17, merged by the owner |
+| Merge to `main` | ✅ `6eb83d7`, 2026-12-17, merged by the owner |
 | Tag | — none. `main` stays at `v0.4.0` |
 | Patch series | ✅ structure verified through this part with the gates skipped (§8) |
 
 - **Migration / rollback:** none. No schema, no stored data, no production code.
-- **About this part's commit:** `c099196` is a squash of PR #9's source, based on `90262f6`. Two
+- **About this part's commit:** `523df3d` is a squash of PR #9's source, based on `684b9ae`. Two
   things PR #9 changed are **not** in it:
   - `.github/workflows/ci.yml` — the move of both CI jobs to the `macos-26` runner. The sequence
     has never carried `ci.yml`. A recipient who applies this part gets the test fix and not the CI
@@ -357,15 +357,15 @@ so there is no behaviour in the running app that it could alter.
 
 | Item | Value |
 |------|-------|
-| Milestone | none — gate repair after `v0.4.0` (**merged via PR #9 at `b9ed59d`, untagged**, §9) |
-| Source commits | `3da4fcc` (the fix), `8da9f4b` (what the first `macos-26` run showed) |
-| This part's commit | `c099196` (squash, base `90262f6`), 4 files, +109 / −24 |
+| Milestone | none — gate repair after `v0.4.0` (**merged via PR #9 at `6eb83d7`, untagged**, §9) |
+| Source commits | `02623d2` (the fix), `7d0843e` (what the first `macos-26` run showed) |
+| This part's commit | `523df3d` (squash, base `684b9ae`), 4 files, +109 / −24 |
 | **Archived patch** | [`../patches/part9.patch`](../patches/part9.patch) · [`../diffs/code.diff`](../diffs/code.diff) (3 files, +105 / −22; the gate script is in the patch only) · [`../15-patch.md`](../15-patch.md) |
 | Probe | `HostedToggleBridging` in `App/FocusBarTests/Support/ViewTreeSearch.swift` |
 | Tests changed | 4, in `SettingsViewTests.swift` and `CompositionPersistenceTests.swift`; none added, none removed |
-| Before | `90262f6`, development machine, 2026-12-18: 511 of 515 passed, 4 failed, exit 2 |
-| After | `c099196`, same machine, same day: 514 of 515 passed, 1 skipped, exit 0 |
-| CI | run 50102370550, 2026-12-17, `macos-26`, at `3da4fcc`: `success`, both jobs |
+| Before | `684b9ae`, development machine, 2026-12-18: 511 of 515 passed, 4 failed, exit 2 |
+| After | `523df3d`, same machine, same day: 514 of 515 passed, 1 skipped, exit 0 |
+| CI | run 50102370550, 2026-12-17, `macos-26`, at `02623d2`: `success`, both jobs |
 | Debt record | `docs/features/settings-presets/sad.md` §11, the row that names `HostedToggleBridging` |
 | Gate | `make vet && make test` → exit 0; `check-test-run: no test-host restart` |
 

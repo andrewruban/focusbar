@@ -1,6 +1,6 @@
 # Code Patch — Part 4 — extensions to existing production files
 
-> **Version:** `v0.3.0` — Settings presets · **Range:** `ff2bb85..8b3a98c` (branch `sdd/settings-presets`, merged `6090722`)
+> **Version:** `v0.3.0` — Settings presets · **Range:** `3f82fd6..37030c0` (branch `sdd/settings-presets`, merged `9b81a36`)
 > This patch covers every **pre-existing** `App/FocusBar` production file this increment touches —
 > the composition root, the session/coordinator seam, and the three small popover-side hooks.
 
@@ -10,7 +10,7 @@ The patch is **not inlined here**. It lives at [`diffs/code.diff`](diffs/code.di
 ## How to (re)generate
 
 ```bash
-git diff ff2bb85..8b3a98c -- \
+git diff 3f82fd6..37030c0 -- \
   App/FocusBar/FocusBarApp.swift \
   App/FocusBar/MenuBar/MenuBarController.swift \
   App/FocusBar/Popover/FocusPickerView.swift \

@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| Scope | `git diff 70b784c..HEAD` on `sdd/settings-presets` — re-review of the fix commit `7040fac` ("resolve all 21 review findings (F1-F21)") against the prior round's record, `_review/review-2026-08-22.md` |
+| Scope | `git diff 7ffbd12..HEAD` on `sdd/settings-presets` — re-review of the fix commit `9d41108` ("resolve all 21 review findings (F1-F21)") against the prior round's record, `_review/review-2026-08-22.md` |
 | Reviewers | three clean-context `sdd:reviewer` passes (opus, effort high, run in parallel): (1) F1–F9 fix verification + whole-AC-set re-trace, with mutation/probe testing against a throwaway clone; (2) F10–F21 fix verification + new-defect hunt; (3) §4 user-story trace, UI-surface coverage, test adequacy, NFR/§6 honesty |
 | Baseline read | `spec.md` (§4 US, §5 AC, §6 NFR, §7 KPI, §8 open questions), `sad.md` §6/§8/§10, all three Accepted ADRs, `test-plan.md`, `tasks.json`, `tasks/tracker.md`, `docs/features/timer-core/contracts/public-api.md`, `CLAUDE.md` |
 | Gate | `make vet` → clean; `make test` → **green**: FocusCore 88/88, FocusData 36/36, app bundle (xcodebuild, scheme FocusBar) 230/230 — re-run independently, not read from a claim |

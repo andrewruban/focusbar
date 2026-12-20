@@ -1,6 +1,6 @@
 # Code Patch — Part 3 — Foundation + new Settings UI
 
-> **Version:** `v0.3.0` — Settings presets · **Range:** `ff2bb85..8b3a98c` (branch `sdd/settings-presets`, merged `6090722`)
+> **Version:** `v0.3.0` — Settings presets · **Range:** `3f82fd6..37030c0` (branch `sdd/settings-presets`, merged `9b81a36`)
 > This patch adds the wholly new modules — the `SettingsStoring` port, `SchemaV2`/`SettingsStore`,
 > and the whole `Settings/` UI folder — plus the `Makefile` wiring that turns it on.
 
@@ -10,7 +10,7 @@ The patch is **not inlined here** — even sized to ~19 pages it would drown the
 ## How to (re)generate
 
 ```bash
-git diff ff2bb85..8b3a98c -- \
+git diff 3f82fd6..37030c0 -- \
   Packages/FocusCore/Sources/FocusCore/Ports/SessionStoring.swift \
   Packages/FocusCore/Sources/FocusCore/Ports/SettingsStoring.swift \
   Packages/FocusCore/Tests/FocusCoreTests/Ports/SessionStoringTests.swift \

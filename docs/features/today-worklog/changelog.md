@@ -64,7 +64,7 @@ the recommended option; each is recorded in spec §1 or §8 and can be reopened)
 - a plain web address is written as `<address>`, so the raw text gains two brackets (review);
 - an overtime setting that cannot be read gives the could-not-load state, not the default (review).
 
-**First run of the real app (2026-12-18, by the owner, a build of `8ed52cf`) found two defects.**
+**First run of the real app (2026-12-18, by the owner, a build of `cccc2a7`) found two defects.**
 The Today side showed the figures for a day with one session and no line for that session: a shown
 popover gives its content the smallest height it accepts, and the session list accepted none
 ([fix record](./_fixes/2026-12-18-session-list-collapsed.md)). And the app could not be quit from
@@ -115,7 +115,7 @@ driven through the launch wiring with real clicks on the hosted copy control and
 one test of 778: `wiredSettingsWindowReadsTheRealEnrichmentStore` expected three checkboxes in the
 launch-wired settings window, and this feature had added a fourth. The local gate could not show
 it — the development machine does not render a checkbox `Toggle` as an `NSButton`, so the count
-there is the same before and after. Fixed in `ea3dfea` (a test count and its doc; no production
+there is the same before and after. Fixed in `2d67e7b` (a test count and its doc; no production
 change); run 50263831840 passed all 778 with none skipped. That fix was verified by CI only.
 A later run on a docs-only commit, 50265109429, failed a different test once:
 `TodayViewTests.clickDrivesTheConfirmation` fired the test's sleeper double before the model had

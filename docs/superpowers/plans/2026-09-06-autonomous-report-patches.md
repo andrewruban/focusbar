@@ -53,7 +53,7 @@ Expected: failure because neither manifest nor canonical patch files exist.
 
 - [ ] **Step 3: Create the manifest and public contract**
 
-Use the initial parent `1c67ad9` for part1, `v0.1.0` for part2, and `ff2bb85` for part3. Set part4’s parent to `part3`, part5’s to `part4`, part6’s to `part5`, and part7’s to `part6`. Record `make test` in every row. Mark only part3 `sent`; part4–7 are `pending`.
+Use the initial parent `6a723a9` for part1, `v0.1.0` for part2, and `3f82fd6` for part3. Set part4’s parent to `part3`, part5’s to `part4`, part6’s to `part5`, and part7’s to `part6`. Record `make test` in every row. Mark only part3 `sent`; part4–7 are `pending`.
 
 Document that `patches/partN.patch` is the canonical delivery artifact, `diffs/code.diff` is a readable derivative, and `git am --3way` is the application command. Delete the convention section that permits archive-only chunks and replace it with the sequential patch contract.
 
@@ -140,7 +140,7 @@ git commit -m "feat(reports): reconstruct mail-format patch series"
 - Modify: `reports/part7/diffs/code.diff`
 
 **Interfaces:**
-- Consumes: the source state after part3 and the full `ff2bb85..8b3a98c` change.
+- Consumes: the source state after part3 and the full `3f82fd6..37030c0` change.
 - Produces: an ordered source partition where `App/FocusBarTests/Support/ViewTreeSearch.swift` belongs to part5.
 
 - [ ] **Step 1: Add the forward-dependency regression assertion**

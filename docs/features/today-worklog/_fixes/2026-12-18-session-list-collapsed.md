@@ -14,7 +14,7 @@ recurrence_of: none
 In the running app, with one completed focus today, the Today side showed the figures
 ("Focus time: 1m", "Sessions: 1 · Pomodoros: 1", "Overtime: 0m (included in focus time)") and
 "Copy as Markdown" directly under them. Expected: one line for that session between the two.
-Got: no line. Reported by the owner from the first run of the real app, on a build of `8ed52cf`,
+Got: no line. Reported by the owner from the first run of the real app, on a build of `cccc2a7`,
 with a screenshot. Scope: every user, every day with at least one session, since the feature was
 written — the list was never visible in a popover.
 

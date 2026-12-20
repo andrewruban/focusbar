@@ -4,14 +4,14 @@
 
 | | |
 |---|---|
-| Scope | `git diff e9f07ab7..HEAD` on `sdd/session-flow` at `affd3ef` — round 15, re-reviewing the whole feature diff after the round-14 fix pass (`a32daa6..affd3ef`, two commits: `1050d2e`, `affd3ef`, each read individually) |
+| Scope | `git diff a5f56084..HEAD` on `sdd/session-flow` at `fe34002` — round 15, re-reviewing the whole feature diff after the round-14 fix pass (`4098eb5..fe34002`, two commits: `971fd68`, `fe34002`, each read individually) |
 | Diff stat (whole feature) | 109 files, 14,165 insertions / 357 deletions (91 commits); round-14 fix pass 6 files, +292 / −18 (incl. the round-14 record) |
 | Reviewers | three clean-context `sdd:reviewer` passes (opus, parallel, independent): (1) stage-1 §4 US + §5 AC trace, per-finding verdicts on round 14, and the gate; (2) stage-2 quality/concurrency/boundaries/doc honesty (read-only, nothing executed); (3) test adequacy — **20 full-bundle mutants + 4 suite-scoped probe runs executed** in an isolated worktree, 5 clean full-bundle runs, 20 single-test flake runs |
 | Baseline read | `spec.md` §4/§5/§6/§8, `sad.md` (+ `target_surfaces: [desktop-app]`, Flow 1/Flow 2, §11), all Accepted `adr/`, `data-model.md`, `contracts/`, `tasks.json`, `tasks/`, `tracker.md`, `CONTEXT.md`, `CLAUDE.md`, `docs/features/timer-core/contracts/public-api.md`, the round-14 record |
-| Gate | `make vet` → exit 0; `make test` → exit 0 (42 s wall; app `xcodebuild test` phase 30.7 s; main tree, stage-1 run). **FocusCore 89 / 16 · FocusData 63 / 12 · app bundle 506 / 75** — all green (598 runs incl. 28 parameterized tests / 120 cases; from the xcresult bundle). 506 = 505 + 1 (`1050d2e`: `transitionDuringTheAddLeavesNoStaleToken`) + 0 (`affd3ef`) |
+| Gate | `make vet` → exit 0; `make test` → exit 0 (42 s wall; app `xcodebuild test` phase 30.7 s; main tree, stage-1 run). **FocusCore 89 / 16 · FocusData 63 / 12 · app bundle 506 / 75** — all green (598 runs incl. 28 parameterized tests / 120 cases; from the xcresult bundle). 506 = 505 + 1 (`971fd68`: `transitionDuringTheAddLeavesNoStaleToken`) + 0 (`fe34002`) |
 | Gate stability | **Clean-tree runs: app bundle 6/6 green** (stage-1 1/1; test-adequacy 5/5 in the worktree — 44.7 s cold incl. build, then 29.1 / 29.4 / 28.7 / 31.1 s; Swift Testing 24.2–25.0 s). **Flake rates, each test alone, one process per run: `transitionDuringTheAddLeavesNoStaleToken` 10/10, `fanOutPendingDuringTheAuthorizationCheckDowngrades` 5/5, `staleTapDuringAnInFlightWriteIsANoOp` 5/5** — 20/20, 0 %; every xcresult checked to contain exactly one test case |
 | NFR §6 | Not re-measured (no measured path changed); round-7 values stand. Notification delivery still honestly **unmeasured** |
-| Isolation proof | Worktree detached at `affd3ef` in the session scratchpad; every `xcodegen`/`xcodebuild` call through a script that `cd`s into it and aborts unless `pwd -P` and `git rev-parse --show-toplevel` equal the worktree, with its own `-derivedDataPath` and `-clonedSourcePackagesDirPath`. Every mutant an asserted single-match replacement under `caffeinate … timeout -s KILL 600`, restored with `git checkout -- .` and an asserted empty porcelain. The 9 `default.store*` files under `~/Library` (incl. the `com.focusbar.app` container store) and the `defaults export` md5s for `com.focusbar.app` / `com.focusbar.app.tests` byte-identical before and after. Worktree removed; main tree porcelain empty at `affd3ef`; the locked worktree at `c73f320` untouched. **Host caveat:** idle/maintenance sleep mid-session inflated three mutant runs' wall time (NM8-hoist 129 s, F5-noGenGate 595 s, TAP-idGate 1012 s); their Swift Testing durations were normal (~25 s) and each failed at its expected assertion. The flake runs were in full wake |
+| Isolation proof | Worktree detached at `fe34002` in the session scratchpad; every `xcodegen`/`xcodebuild` call through a script that `cd`s into it and aborts unless `pwd -P` and `git rev-parse --show-toplevel` equal the worktree, with its own `-derivedDataPath` and `-clonedSourcePackagesDirPath`. Every mutant an asserted single-match replacement under `caffeinate … timeout -s KILL 600`, restored with `git checkout -- .` and an asserted empty porcelain. The 9 `default.store*` files under `~/Library` (incl. the `com.focusbar.app` container store) and the `defaults export` md5s for `com.focusbar.app` / `com.focusbar.app.tests` byte-identical before and after. Worktree removed; main tree porcelain empty at `fe34002`; the locked worktree at `270d284` untouched. **Host caveat:** idle/maintenance sleep mid-session inflated three mutant runs' wall time (NM8-hoist 129 s, F5-noGenGate 595 s, TAP-idGate 1012 s); their Swift Testing durations were normal (~25 s) and each failed at its expected assertion. The flake runs were in full wake |
 
 ## Trace summary
 
@@ -32,7 +32,7 @@ contract, data-model or `Packages/` file.
 | R14-T1(b) | **CLOSED** | The `SessionFlowIntegrationTests` header lists the stale-tap test and "both users of the `completionFannedOutBehindLaterCommands` setup" as failing without the assignment — the TF-unwire REDs. `currentTapWorksWhileTheStoreIsFailing` is stated to pass without it (TF-unwire GREEN) and credited with the gate reopening after a failed write (**executed:** VAL-fanOnlyOnLanded RED on it) |
 | R14-T1(c) | **CLOSED** | `sad.md` Flow 2 says "The two integration tests pinned above" — exactly the stale-tap and delivery tests, both carrying guard-identifying checks; the long line is rewrapped. The new arm-before-post sentence names a test that exists and is RED under NM-armAfterAdd |
 | R14-T2 | **CLOSED-WITH-NEW-DEFECT → R15-S1** | `transitionDuringTheAddLeavesNoStaleToken` + `AddHoldingNotificationCentering`. **Executed:** NM-armAfterAdd RED 505/506, only the new test ("…got Optional(…), the superseded notification's id"). Defeat attempts: FAKE-noHold RED at the held-add sanity `#require` (~2 s, bounded), also combined with NM-armAfterAdd — never a false green; NM-clearNoop RED (4, incl. the new test). The waits are bounded `eventually`s, not fixed sleeps. The arm-site comment is accurate — but the R5-F12 headline in the same method was left unscoped (R15-S1), and the test's "clear has run" proxy rests on an ordering nothing pins (R15-T1) |
-| Batch order | **CLOSED** | `1050d2e` (test + arm-site comment) → `affd3ef` (comments, test header, `sad.md` only). No line-number citations added in `a32daa6..HEAD` |
+| Batch order | **CLOSED** | `971fd68` (test + arm-site comment) → `fe34002` (comments, test header, `sad.md` only). No line-number citations added in `4098eb5..HEAD` |
 
 **4 closed, 1 closed-with-new-defect (R14-T2).**
 
@@ -114,9 +114,9 @@ cross-references: S = stage-1, Q = stage-2, T = test adequacy.
   `isActionable = false` whenever `!isCurrent`. (T, executed GREEN.)
 - **F5-lateCapture is now caught at the helper's `hasTransitionAwaitingFanOut` sanity `#require`**,
   not the behavioural `#expect`s; round 13 showed it still RED with that require deleted. (T.)
-- **`affd3ef`'s message quotes TF-unwire as "502/505"** (the round-14 count); at HEAD it is 503/506,
+- **`fe34002`'s message quotes TF-unwire as "502/505"** (the round-14 count); at HEAD it is 503/506,
   same three tests. Commit history — nothing to fix. (T.)
-- **`1050d2e` bundles the round-14 record into a test commit** — does not affect batch order. (S.)
+- **`971fd68` bundles the round-14 record into a test commit** — does not affect batch order. (S.)
 - Task-file frontmatters still `status: "todo"` vs `tracker.md` all `done` — unchanged since round 13.
 
 ### Deferred (carried forward in `spec.md` §8, owner Andrii R)

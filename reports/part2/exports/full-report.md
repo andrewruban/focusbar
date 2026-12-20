@@ -2,8 +2,8 @@
 
 > **Milestone:** `v0.2.0` — **"Session persistence"** · **Status:** merged to `main`, untagged (see §9)
 > **Feature:** `session-persistence` · **Size:** M · **Surface:** `desktop-app`
-> **Head:** `77a1293` (branch `sdd/session-persistence`), merged via PR #2 at `ff2bb85`
-> **Feature range:** `429b64c..77a1293`
+> **Head:** `f61eca4` (branch `sdd/session-persistence`), merged via PR #2 at `3f82fd6`
+> **Feature range:** `a95f7b2..f61eca4`
 > This single file **is** this part's report — narrative + the curated key source code inline. Parts
 > are numbered per shipped feature/release, not keyed to calendar time — see
 > `docs/conventions/part-reports.md`.
@@ -20,7 +20,7 @@ August closed FocusBar's **trust gate**. `v0.1.0` shipped a clickable menu-bar a
 - **Quality gate:** **22 independent review rounds**, 21 of them CHANGES REQUESTED, findings numbered to **F178**, before the first PASS. §7 is the honest account of why it took that many.
 - **NFRs:** every spec §6 budget measured, all far inside — restore **14 ms** against a 500 ms budget at 1000 stored records; write p95 **0.26 ms** against 50 ms; **413 bytes** per record against 2 KB.
 
-The feature is reviewed, gate-green, and **merged to `main`** (PR #2 at `ff2bb85`) — **not yet tagged**, held on the dogfood KPI window (§9). Two Month-1 debts also remain open (§11).
+The feature is reviewed, gate-green, and **merged to `main`** (PR #2 at `3f82fd6`) — **not yet tagged**, held on the dogfood KPI window (§9). Two Month-1 debts also remain open (§11).
 
 ---
 
@@ -981,7 +981,7 @@ re-confirmed as still true, not re-derived. What actually happened:
 | Gate (`make vet && make test`) | ✅ green, exit 0 |
 | Changelog | ✅ `docs/features/session-persistence/changelog.md` + root `CHANGELOG.md` `[v0.2.0]` |
 | PR | ✅ opened and merged — **PR #2**, `andrewruban/sdd/session-persistence` → `main` |
-| Merge to `main` | ✅ done — `ff2bb85`, 2026-08-09; `main` is even with `origin/main` |
+| Merge to `main` | ✅ done — `3f82fd6`, 2026-08-09; `main` is even with `origin/main` |
 | Tag `v0.2.0` | ⏳ **still not done — intentionally held** |
 
 **Why the tag is still open.** Spec §7's KPI is *0 self-reported lost or duplicated sessions across
@@ -1004,11 +1004,11 @@ to `main`, KPI window not started, tag pending it.**
 | Item | Value |
 |------|-------|
 | Milestone | `v0.2.0` — Session persistence (**merged, untagged** — held on the dogfood KPI window, §9) |
-| Feature branch | `sdd/session-persistence`, head `77a1293`, merged via PR #2 at `ff2bb85` (2026-08-09) |
-| Feature commit range | `429b64c..77a1293` — 102 commits vs `main`; 51 `SDD-Task` trailers |
+| Feature branch | `sdd/session-persistence`, head `f61eca4`, merged via PR #2 at `3f82fd6` (2026-08-09) |
+| Feature commit range | `a95f7b2..f61eca4` — 102 commits vs `main`; 51 `SDD-Task` trailers |
 | Code diff since `v0.1.0` | 43 files, **+6 306 / −19** (`App`, `Packages`, `project.yml`, `Makefile`) |
 | **Archived patch** | [`../diffs/code.diff`](../diffs/code.diff) (6 751 lines) · mapped in [`../15-patch.md`](../15-patch.md) |
-| Regenerate all of the above | `./scripts/reports/create-part-report.sh 2 v0.1.0 77a1293` |
+| Regenerate all of the above | `./scripts/reports/create-part-report.sh 2 v0.1.0 f61eca4` |
 | New package | `Packages/FocusData` — 309 LOC production, 588 LOC tests |
 | Core addition | `SessionStoring` port (75 LOC) + `previewReconcile` (12 LOC in `TimerEngine`) — state machine untouched |
 | App additions | `SessionPersistenceCoordinator` 823 LOC, `AppLifecycleObserver` 40, `NoticeBannerView` 39 |

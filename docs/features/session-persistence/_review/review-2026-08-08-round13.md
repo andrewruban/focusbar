@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| Scope | `git diff 634589d..HEAD` — the round-12 fix delta (`6b688fe` F134/F135, `26c7ad4` F136, `c21b6b7` F140, `5da2d41` F141, `a4c214b` F142, `3352c93` tracker), read against the whole feature diff `git diff main...HEAD` (base `6d5870ec4de7e29cf339e25576fe0a22c4727d15`) |
+| Scope | `git diff 243c0f3..HEAD` — the round-12 fix delta (`a471464` F134/F135, `8b2fed2` F136, `935b2cc` F140, `431c03b` F141, `c401b99` F142, `dd96936` tracker), read against the whole feature diff `git diff main...HEAD` (base `14e49842f621a39a6ec7820ff8c06f16253dd1df`) |
 | Reviewers | two clean-context `sdd:reviewer` passes (opus, effort high): stage-1 round-12 closure re-verification + whole-AC-set trace; stage-2 concurrency/comment-truth/test-adequacy/convention over the delta |
 | Gate | `make vet` clean; `make test` exit 0 |
 | Dispatcher cross-checks | Independently re-read every cited line myself before accepting either report: confirmed the guard is at `SessionPersistenceCoordinator.swift:562` (not the `:564` a new comment cites) and the `defer` is at `:349` (not `:336`); confirmed the "cited by function name" convention paragraph is now at `:72` (not the `:62-65` a new test comment cites); scanned every stored property in `SessionPersistenceCoordinator` and confirmed `controller` (`:14`) is unannotated and view-unread, and independently confirmed `sad.md`/`public-api.md`/`api-sync-report.md` all name `previewReconcile` accurately against `TimerEngine.swift:274-284` |

@@ -2,8 +2,8 @@
 
 > **Milestone:** `v0.3.0` — **"Settings presets"** · **Status:** merged to `main`, untagged (see §9)
 > **Feature:** `settings-presets` · **Size:** M · **Surface:** `desktop-app`
-> **Head:** `8b3a98c` (branch `sdd/settings-presets`), merged via PR #4 at `6090722`
-> **Feature range:** `70b784c..8b3a98c`
+> **Head:** `37030c0` (branch `sdd/settings-presets`), merged via PR #4 at `9b81a36`
+> **Feature range:** `7ffbd12..37030c0`
 > This single file **is** the narrative report for this delivered foundation increment. Its complete
 > source patch is archived at [`diffs/code.diff`](../diffs/code.diff). This part follows directly on
 > `reports/part2/` (`v0.2.0`, session persistence), whose `SessionPersistenceCoordinator` is
@@ -39,7 +39,7 @@ behaviour toggles, edited in the app's **first real window**.
   against 500 ms at 1000 records; the `SchemaV1→SchemaV2` upgrade itself **123 ms** against a
   2000 ms budget.
 
-The feature is reviewed, gate-green, and **merged to `main`** (PR #4 at `6090722`) — **not yet
+The feature is reviewed, gate-green, and **merged to `main`** (PR #4 at `9b81a36`) — **not yet
 tagged** (§9). Two debts carried from Part 2 remain open, joined by this part's own
 honestly-documented residuals (§11).
 
@@ -656,7 +656,7 @@ At ship time, `make vet && make test` was re-run fresh and green (packages + app
 | Gate (`make vet && make test`) | ✅ green, exit 0, re-confirmed at ship time (480 tests) |
 | Changelog | ✅ `docs/features/settings-presets/changelog.md` + root `CHANGELOG.md` `[v0.3.0]` |
 | PR | ✅ opened and merged — **PR #4**, `andrewruban/sdd/settings-presets` → `main` |
-| Merge to `main` | ✅ done — `6090722`, 2026-08-30; `main` is even with `origin/main` |
+| Merge to `main` | ✅ done — `9b81a36`, 2026-08-30; `main` is even with `origin/main` |
 | Tag `v0.3.0` | ⏳ **not done** |
 
 **Why the tag is open.** Unlike `v0.2.0` (Part 2), spec §7 sets no dogfood-window KPI for this feature — there is no equivalent gate blocking the tag on its own terms. The tag is simply not yet cut; nothing in this feature's spec makes that a deliberate hold the way Part 2's dogfood KPI does. Recorded as owed in §11 rather than implied as intentional.
@@ -671,8 +671,8 @@ At ship time, `make vet && make test` was re-run fresh and green (packages + app
 | Item | Value |
 |------|-------|
 | Milestone | `v0.3.0` — Settings presets (**merged, untagged** — no KPI hold; simply not yet cut, §9) |
-| Feature branch | `sdd/settings-presets`, pre-merge head `8b3a98c`, merged via PR #4 at `6090722` (2026-08-30) |
-| Feature commit range | `70b784c..8b3a98c` — 70 commits vs `main` at branch time; 16 `SDD-Task` trailers |
+| Feature branch | `sdd/settings-presets`, pre-merge head `37030c0`, merged via PR #4 at `9b81a36` (2026-08-30) |
+| Feature commit range | `7ffbd12..37030c0` — 70 commits vs `main` at branch time; 16 `SDD-Task` trailers |
 | **Archived patch** | [`../diffs/code.diff`](../diffs/code.diff), mapped in [`../15-patch.md`](../15-patch.md) |
 | New schema version | `SchemaV2` (`FocusData`) — `StoredSettings`, the store's first-ever migration (+543 LOC incl. tests across the package; `SchemaV2`+`StoredSettings` itself is 77 production LOC, `SettingsStore` another 77) |
 | Core addition | `SettingsStoring` port (16 LOC) + 4 new `PendingNotice` cases — engine untouched |

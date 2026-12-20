@@ -160,7 +160,7 @@ Legend for per-month blocks: **Core** = `FocusCore` engine; **App** = SwiftUI/Ap
 
 ### Month 4 — `v0.4.0` — Notifications, sound, session flow
 
-- **Status:** ✅ merged: PR #6 merged at `f915f0a` (2026-09-27), review PASS at round 21, AC-03/05/07/11/12 run against the real app. `v0.4.0` tagged at `5e8065c` (2026-09-27), without the spec §7 14-day dogfood window: its KPIs are now checked after release. Includes the focus-intent scope carried in from Month 3. See `docs/features/session-flow/` + `docs/features/session-flow/changelog.md`; report `reports/part8/`.
+- **Status:** ✅ merged: PR #6 merged at `52f8a8b` (2026-09-27), review PASS at round 21, AC-03/05/07/11/12 run against the real app. `v0.4.0` tagged at `c0d3a67` (2026-09-27), without the spec §7 14-day dogfood window: its KPIs are now checked after release. Includes the focus-intent scope carried in from Month 3. See `docs/features/session-flow/` + `docs/features/session-flow/changelog.md`; report `reports/part8/`.
 - **Goal:** the timer talks to you and closes the loop.
 - **Features:** actionable `UNUserNotification`s (Start Break / Continue Focus / Start Next / Finish) matched to state; calm session/break sounds + global mute; post-session one-line note prompt (skippable).
 - **App:** `NotificationManager`, sound player, note-capture sheet.
@@ -215,7 +215,7 @@ Legend for per-month blocks: **Core** = `FocusCore` engine; **App** = SwiftUI/Ap
 - **Expected report volume:** ✅ ≥15pp (largest month — launch + packaging + docs).
 - **Status (2026-12-20):** split into four slices, shipped in order — `app-chrome-settings`
   (launch at login, Dock icon, menu-bar format, reset local data) reviewed (two rounds, PASS),
-  merged via PR #17 at `cf2e883` and tagged **`v0.6.0`** on the merge commit of its release PR; not
+  merged via PR #17 at `59836da` and tagged **`v0.6.0`** on the merge commit of its release PR; not
   yet run as a real app. `v0.6.0` is an interim tag, not the launch — the author's choice under the
   owner's standing instruction. Report `reports/part15/`; `CHANGELOG.md` `[v0.6.0]`.
   `global-hotkeys` (⌃⌥⌘P start/pause/resume, ⌃⌥⌘F twice to finish, no remapping UI, released at

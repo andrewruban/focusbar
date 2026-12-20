@@ -4,14 +4,14 @@
 
 | | |
 |---|---|
-| Scope | `git diff e9f07ab7..HEAD` on `sdd/session-flow` at `2d99a7f` — round 12, re-reviewing the whole feature diff after the round-11 fix pass (`329eb57..2d99a7f`, five commits: `83cc612`, `d7a87a1`, `edbb6e9`, `96116de`, `2d99a7f`, each read individually) |
+| Scope | `git diff a5f56084..HEAD` on `sdd/session-flow` at `95074b5` — round 12, re-reviewing the whole feature diff after the round-11 fix pass (`c4f9110..95074b5`, five commits: `8b4590d`, `62d1209`, `10f62de`, `01751b3`, `95074b5`, each read individually) |
 | Diff stat (whole feature) | 106 files, 13,185 insertions / 357 deletions (82 commits); round-11 fix pass 12 files, +633 / −50 |
 | Reviewers | three clean-context `sdd:reviewer` passes (opus, parallel, independent): (1) stage-1 §4 US + §5 AC trace, per-finding verdicts on R11-F1…F8, and an attempt to break R11-F5's AC-09 argument; (2) stage-2 quality/concurrency/design/doc-honesty; (3) test adequacy — **63 mutations executed** in an isolated worktree, plus three probe tests and flake-rate runs of the three new timing/pixel-sensitive tests |
 | Baseline read | `spec.md` §4/§5/§6/§6.1/§7/§8, `sad.md` (+ `target_surfaces: [desktop-app]`, rewritten Flow 1/Flow 2, §11), all Accepted `adr/`, `data-model.md`, `migrations/`, `contracts/`, `tasks.json`, `tasks/`, `CONTEXT.md`, `CLAUDE.md`, `docs/features/timer-core/contracts/public-api.md`, the round-11 record |
-| Gate | `make vet` → exit 0 (1.6 s); `make test` → exit 0 (32.5 s wall; main tree, stage-1 run). **FocusCore 89 / 16 · FocusData 63 / 12 · app bundle 500 / 75** — all green (app count from the xcresult bundle). 500 = 495 + 2 (`83cc612`) + 1 (`d7a87a1`) + 1 (`edbb6e9`) + 1 (`96116de`), matching each commit's gate line; the only removed `@Test`, `authorizedReportsNoDeclinedNotice`, was renamed and parameterized as `undeniedStatusReportsNoDeclinedNotice(status:)` |
+| Gate | `make vet` → exit 0 (1.6 s); `make test` → exit 0 (32.5 s wall; main tree, stage-1 run). **FocusCore 89 / 16 · FocusData 63 / 12 · app bundle 500 / 75** — all green (app count from the xcresult bundle). 500 = 495 + 2 (`8b4590d`) + 1 (`62d1209`) + 1 (`10f62de`) + 1 (`01751b3`), matching each commit's gate line; the only removed `@Test`, `authorizedReportsNoDeclinedNotice`, was renamed and parameterized as `undeniedStatusReportsNoDeclinedNotice(status:)` |
 | Gate stability | **Clean-tree runs: app bundle 5/5 green** (stage-1 1/1; test-adequacy 4/4, one after all mutants; 20.45–20.84 s), packages 4/4. **Flake rates, each test alone, one process per run: `displayedIntentDrawsItsText` 10/10, `staleTapDuringAnInFlightWriteIsANoOp` 10/10, `tapBeforeTheObservationsClearHasRunIsANoOp` 10/10** — 0 % each |
 | NFR §6 | Not re-measured (no measured path changed); round-7 values stand. Notification delivery still honestly **unmeasured** |
-| Isolation proof | Worktree at `2d99a7f` in the session scratchpad, own DerivedData and SwiftPM scratch path; every mutant a verified single-match replacement under `caffeinate -i timeout -s KILL 600`, restored with `git checkout --` (63/63 mutants and 9/9 probe runs "restore: clean"). Defaults export, the 9 `default.store*` files under `~/Library` and the container store's size/mtime identical before and after. Worktree removed clean; main tree porcelain empty at `2d99a7f`; the locked worktree at `c73f320` untouched. **Disclosed slip:** the test-adequacy agent's first `xcodegen generate` ran in the main tree (a failed `cd` in the shell wrapper), regenerating the gitignored `FocusBar.xcodeproj` from the same `project.yml` at the same HEAD; porcelain unaffected |
+| Isolation proof | Worktree at `95074b5` in the session scratchpad, own DerivedData and SwiftPM scratch path; every mutant a verified single-match replacement under `caffeinate -i timeout -s KILL 600`, restored with `git checkout --` (63/63 mutants and 9/9 probe runs "restore: clean"). Defaults export, the 9 `default.store*` files under `~/Library` and the container store's size/mtime identical before and after. Worktree removed clean; main tree porcelain empty at `95074b5`; the locked worktree at `270d284` untouched. **Disclosed slip:** the test-adequacy agent's first `xcodegen generate` ran in the main tree (a failed `cd` in the shell wrapper), regenerating the gitignored `FocusBar.xcodeproj` from the same `project.yml` at the same HEAD; porcelain unaffected |
 
 ## Trace summary
 
@@ -124,7 +124,7 @@ Reviewer cross-references: S1 = stage-1, S2 = stage-2, T = test adequacy.
 - **[R12-F7] The R11-F5 sweep missed the T5 planning artifacts.** (S1.)
   `docs/features/session-flow/tasks/t5-notification-manager-staleness.md` ("a session-id check on the
   delegate callback — a tapped action whose originating session id no longer matches the current
-  session") and `tasks.json` T5's `dod` ("a tap on a stale session id is a no-op"). `2d99a7f`'s message
+  session") and `tasks.json` T5's `dod` ("a tap on a stale session id is a no-op"). `95074b5`'s message
   says every quoting file was grepped. **Fix now:** restate both as the staleness-token check plus the
   no-transition-in-flight condition, citing `sad.md` §6 Flow 2.
 
@@ -173,7 +173,7 @@ Reviewer cross-references: S1 = stage-1, S2 = stage-2, T = test adequacy.
   suite, no await between `observe` and the tap); `displayedIntentDrawsItsText` compares within one
   process with no golden image, so host scale/appearance/font smoothing cannot differ between renders;
   no `!`, `try!`, `as!`, `fatalError` or bare-continuation wait added.
-- **Doc sweep `2d99a7f`**: `sad.md` Flow 1/Flow 2/§11, `spec.md` §8, `receiveTappedAction`'s,
+- **Doc sweep `95074b5`**: `sad.md` Flow 1/Flow 2/§11, `spec.md` §8, `receiveTappedAction`'s,
   `willPresent`'s, `wireNotificationAndSound`'s docs, the `SessionFlowIntegrationTests` header and
   `soundToPlayIsNilForEveryCommand`'s doc all match the code; every cited test exists; user docs agree.
 - **Boundaries, contracts, privacy**: nothing under `Packages/` or `project.yml` changed;

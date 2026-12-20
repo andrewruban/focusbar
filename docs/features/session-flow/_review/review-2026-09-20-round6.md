@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| Scope | `git diff e9f07ab7..HEAD` on `sdd/session-flow` — round 6, re-reviewing the whole feature diff after the round-5 fix pass (`f0028ab..6e2073d`, five commits: batches 1–5) |
+| Scope | `git diff a5f56084..HEAD` on `sdd/session-flow` — round 6, re-reviewing the whole feature diff after the round-5 fix pass (`47380ad..3381cef`, five commits: batches 1–5) |
 | Diff stat (whole feature) | 89 files, 8,929 insertions / 117 deletions |
 | Reviewers | three clean-context `sdd:reviewer` passes (opus, high effort, run in parallel, whole-feature diff, independent of each other): (1) stage-1 §4 US + §5 AC end-to-end trace with explicit per-finding verdicts on all 16 round-5 findings; (2) stage-2 quality/conventions/concurrency/security/boundary-violations, closest scrutiny on the five round-5 fix commits read individually; (3) test adequacy — **29 deletion/mutation tests actually executed**, tree restored and verified byte-identical afterward |
 | Baseline read | `spec.md` §4/§5/§6/§6.1/§7/§8, `sad.md` §5/§6/§9/§10/§11 + `target_surfaces`, all three Accepted `adr/`, `data-model.md`, `migrations/`, `contracts/api-sync-report.md`, `tasks.json`, `tasks/tracker.md`, `CONTEXT.md`, `CLAUDE.md`, `docs/features/timer-core/contracts/public-api.md`, all five prior review records, `docs/user-guide/notifications.md`, `docs/troubleshooting/notifications.md` |
@@ -45,8 +45,8 @@ quotation — and introduced a *new* false sentence into the same paragraph (R6-
 because a fix's comment asserted a guarantee the call graph did not provide. Its fix asserts a
 structural guarantee the *signature* does not provide (R6-F2). And round 5's explicit carried
 instruction — "*when batches land in sequence, re-run the artifact sweep after the last code batch,
-not before it*" — was not executed: batch 4 (docs, `f501235`) again landed before batch 5 (code,
-`6e2073d`), and no artifact batch followed it. R6-F12 is the direct consequence.
+not before it*" — was not executed: batch 4 (docs, `741864c`) again landed before batch 5 (code,
+`3381cef`), and no artifact batch followed it. R6-F12 is the direct consequence.
 
 **Reviewer disagreements, resolved on the code by the review owner** (round 5's process note:
 settled by reading, not by majority).
@@ -78,7 +78,7 @@ settled by reading, not by majority).
 | R5-F2 | **CLOSED** | `SessionStoreUpdateTitleTests` passes against the real `SessionStore.updateSessionTitle(_:for:)` (sync `throws` in an `actor`, now the live witness); the "must match `async throws`" claim is gone from both the port doc and `spec.md` §8 |
 | R5-F3 | **CLOSED** | Threshold is now runtime-derived (16.0). Executed: three `Divider()`s → `Expectation failed: (deniedHeight - baseline → 15.0) >= (oneLineOfGuidance + 3 → 16.0)`. All three numbers in its doc (13.0 / 17.0 / 15.0) reproduce; the 2 pt window is recorded in `sad.md` §11 with a delete-don't-retune exit rule |
 | R5-F4 | **CLOSED as resolved** | Tautology deleted with an in-place comment; debt in `sad.md` §11. Replacement `hostedNoteFieldIsGenuinelyBound` is genuine (severing the binding → RED at `count → 250`). Debt text re-verified accurate: deleting `Button("Save")` → 471/74 green. Understated on the Skip half — R6-F7 |
-| R5-F5 | **PARTIALLY CLOSED** | Docs corrected correctly, including the honest retraction of the finding's own ⌘Q claim. The production change is pinned by nothing: unwrapping both `chainedThrowing` calls → 471/74 green. `66a414a` changed production only, no test file — R6-F6 |
+| R5-F5 | **PARTIALLY CLOSED** | Docs corrected correctly, including the honest retraction of the finding's own ⌘Q claim. The production change is pinned by nothing: unwrapping both `chainedThrowing` calls → 471/74 green. `14c5ce2` changed production only, no test file — R6-F6 |
 | R5-F6 | **CLOSED** | `sad.md` §5 Correction and `adr/0002`'s Amendment both record the default's deletion; `public extension SessionStoring` carries no default |
 | R5-F7 | **CLOSED** | `grep "modifies zero"` returns only `sad.md`'s retraction and `displayedIntent`'s citation *of* that retraction |
 | R5-F8 | **CLOSED, with a new defect introduced by the fix** | `NoticeBannerView.message(for:)`'s copy now matches both quotations verbatim. But the same edit added a false sentence two lines below — R6-F10. Copy still pinned by no test — R6-F13 |
@@ -148,7 +148,7 @@ are by symbol per `CLAUDE.md`; verify current line numbers when re-entering `imp
   `notePrompt:` and therefore already exercises the two-model branch, while the concurrent-pair test
   calls `wirePersistence` directly. **The sibling parameter immediately above it is non-defaulted and
   its doc spends four lines explaining that this is precisely what makes a revert a compile error** —
-  the same commit (`e131514`) applied R5-F14's lesson to one parameter and not the one below it.
+  the same commit (`598d7cc`) applied R5-F14's lesson to one parameter and not the one below it.
   → **Fix now, structurally (per resolution)**: `completeLaunchWiring` takes
   `launchRestore: AppComposition.LaunchRestore` and derives both values from it — what its doc
   already claims — and all four sentences are corrected to the real invariant: `makeLaunchRestoreTask`
@@ -204,7 +204,7 @@ are by symbol per `CLAUDE.md`; verify current line numbers when re-entering `imp
   `SpySessionStoring.updatedTitles` is asserted in exactly two places, both driving the **live**
   `attach(to:)` closure; no test enters `restore()` or `performWakeRealignment()` with a non-nil
   `controller.inheritedIntentToRecord`, so deleting both blocks entirely also leaves the gate green.
-  `66a414a` changed production only (`1 file changed, 72 insertions, 30 deletions`, no test file) and
+  `14c5ce2` changed production only (`1 file changed, 72 insertions, 30 deletions`, no test file) and
   offered a *negative* check — "the two chained-intent regression tests stay green" — rather than the
   RED-on-reversion assertion round 4 made mandatory. This is R4-F3's shape one path over: the live
   half is executed and asserted, the reconcile half is neither. → **Fix now**: a coordinator test
@@ -241,7 +241,7 @@ are by symbol per `CLAUDE.md`; verify current line numbers when re-entering `imp
   `✔ Test run with 16 tests in 1 suite passed`, **EXIT=0**. `requestPermissionIfNeeded` sets
   `hasRequestedPermission` *before* its `await`, so the second call returns early and the count stays
   1: `eventually { fake.requestAuthorizationCallCount == 1 }` can never observe the 2 its own failure
-  message names ("2 means the chained arrival also requested"). `git show f72915f` confirms the shape
+  message names ("2 means the chained arrival also requested"). `git show e027680` confirms the shape
   it replaced — `#expect(requestAuthorizationCallCount == 0)` after the `.timer` observe alone —
   **would** have gone red. The barrier fix traded a real (if racy) assertion for a vacuous one; this
   is the only one of R5-F10's eight sites that regressed. → **Fix now**, shape already proven both
@@ -288,7 +288,7 @@ are by symbol per `CLAUDE.md`; verify current line numbers when re-entering `imp
 - **[R6-F10] R5-F8's fix introduced a new false user-facing claim into the same paragraph it
   corrected.** `docs/user-guide/notifications.md` ("The post-session note" section: "*the note is
   only held for as long as the app stays open, and it won't be there next launch*", added by
-  `6e2073d`) against `App/FocusBar/Session/SessionPersistenceCoordinator.swift`
+  `3381cef`) against `App/FocusBar/Session/SessionPersistenceCoordinator.swift`
   (`performEnrichmentWrite`'s `guard isStoreDurable else { … return .storeNotDurable }`) and
   `App/FocusBar/Popover/NotePromptModel.swift` (`attachNote`'s `.storeNotDurable` branch). AC-12;
   spec §7's zero-tolerance note-loss KPI; `CLAUDE.md` comment-honesty. **Verified from source by the
@@ -307,10 +307,10 @@ are by symbol per `CLAUDE.md`; verify current line numbers when re-entering `imp
   untouched*"). `sad.md` §5's Correction (declared canonical); ADR-0002's Amendment; R5-F6's class.
   **Verified from source by the review owner**: this feature adds `SessionStoring.updateSessionTitle(_:for:)`
   — a new requirement on a `public protocol` in `Packages/FocusCore` — **and** a new `PendingNotice`
-  case (`git show e9f07ab7` → 8 cases; HEAD → 9, `enrichmentWriteFailure`). The bullet conflates the
+  case (`git show a5f56084` → 8 cases; HEAD → 9, `enrichmentWriteFailure`). The bullet conflates the
   true claim (`TimerEngine`'s API is untouched — spec §3 holds literally) with a false one about the
-  whole public surface. `git log -- …/api-sync-report.md` returns exactly one commit, `f7b3b14`,
-  predating both additions: round 3's `971d201` corrected `sad.md` §5, ADR-0002 and `tasks.json` for
+  whole public surface. `git log -- …/api-sync-report.md` returns exactly one commit, `8b512e8`,
+  predating both additions: round 3's `64602c2` corrected `sad.md` §5, ADR-0002 and `tasks.json` for
   precisely this false claim and stopped short of the one artifact that is *about* the public
   surface; R5-F6 then corrected two of those three again without a grep sweep catching this fourth
   site. → **Fix now**: amend the bullet to record the narrow `SessionStoring` extension and the new
@@ -328,8 +328,8 @@ are by symbol per `CLAUDE.md`; verify current line numbers when re-entering `imp
   `docs/user-guide/notifications.md` ("*If auto-start has already begun the next segment … it's
   informational only*"). AC-07 / AC-07b / AC-09. There is now a **second** informational path — a
   superseded observation generation — that none of those artifacts mentions, and AC-07's literal text
-  ("carrying the action(s) matching the resulting state") no longer holds on it. Batch 4 (`f501235`,
-  the artifact batch) landed **before** batch 5 (`6e2073d`, the code batch), and batch 5 touched only
+  ("carrying the action(s) matching the resulting state") no longer holds on it. Batch 4 (`741864c`,
+  the artifact batch) landed **before** batch 5 (`3381cef`, the code batch), and batch 5 touched only
   the user guide's note-prompt section, not the sentence enumerating when a notification is
   informational. **This is R5-F6's sequencing failure recurring, which round 5's Gate section
   explicitly instructed this round to prevent.** Found independently by the stage-1 and stage-2
@@ -354,8 +354,8 @@ are by symbol per `CLAUDE.md`; verify current line numbers when re-entering `imp
   notification center after an untimed `Task.sleep`*") against
   `App/FocusBarTests/NotificationManagerTests.swift` (`observeIgnoresCommandOrigin`) and
   `App/FocusBarTests/NotificationManagerStalenessTests.swift`
-  (`supersededGenerationDeliversInformationalOnly`), which now use `eventually`. Batch 3 (`f72915f`)
-  changed those waits; batch 4 (`f501235`) edited the §6 row immediately below without refreshing
+  (`supersededGenerationDeliversInformationalOnly`), which now use `eventually`. Batch 3 (`e027680`)
+  changed those waits; batch 4 (`741864c`) edited the §6 row immediately below without refreshing
   this one. **The row's `unmeasured` verdict is still correct** — no `TestClock` in
   `NotificationManagerTests`, and the staleness suite's `TestClock` only drives the engine, so the
   "host-loop test with injected `Clock`" was still never built. → **Fix now**: "after an untimed wait
@@ -406,7 +406,7 @@ are by symbol per `CLAUDE.md`; verify current line numbers when re-entering `imp
   invocation, 25 of 29 scoped with `-only-testing:` — roughly 3.5 minutes total with a mutation live
   in the tree, to protect two concurrent readers. Final `git status --porcelain` empty and
   `git diff HEAD | wc -c` → **0**; independently re-confirmed by the review owner at
-  `6e2073dd4dba1ca1b6b76e921f47294ceed19623` before adjudication.
+  `3381cef220fdc4219fb453fe837da8ff82f7ff99` before adjudication.
 - **R5-F1 is genuinely closed at the level it was filed**: rebuilding a second model in
   `wirePersistence` → `(boundaryStore.establishmentWrites → 2) == 1`, reproducing round 5's measured
   defect exactly; deleting the establish call → RED; reordering it after `restore()` → RED, boundary

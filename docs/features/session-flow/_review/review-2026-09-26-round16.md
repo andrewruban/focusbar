@@ -4,14 +4,14 @@
 
 | | |
 |---|---|
-| Scope | `git diff e9f07ab7..HEAD` on `sdd/session-flow` at `39a7b17` — round 16, re-reviewing the whole feature diff after the round-15 fix pass (`affd3ef..39a7b17`, three commits: `65ff248`, `9b62328`, `39a7b17`, each read individually) |
+| Scope | `git diff a5f56084..HEAD` on `sdd/session-flow` at `0ebf312` — round 16, re-reviewing the whole feature diff after the round-15 fix pass (`fe34002..0ebf312`, three commits: `4bb4089`, `e234065`, `0ebf312`, each read individually) |
 | Diff stat (whole feature) | 110 files, 14,438 insertions / 357 deletions (94 commits); round-15 fix pass 4 files, +294 / −21 (incl. the round-15 record) |
 | Reviewers | three clean-context `sdd:reviewer` passes (opus, parallel, independent): (1) stage-1 §4 US + §5 AC trace, per-finding verdicts on round 15, and the gate; (2) stage-2 quality/concurrency/boundaries/doc honesty (read-only, nothing executed); (3) test adequacy — **18 full-bundle mutants + 6 suite-scoped runs executed** in an isolated worktree, 4 clean full-bundle runs, 12 single-test flake runs |
 | Baseline read | `spec.md` §4/§5/§6/§8, `sad.md` (+ `target_surfaces: [desktop-app]`, Flow 1/Flow 2, §11), all Accepted `adr/`, `data-model.md`, `contracts/`, `tasks.json`, `tasks/`, `tracker.md`, `CONTEXT.md`, `CLAUDE.md`, `docs/features/timer-core/contracts/public-api.md`, the round-15 record |
-| Gate | `make vet` → exit 0 (3 s); `make test` → exit 0 (38 s wall; app `xcodebuild` testing phase 31.1 s; main tree, stage-1 run). **FocusCore 89 / 16 · FocusData 63 / 12 · app bundle 507 / 75** — all green (599 runs incl. 28 parameterized tests / 120 cases; from the xcresult bundle). 507 = 506 + 1 (`65ff248`: `tokenIsClearedWhileThePermissionRequestIsHeld`) + 0 (`9b62328`, a rework) + 0 (`39a7b17`) |
+| Gate | `make vet` → exit 0 (3 s); `make test` → exit 0 (38 s wall; app `xcodebuild` testing phase 31.1 s; main tree, stage-1 run). **FocusCore 89 / 16 · FocusData 63 / 12 · app bundle 507 / 75** — all green (599 runs incl. 28 parameterized tests / 120 cases; from the xcresult bundle). 507 = 506 + 1 (`4bb4089`: `tokenIsClearedWhileThePermissionRequestIsHeld`) + 0 (`e234065`, a rework) + 0 (`0ebf312`) |
 | Gate stability | **Clean-tree runs: app bundle 5/5 green** (stage-1 1/1; test-adequacy 4/4 in the worktree — 48.3 s cold incl. build, then 35.8 / 32.3 / 32.4 s; 507/507 each). **Flake rates, each test alone, one process per run: `tokenIsClearedWhileThePermissionRequestIsHeld` 6/6, `transitionDuringTheAddLeavesNoStaleToken` 6/6** — 12/12, 0 %; every xcresult checked to contain exactly one test case |
 | NFR §6 | Not re-measured (no measured path changed); round-7 values stand. Notification delivery still honestly **unmeasured** |
-| Isolation proof | Worktree `wt16` detached at `39a7b17` in the session scratchpad; every `xcodegen`/`xcodebuild` call through a script that `cd`s into it and aborts unless `pwd -P` and `git rev-parse --show-toplevel` equal the worktree, with its own `-derivedDataPath` and `-clonedSourcePackagesDirPath`, under `caffeinate -i timeout -s KILL 600`. Every mutant an asserted single-match replacement, restored with `git checkout -- .` and an asserted empty porcelain. The 9 `default.store*` files under `~/Library` (incl. the `com.focusbar.app` container store) and the `defaults export` md5s for `com.focusbar.app` / `com.focusbar.app.tests` byte-identical before and after. Worktree removed; main tree porcelain empty at `39a7b17`; the locked worktree at `c73f320` untouched |
+| Isolation proof | Worktree `wt16` detached at `0ebf312` in the session scratchpad; every `xcodegen`/`xcodebuild` call through a script that `cd`s into it and aborts unless `pwd -P` and `git rev-parse --show-toplevel` equal the worktree, with its own `-derivedDataPath` and `-clonedSourcePackagesDirPath`, under `caffeinate -i timeout -s KILL 600`. Every mutant an asserted single-match replacement, restored with `git checkout -- .` and an asserted empty porcelain. The 9 `default.store*` files under `~/Library` (incl. the `com.focusbar.app` container store) and the `defaults export` md5s for `com.focusbar.app` / `com.focusbar.app.tests` byte-identical before and after. Worktree removed; main tree porcelain empty at `0ebf312`; the locked worktree at `270d284` untouched |
 
 ## Trace summary
 
@@ -30,11 +30,11 @@ write was added; no line-number citation was added.
 | # | Verdict | Evidence |
 |---|---|---|
 | R15-T1 | **CLOSED** | `PermissionHoldingNotificationCentering` + `tokenIsClearedWhileThePermissionRequestIsHeld`. **Executed:** NM-clearAfterPermission → RED 506/507, only the new test ("the superseded token must already be cleared while the permission request is in flight"). Defeat attempts: FAKE-noHoldPermission RED at the held `#require` (2.01 s, bounded), also combined with NM-clearAfterPermission — never a false green. The clear-site comment in `run(_:generation:)` states the ordering and cites the test |
-| R15-O1 | **CLOSED** (its motive disclosed as unmet) | `transitionDuringTheAddLeavesNoStaleToken` drives `observe(.awaitingNext(next: .shortBreak), nil, .timer)` with a real generation. **Executed:** NM-armAfterAdd RED. NM-armAfterAddReread is **also RED** (at the R15-O2 require) — O1's original motive, tolerating that refactor, is given up for O2's literal pin; the test doc, the arm-site comment and `9b62328`'s message all say so. A gate decision, not a defect |
+| R15-O1 | **CLOSED** (its motive disclosed as unmet) | `transitionDuringTheAddLeavesNoStaleToken` drives `observe(.awaitingNext(next: .shortBreak), nil, .timer)` with a real generation. **Executed:** NM-armAfterAdd RED. NM-armAfterAddReread is **also RED** (at the R15-O2 require) — O1's original motive, tolerating that refactor, is given up for O2's literal pin; the test doc, the arm-site comment and `e234065`'s message all say so. A gate decision, not a defect |
 | R15-O2 | **CLOSED** | The token is `#require`d armed while the add is held. **Executed:** NM-dropArm RED 489/507, the new test at that require. The `permissionRequestCount` proxy is gone, replaced by the token going nil after it was required armed; the property is deleted and quoted nowhere outside `_review/` |
 | R15-S1(a) | **CLOSED** | `#expect` on `session-flow.awaitingBreak`. **Executed:** CAT-breakAsFocus RED 504/507, incl. this test ("got 'session-flow.awaitingFocus'") |
 | R15-S1(b) | **CLOSED-WITH-NEW-DEFECT → R16-S1, R16-S2** | The R5-F12 headline in `handleLiveCompletion`, the arm-site comment and the doc of `supersededGenerationDeliversInformationalOnly` are scoped. But the `@Test` title of that same test still states the absolute (R16-S1), and `sad.md` Flow 2 attributes a tap no-op to a test that never taps (R16-S2) |
-| Batch order | **CLOSED** | `65ff248` (test + clear-site comment) → `9b62328` (test rework) → `39a7b17` (docs sweep; its only code change deletes the now-unused `permissionRequestCount`) |
+| Batch order | **CLOSED** | `4bb4089` (test + clear-site comment) → `e234065` (test rework) → `0ebf312` (docs sweep; its only code change deletes the now-unused `permissionRequestCount`) |
 
 **5 closed, 1 closed-with-new-defect (R15-S1(b)).**
 
@@ -77,7 +77,7 @@ cleared, their tap is a no-op (review round 15, R15-S1, asserted by the same tes
 `transitionDuringTheAddLeavesNoStaleToken` asserts the posted category and the nil token only; it
 never calls `handleTappedAction` and has no controller to observe. The code comment in
 `handleLiveCompletion` states it correctly ("asserts both the posted category and the token"); the
-overclaim entered in the sweep batch `39a7b17`. A regression in the tap path for this window would
+overclaim entered in the sweep batch `0ebf312`. A regression in the tap path for this window would
 not turn the test red.
 
 **Fix now (make it true):** give the test a controller; after the release, call

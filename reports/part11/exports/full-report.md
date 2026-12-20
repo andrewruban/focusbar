@@ -2,8 +2,8 @@
 
 > **Milestone:** `v0.5.0` — **"Today view & worklog"** (a test repair inside it) · **Status:** on PR #10, open — not merged, not tagged (see §9)
 > **Feature:** `today-worklog` · **Size:** XS · **Surface:** test code only; no production code
-> **Head:** `4253e99` — the fix's source as one committed step, taken from `sdd/today-worklog` at
-> `695ecb3` onto `f3324a8` · **Feature range:** `HEAD^..HEAD`
+> **Head:** `3126c51` — the fix's source as one committed step, taken from `sdd/today-worklog` at
+> `efe4c1b` onto `aab1e27` · **Feature range:** `HEAD^..HEAD`
 > This single file **is** this part's report — narrative + the curated key source code inline. Parts
 > are numbered per shipped feature/release, not keyed to calendar time — see
 > `docs/conventions/part-reports.md`.
@@ -28,9 +28,9 @@ a parked wait before firing it. **14 lines added, in two test files. No producti
 - The race was reproduced on the development machine on 2026-12-18 by delaying the model's wait by
   300 ms (a temporary edit, reverted). With the delay, the old test failed with the same message CI
   had reported, and the corrected test passed (the two suites, 48 tests, 0 failed).
-- `make vet && make test` at `4253e99` on the applied patch chain: exit 0 — FocusCore 89, FocusData
+- `make vet && make test` at `3126c51` on the applied patch chain: exit 0 — FocusCore 89, FocusData
   83, app bundle 778 (777 passed, 1 skipped), no test-host restart.
-- CI run 50266172949 on the feature branch at `695ecb3`: both jobs successful.
+- CI run 50266172949 on the feature branch at `efe4c1b`: both jobs successful.
 
 **What it does not prove:** that no other test in the suite has a race of this kind. Two were
 found by reading every place a test fires the sleeper double; the rest of the suite was not
@@ -171,8 +171,8 @@ There is no production module, user-facing surface or build configuration change
   | CI, run 50265109429 | the feature branch before the fix (a docs-only commit) | **failed**: 1 of 778, `clickDrivesTheConfirmation`, "the confirmation never expired" |
   | Development machine, model's wait delayed 300 ms | the old test | **failed**, same message |
   | Development machine, same delay | the corrected tests (`TodayViewTests`, `TodayModelCopyTests`) | 48 passed, 0 failed |
-  | Development machine, no delay | `4253e99` on the applied chain | exit 0: 89 + 83 passed; 777 of 778 passed, 1 skipped |
-  | CI, run 50266172949 | the feature branch at `695ecb3` | success, both jobs |
+  | Development machine, no delay | `3126c51` on the applied chain | exit 0: 89 + 83 passed; 777 of 778 passed, 1 skipped |
+  | CI, run 50266172949 | the feature branch at `efe4c1b` | success, both jobs |
 
 **Measured NFRs:**
 
@@ -200,12 +200,12 @@ found by reading and has never been seen to fail.
 **Run against the real app:** nothing, and nothing was owed by this part. It changes no production
 code.
 
-**Covered by tests only:** the gate on the development machine at `4253e99`; CI on the feature
-branch at `695ecb3`.
+**Covered by tests only:** the gate on the development machine at `3126c51`; CI on the feature
+branch at `efe4c1b`.
 
 **Deferred (honest).**
 - **The squashed commit ran on one host.** CI ran the feature branch, whose `App` and `Packages`
-  are identical to `4253e99`; the commit itself has not run on the CI runner.
+  are identical to `3126c51`; the commit itself has not run on the CI runner.
 - **One green CI run does not show a flake is gone.** The old test passed in two runs before it failed.
 - **The earlier parts' gates were not re-run.** The stored series was checked for structure with
   the gates skipped (§9).
@@ -217,9 +217,9 @@ branch at `695ecb3`.
 
 | Step | State |
 |---|---|
-| Implementation | ✅ `695ecb3` on `sdd/today-worklog` |
+| Implementation | ✅ `efe4c1b` on `sdd/today-worklog` |
 | Review | ⚠️ none (§7) |
-| Gate (`make vet && make test`) | ✅ exit 0 at `4253e99`; ✅ CI run 50266172949 |
+| Gate (`make vet && make test`) | ✅ exit 0 at `3126c51`; ✅ CI run 50266172949 |
 | Changelog | ✅ recorded in `docs/features/today-worklog/changelog.md` |
 | PR | ✅ PR #10, open — the same PR as the feature |
 | Merge to `main` | ❌ not merged — the owner's decision |
@@ -227,9 +227,9 @@ branch at `695ecb3`.
 | Patch series | ✅ structure verified through this part, gates skipped |
 
 - **Migration / rollback:** none.
-- **About this part's commit:** `4253e99` carries the two test files' change from `695ecb3`, based
-  on `f3324a8`. `App`, `Packages` and `project.yml` are byte-identical to `sdd/today-worklog` at
-  `695ecb3`. It does not carry `main`'s report-tooling `Makefile` targets or
+- **About this part's commit:** `3126c51` carries the two test files' change from `efe4c1b`, based
+  on `aab1e27`. `App`, `Packages` and `project.yml` are byte-identical to `sdd/today-worklog` at
+  `efe4c1b`. It does not carry `main`'s report-tooling `Makefile` targets or
   `.github/workflows/ci.yml`, as before.
 
 ---
@@ -239,13 +239,13 @@ branch at `695ecb3`.
 | Item | Value |
 |------|-------|
 | Milestone | `v0.5.0`: Today view & worklog (**PR #10 open; not merged, not tagged**) |
-| Source commit | `695ecb3` on `sdd/today-worklog` |
-| This part's commit | `4253e99` (base `f3324a8`), 2 files, +14 / −0 |
+| Source commit | `efe4c1b` on `sdd/today-worklog` |
+| This part's commit | `3126c51` (base `aab1e27`), 2 files, +14 / −0 |
 | **Archived patch** | [`../patches/part11.patch`](../patches/part11.patch) · [`../diffs/code.diff`](../diffs/code.diff) (36 lines) · [`../15-patch.md`](../15-patch.md) |
 | Tests changed | `TodayViewTests.clickDrivesTheConfirmation`, `TodayModelCopyTests.onlyCopyWritesToThePasteboard` |
 | The failure | CI run 50265109429, 2026-12-18: 1 of 778 |
 | The reproduction | development machine, 2026-12-18, a temporary 300 ms delay before the model's wait |
-| CI after the fix | run 50266172949 at `695ecb3`: success, both jobs |
+| CI after the fix | run 50266172949 at `efe4c1b`: success, both jobs |
 | Gate | `make vet && make test` → exit 0; `check-test-run: no test-host restart` |
 
 ---

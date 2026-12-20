@@ -132,8 +132,8 @@ launch; no downgrade once a v4 build has opened the store.
 
 The timer talks back: the Month 4 roadmap milestone, plus the focus-intent scope deferred from
 v0.3.0. Spec at `docs/features/session-flow/`, full changelog at
-`docs/features/session-flow/changelog.md`, technical report at `reports/part8/`. Merged via PR #6 (`f915f0a`);
-tagged at `5e8065c`.
+`docs/features/session-flow/changelog.md`, technical report at `reports/part8/`. Merged via PR #6 (`52f8a8b`);
+tagged at `c0d3a67`.
 
 **What:** a focus or break that ends while FocusBar is tracking it sends an actionable notification
 matching the moment (Start Break / Start Next / Finish / Convert to Break). The notification is

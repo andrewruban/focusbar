@@ -413,7 +413,7 @@ per-segment properties, and the rhythm change is still stated as applying only f
   `resolveLaunchStores`' coordinator and reads the value back from disk (RED when that coordinator is
   built over any other store). **Residual, stated:** `SessionPersistenceCoordinator.init` itself keeps
   `enrichmentStore` (and `settingsStore`) optional and defaulted to `nil` — most of the test target's
-  direct constructions omit it (138 when round 8 counted, at `c3d909c`; corrected, review round 9,
+  direct constructions omit it (138 when round 8 counted, at `3a2a1cc`; corrected, review round 9,
   R9-F8: the figure here was 140, the count after round 8's own fixes, attributed to round 8's
   count) — so the guard is still
   reachable by constructing a coordinator without one. The only production construction is
