@@ -147,7 +147,7 @@ struct ShippedCodePrivacyTests {
         let found = try files.flatMap { url in
             Self.violations(in: try String(contentsOf: url, encoding: .utf8), file: Self.relative(url))
         }
-        #expect(found == [])
+        #expect(found == [], "\(found)")
     }
 
     @Test("the app builds only from packages in this repository")
@@ -161,14 +161,16 @@ struct ShippedCodePrivacyTests {
         #expect(manifests.count == 3, "expected project.yml and the two package manifests, found \(manifests)")
         for manifest in manifests {
             let text = try String(contentsOf: Self.repoRoot.appendingPathComponent(manifest), encoding: .utf8)
-            #expect(Self.dependencyViolations(in: text, file: manifest) == [])
+            let found = Self.dependencyViolations(in: text, file: manifest)
+            #expect(found == [], "\(found)")
         }
     }
 
     @Test("PRIVACY.md holds every claim and names the check behind it")
     func policyHoldsEachClaimAndItsCheck() throws {
         let policy = try String(contentsOf: Self.repoRoot.appendingPathComponent("PRIVACY.md"), encoding: .utf8)
-        #expect(Self.policyViolations(policy) == [])
+        let found = Self.policyViolations(policy)
+        #expect(found == [], "\(found)")
     }
 
     static func policyViolations(_ policy: String) -> [String] {

@@ -47,12 +47,14 @@ struct ReleaseWorkflowTests {
     func releaseWorkflowPassesEveryRule() throws {
         let workflow = Workflow(try Self.read(Self.releasePath))
         #expect(workflow.jobs.count == 2, "expected the gate and release jobs, found \(workflow.jobs.map(\.id))")
-        #expect(Rule.allCases.flatMap { $0.violations(workflow) } == [])
+        let found = Rule.allCases.flatMap { $0.violations(workflow) }
+        #expect(found == [], "\(found)")
     }
 
     @Test("setup-toolchain.sh names Xcode 26.6 by path and XcodeGen 2.49.1 with its SHA-256 sum")
     func toolchainScriptPinsBothTools() throws {
-        #expect(ToolchainPins.violations(try Self.read(Self.toolchainPath)) == [])
+        let found = ToolchainPins.violations(try Self.read(Self.toolchainPath))
+        #expect(found == [], "\(found)")
     }
 
     @Test("no release script or workflow turns on command tracing")
@@ -64,7 +66,8 @@ struct ReleaseWorkflowTests {
             .map { "scripts/release/\($0)" }
         #expect(files.count > 8, "expected the release scripts, found \(files)")
         for file in files {
-            #expect(Tracing.lines(in: try Self.read(file)) == [], "\(file) turns on command tracing")
+            let lines = Tracing.lines(in: try Self.read(file))
+            #expect(lines == [], "\(file) turns on command tracing: \(lines)")
         }
     }
 
@@ -73,8 +76,10 @@ struct ReleaseWorkflowTests {
         let workflow = Workflow(try Self.read(".github/workflows/ci.yml"))
         let checkouts = workflow.jobs.flatMap(\.steps).filter { $0.uses?.hasPrefix("actions/checkout@") == true }
         #expect(!checkouts.isEmpty)
-        #expect(Rule.fullHistory.violations(workflow) == [])
-        #expect(Rule.secretsInRunLines.violations(workflow) == [])
+        let shallow = Rule.fullHistory.violations(workflow)
+        #expect(shallow == [], "\(shallow)")
+        let expressions = Rule.secretsInRunLines.violations(workflow)
+        #expect(expressions == [], "\(expressions)")
         #expect(!workflow.text.contains("secrets."), "ci.yml runs on pull requests and must name no secret")
     }
 
