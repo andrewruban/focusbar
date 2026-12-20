@@ -97,6 +97,19 @@ none of them reads as an owner decision; any of them can be reopened:
 - `focusbar_v1_plan.md` §9 is kept for its constraint — no Accessibility permission — and not for
   its wording "a monitored-events approach": watching other apps' key presses is what AC-08 rules
   out. How FocusBar receives its two combinations is `design`'s choice within AC-08.
+- Every tightening made in `clarify` (2026-12-20) — fourteen findings — was resolved the same way.
+  The ones that change what the Engineer sees:
+  - each shortcut is bound to a physical key and labelled by what that key types in the Engineer's
+    Latin layout (AC-06, AC-15);
+  - a pending finish lapses on the roll into overtime, on a pause and on any start/pause press, and
+    key repeats are not presses (AC-05);
+  - a press after the Mac wakes waits for the timer to catch up (AC-09);
+  - the confirmation appears on the pointer's display, names focus or break, and is replaced by a
+    newer one (AC-03);
+  - the popover's help text names a combination only while it is on and available (AC-06);
+  - the switch is saved the moment it is changed (AC-06);
+  - the history notice rides on every shortcut press that leaves a focus running, and stays up four
+    seconds (AC-14).
 
 ## 2. Goals
 
@@ -166,7 +179,7 @@ combinations when it is off or has quit
 **Then** FocusBar does what the popover's control for the current state does:
 - from idle, it starts a focus of the stored focus length, with the task name typed in the
   popover's start form if there is one and otherwise with none, just as that form's start button
-  for the stored length would;
+  for the stored length would, and the form is emptied afterwards just as after that button;
 - during a focus or a break, it pauses;
 - while paused, it resumes;
 - while resting between segments, it starts the next segment.
@@ -191,10 +204,13 @@ popover. A single press, left alone, lapses after two seconds without changing a
 **Given** an Engineer with the global shortcuts on, working in any app, including one in full
 screen
 **When** the Engineer presses either shortcut
-**Then** a brief confirmation appears on the display the Engineer is working on. It says what the
-press did — the new state and its time, for example "Paused · 12:34" — or what a second press will
-do, or why nothing happened. It disappears on its own within two seconds and does not take the
-Engineer's focus or accept clicks. Its text is announced to assistive technology. Every press
+**Then** a brief confirmation appears on the display the pointer is on. It says what the press did
+— the new state, naming whether a focus or a break is meant, and its time, for example "Focus
+paused · 12:34" or "Break paused · 3:10" — or what a second press will do, or why nothing happened.
+It disappears on its own two seconds after it appears (four seconds when it carries AC-14's notice),
+and a newer confirmation replaces it at once and starts its own two seconds. It does not take the
+Engineer's focus or accept clicks. Its text is announced to assistive technology, and a newer
+confirmation's announcement replaces an unfinished earlier one. Every press
 FocusBar receives gets one, whatever the menu-bar title format and whether or not the menu bar is
 visible. Presses FocusBar never receives — a combination it could not take, protected typing, the
 moments before the restore at launch — get none, and AC-07, AC-08 and AC-09 say when those are.
@@ -203,10 +219,12 @@ moments before the restore at launch — get none, and AC-07, AC-08 and AC-09 sa
 
 **Given** an Engineer with the global shortcuts on
 **When** the Engineer presses a shortcut in a state where the popover offers no matching control —
-start/pause during overtime; finish while idle, resting between segments, paused or on a break
+start/pause during overtime; finish while idle, resting between segments, on a paused focus, or on
+a break, running or paused
 **Then** the timer does not change, and the confirmation says in plain language why — overtime is
 ended with Finish or Convert to Break; there is no focus to finish; a paused focus is resumed before
-it is finished; a break is not finished, only paused or stopped from the menu bar. A global shortcut
+it is finished; a break, running or paused, is not finished, only paused, resumed or stopped from
+the menu bar. A global shortcut
 never does anything the popover does not offer in that state.
 
 ### AC-05 (US-02, US-01) — domain invariant (concurrent)
@@ -214,31 +232,45 @@ never does anything the popover does not offer in that state.
 **Given** an Engineer pressing the shortcuts in quick succession, or holding one down
 **When** the presses arrive while the timer moves on by itself — a focus reaching its end, a break
 ending, an automatic start — or a combination is held so that the keyboard repeats it
-**Then** each held combination acts once, however long it is held. A second finish press finishes
-only if it falls within two seconds of the first and in the same focus segment, without the timer
-having been paused in between; otherwise the request has lapsed, and the press is handled afresh by
-AC-02 or AC-04 in whatever state the timer is now — asking again in a focus or overtime, refusing
-on a break, while resting or while paused. No pair of presses ever finishes a segment the Engineer
-had not yet seen begin.
+**Then** each held combination acts once, however long it is held: the keyboard's repeats are not
+presses, change nothing and show no confirmation. A new press is the letter key going down again,
+whether or not the modifier keys were released in between.
+
+A second finish press finishes only if all of these hold:
+- its key went down within two seconds of the first press's key going down;
+- the timer is still in the same running focus, which has not reached zero and run on into
+  overtime, or in the same overtime;
+- the timer was not paused in between;
+- no start/pause press, accepted or refused, came in between.
+
+Otherwise the request has lapsed, and the press is handled afresh by AC-02 or AC-04 in whatever
+state the timer is now — asking again in a focus or overtime, refusing on a break, while resting or
+while paused. The "press again" confirmation stays up exactly as long as the request can still be
+completed. No pair of presses ever finishes a segment the Engineer had not yet seen begin.
 
 ### AC-06 (US-04) — happy path
 
 **Given** an Engineer with the settings window open
 **When** the Engineer looks at the shortcut settings
-**Then** the window lists each global shortcut with its action and its combination
-(Control-Option-Command-P for start/pause, Control-Option-Command-F for finish), says that finish
-needs a second press, and offers one switch, on by default, for both.
+**Then** the window lists each global shortcut with its action and its combination — Control,
+Option and Command with the key that carries P on a US keyboard for start/pause, and with the key
+that carries F for finish; P and F on US, British, AZERTY and QWERTZ keyboards (AC-15 for others).
+It says that finish needs a second press, and offers one switch, on by default, for both.
 
 Turning it off stops both shortcuts within one second: their combinations then reach whichever
-other app uses them. Turning it on takes them again. The choice is still in effect after FocusBar
-is quit and opened again. The popover's controls that the shortcuts stand for name their
-combination where the control is described.
+other app uses them. Turning it on takes them again. The choice is saved the moment it is made, so
+it is still in effect after FocusBar is quit and opened again, even if the window was still open.
+
+While a shortcut is on and available, the popover's controls it stands for — Start for the stored
+length, Pause, Resume and Start Next for start/pause; End Early and Finish for finish — name its
+combination in their help text and in what assistive technology reads for them. While it is off or
+unavailable they do not.
 
 ### AC-07 (US-04) — error
 
 **Given** an Engineer with the global shortcuts on
-**When** macOS does not let FocusBar use one of the combinations — at launch, when the switch is
-turned on, or later
+**When** macOS does not let FocusBar use one of the combinations, when FocusBar asks for it at launch
+or when the switch is turned on
 **Then** the settings window names that shortcut as unavailable and says in plain language that
 another app or macOS may already be using the combination. The other shortcut keeps working, and
 the popover's controls still do everything. FocusBar tries again each time the switch is turned on
@@ -260,11 +292,15 @@ window says that shortcuts do not work during protected typing.
 ### AC-09 (US-05) — happy path
 
 **Given** an Engineer with the global shortcuts on
-**When** FocusBar quits, or is opening and has not yet restored the session that was running
+**When** FocusBar quits, is opening and has not yet restored the session that was running, or the
+Mac wakes from sleep
 **Then**:
 - After quitting, FocusBar holds neither combination, and both reach whichever other app uses them.
 - While opening, FocusBar takes its combinations only once any running session has been restored.
   A press before that does nothing in FocusBar, so it cannot race the restore.
+- After waking, a press is applied only once the timer has caught up with the time spent asleep. A
+  focus that ended during sleep is therefore handled as ended, and the press acts on the state
+  the timer is now in.
 
 ### AC-10 (US-01) — cross-context
 
@@ -296,38 +332,43 @@ not remembered for the next one (`settings-presets` AC-11).
 **When** a press of the start/pause shortcut leaves a focus running — a start from idle, a start of
 the next segment into a focus, or a resume of a paused focus
 **Then** the focus runs and no permission request appears over the app the Engineer is typing in.
-The request is made the next time a focus begins running through the popover instead, and until
-then FocusBar behaves as it does with permission not yet decided.
+The request is made instead the next time a focus begins running by any route other than a global
+shortcut — a start, Start Next or Resume in the popover, or a notification's action. Until then
+FocusBar behaves as it does with permission not yet decided.
 
 ### AC-14 (US-03) — cross-context
 
 **Given** a launch in which FocusBar could not open its stored data, so nothing this launch records
 will be kept
-**When** the Engineer starts a focus with the start/pause shortcut
+**When** a press of the start/pause shortcut leaves a focus running — a start from idle, a start of
+the next segment into a focus, or a resume of a paused focus — every time in that launch
 **Then** the confirmation also carries the notice the popover shows for that launch — that the
-history could not be opened and has not been discarded. A keyboard-only Engineer learns it without
-opening the popover.
+history could not be opened and has not been discarded — and stays up four seconds instead of two.
+A keyboard-only Engineer learns it without opening the popover.
 
 ### AC-15 (US-01, US-04) — cross-context
 
 **Given** an Engineer who types in a keyboard layout other than US English, or switches input
 source while FocusBar runs, including to one without Latin letters
 **When** the Engineer presses the shortcut keys
-**Then** the shortcuts keep working after every input-source switch, and the settings window names
-each combination with the key the way the Engineer's keyboard layout labels it.
+**Then** each shortcut stays on the same physical key whatever the input source, so it keeps working
+after every switch, including to a source without Latin letters. The settings window and the
+popover's help text name that key by the character it types in the Engineer's Latin keyboard layout
+— L on Dvorak for the start/pause key, for example — and by the US letter when the Engineer has no
+Latin layout.
 
 ## 6. Non-functional requirements
 
 | Aspect | Target | Measurement |
 |---|---|---|
 | Press handled to new state shown (AC-01, AC-02) | ≤ 100 ms p95 from FocusBar receiving the press to the menu-bar title and the confirmation reflecting the new state | in-suite benchmark driving the shortcut handler, one warm-up then p95 over at least 20 iterations, on the CI runner |
-| Confirmation lifetime and focus (AC-03) | shown ≤ 2 s; 0 changes of the active app or key window caused by it | test reading the confirmation's dismissal time from an injected clock and its focus behaviour |
+| Confirmation lifetime and focus (AC-03, AC-05, AC-14) | dismissed 2 s after shown (4 s with AC-14's notice) unless replaced sooner; the "press again" confirmation dismissed at the moment its request lapses; 0 changes of the active app or key window caused by it | test reading dismissal times from an injected clock, and the confirmation's focus behaviour |
 | Switch applied (AC-06) | both combinations released or taken ≤ 1 s from the switch, 0 combinations held after off | test with a substitute for the system's shortcut service, counting held combinations |
 | Released at quit (AC-09) | 0 combinations held after the quit sequence | same substitute, after the app's quit path runs |
 | Key presses observed (AC-08) | 0 key presses other than the two combinations reach FocusBar; 0 permission prompts | structural check that FocusBar uses no facility that observes other apps' key presses, plus manual check in the running app; manual part reported as unmeasured until run |
 | Status honesty (AC-07) | 0 cases of a shortcut shown available while not held, over every outcome the system's shortcut service can report | test with the substitute failing each combination in turn |
 | Work added to launch | ≤ 20 ms on the main thread to take both combinations | in-suite measurement on the CI runner |
-| Accidental finish (AC-02, AC-05) | 0 finishes from a single press, from a held combination, or from two presses in different segments | unit test over the press sequence × timer state matrix |
+| Accidental finish (AC-02, AC-05) | 0 finishes from a single press, from a held combination's repeats, from two presses more than 2 s apart, across a pause, a start/pause press or the roll into overtime, or in different segments | unit test over the press sequence × timer state matrix |
 
 > The latency rows follow `today-worklog`'s convention: measured inside the suite the gate runs, on
 > the CI runner. A figure taken on a developer machine is reported as such and does not close the
