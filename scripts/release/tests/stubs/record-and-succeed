@@ -1,0 +1,9 @@
+#!/bin/bash
+# Stand-in for a tool the suite must not really run (`xcrun stapler`, `spctl`): records its
+# arguments in $STUB_LOG and succeeds with Apple-like output.
+echo "$*" >> "${STUB_LOG:-/dev/null}"
+case "$*" in
+    *"stapler validate"*) echo "The validate action worked!" ;;
+    *"--assess"*) echo "$(echo "$*" | awk '{print $NF}'): accepted"; echo "source=Notarized Developer ID" ;;
+esac
+exit 0

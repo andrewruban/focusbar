@@ -15,6 +15,13 @@ REL_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # container and strands every Engineer's data.
 REL_BUNDLE_ID="com.focusbar.app"
 
+# The largest disk image the release check lets through (spec §6: 25 MB, decimal megabytes).
+REL_MAX_IMAGE_BYTES=25000000
+
+# The credentials a release run may hold in its environment. The release check searches an image for
+# each one that is set, and names the variable, never the value (spec AC-05, §6).
+REL_CREDENTIAL_VARIABLES="DEVELOPER_ID_P12_BASE64 DEVELOPER_ID_P12_PASSWORD NOTARY_API_KEY_P8_BASE64 NOTARY_API_KEY_ID NOTARY_API_ISSUER_ID KEYCHAIN_PASSWORD"
+
 rel_info() { echo "$*"; }
 
 # Stops the release, naming the step that failed and why (spec AC-04). Exits the script.
@@ -85,4 +92,15 @@ rel_build_number() {
         return 1
     fi
     git rev-list --count HEAD
+}
+
+# Whether a file is within a size limit in bytes; prints the size either way.
+rel_image_size_ok() { # file limit-bytes
+    local bytes
+    bytes=$(stat -f %z "$1")
+    if [ "$bytes" -gt "$2" ]; then
+        echo "$(basename "$1") is $bytes bytes, over the limit of $2" >&2
+        return 1
+    fi
+    echo "$bytes"
 }

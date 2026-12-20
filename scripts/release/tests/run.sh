@@ -25,11 +25,18 @@ export TESTS_DIR REPO_ROOT
 # under its own "$CASE_TMP"; build fixtures that later cases reuse live under "$SUITE_TMP/fixtures".
 SUITE_TMP=$(mktemp -d "${TMPDIR:-/tmp}/focusbar-release-suite.XXXXXX")
 export SUITE_TMP
-cleanup() {
-    # Detach any image a case left mounted under the scratch folder before deleting it.
+# Detaches every image a case mounted under the scratch folder (fixtures.sh `mount_image`). Run after
+# each case, not only at exit: macOS will not attach an image that is already attached, so a mount
+# left behind by one case would make the next case's mount of the same fixture image fail.
+detach_case_mounts() {
     for mount_point in "$SUITE_TMP"/mnt-*; do
-        [ -d "$mount_point" ] && hdiutil detach -quiet -force "$mount_point" >/dev/null 2>&1
+        [ -d "$mount_point" ] || continue
+        hdiutil detach -quiet -force "$mount_point" >/dev/null 2>&1
+        rmdir "$mount_point" 2>/dev/null
     done
+}
+cleanup() {
+    detach_case_mounts
     rm -rf "$SUITE_TMP"
 }
 trap cleanup EXIT
@@ -61,7 +68,9 @@ for file in $files; do
         # Not `if ( … ); then`: inside an `if` condition bash ignores `set -e`, even in a subshell,
         # so a failing assertion would not end the case.
         ( set -e; . "$file"; "$case_name" ) >"$log" 2>&1
-        if [ $? -eq 0 ]; then
+        status=$?
+        detach_case_mounts
+        if [ "$status" -eq 0 ]; then
             passed=$((passed + 1))
             echo "  ✓ $(basename "$file" _tests.sh): $case_name"
         else

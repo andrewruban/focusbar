@@ -7,7 +7,7 @@ acs: ["AC-01", "AC-07", "AC-11", "AC-12"]
 files_hint: ["scripts/release/check-release.sh", "scripts/release/tests/check_tests.sh"]
 owner: "Andrii R"
 estimate: "L"
-status: "todo"
+status: "done"
 ---
 
 # T4 — Add check-release.sh and its broken-copy cases
