@@ -14,3 +14,4 @@
 13	part12	5e0e35cc30003ca2d47eac3ae6e864f2802a4463	497d999d88c2213ce689e51b95ce2d4513d3db25	reports/part13/patch-paths.txt	make test	pending
 14	part13	497d999d88c2213ce689e51b95ce2d4513d3db25	a8d9b17a1ce99960b0c1e5bafddecfd96143efeb	reports/part14/patch-paths.txt	make test	pending
 15	part14	a8d9b17a1ce99960b0c1e5bafddecfd96143efeb	0b4b47bf71094bc77295d4da81894793ae69c3e8	reports/part15/patch-paths.txt	make test	pending
+16	part15	0b4b47bf71094bc77295d4da81894793ae69c3e8	679112ba932cc6e09e30f46f1ffb4f6683631870	reports/part16/patch-paths.txt	make test	pending
