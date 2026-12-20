@@ -293,3 +293,15 @@ sequenceDiagram
 | Testing | Doubles in `App/FocusBarTests/Support/`: a recording registrar (grant / refuse per shortcut, emit presses), a fixed key-label provider, a recording confirmation presenter, an injected clock. Real-app checks (§10) are reported as unmeasured until run | — |
 | Internationalisation | English only, like the rest of the app | — |
 
+## 9. Architecture decisions
+
+| # | Title | Status | Section |
+|---|---|---|---|
+| 0001 | Claim the two combinations from the system hot-key service behind a registrar port | Accepted | §4, §8 |
+| 0002 | Interpret presses in a pure interpreter that can only issue popover actions | Accepted | §4, §6 |
+| 0003 | Mark shortcut commands with a third state-change origin | Accepted | §4, §8 |
+| 0004 | Queue presses behind the launch restore and the wake realignment | Accepted | §4, §6 |
+| 0005 | Keep the shortcuts switch in the preferences domain and re-apply it after a reset | Accepted | §4, §8 |
+
+ADR files live under `docs/features/global-hotkeys/adr/NNNN-<title>.md`.
+
