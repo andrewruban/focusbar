@@ -1,6 +1,6 @@
 # CI — build + test on every PR and push to main (ROADMAP.md Month 1 DevOps).
 #
-# One job, `core` — `make test`: both SwiftPM package suites AND the app bundle (test-app depends
+# One job, `core` — `make -k test`: both SwiftPM package suites AND the app bundle (test-app depends
 # on xcodegen — installed here for that reason). The Makefile's CLT-only search-path flags are
 # no-ops on the runner's full Xcode. `make test-app` fails a run whose test host crashed and was
 # restarted (`scripts/check-test-run.sh`, review round 18, R18-G1), which xcodebuild alone can
@@ -13,7 +13,8 @@
 # `app` 2 m 22 s, billed 3). In December 2026 the allowance ran out and GitHub stopped starting
 # jobs. Removed at the owner's request. The one thing it added — the result bundle as a download —
 # is kept below, uploaded only when the run fails and kept 7 days, so a CI-only failure can still
-# be inspected without filling the artifact storage quota.
+# be inspected without filling the artifact storage quota. The repository has been public since
+# 2026-12-20, where standard runners are not billed; the single job stays.
 #
 # The job runs on `macos-26`, whose default Xcode is the 26.x line the app is developed with.
 # CI ran on `macos-15` until 2026-12-17. Its default is Xcode 16.4, and in the 2026-12-07 run on
@@ -53,7 +54,12 @@ jobs:
         # xcodegen happening to be preinstalled on the runner image, which was never verified.
         run: brew install xcodegen
       - name: Run make test
-        run: make test
+        # `-k`: a failing suite must not hide the others. `test` is `test-packages test-app`, and
+        # plain make stops at the first prerequisite that fails — in run 50613967351 (both
+        # attempts) FocusData's reset benchmark failed and the app bundle, where most of the
+        # app's tests live, never ran. With `-k` make still builds every prerequisite it can and
+        # still exits non-zero when any of them failed, so the job is exactly as red as before.
+        run: make -k test
 
       - name: Upload test results on failure
         if: failure()
