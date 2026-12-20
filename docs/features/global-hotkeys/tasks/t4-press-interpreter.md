@@ -7,7 +7,7 @@ acs: ["AC-01", "AC-02", "AC-04", "AC-05", "AC-10", "AC-14"]
 files_hint: ["App/FocusBar/Shortcuts/ShortcutPressInterpreter.swift", "App/FocusBarTests/ShortcutPressInterpreterTests.swift"]
 owner: "Andrii R"
 estimate: "M"
-status: "todo"
+status: "done"
 ---
 
 # T4 — Add ShortcutPressInterpreter and ShortcutCommand
