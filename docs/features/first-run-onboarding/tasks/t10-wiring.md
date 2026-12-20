@@ -7,7 +7,7 @@ acs: ["AC-01", "AC-06", "AC-08", "AC-10", "AC-13"]
 files_hint: ["App/FocusBar/FocusBarApp.swift", "App/FocusBarTests/WelcomeCompositionTests.swift", "App/FocusBarTests/WelcomeBudgetTests.swift", "App/FocusBarTests/Support/CompositionTestWiring.swift"]
 owner: "Andrii R"
 estimate: "M"
-status: "todo"
+status: "done"
 ---
 
 # T10 — Wire the presenter into the launch, the reset and activation routing

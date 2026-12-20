@@ -24,6 +24,26 @@ pinned by tests in the test host, and what only a real run can show is listed in
   key press. During protected typing (password fields, secure keyboard entry) the shortcuts may not
   work.
 
+### Added — Welcome on first launch (Month 6, slice 3 of 4: `first-run-onboarding`)
+
+One short window on a first launch. **Not yet seen in the running app**: every behaviour is pinned
+by tests in the test host, and the checks only a real launch on a clean macOS user account can make
+are listed in the [user guide](docs/user-guide/first-launch.md#checks-still-to-run-on-a-clean-account).
+
+- Says where FocusBar lives and the three ways back when its menu-bar item is hidden: the Dock icon,
+  the global shortcuts, or opening it again from Finder, Launchpad or Spotlight.
+- Offers the rhythm preset, the Dock icon, open at login, the global shortcuts and a button to allow
+  notifications. **Start** (Return) applies only what was changed; **Skip** (Escape, or closing the
+  window) changes nothing and asks macOS for nothing. A choice that did not take effect opens the
+  settings window, which says why.
+- Opens only on a first launch: never once finished, never when FocusBar holds any data or setting
+  from before — so upgrading shows nothing and changes nothing — and never in a launch whose stored
+  data could not be opened. A successful **Reset local data…** brings it back at once.
+- While it is open, reopening FocusBar brings it forward in place of the settings window.
+
+No schema change: the welcome's record is one preference, cleared by a reset. User guide:
+`docs/user-guide/first-launch.md`.
+
 ## [v0.6.0] — 2026-12-20 — "App settings"
 
 The first of Month 6's four slices, released on its own. It is not `v1.0.0`: that tag is the

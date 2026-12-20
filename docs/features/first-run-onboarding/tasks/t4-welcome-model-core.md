@@ -7,7 +7,7 @@ acs: ["AC-01", "AC-02", "AC-03", "AC-11", "AC-12"]
 files_hint: ["App/FocusBar/Onboarding/WelcomeModel.swift", "App/FocusBarTests/WelcomeModelTests.swift", "App/FocusBarTests/Support/WelcomeTestRig.swift"]
 owner: "Andrii R"
 estimate: "M"
-status: "todo"
+status: "done"
 ---
 
 # T4 — Add WelcomeModel: opening snapshot, Start and Skip through the settings owners

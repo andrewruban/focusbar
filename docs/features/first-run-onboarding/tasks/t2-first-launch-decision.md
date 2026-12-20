@@ -7,7 +7,7 @@ acs: ["AC-06", "AC-13"]
 files_hint: ["App/FocusBar/Onboarding/FirstLaunchDecision.swift", "App/FocusBar/AppChrome/AppChromePreferences.swift", "App/FocusBarTests/Support/AppChromeTestDoubles.swift", "App/FocusBarTests/AppChromeFlowTests.swift", "App/FocusBarTests/FirstLaunchDecisionTests.swift"]
 owner: "Andrii R"
 estimate: "M"
-status: "todo"
+status: "done"
 ---
 
 # T2 — Add the first-launch facts and rule, the welcome record and the preference presence check

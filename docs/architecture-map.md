@@ -74,6 +74,7 @@ and the app.
 | `MenuBarController` | `App/FocusBar/MenuBar/` | ui/infra | `FocusBarApp` | `NSStatusItem`, title formatting, popover |
 | `NotificationManager` | `App/FocusBar/System/` | infra | `FocusBarApp` | `Notifying` adapter over UserNotifications |
 | `GlobalShortcutController` | `App/FocusBar/Shortcuts/` | app/infra | `FocusBarApp` | Global shortcuts (F15): the two combinations claimed from the system hot-key service behind `GlobalShortcutRegistering` (adapter `SystemHotKeyRegistrar`), presses interpreted by the pure `ShortcutPressInterpreter` — global-hotkeys ADR-0001/0002 |
+| `WelcomePresenter` | `App/FocusBar/Onboarding/` | app/ui | `FocusBarApp` | The welcome on a first launch (F16): the pure `FirstLaunchDecision`, `WelcomeModel` over the settings owners, `WelcomeView`, `WelcomeWindowController`, and the presenter that owns when it shows and its record — first-run-onboarding ADR-0001/0003/0004 |
 | `FloatingWidgetController` | `App/FocusBar/Widget/` | ui/infra | `FocusBarApp` | Stretch (S1) `NSPanel` always-on-top widget |
 
 ## Conventions (the rules a new feature must match)
@@ -128,6 +129,9 @@ composes SwiftUI + AppKit primitives — do not introduce a third-party UI kit o
 - New **system integration** (notifications, login item) → `App/FocusBar/System/` as a port
   adapter, modelled on `NotificationManager`. The global shortcuts are the exception, kept together
   in `App/FocusBar/Shortcuts/` with their port, adapters and pure rules (global-hotkeys SAD §5).
+- The **welcome** keeps its rule, model, view, window and presenter together in
+  `App/FocusBar/Onboarding/` (first-run-onboarding SAD §5); it changes settings only through the
+  owners the settings window uses.
 
 ## Constraints & known tech-debt
 

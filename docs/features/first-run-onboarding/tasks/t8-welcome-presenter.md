@@ -7,7 +7,7 @@ acs: ["AC-02", "AC-03", "AC-05", "AC-06", "AC-07", "AC-08", "AC-10", "AC-13"]
 files_hint: ["App/FocusBar/AppChrome/AppPresentation.swift", "App/FocusBar/Onboarding/WelcomePresenter.swift", "App/FocusBarTests/WelcomePresenterTests.swift", "App/FocusBarTests/AppPresentationTests.swift"]
 owner: "Andrii R"
 estimate: "M"
-status: "todo"
+status: "done"
 ---
 
 # T8 — Add the welcome activation target and WelcomePresenter

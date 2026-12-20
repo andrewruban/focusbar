@@ -7,7 +7,7 @@ acs: ["AC-01", "AC-03", "AC-08"]
 files_hint: ["App/FocusBar/Onboarding/WelcomeWindowController.swift", "App/FocusBarTests/WelcomeWindowControllerTests.swift"]
 owner: "Andrii R"
 estimate: "S"
-status: "todo"
+status: "done"
 ---
 
 # T7 — Add WelcomeWindowController: fitted window, close as Skip, show and bring to front

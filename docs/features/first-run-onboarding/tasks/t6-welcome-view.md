@@ -7,7 +7,7 @@ acs: ["AC-01", "AC-09", "AC-11"]
 files_hint: ["App/FocusBar/Onboarding/WelcomeView.swift", "App/FocusBarTests/WelcomeViewTests.swift"]
 owner: "Andrii R"
 estimate: "M"
-status: "todo"
+status: "done"
 ---
 
 # T6 — Add WelcomeView: one page, labelled controls, Return and Escape

@@ -7,7 +7,7 @@ acs: ["AC-06", "AC-13"]
 files_hint: ["Packages/FocusData/Sources/FocusData/LocalDataResetting.swift", "Packages/FocusData/Sources/FocusData/LocalDataStore.swift", "Packages/FocusData/Tests/FocusDataTests/LocalDataStoreTests.swift", "App/FocusBar/Session/SessionPersistenceCoordinator.swift", "App/FocusBarTests/Support/LocalDataResetTestDoubles.swift", "App/FocusBarTests/FirstLaunchRecordReadTests.swift"]
 owner: "Andrii R"
 estimate: "S"
-status: "todo"
+status: "done"
 ---
 
 # T1 — Add holdsAnyRecord to the reset port, LocalDataStore and the coordinator

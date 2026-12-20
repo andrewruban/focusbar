@@ -7,7 +7,7 @@ acs: ["AC-04", "AC-05", "AC-07", "AC-09"]
 files_hint: ["App/FocusBar/Onboarding/WelcomeModel.swift", "App/FocusBarTests/WelcomeModelOutcomeTests.swift", "App/FocusBarTests/Support/WelcomeTestRig.swift"]
 owner: "Andrii R"
 estimate: "M"
-status: "todo"
+status: "done"
 ---
 
 # T5 — Add the login rule, the rhythm outcome, the session line and the notification row to WelcomeModel

@@ -7,7 +7,7 @@ acs: ["AC-01", "AC-04", "AC-05"]
 files_hint: ["docs/user-guide/first-launch.md", "CHANGELOG.md", "ROADMAP.md", "docs/architecture-map.md"]
 owner: "Andrii R"
 estimate: "S"
-status: "todo"
+status: "done"
 ---
 
 # T11 — Write the welcome user guide, the changelog entry and the roadmap status

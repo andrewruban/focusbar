@@ -7,7 +7,7 @@ acs: ["AC-10"]
 files_hint: ["App/FocusBar/AppChrome/LocalDataResetPrompt.swift", "App/FocusBarTests/LocalDataResetPromptCallbackTests.swift"]
 owner: "Andrii R"
 estimate: "S"
-status: "todo"
+status: "done"
 ---
 
 # T9 — Call back once a successful reset's outcome message is dismissed

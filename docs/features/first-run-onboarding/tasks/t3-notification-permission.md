@@ -7,7 +7,7 @@ acs: ["AC-04"]
 files_hint: ["App/FocusBar/Notifications/NotificationManager.swift", "App/FocusBarTests/NotificationManagerWelcomeTests.swift"]
 owner: "Andrii R"
 estimate: "S"
-status: "todo"
+status: "done"
 ---
 
 # T3 — Add the permission state and the welcome's request to NotificationManager
