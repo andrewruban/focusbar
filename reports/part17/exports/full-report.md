@@ -56,9 +56,9 @@ files).** `FocusCore` is untouched. `FocusData` gains one read on the reset port
   nits in the fixes. Five fixes (F1, F4, N1, N3, N4) each have a test that fails without them, shown
   by a mutation run; F3's test has no recorded red run (§6, §7).
 - `make vet && make test` at `30b2848`: exit 0. FocusCore 89, FocusData 90, app bundle 1085 (1084
-  passed, 1 skipped). On PR #2's one CI run (50636579606, `07e5884`), every test of this feature
-  passed. The run failed only on the two 2 s reset budgets of `app-chrome-settings`, which the
-  public repository's runner does not always meet (§6, §11).
+  passed, 1 skipped). On both of PR #2's CI runs (50636579606 on `07e5884`, 50638134321 on
+  `6e65af2`), every test of this feature passed. Both failed only on the two 2 s reset budgets of
+  `app-chrome-settings`, which the public repository's runner does not always meet (§6, §11).
 
 **What it does not prove:** none of it was seen in the running app. A real first launch, the window
 taking focus over other apps, Tab and VoiceOver, macOS's own permission and login prompts, the Dock
@@ -1859,9 +1859,10 @@ store that is not durable from passing the budget for the wrong reason:
   | Development machine | `30b2848` on the applied chain | exit 0 — FocusCore 89, FocusData 90, app bundle 1085 (1084 passed, 1 skipped), no test-host restart |
   | Development machine | `90cd0a7` on the feature branch | exit 0 — the same counts |
   | CI, PR #2 | `07e5884` — run 50636579606 | failure, on the reset budget only. FocusCore 89 passed. FocusData: 90 tests, 1 failed — `LocalDataRemovalBenchmarkTests` (`BENCH reset-removal` p95 2650.8 ms, budget 2 s). App bundle: 1085 tests — 1084 passed, 1 failed (`AppChromeBudgetTests.resetLatency`, `BENCH app-reset` p95 2492.3 ms), 0 skipped. Every first-run-onboarding test passed |
+  | CI, PR #2 | `6e65af2` (this report's commit) — run 50638134321 | failure, on the reset budget only, as above: `BENCH reset-removal` p95 2607.2 ms, `BENCH app-reset` p95 2480.5 ms. App bundle 1085 — 1084 passed, 1 failed (`resetLatency`). Every first-run-onboarding test passed. Welcome budgets: shown 2.57 ms, decision p95 0.18 ms (max 0.24), Start applied 5.99 ms |
 
-  `07e5884` adds only docs to `90cd0a7`. Its `App` and `Packages` are byte-identical to
-  `30b2848`'s. The one skip on the development machine predates this feature
+  `07e5884` and `6e65af2` add only docs to `90cd0a7`. Their `App` and `Packages` are
+  byte-identical to `30b2848`'s. The one skip on the development machine predates this feature
   (`SettingsViewRenderingTests.toggleRealHostedCheckboxesReflectTheirOwnValues`); CI runs it.
   Development machine: Apple M4 Pro, macOS 27.3.
 
@@ -1973,7 +1974,7 @@ all not run:
 |---|---|
 | Implementation | ✅ T1–T11, `31e74d3` … `193ffab` on `sdd/first-run-onboarding` |
 | Review | ✅ PASS, four rounds; fixes `c8b55be`, `38f9acb`, `86df546`, `90cd0a7`; record `07e5884` (§7) |
-| Gate (`make vet && make test`) | ✅ at `30b2848` and `90cd0a7` on the development machine; CI on PR #2, run 50636579606 (`07e5884`): red on `app-chrome-settings`' reset budget only (§6) |
+| Gate (`make vet && make test`) | ✅ at `30b2848` and `90cd0a7` on the development machine; CI on PR #2, runs 50636579606 (`07e5884`) and 50638134321 (`6e65af2`): red on `app-chrome-settings`' reset budget only (§6) |
 | Changelog | ✅ `CHANGELOG.md` `[Unreleased]`; `docs/features/first-run-onboarding/changelog.md` |
 | PR | ✅ PR #2, open, stacked on PR #1 (`global-hotkeys`) |
 | Merge to `main` | — not merged; the owner's decision, after PR #1 |
@@ -2004,7 +2005,7 @@ all not run:
 | Review record | `docs/features/first-run-onboarding/_review/review-2026-12-20.md` (PASS) |
 | Task outcomes | `docs/features/first-run-onboarding/tasks/t1`–`t11` |
 | User guide | `docs/user-guide/first-launch.md` |
-| CI | PR #2 run 50636579606 |
+| CI | PR #2 runs 50636579606, 50638134321 |
 | Gate | `make vet && make test` → exit 0 — FocusCore 89, FocusData 90, app bundle 1085 (1084 passed, 1 skipped), no test-host restart |
 | Benchmarks | `BENCH welcome-shown`, `BENCH welcome-decision` (`WelcomeBudgetTests`); `BENCH welcome-start-applied` (`WelcomeModelOutcomeTests`) |
 
@@ -2027,9 +2028,9 @@ all not run:
   icon is shown (F2, accepted in ADR-0004).
 - **The welcome does not follow a change made in System Settings while it is open** (spec AC-05):
   the switch keeps what it showed, and Start does not undo the change.
-- **The reset budget is flaky on the public repository's CI runner.** On this part's one PR run
-  both reset benchmarks failed their 2 s budget (FocusData removal p95 2650.8 ms, whole reset
-  2492.3 ms). On PR #1 the removal failed in five of six runs that reached it. The budget belongs to
+- **The reset budget is flaky on the public repository's CI runner.** On both of this part's PR
+  runs both reset benchmarks failed their 2 s budget (FocusData removal p95 2650.8 and 2607.2 ms,
+  whole reset 2492.3 and 2480.5 ms). On PR #1 the removal failed in five of six runs that reached it. The budget belongs to
   `app-chrome-settings` spec §6 and was not changed. What a run that fails only on it should mean
   is the owner's decision.
 
