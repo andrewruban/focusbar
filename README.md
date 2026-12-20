@@ -133,6 +133,18 @@ forward.
 User guide: [`docs/user-guide/app-settings.md`](docs/user-guide/app-settings.md). Design and
 decisions: [`docs/features/app-chrome-settings/`](docs/features/app-chrome-settings/).
 
+### Global shortcuts
+
+**⌃⌥⌘P** starts, pauses or resumes from any app; **⌃⌥⌘F** pressed twice within two seconds finishes
+the focus. Each press shows a short confirmation on the pointer's display that takes no focus and is
+read by VoiceOver. A press the popover would not allow in that state does nothing and says why. The
+shortcuts need no permission, stay on the same physical keys in every keyboard layout, and are turned
+on or off together in **Settings → Global shortcuts**. Running the test suite never claims them: tests
+use a recording double.
+
+User guide: [`docs/user-guide/global-shortcuts.md`](docs/user-guide/global-shortcuts.md). Design and
+decisions: [`docs/features/global-hotkeys/`](docs/features/global-hotkeys/).
+
 ### Verifying persistence by hand
 
 The interesting behaviour is that a session survives quitting. Start a focus, quit, relaunch — the

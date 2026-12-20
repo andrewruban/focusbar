@@ -17,6 +17,6 @@
 | T10 | Add the shortcuts settings section and the preference key | ui | Andrii R | M | T9 | done |
 | T11 | Name the combinations in the popover controls' help text | ui | Andrii R | S | T9 | done |
 | T12 | Wire the shortcuts after the launch restore, release them at quit, re-apply after a reset | wiring | Andrii R | M | T9, T10, T11 | done |
-| T13 | Write the shortcuts user guide and correct the architecture map | docs | Andrii R | S | T12 | todo |
+| T13 | Write the shortcuts user guide and correct the architecture map | docs | Andrii R | S | T12 | done |
 
 **Total:** 13 tasks, ~12 person-days.

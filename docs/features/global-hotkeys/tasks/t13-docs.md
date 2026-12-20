@@ -7,7 +7,7 @@ acs: ["AC-06", "AC-08"]
 files_hint: ["docs/user-guide/global-shortcuts.md", "docs/architecture-map.md", "README.md"]
 owner: "Andrii R"
 estimate: "S"
-status: "todo"
+status: "done"
 ---
 
 # T13 — Write the shortcuts user guide and correct the architecture map
