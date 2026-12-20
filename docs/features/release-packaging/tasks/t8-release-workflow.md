@@ -7,7 +7,7 @@ acs: ["AC-02", "AC-03", "AC-05"]
 files_hint: ["scripts/release/setup-toolchain.sh", ".github/workflows/release.yml", "App/FocusBarTests/ReleaseWorkflowTests.swift"]
 owner: "Andrii R"
 estimate: "M"
-status: "todo"
+status: "done"
 ---
 
 # T8 — Add setup-toolchain.sh, the release workflow and ReleaseWorkflowTests
@@ -22,5 +22,5 @@ Touches: `scripts/release/setup-toolchain.sh`, `.github/workflows/release.yml`, 
 
 ## Definition of Done
 
-- [ ] `ReleaseWorkflowTests` pass on `release.yml` and fail on each mutation: an added branch, pull-request or dispatch trigger; a `uses:` without a 40-hex commit; a job that builds without `setup-toolchain.sh`; the release job without the `release` environment; a secret in a `run:` line; `set -x`; a missing main-line check; checkout without full history. `setup-toolchain.sh` names Xcode 26.6 by path and XcodeGen 2.49.1 with its SHA-256 sum.
-- [ ] `make vet && make test` green
+- [x] `ReleaseWorkflowTests` pass on `release.yml` and fail on each mutation: an added branch, pull-request or dispatch trigger; a `uses:` without a 40-hex commit; a job that builds without `setup-toolchain.sh`; the release job without the `release` environment; a secret in a `run:` line; `set -x`; a missing main-line check; checkout without full history. `setup-toolchain.sh` names Xcode 26.6 by path and XcodeGen 2.49.1 with its SHA-256 sum.
+- [x] `make vet && make test` green

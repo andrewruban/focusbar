@@ -43,6 +43,11 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The full history: `make test` includes the release suite, whose test build takes its
+          # build number from the commit count (release-packaging ADR-0004), and lib.sh
+          # `rel_build_number` refuses the one-commit clone checkout makes by default.
+          fetch-depth: 0
       - name: Toolchain
         run: |
           xcodebuild -version

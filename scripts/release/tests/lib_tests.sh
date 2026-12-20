@@ -112,3 +112,11 @@ test_a_signing_identity_not_listed_is_not_found() {
         fail "an identity that is not listed was found"
     fi
 }
+
+# A script the suite never runs end to end (setup-toolchain.sh runs only on the runner) is at least
+# parsed by the macOS /bin/bash 3.2 every release script runs under.
+test_every_release_script_parses() {
+    for script in "$REPO_ROOT"/scripts/release/*.sh "$REPO_ROOT"/scripts/release/tests/*.sh; do
+        /bin/bash -n "$script" 2> "$CASE_TMP/parse.log" || fail "$(basename "$script") does not parse: $(cat "$CASE_TMP/parse.log")"
+    done
+}

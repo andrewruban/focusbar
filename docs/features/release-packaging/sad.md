@@ -588,7 +588,11 @@ Nothing runs on a server. The release path spans four places:
   fallback to the workflow.
 - **A hosted macOS runner (`macos-26`).** It runs CI for each pull request, and the release
   workflow's two jobs for a version tag. Each job gets a fresh machine. The temporary keychain
-  exists only inside the `release` job and is deleted in an `always()` step.
+  exists only inside the `release` job and is deleted in an `always()` step. Every checkout, in CI
+  as in the release workflow, fetches the full history: `make test` includes the release suite,
+  whose test build takes its build number from the commit count, and `lib.sh` refuses a shallow
+  clone (ADR-0004). This design first left `ci.yml`'s one-commit checkout as it was; T8 found the
+  gap before any run hit it and set `fetch-depth: 0`, which `ReleaseWorkflowTests` checks.
 - **Apple's notary and timestamp services.** They are called only from the `release` job, or from
   the Maintainer's Mac.
 - **The release page host.** It holds the draft until the Maintainer publishes it. Engineers

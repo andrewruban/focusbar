@@ -84,4 +84,4 @@ setup; they are reported unchecked until made.
 ## Links
 
 - Spec: [[../spec.md]] AC-03, AC-05, §6.1; CONTEXT "Release credentials", "Version tag"
-- `.github/workflows/ci.yml` (unchanged; it holds no secret)
+- `.github/workflows/ci.yml` — holds no secret; its checkout fetches the full history, which the release suite's build number needs (sad.md §7)
