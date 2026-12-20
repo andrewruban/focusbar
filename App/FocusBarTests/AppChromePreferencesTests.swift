@@ -59,13 +59,14 @@ import Foundation
         prefs.showsDockIcon = true
         prefs.menuBarTitleFormat = .iconOnly
         prefs.globalShortcutsEnabled = false
+        prefs.welcomeFinished = true
         suite.notePromptBoundaryEstablished = true
         suite.notePromptBoundarySessionID = UUID()
         // Stands for what macOS remembers for the app on its own (a window frame, the menu-bar
         // item's position): not FocusBar's, so a reset leaves it (CONTEXT, "Local data").
         suite.set("{{0, 0}, {480, 320}}", forKey: "NSWindow Frame FocusBarSettings")
 
-        #expect(Set(FocusBarPreferenceKeys.all).count == 5)
+        #expect(Set(FocusBarPreferenceKeys.all).count == 6)
         for key in FocusBarPreferenceKeys.all {
             #expect(suite.object(forKey: key) != nil, "precondition: \(key) was written")
         }

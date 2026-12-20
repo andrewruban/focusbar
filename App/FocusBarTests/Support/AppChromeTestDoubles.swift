@@ -30,16 +30,33 @@ final class ThrowawayAppChromePreferences {
 /// Preferences that live only in memory — for a composition test that wires the App section but
 /// never reads its preferences back, so it leaves no preferences domain behind.
 final class InMemoryAppChromePreferences: AppChromePreferenceStoring {
-    var showsDockIcon = false
-    var menuBarTitleFormat: MenuBarTitleFormat = .default
-    var globalShortcutsEnabled = true
+    var showsDockIcon = false { didSet { record(FocusBarPreferenceKeys.showsDockIcon) } }
+    var menuBarTitleFormat: MenuBarTitleFormat = .default { didSet { record(FocusBarPreferenceKeys.menuBarTitleFormat) } }
+    var globalShortcutsEnabled = true { didSet { record(FocusBarPreferenceKeys.globalShortcutsEnabled) } }
+    var welcomeFinished = false { didSet { record(FocusBarPreferenceKeys.welcomeFinished) } }
     private(set) var clearCalls = 0
+    /// Every key written, in order — first-run-onboarding's "0 writes of an unchanged choice"
+    /// (spec §6) counts these. A clear empties the presence set but not this log.
+    private(set) var writes: [String] = []
+    /// The keys present, as `UserDefaults` would hold them: written and not since cleared.
+    private var present: Set<String> = []
+
+    var holdsAnyEngineerPreference: Bool {
+        !present.isDisjoint(with: FocusBarPreferenceKeys.engineerPreferenceKeys)
+    }
 
     func clearFocusBarPreferences() {
         clearCalls += 1
         showsDockIcon = false
         menuBarTitleFormat = .default
         globalShortcutsEnabled = true
+        welcomeFinished = false
+        present = []
+    }
+
+    private func record(_ key: String) {
+        writes.append(key)
+        present.insert(key)
     }
 }
 
