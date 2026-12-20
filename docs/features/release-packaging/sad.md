@@ -700,6 +700,8 @@ enforces (spec §6); the probe image is 1.4 MB.
 | `make test` grows by one Release build and the release suite | Low | Spec §6 caps it at 5 min per CI run; measured at ship |
 | The icon's tolerance (48 of 255 on any pixel, 8 of 255 on over 1% of pixels) could hide a faint recolouring | Low | A moved, added or removed shape exceeds it; a deliberate change regenerates the PNGs in the same commit; the bound is re-measured on the hosted runner when the suite first runs there |
 | The credentialed job trusts the hosted runner's image (operating system, `gh`) | Low | Not installable at an exact version; recorded in the toolchain file of every release |
+| macOS 26 and later may draw an icon from an asset catalog in a system container (its newer icon format is a layered Icon Composer file); FocusBar's icon is a flat asset-catalog `AppIcon`, which Apple still supports for every release the app targets | Low | Seen only on a real macOS 26+ Mac; checked with the clean-account runs, and an Icon Composer variant added if the system container looks wrong — owner Andrii R, due: before `v1.0.0` is published |
+| Spec AC-12 lists "the About panel" among the places the icon shows, but FocusBar has no About item (its app menu holds Settings… and Quit FocusBar) | Low | Found at T11; the icon reaches every other place AC-12 lists. Whether to add an About item is the Maintainer's call — owner Andrii R, due: with the review of this slice |
 
 ## 12. Glossary
 

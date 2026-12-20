@@ -7,6 +7,9 @@ did.
 No Dock icon, no main window, no network, no account. Everything lives on-device inside the app's
 sandbox container.
 
+**Installing a release:** [docs/user-guide/install.md](docs/user-guide/install.md). Privacy:
+[PRIVACY.md](PRIVACY.md). Support: [SUPPORT.md](SUPPORT.md).
+
 ---
 
 ## Requirements

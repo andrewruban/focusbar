@@ -137,7 +137,8 @@ The App Store build is made and uploaded from Xcode, not by the release scripts:
 1. In App Store Connect, create the app record with the bundle ID `com.focusbar.app`.
 2. Fill the listing — name, subtitle, description, keywords, the Productivity category, the privacy
    answer "Data Not Collected", the age rating, and the privacy policy and support addresses — from
-   the listing draft kept with the source.
+   `docs/app-store/listing.md`, which the gate checks for placeholders, untraced features and
+   addresses with no file.
 3. In Xcode: Product › Archive with an **Apple Distribution** certificate and App Store signing, then
    Organizer › Distribute App › App Store Connect › Upload.
 4. Take the screenshots the listing names, on a clean account, and submit for review.

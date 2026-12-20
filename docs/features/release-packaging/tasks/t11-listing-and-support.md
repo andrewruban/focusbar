@@ -7,7 +7,7 @@ acs: ["AC-09"]
 files_hint: ["docs/app-store/listing.md", "SUPPORT.md", "README.md", ".github/workflows/ci.yml", "App/FocusBarTests/ReleaseDocumentsTests.swift"]
 owner: "Andrii R"
 estimate: "M"
-status: "todo"
+status: "done"
 ---
 
 # T11 — Add the App Store listing draft, the support page, and the listing checks
@@ -22,5 +22,5 @@ Touches: `docs/app-store/listing.md`, `SUPPORT.md`, `README.md`, `.github/workfl
 
 ## Definition of Done
 
-- [ ] `ReleaseDocumentsTests` show the listing has every field AC-09 names, each feature traced to an existing spec in a folder with a part report, every address a main-line file address of an existing file, and no placeholder token, failing on each planted break; `SUPPORT.md` sends Engineers to the public repository's issues with no personal e-mail address; README links the install guide; `ci.yml`'s header comment is corrected.
-- [ ] `make vet && make test` green
+- [x] `ReleaseDocumentsTests` show the listing has every field AC-09 names, each feature traced to an existing spec in a folder with a part report, every address a main-line file address of an existing file, and no placeholder token, failing on each planted break; `SUPPORT.md` sends Engineers to the public repository's issues with no personal e-mail address; README links the install guide; `ci.yml`'s header comment is corrected.
+- [x] `make vet && make test` green

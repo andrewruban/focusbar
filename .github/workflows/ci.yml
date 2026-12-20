@@ -16,7 +16,10 @@
 # be inspected without filling the artifact storage quota. The repository has been public since
 # 2026-12-20, where standard runners are not billed; the single job stays.
 #
-# The job runs on `macos-26`, whose default Xcode is the 26.x line the app is developed with.
+# The job runs on `macos-26`, whose default Xcode is 26.6 — the version the release workflow pins
+# (scripts/release/setup-toolchain.sh, release-packaging ADR-0005). The app is developed with Xcode
+# 27.3; the gate passes with both. (Until 2026-12-20 this line said the runner's 26.x line was the one
+# the app is developed with, which had stopped being true.)
 # CI ran on `macos-15` until 2026-12-17. Its default is Xcode 16.4, and in the 2026-12-07 run on
 # `main` that Xcode rejected `NotificationManager.swift` with Sendable errors against
 # UserNotifications, so the app target never built and no app-bundle test ran (the package suites
