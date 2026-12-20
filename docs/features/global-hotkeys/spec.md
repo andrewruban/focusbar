@@ -424,8 +424,10 @@ been run, so this one is a carried debt from the start and is reported as "not r
 
 ## 8. Open questions
 
-- [ ] Should the shortcuts be off by default, offered by first-run onboarding instead? Default now:
-  on, as R21's "sensible defaults" reads. Revisit with the "Clashes" KPI. — owner: Andrii R (default
+- [x] Should the shortcuts be off by default, offered by first-run onboarding instead? Default now:
+  on, as R21's "sensible defaults" reads. Revisit with the "Clashes" KPI. Closed by
+  `first-run-onboarding` AC-01 and AC-11 (2026-12-20): on by default, shown in the welcome with the
+  switch that turns them off. — owner: Andrii R (default
   taken by the author under the standing instruction), due: `specify` of `first-run-onboarding`
 - [ ] Can FocusBar tell, before claiming, that another app already uses a combination? Default now:
   only what macOS refuses is reported as unavailable (AC-07). — owner: Andrii R (default taken by
