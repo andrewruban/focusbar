@@ -356,3 +356,15 @@ ADR files live under `docs/features/global-hotkeys/adr/NNNN-<title>.md`.
 - No remapping (spec §3): an Engineer whose combination clashes turns both shortcuts off.
 - The confirmation is English only, like the rest of the app.
 
+## 12. Glossary
+
+| Term | Meaning |
+|---|---|
+| Global shortcut | One of FocusBar's two fixed combinations, acted on while another app is active (feature `CONTEXT.md`) |
+| Press | One key-down of a shortcut's letter key after its key-up; repeats are not presses |
+| Press again to finish | Finish acts on a second press within 2 s in the same running focus or overtime, with no pause or start/pause press between |
+| Shortcut confirmation | The brief, non-activating, announced message after every press FocusBar receives |
+| Unavailable shortcut | A combination macOS refused, or that an enabled macOS system shortcut already uses |
+| Protected typing | Another app's secure keyboard entry; macOS withholds presses while it lasts |
+| Registrar | The `GlobalShortcutRegistering` port and its system adapter |
+| Shortcut origin | `StateChangeOrigin.shortcut` — a state change caused by a global-shortcut press |
