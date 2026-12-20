@@ -434,7 +434,8 @@ enum AppComposition {
             )
         )
         let localDataResetPrompt = LocalDataResetPrompt(
-            reset: localDataReset, alerts: SystemResetAlerts(window: { alertWindowSource?.window })
+            reset: localDataReset, alerts: SystemResetAlerts(window: { alertWindowSource?.window }),
+            onResetDone: {}
         )
         let appChromeSection = AppChromeSection(model: appChromeModel, resetPrompt: localDataResetPrompt)
 

@@ -57,7 +57,7 @@ import FocusData
                     sessionStore: SessionStore(container: container), enrichmentStore: enrichment,
                     coordinator: coordinator, boundaryStore: throwaway.defaults),
                 appChrome: model, globalShortcuts: nil))
-        let prompt = LocalDataResetPrompt(reset: reset, alerts: FakeResetAlerts())
+        let prompt = LocalDataResetPrompt(reset: reset, alerts: FakeResetAlerts(), onResetDone: {})
         return (AppChromeSectionView(section: AppChromeSection(model: model, resetPrompt: prompt)), login, presentation, throwaway)
     }
 
@@ -182,7 +182,7 @@ import FocusData
 
     static func prompt(_ rig: LocalDataResetTests.Rig) -> (LocalDataResetPrompt, FakeResetAlerts) {
         let alerts = FakeResetAlerts()
-        let prompt = LocalDataResetPrompt(reset: rig.reset, alerts: alerts)
+        let prompt = LocalDataResetPrompt(reset: rig.reset, alerts: alerts, onResetDone: {})
         alerts.prompt = prompt
         return (prompt, alerts)
     }

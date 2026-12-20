@@ -14,7 +14,9 @@ protocol ResetAlertPresenting: AnyObject {
 
 /// The settings window's "Reset local data…" action: asks `LocalDataReset`, shows the confirmation
 /// or the refusal, and after a confirmation shows the outcome (spec AC-09 to AC-16). It never
-/// decides anything itself; every rule lives in `LocalDataReset`.
+/// decides anything itself; every rule lives in `LocalDataReset`. Once a reset that ran has had its
+/// outcome dismissed it calls `onResetDone` (first-run-onboarding AC-10), which brings the welcome
+/// back.
 @MainActor
 @Observable
 final class LocalDataResetPrompt {
@@ -25,14 +27,20 @@ final class LocalDataResetPrompt {
 
     @ObservationIgnored private let reset: LocalDataReset
     @ObservationIgnored private let alerts: any ResetAlertPresenting
+    /// Called once per reset that ran — done, or done with open at login still on — after its
+    /// message returns, so the welcome is never put up under that message; never for a refusal, a
+    /// failure or a cancelled confirmation (`LocalDataResetPromptCallbackTests`). A required
+    /// parameter, so a composition that forgets to bring the welcome back does not compile.
+    @ObservationIgnored private let onResetDone: @MainActor () -> Void
 
     static let notResetTitle = "Local data was not reset"
     static let resetTitle = "Local data was reset"
     static let doneMessage = "FocusBar is back to its first launch."
 
-    init(reset: LocalDataReset, alerts: any ResetAlertPresenting) {
+    init(reset: LocalDataReset, alerts: any ResetAlertPresenting, onResetDone: @escaping @MainActor () -> Void) {
         self.reset = reset
         self.alerts = alerts
+        self.onResetDone = onResetDone
     }
 
     func run() async {
@@ -58,8 +66,10 @@ final class LocalDataResetPrompt {
             await alerts.inform(title: Self.notResetTitle, message: LocalDataReset.failedMessage)
         case .done:
             await alerts.inform(title: Self.resetTitle, message: Self.doneMessage)
+            onResetDone()
         case .doneButOpenAtLoginStillOn:
             await alerts.inform(title: Self.resetTitle, message: LocalDataReset.openAtLoginStillOnMessage)
+            onResetDone()
         }
     }
 }
