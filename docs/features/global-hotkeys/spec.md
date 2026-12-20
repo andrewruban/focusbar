@@ -110,6 +110,10 @@ none of them reads as an owner decision; any of them can be reopened:
   - the switch is saved the moment it is changed (AC-06);
   - the history notice rides on every shortcut press that leaves a focus running, and stays up four
     seconds (AC-14).
+- AC-12 was corrected before `design` (2026-12-20): it first said the switch would not be
+  remembered in a launch whose stored data could not be opened, "like every other setting". That
+  was wrong — `app-chrome-settings` keeps the Dock icon and menu-bar format outside the store, and
+  they are remembered in such a launch — and the switch now follows them.
 
 ## 2. Goals
 
@@ -323,8 +327,10 @@ An open settings window shows the switch on.
 
 **Given** a launch in which FocusBar could not open its stored data
 **When** the Engineer turns the global shortcuts on or off
-**Then** the change takes effect for this launch, and, like every other setting that launch, it is
-not remembered for the next one (`settings-presets` AC-11).
+**Then** the change takes effect at once and is remembered for the next launch, exactly as the Dock
+icon and menu-bar format are in such a launch: like them, the global shortcuts setting is not kept
+with the stored history (`app-chrome-settings` ADR-0001), so a history that cannot be opened neither
+blocks it nor loses it. The shortcuts themselves work in such a launch as in any other.
 
 ### AC-13 (US-01) — cross-context
 
