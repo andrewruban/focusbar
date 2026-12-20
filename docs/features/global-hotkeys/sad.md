@@ -125,7 +125,7 @@ C4Context
     title global-hotkeys — System Context
 
     Person(engineer, "Engineer", "Runs pomodoro sessions while working in other apps")
-    System(focusbar, "FocusBar", "Menu-bar timer; acts on two global shortcuts and confirms each press")
+    System(focusbar, "FocusBar", "Menu-bar timer that acts on two global shortcuts and confirms each press")
     System_Ext(hotkeys, "macOS hot-key service", "Grants combinations and delivers their presses")
     System_Ext(input, "macOS input sources", "Current and Latin keyboard layouts")
     System_Ext(ax, "macOS accessibility", "VoiceOver announcements")
@@ -226,9 +226,9 @@ C4Container
     Person(engineer, "Engineer")
 
     System_Boundary(fb, "FocusBar") {
-        Container(app, "FocusBar app", "desktop-app: Swift 6, SwiftUI + AppKit, Carbon hot-key API", "Menu-bar timer; claims the two combinations, interprets presses, issues popover actions, shows and announces confirmations")
+        Container(app, "FocusBar app", "desktop-app: Swift 6, SwiftUI + AppKit, Carbon hot-key API", "Menu-bar timer that claims the two combinations, interprets presses, issues popover actions, shows and announces confirmations")
         ContainerDb(prefs, "Preferences domain", "UserDefaults", "The global shortcuts switch, with the other app-chrome preferences")
-        ContainerDb(store, "Session store", "SwiftData", "Session history; untouched by this feature")
+        ContainerDb(store, "Session store", "SwiftData", "Session history, untouched by this feature")
     }
 
     System_Ext(hotkeys, "macOS hot-key service", "Grants and delivers combinations")
