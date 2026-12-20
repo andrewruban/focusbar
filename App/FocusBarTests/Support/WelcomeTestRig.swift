@@ -131,3 +131,50 @@ extension RhythmPreset {
             overtimeEnabled: base.overtimeEnabled, autoStartEnabled: base.autoStartEnabled)
     }
 }
+
+/// A welcome window that records what it was asked to do, so no test orders a window front or
+/// activates the test host.
+@MainActor
+final class RecordingWelcomeWindow: WelcomeWindowing {
+    let model: WelcomeModel
+    private(set) var shows = 0
+    private(set) var bringsToFront = 0
+    private(set) var closes = 0
+    private(set) var isOpen = false
+    /// When `show()` was first called — where the production window becomes key.
+    private(set) var shownAt: ContinuousClock.Instant?
+
+    init(model: WelcomeModel) { self.model = model }
+    func show() {
+        shows += 1
+        isOpen = true
+        if shownAt == nil { shownAt = .now }
+    }
+    func bringToFront() { if isOpen { bringsToFront += 1 } }
+    func close() { closes += 1; isOpen = false }
+}
+
+/// The windows a composition built, in order.
+@MainActor
+final class RecordingWelcomeWindows {
+    private(set) var windows: [RecordingWelcomeWindow] = []
+    var last: RecordingWelcomeWindow? { windows.last }
+
+    func make(_ model: WelcomeModel) -> any WelcomeWindowing {
+        let window = RecordingWelcomeWindow(model: model)
+        windows.append(window)
+        return window
+    }
+}
+
+extension AppComposition.WelcomeDependencies {
+    /// A recording window and a scripted notification permission: no test puts a welcome in front
+    /// of the owner's apps, activates the test host or asks macOS for permission.
+    @MainActor
+    static func forTesting(
+        windows: RecordingWelcomeWindows = RecordingWelcomeWindows(),
+        notifications: any WelcomeNotificationAsking = FakeWelcomeNotifications()
+    ) -> Self {
+        Self(makeWindow: { windows.make($0) }, notifications: notifications)
+    }
+}

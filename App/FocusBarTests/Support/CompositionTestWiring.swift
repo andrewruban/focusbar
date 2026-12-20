@@ -70,7 +70,8 @@ extension AppComposition {
         notePromptBoundaryStore: any NotePromptBoundaryStoring,
         todayModel: TodayModel? = nil,
         appChrome: AppChromeDependencies? = nil,
-        globalShortcuts: GlobalShortcutDependencies? = nil
+        globalShortcuts: GlobalShortcutDependencies? = nil,
+        welcome: WelcomeDependencies? = nil
     ) async -> PersistenceWiring {
         let coordinator = existingCoordinator ?? makePersistence(
             controller: controller, store: store, settingsStore: settingsStore,
@@ -100,6 +101,7 @@ extension AppComposition {
             todayModel: todayModel ?? makeTodayModelForTesting(coordinator: coordinator),
             appChrome: appChrome ?? .forTesting(),
             globalShortcuts: globalShortcuts ?? .forTesting(),
+            welcome: welcome ?? .forTesting(),
             notificationCenter: notificationCenter,
             notificationAuthorizationCenter: notificationAuthorizationCenter,
             settingsCommitTimeout: settingsCommitTimeout

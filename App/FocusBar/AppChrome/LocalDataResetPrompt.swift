@@ -30,8 +30,10 @@ final class LocalDataResetPrompt {
     /// Called once per reset that ran — done, or done with open at login still on — after its
     /// message returns, so the welcome is never put up under that message; never for a refusal, a
     /// failure or a cancelled confirmation (`LocalDataResetPromptCallbackTests`). A required
-    /// parameter, so a composition that forgets to bring the welcome back does not compile.
-    @ObservationIgnored private let onResetDone: @MainActor () -> Void
+    /// parameter, so a composition that forgets to bring the welcome back does not compile; not
+    /// private, so a composition test can call what the wiring passed without showing the real
+    /// alerts (`WelcomeCompositionTests.resetCallbackBringsAFreshWelcome`).
+    @ObservationIgnored let onResetDone: @MainActor () -> Void
 
     static let notResetTitle = "Local data was not reset"
     static let resetTitle = "Local data was reset"

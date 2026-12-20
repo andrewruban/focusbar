@@ -221,7 +221,8 @@ struct WelcomeModelOutcomeTests {
         let started = ContinuousClock.now
         await model.start()
         let elapsed = ContinuousClock.now - started
-        print("BENCH welcome-start-applied \(elapsed.formatted(.units(allowed: [.milliseconds], fractionalPart: .show(length: 2)))) (budget 1 s)")
+        let ms = Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15
+        print("BENCH welcome-start-applied ms=\(String(format: "%.2f", ms)) budget_ms=1000")
 
         #expect(elapsed < .seconds(1))
         #expect(rig.session.lastAppliedSettings?.focusDuration == RhythmPreset.classic.focusDuration)

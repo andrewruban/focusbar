@@ -11,22 +11,7 @@ import FocusCore
 @Suite("WelcomePresenter and the activation target (first-run-onboarding T8)", .serialized)
 struct WelcomePresenterTests {
 
-    // MARK: Doubles
-
-    /// A welcome window that records what it was asked to do, so no test orders a window front.
-    @MainActor
-    final class RecordingWelcomeWindow: WelcomeWindowing {
-        let model: WelcomeModel
-        private(set) var shows = 0
-        private(set) var bringsToFront = 0
-        private(set) var closes = 0
-        private(set) var isOpen = false
-
-        init(model: WelcomeModel) { self.model = model }
-        func show() { shows += 1; isOpen = true }
-        func bringToFront() { if isOpen { bringsToFront += 1 } }
-        func close() { closes += 1; isOpen = false }
-    }
+    // MARK: Doubles (the window double is `RecordingWelcomeWindow`, in Support/WelcomeTestRig.swift)
 
     @MainActor
     final class Rig {

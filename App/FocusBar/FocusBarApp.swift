@@ -179,6 +179,11 @@ enum AppComposition {
         let globalShortcuts: GlobalShortcutController
         let globalShortcutsModel: GlobalShortcutsSettingsModel
         let globalShortcutsClaimed: Task<Void, Never>
+        /// first-run-onboarding T10: the welcome's one owner, and the launch's offer — which answers
+        /// whether the welcome was shown — exposed so a test can await the decision instead of
+        /// sleeping.
+        let welcomePresenter: WelcomePresenter
+        let welcomeOffered: Task<Bool, Never>
     }
 
     /// What the global shortcuts act on outside FocusBar (global-hotkeys ADR-0001): the system
@@ -208,6 +213,22 @@ enum AppComposition {
         let preferences: any AppChromePreferenceStoring
         let loginItem: any LoginItemControlling
         let presentation: any PresentationApplying
+    }
+
+    /// What the welcome acts on outside FocusBar's own state: its window, which orders itself front
+    /// and activates the app, and the notification permission it can ask for (first-run-onboarding
+    /// SAD §8, "Testing seams"). Required by `wirePersistence`, with no default: production passes
+    /// `system(notifications:)` from `applicationDidFinishLaunching` only, with the launch's own
+    /// `NotificationManager`; a test passes a recording window and a scripted permission, so no test
+    /// puts a window in front of the owner's apps or asks macOS for permission.
+    struct WelcomeDependencies {
+        let makeWindow: @MainActor (WelcomeModel) -> any WelcomeWindowing
+        let notifications: any WelcomeNotificationAsking
+
+        @MainActor
+        static func system(notifications: NotificationManager) -> Self {
+            Self(makeWindow: { WelcomeWindowController(model: $0) }, notifications: notifications)
+        }
     }
 
     /// The production Today model (today-worklog T12): the system pasteboard, the autoupdating
@@ -291,6 +312,7 @@ enum AppComposition {
         todayModel: TodayModel,
         appChrome: AppChromeDependencies,
         globalShortcuts shortcutDependencies: GlobalShortcutDependencies,
+        welcome welcomeDependencies: WelcomeDependencies,
         notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
         notificationAuthorizationCenter: any UserNotificationCentering = UNUserNotificationCenter.current(),
         /// Threaded into `SettingsWindowController`'s own `commitTimeout` (review round 8, R8-1) —
@@ -433,9 +455,13 @@ enum AppComposition {
                 globalShortcuts: globalShortcutsModel
             )
         )
+        // first-run-onboarding AC-10: a reset that ran brings the welcome back once its message is
+        // dismissed. The presenter needs the settings window, built below, so the prompt reaches it
+        // the way the alerts reach that window.
+        weak var welcomeSource: WelcomePresenter?
         let localDataResetPrompt = LocalDataResetPrompt(
             reset: localDataReset, alerts: SystemResetAlerts(window: { alertWindowSource?.window }),
-            onResetDone: {}
+            onResetDone: { welcomeSource?.showAfterReset() }
         )
         let appChromeSection = AppChromeSection(model: appChromeModel, resetPrompt: localDataResetPrompt)
 
@@ -505,6 +531,37 @@ enum AppComposition {
             globalShortcutsModel.apply()
         }
 
+        // first-run-onboarding T10 (ADR-0004): the welcome's one owner. Each showing builds its model
+        // over the owners as they are then, so a welcome after a reset snapshots the defaults.
+        // The settings window's own commit path: the write through the coordinator, then the rhythm
+        // on the engine unless a reset intervened (`settingsCommit`'s doc).
+        let welcomeRhythmCommit = settingsCommit(coordinator: coordinator, controller: controller)
+        let welcomePresenter = WelcomePresenter(dependencies: WelcomePresenter.Dependencies(
+            preferences: appChrome.preferences,
+            storeIsDurable: { [weak coordinator] in coordinator?.canReachStoredData ?? false },
+            holdsAnyRecord: { [weak coordinator] in
+                guard let coordinator else { throw StoredDataNotReachable() }
+                return try await coordinator.holdsAnyRecord()
+            },
+            session: controller,
+            makeModel: {
+                WelcomeModel(owners: WelcomeOwners(
+                    session: controller, settingsForm: settingsFormModel, commitRhythm: welcomeRhythmCommit,
+                    appChrome: appChromeModel, shortcuts: globalShortcutsModel,
+                    notifications: welcomeDependencies.notifications))
+            },
+            makeWindow: welcomeDependencies.makeWindow,
+            showSettings: { [weak settingsWindowController] in settingsWindowController?.show() },
+            presentLoginMessage: { appChromeModel.presentLoginItemMessage($0) }
+        ))
+        welcomeSource = welcomePresenter
+        // Spec AC-06: decided once the restore has returned — after the claim, which awaits it too,
+        // so the welcome's shortcut rows show whether each combination was claimed.
+        let welcomeOffered = Task { @MainActor in
+            await globalShortcutsClaimed.value
+            return await welcomePresenter.offerAtLaunch()
+        }
+
         return PersistenceWiring(
             coordinator: coordinator, lifecycleObserver: observer, restored: restored,
             settingsController: settingsController, settingsWindowController: settingsWindowController,
@@ -513,7 +570,8 @@ enum AppComposition {
             appChromeModel: appChromeModel, localDataReset: localDataReset,
             localDataResetPrompt: localDataResetPrompt,
             globalShortcuts: globalShortcuts, globalShortcutsModel: globalShortcutsModel,
-            globalShortcutsClaimed: globalShortcutsClaimed
+            globalShortcutsClaimed: globalShortcutsClaimed,
+            welcomePresenter: welcomePresenter, welcomeOffered: welcomeOffered
         )
     }
 
@@ -603,6 +661,15 @@ enum AppComposition {
         notifier.onResponse = { [weak menuBar] in menuBar?.markOwnActivation() }
     }
 
+    /// What `handleActivation`'s `bringWelcomeForward` is for this presenter: the presenter's
+    /// `bringToFront` while its welcome is open, `nil` otherwise — including before the launch wiring
+    /// has built it (first-run-onboarding ADR-0004).
+    @MainActor
+    static func welcomeForward(_ presenter: WelcomePresenter?) -> (@MainActor () -> Void)? {
+        guard let presenter, presenter.isOpen else { return nil }
+        return { presenter.bringToFront() }
+    }
+
     /// - `bringWelcomeForward`: non-`nil` exactly while the welcome is open — the rule's
     ///   `welcomeIsOpen` fact, as `showSettings`'s presence is its `launchFinished` (first-run-
     ///   onboarding ADR-0004). Required, with no default, so a caller cannot forget the welcome.
@@ -644,6 +711,11 @@ enum AppComposition {
         let appChromeModel: AppChromeSettingsModel
         /// Released by the quit path (global-hotkeys AC-09).
         let globalShortcuts: GlobalShortcutController
+        /// Where activations go while the welcome is open (first-run-onboarding AC-08).
+        let welcomePresenter: WelcomePresenter
+        /// The launch's offer of the welcome, answering whether it showed — carried so a test
+        /// through this exact function can await the decision instead of sleeping.
+        let welcomeOffered: Task<Bool, Never>
     }
 
     /// `wirePersistence` above, plus `installAppMenu`, as the ONE call
@@ -686,18 +758,20 @@ enum AppComposition {
         enrichmentStore: any SessionEnrichmentStoring,
         todayModel: TodayModel,
         appChrome: AppChromeDependencies,
-        globalShortcuts: GlobalShortcutDependencies
+        globalShortcuts: GlobalShortcutDependencies,
+        welcome: WelcomeDependencies
     ) async -> LaunchTail {
         let wiring = await wirePersistence(
             controller: controller, menuBar: menuBar, coordinator: coordinator,
             launchRestore: launchRestore, enrichmentStore: enrichmentStore, todayModel: todayModel,
-            appChrome: appChrome, globalShortcuts: globalShortcuts
+            appChrome: appChrome, globalShortcuts: globalShortcuts, welcome: welcome
         )
         let target = installAppMenu(windowController: wiring.settingsWindowController)
         return LaunchTail(
             lifecycleObserver: wiring.lifecycleObserver, settingsController: wiring.settingsController,
             settingsWindowController: wiring.settingsWindowController, settingsMenuTarget: target,
-            appChromeModel: wiring.appChromeModel, globalShortcuts: wiring.globalShortcuts
+            appChromeModel: wiring.appChromeModel, globalShortcuts: wiring.globalShortcuts,
+            welcomePresenter: wiring.welcomePresenter, welcomeOffered: wiring.welcomeOffered
         )
     }
 
@@ -1392,7 +1466,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     loginItem: SystemLoginItem(),
                     presentation: ApplicationPresentation(application: NSApplication.shared)
                 ),
-                globalShortcuts: .system()
+                globalShortcuts: .system(),
+                welcome: .system(notifications: notificationAndSound.notifier)
             )
         }
     }
@@ -1442,7 +1517,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             hasVisibleWindow: app.windows.contains { $0.isVisible && $0.canBecomeMain },
             isLaunchActivation: isLaunchActivation,
             showSettings: showSettings,
-            bringWelcomeForward: nil
+            bringWelcomeForward: AppComposition.welcomeForward(launchTail?.welcomePresenter)
         )
     }
 

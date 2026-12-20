@@ -79,6 +79,9 @@ import FocusData
                 appChrome: .forTesting(preferences: preferences.preferences, loginItem: login, presentation: presentation)
             )
             await wiring.restored.value
+            // The launch's welcome decision reads the store too (first-run-onboarding T10); awaited
+            // here so it never runs inside a test's timed span.
+            _ = await wiring.welcomeOffered.value
         }
 
         func recordFocus(title: String, note: String?) async throws {
@@ -209,6 +212,10 @@ import FocusData
             appChrome: .forTesting(preferences: preferences, loginItem: login)
         )
         await wiring.restored.value
+        // Launch work, not the popover's: on this fresh store the launch shows the welcome, whose
+        // opening snapshot reads open at login once (first-run-onboarding T10). Awaited before the
+        // counts are taken, as the restore is.
+        #expect(await wiring.welcomeOffered.value, "sanity: a fresh store is a first launch")
         let readsBefore = preferences.reads
         let queriesBefore = login.stateQueries
         let countsBefore = await resetter.countCalls
