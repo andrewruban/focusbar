@@ -61,6 +61,22 @@ jobs:
         # still exits non-zero when any of them failed, so the job is exactly as red as before.
         run: make -k test
 
+      - name: App bundle benchmarks
+        # Latency rows in the features' specs (§6) are closed by figures from this runner. Some of
+        # the app bundle's benchmarks print a `BENCH` line (`app-reset`, `shortcut-press`,
+        # `shortcut-claim`). `make test-app` runs xcodebuild with `-quiet`, which keeps those lines
+        # out of this log; until 2026-12-20 the `app` job, which ran xcodebuild without `-quiet`,
+        # was where they could be read. They are in the result bundle's action log, so this prints
+        # them from there, pass or fail.
+        if: success() || failure()
+        run: |
+          if [ -d .build/app-tests.xcresult ]; then
+            xcrun xcresulttool get log --type action --path .build/app-tests.xcresult \
+              | grep -oE 'BENCH [a-z-]+ [^"\\]*' | sort -u
+          else
+            echo "no app result bundle: the app bundle did not run"
+          fi
+
       - name: Upload test results on failure
         if: failure()
         uses: actions/upload-artifact@v4
