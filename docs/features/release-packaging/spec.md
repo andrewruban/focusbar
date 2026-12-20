@@ -222,8 +222,8 @@ or a version tag on a commit that is not on the main line
 **Then** the release credentials are not available to it and no release is made: only the Maintainer
 can cause a release, and only from a commit already merged into the main line. The credentials are
 kept in the repository's release environment, which gives them only to a run for a version tag and
-only after the Maintainer approves that run; a tag rule lets only the Maintainer create version
-tags; and the workflow stops, naming the commit, before any step that uses the credentials if the
+only after the Maintainer approves that run; a tag rule lets only the Maintainer create, move or
+delete version tags; and the workflow stops, naming the commit, before any step that uses the credentials if the
 tagged commit is not on the main line. So a workflow changed on a branch or in a pull request never
 runs with the credentials, and a tag someone else pushed waits for an approval it does not get. Every
 step the release workflow takes from outside the repository is fixed to one exact version that cannot
@@ -325,7 +325,9 @@ out of scope
 is on, the About panel, notifications, and the disk image
 **Then** it shows FocusBar's own icon, drawn for FocusBar, at every size macOS asks for, from one
 master drawing kept with the source so it can be regenerated. The gate renders the master again and
-fails, naming the size, if a committed icon image does not match the rendering at that size
+fails, naming the size, if a committed icon image does not match the rendering at that size within
+the tolerance the design states, which absorbs only the anti-aliasing differences between macOS
+versions
 
 ### AC-13 (US-02, US-04) — domain invariant
 
@@ -383,8 +385,9 @@ gets its number by the same rule
   - A credential printed in a log or left in an artifact: never printed; the image is searched (§6).
   - A third-party step in the workflow changed under the Maintainer: each one is fixed to an exact
     version that cannot move, and the gate checks it (AC-05).
-  - Someone else with push access tagging a commit: only the Maintainer's tag on a merged commit
-    reaches the credentials (AC-05).
+  - Someone else with push access tagging a commit, or moving an existing version tag: the tag rule
+    refuses it, and only the Maintainer's approved tag on a merged commit reaches the credentials
+    (AC-05).
   - An unsigned or mis-signed image published as a release: a tag never falls back, and the release
     check gates the draft (AC-04, AC-07).
   - The privacy policy outliving the code it describes: the gate ties the two (AC-08).

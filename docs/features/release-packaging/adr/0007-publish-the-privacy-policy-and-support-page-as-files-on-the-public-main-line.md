@@ -27,13 +27,15 @@ check that each address's page exists (AC-09). The repository is public.
 
 ## Considered options
 
-1. **`PRIVACY.md` and `SUPPORT.md` at the repository root**, linked by their file addresses on the
-   public main line. The gate maps each address to its path. GitHub also shows `SUPPORT.md` to
-   anyone opening an issue.
-2. **A GitHub Pages site.** The address is nicer, but the site must be switched on and built by the
-   Maintainer, and a page's existence depends on a build the gate cannot see.
-3. **Pages on a separate website.** That needs hosting, a domain and upkeep the project does not
-   have, and is outside the repository the gate checks.
+The form is fixed by spec AC-09: each address is a file address on the public repository's main
+line, so a Pages site or a separate website is excluded. The choice left is where the files live,
+since the paths become published addresses.
+
+1. **`PRIVACY.md` and `SUPPORT.md` at the repository root.** The addresses are short, and GitHub
+   shows `SUPPORT.md` to anyone opening an issue.
+2. **Under `docs/`** (for example `docs/legal/privacy-policy.md`). They sit with the other documents,
+   but the addresses are longer, the support page loses GitHub's issue-form link, and a future
+   reorganisation of `docs/` would break published addresses.
 
 ## Decision outcome
 

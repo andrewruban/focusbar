@@ -52,17 +52,29 @@ That means a listing draft, a privacy policy, a support page and the runbook's s
 
 **Technical.**
 - macOS 14.0+ deployment target; Swift 6; XcodeGen generates the project from `project.yml`. The
-  development machine runs Xcode 27.3; the CI runner image `macos-26` defaults to Xcode 26.6 (run
-  50638134321's toolchain step).
+  development machine runs Xcode 27.3 (`xcodebuild -version`, 2026-12-20). The CI runner image
+  `macos-26` defaults to Xcode 26.6 (run 50638134321's toolchain step). The gate passes with both.
+  `ci.yml`'s header still calls the runner's 26.x line "the line the app is developed with", which
+  is stale; this slice corrects that comment. The release pins Xcode 26.6, the version the hosted
+  gate tests with (ADR-0005).
 - `project.yml` turns code signing off for every build (`CODE_SIGNING_ALLOWED: "NO"`). The gate's
   test host relies on that. `make run` signs ad hoc only so that the App Sandbox takes effect.
 - The app declares one entitlement, `com.apple.security.app-sandbox` (`FocusBar.entitlements`). Its
   bundle identifier is `com.focusbar.app`, its version `MARKETING_VERSION` (0.6.0) and its build
   number `CURRENT_PROJECT_VERSION` (1). `Info.plist` reads both from those settings.
 - **No third-party dependencies** (CLAUDE.md). That excludes updater frameworks, DMG-layout tools
-  and release-automation suites. What the scripts use ships with macOS or Xcode: `xcodebuild`,
-  `codesign`, `hdiutil`, `notarytool`, `stapler`, `spctl`, `security`, `plutil`, `iconutil`,
-  `ditto` and `shasum`. The one exception is XcodeGen, which the gate already needs.
+  and release-automation suites. What the scripts use ships with macOS or with Xcode and its command
+  line tools: `xcodebuild`, `codesign`, `hdiutil`, `notarytool`, `stapler`, `spctl`, `security`,
+  `plutil`, `assetutil`, `ditto`, `shasum`, `swift` and `python3`. `python3` is used only for
+  comparing property lists and reading `notarytool`'s JSON output, with its standard library and
+  `-I`. There are two exceptions:
+  - XcodeGen, which the gate already needs. The release workflow installs it at an exact version,
+    checked against a SHA-256 sum.
+  - The GitHub CLI (`gh`), used only by `draft-release.sh` in the release job. It is part of the
+    hosted runner's image, like the operating system, so the workflow does not install it and AC-05's
+    "each tool it installs" does not reach it. It never sees the Apple credentials, only the job's
+    own repository token, and the toolchain file records its version. The release suite replaces
+    it with a stand-in.
 - Release scripts run under macOS's `/bin/bash`, which is version 3.2. They avoid features added
   after it (associative arrays, `mapfile`).
 - The repository is public (since 2026-12-20). Any workflow file pushed to any branch runs with the
@@ -162,11 +174,11 @@ second product. The surface choice crosses no blast-radius line beyond the ADRs 
 
 1. **One set of release scripts drives both modes.** The test build and the signed release run the
    same build, image and check scripts. The workflow is a thin caller that adds only what needs
-   the runner: the temporary keychain, the secrets and the draft. Whatever the gate exercises in
-   test mode is what the tag runs (ADR-0001).
+   the runner: the pinned toolchain, the temporary keychain, the secrets and the draft. Whatever
+   the gate exercises in test mode is what the tag runs (ADR-0001).
 2. **Sign at build time with build-setting overrides.** `project.yml` stays unsigned for the gate's
-   test host. The build script passes `CODE_SIGNING_ALLOWED=YES`, the identity (Developer ID or
-   `-`), `ENABLE_HARDENED_RUNTIME=YES`, `CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO` (no
+   test host. The build script passes `CODE_SIGNING_ALLOWED=YES`, `CODE_SIGNING_REQUIRED=YES`,
+   the identity (Developer ID or `-`), `ENABLE_HARDENED_RUNTIME=YES`, `CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO` (no
    `get-task-allow`), `OTHER_CODE_SIGN_FLAGS=--timestamp` for a signed release, and the build
    number. It does not use an archive and an export options file (ADR-0002).
 3. **Notarize with `notarytool`.** CI uses an App Store Connect API key from the release
@@ -176,11 +188,17 @@ second product. The surface choice crosses no blast-radius line beyond the ADRs 
 4. **The version comes from the source; the build number from history.** The tag must equal
    `MARKETING_VERSION` character for character. The build number is the commit count of the built
    commit, stamped in at build time, the same for every build of that commit (ADR-0004).
-5. **The release workflow is protected in three layers.** It triggers only on a version-tag
-   pattern. The job that uses credentials names a protected `release` environment that admits only
-   version tags and needs the Maintainer's approval. A gate job before it checks the tagged commit
-   is on `origin/main` and the tag matches the version, then runs the whole gate. Every external
-   action is pinned by commit, and XcodeGen and Xcode by exact version (ADR-0005).
+5. **The release workflow is protected in three layers.**
+   - It triggers only on the version-tag pattern `v[0-9]+.[0-9]+.[0-9]+`.
+   - The job that uses credentials names a protected `release` environment. The environment admits
+     only tags matching `v*.*.*`; its deployment rules use glob syntax, so exactness comes from the
+     trigger and from `lib.sh`'s tag check. It also needs the Maintainer's approval.
+   - A credential-free gate job runs before it. It checks that the tagged commit is on
+     `origin/main` and that the tag matches the version, then runs the whole gate.
+   - A repository tag rule lets only the Maintainer create, move or delete `v*` tags.
+   - Every job, the credentialed one included, selects Xcode and installs XcodeGen through one
+     script holding the exact pins, so the shipped app is built with the toolchain the gate tested.
+     Every action is pinned by commit (ADR-0005).
 6. **Claims are checked in the gate in two layers.** App-bundle Swift tests scan sources and
    documents (the privacy claims, the runbook, the install guide, the listing, the workflow).
    A shell release suite, `make test-release`, now part of `make test`, makes a real test build
@@ -196,11 +214,20 @@ second product. The surface choice crosses no blast-radius line beyond the ADRs 
   which fails on a headless runner. The plain image is reversible, touches one script, and meets
   AC-01 as written.
 - **The icon** is drawn by one committed Swift script, `scripts/release/make-app-icon.swift`, using
-  Core Graphics. It renders the ten PNGs of `App/FocusBar/Assets.xcassets/AppIcon.appiconset`. Its
-  `--check` mode renders again in memory and compares each committed PNG within a small tolerance
-  per pixel. The tolerance absorbs anti-aliasing changes between macOS versions; a changed drawing
-  still fails. `project.yml` sets `ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon`, and the asset
-  compiler adds `CFBundleIconName` and `CFBundleIconFile` to the built `Info.plist`.
+  Core Graphics. It renders each of the ten PNGs of `App/FocusBar/Assets.xcassets/AppIcon.appiconset`
+  directly at its pixel size, not by downscaling one image.
+  - Its `--check` mode renders again in memory and compares each committed PNG pixel by pixel. A
+    size fails if any colour or alpha channel of any pixel differs by more than 48 of 255, or if more
+    than 1% of its pixels differ by more than 8 of 255.
+  - The bound is there because the development Mac (macOS 27.3) and the hosted runner (macOS 26.7.3)
+    may anti-alias edges slightly differently. Anti-aliasing moves edge pixels by a few levels. A
+    moved or recoloured shape changes whole regions by far more. Spec AC-12 is clarified to name
+    this tolerance.
+  - `project.yml` sets `ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon`. The asset compiler then adds
+    `CFBundleIconName` and `CFBundleIconFile` to the built `Info.plist`.
+  - A probe with Xcode 27.3 on 2026-12-20 showed where the sizes land. The compiled `AppIcon.icns`
+    holds only four of them (16, 32, 128 and 256 px). All ten are renditions in `Assets.car`. The
+    release check therefore reads `Assets.car` with `assetutil --info`.
 - **Open at login** stays as it is (spec §1). The read-me in the image and the install guide carry
   the instruction (AC-10).
 
@@ -214,20 +241,21 @@ one workflow, app-bundle tests, and documents. `FocusCore` and `FocusData` are u
 | `scripts/release/lib.sh` | shell library (new) | Shared functions: read `MARKETING_VERSION` from `project.yml`; check a tag (form, match — AC-03); the build number (AC-14); run a named step and stop naming it on failure (AC-04); never echo a credential |
 | `scripts/release/build-app.sh` | script (new) | Release-configuration build into `.build/release/`, test or release mode, with the signing overrides and the build number (ADR-0002, ADR-0004) |
 | `scripts/release/make-dmg.sh` | script (new) | Stages the app, the `Applications` link and the read-me; creates the compressed image; signs it with `--timestamp` in release mode |
-| `scripts/release/check-release.sh` | script (new) | The release check (AC-07): signature and mode, exact entitlements, bundle identifier, icon, version and build number, image contents and size; in `--stapled` mode, tickets and Gatekeeper's assessment; prints each check and its own timing |
+| `scripts/release/check-release.sh` | script (new) | The release check (AC-07): signature and mode, exact entitlements, bundle identifier, icon (`CFBundleIconName` and the ten `AppIcon` renditions in `Assets.car`), version and build number, image contents and size. In `--stapled` mode it adds `stapler validate` on the app and the image, `spctl --assess --type execute` on the app, and `spctl --assess --type open --context context:primary-signature` on the image. It prints each check and its own timing |
+| `scripts/release/setup-toolchain.sh` | script (new) | Holds the exact pins: Xcode by path (`DEVELOPER_DIR`), XcodeGen 2.49.1 by download and SHA-256 sum. Run by every job of the release workflow before anything builds; fails naming a missing Xcode or a sum mismatch (AC-05) |
 | `scripts/release/test-build.sh` | script (new), `make test-build` | The Maintainer's one command (AC-06): build, image named as a test build, check, closing message |
 | `scripts/release/release.sh` | script (new) | The signed release, end to end, for a tag: credentials present, build, check, notarize and staple the app, image, sign, notarize and staple it, check again, checksum and toolchain file (AC-02, AC-04) |
 | `scripts/release/ci-keychain.sh` | script (new) | CI only: a temporary keychain with the Developer ID imported from the release environment; deleted at the end of the job whatever happened |
 | `scripts/release/draft-release.sh` | script (new) | Creates the draft release, or replaces a draft an earlier run made for the tag; stops if the tag's release is published (AC-02) |
 | `scripts/release/make-app-icon.swift` | script (new), `make app-icon` | The icon master: writes the ten PNGs, or `--check`s them (AC-12) |
 | `scripts/release/tests/run.sh` | shell test suite (new), `make test-release` | Builds one test build and runs the release check on it and on broken copies; unit-tests `lib.sh`, `draft-release.sh` (with a stand-in `gh`) and the notarize step (with a stand-in `xcrun`); runs the icon check (ADR-0006) |
-| `.github/workflows/release.yml` | workflow (new) | Version-tag trigger; `gate` job (main-line check, tag check, pinned toolchain, `make vet && make test`); `release` job in the `release` environment (keychain, `release.sh`, `draft-release.sh`, keychain teardown) (ADR-0005) |
+| `.github/workflows/release.yml` | workflow (new) | Version-tag trigger. `gate` job: main-line check, tag check, `setup-toolchain.sh`, `make vet && make test`. `release` job in the `release` environment: `setup-toolchain.sh`, keychain, `release.sh`, `draft-release.sh`, keychain teardown (ADR-0005) |
 | `App/FocusBar/Assets.xcassets` | asset catalog (new) | `AppIcon`, ten sizes |
 | `App/FocusBar/Info.plist`, `project.yml` | app config (extended) | Category and export-compliance keys; `ASSETCATALOG_COMPILER_APPICON_NAME` |
 | `ShippedCodePrivacyTests` | app-bundle test (new) | AC-08: no networking, analytics or logging API in `App/FocusBar` or `Packages/*/Sources`; no package dependencies outside the repository |
-| `ReleaseWorkflowTests` | app-bundle test (new) | AC-05: trigger, environment, main-line check, every `uses:` pinned by 40-hex commit, XcodeGen and Xcode exact, no credential echoed, full history fetched |
+| `ReleaseWorkflowTests` | app-bundle test (new) | AC-05: trigger, environment, main-line check, every `uses:` pinned by a 40-hex commit, every job running `setup-toolchain.sh` before it builds, `setup-toolchain.sh` naming an exact Xcode path and an XcodeGen version with its sum, no credential in a `run:` line, full history fetched |
 | `ReleaseDocumentsTests` | app-bundle test (new) | AC-09, AC-13: runbook names exist; install guide headings; listing placeholders, feature traces and addresses; privacy policy states the three claims |
-| `AppIconTests` | app-bundle test (new) | AC-12: the built app names `AppIcon` and its icon file holds all ten sizes |
+| `AppIconTests` | app-bundle test (new) | AC-12: the built app names `AppIcon` (`CFBundleIconName`), and the asset catalog lists the ten sizes, each a PNG of its exact pixel size |
 | `docs/deployment/README.md` | runbook (rewritten) | Maintainer setup, test build, tag release, App Store steps, rollback, evidence; names only what exists |
 | `docs/user-guide/install.md` | guide (new) | Install from the image, first open, open at login needs Applications, macOS's question about existing data |
 | `PRIVACY.md`, `SUPPORT.md` | public pages (new) | The privacy policy and the support page (ADR-0007) |
@@ -285,11 +313,12 @@ sequenceDiagram
     W->>G: start (no credentials)
     G->>G: check the tagged commit is on origin/main
     G->>G: check tag equals MARKETING_VERSION
-    G->>G: pinned Xcode and XcodeGen, make vet && make test
+    G->>G: setup-toolchain.sh (pinned Xcode and XcodeGen), make vet && make test
     G-->>W: gate passed
     W->>M: release environment waits for approval
     M->>W: approve
     W->>R: start with the environment's secrets
+    R->>R: setup-toolchain.sh, the same pinned Xcode and XcodeGen
     R->>R: temporary keychain with the Developer ID
     R->>S: release.sh tag
     S->>S: build signed (Developer ID, hardened runtime, timestamp, build number)
@@ -364,6 +393,8 @@ enforces (spec §6); the probe image is 1.4 MB.
 ## 8. Crosscutting concepts
 
 - **Credentials.** They live only in the Maintainer's Keychain and in the `release` environment.
+  The notarization key is an App Store Connect team key with the Developer role, the least that
+  notarization needs, so a leaked key cannot manage the account or its apps.
   Scripts take them from environment variables or the keychain and never echo them. Shell tracing
   (`set -x`) is never on in a release script. The workflow passes secrets only as step `env:`
   values, never into a `run:` line. `ReleaseWorkflowTests` checks both. The `.p12` and the `.p8`
@@ -410,7 +441,7 @@ enforces (spec §6); the probe image is 1.4 MB.
 | Disk image size (spec §6) | The image is checked | ≤ 25 MB; over it the release check fails | The check prints the size; a release-suite case feeds the size check a limit below the image's size and expects a failure |
 | Credentials exposed (spec §6, AC-05) | Any release run or test build | 0 in logs, builds, images, releases | `ReleaseWorkflowTests` (no credential in a `run:` line, no tracing); the release check's search of the mounted image; the platform's secret masking |
 | Pull-request CI time added (spec §6) | A pull-request CI run | ≤ 5 min per run | The CI run's step timings compared with run 50636579606 |
-| Icon (spec §6, AC-12) | A build, and the gate | All 10 sizes macOS asks for (16–512 pt at 1× and 2×), each a rendering of the one master | `AppIconTests` over the built app; the release suite's `make-app-icon.swift --check` |
+| Icon (spec §6, AC-12) | A build, and the gate | All 10 sizes macOS asks for (16–512 pt at 1× and 2×), each a rendering of the one master | `AppIconTests` over the built app and the catalog; the release check's `Assets.car` renditions; the release suite's `make-app-icon.swift --check` within the §4 tolerance |
 | Nothing unchecked ships (AC-04, AC-07) | A broken build reaches the release check | The check fails naming the failed check, for each break: unsigned, extra entitlement, `get-task-allow`, no sandbox, other bundle identifier, no icon, wrong version, wrong build number, ad hoc checked as a release, image without the Applications link, image too large | Release-suite cases over re-signed copies of one test build |
 | Only the Maintainer's tag on a merged commit (AC-05) | Any run that is not that | No credential reaches it | `ReleaseWorkflowTests` over the workflow file; the environment and tag rule are repository settings, **unchecked until the Maintainer makes them** (runbook) |
 
@@ -423,10 +454,13 @@ enforces (spec §6); the probe image is 1.4 MB.
 | The two reset-latency benchmarks fail on most hosted-runner runs, and the release runs the whole gate | Open question | Spec §8 — owner Andrii R, due: before the first version tag |
 | Container access after the switch from ad hoc to Developer ID (does macOS ask; does a refusal take the store-could-not-open path) | Open question | Spec §8 — owner Andrii R, due: the first signed build on the dogfood Mac |
 | App Store name and bundle identifier availability | Open question | Spec §8 — owner Andrii R, due: before the first signed release |
+| App Store as well as the direct download for `v1.0.0` (an App Store build is not covered by the scripts, ADR-0002) | Open question | Spec §8 — owner Andrii R, due: before `v1.0.0` is published |
+| A warning when FocusBar runs from the disk image or Downloads | Open question | Spec §8 — owner Andrii R, due: after the first clean-account runs, before `v1.0.0` is published |
 | The pinned Xcode can leave the runner image; the runner image itself cannot be pinned exactly | Low | The gate job fails loudly naming the missing Xcode; the toolchain file records what built each release; bump the pin in a reviewed PR |
 | A future rewrite of `main`'s history could lower the commit count below an earlier release's build number | Low | Accepted (ADR-0004, Negative); the history rewrite of 2026-12-20 predates every release |
 | `make test` grows by one Release build and the release suite | Low | Spec §6 caps it at 5 min per CI run; measured at ship |
-| The icon's tolerance could hide a small drawing change | Low | The tolerance is set below the visible change of any shape; a deliberate change regenerates the PNGs in the same commit |
+| The icon's tolerance (48 of 255 on any pixel, 8 of 255 on over 1% of pixels) could hide a faint recolouring | Low | A moved, added or removed shape exceeds it; a deliberate change regenerates the PNGs in the same commit; the bound is re-measured on the hosted runner when the suite first runs there |
+| The credentialed job trusts the hosted runner's image (operating system, `gh`) | Low | Not installable at an exact version; recorded in the toolchain file of every release |
 
 ## 12. Glossary
 

@@ -29,27 +29,31 @@ Keychain profile; the Maintainer's Mac can have one.
 
 ## Considered options
 
-1. **`notarytool` twice, app then image.** Zip the signed app with `ditto`, submit with `--wait`,
-   staple the app. Build the image around the stapled app, sign it, submit it, staple it. Use an App
-   Store Connect API key (key file, key ID, issuer ID) in CI and a Keychain profile locally.
-2. **Notarize only the image.** Apple's service also records the nested app's code, so an online
-   first launch works. But the copied app carries no stapled ticket, and an offline first launch
-   from Applications may be refused, which fails AC-01's "no network connection".
-3. **Authenticate with an Apple ID and an app-specific password** instead of an API key. It works,
-   but ties the release to a personal login, and the key can be revoked on its own without touching
-   the Maintainer's Apple ID.
+The order is fixed by the spec: the app is notarized and stapled, then the image is built around it,
+signed, notarized and stapled (AC-02). Notarizing only the image is excluded by AC-01 (offline first
+open) and AC-02. The choice left is how `notarytool` authenticates.
+
+1. **An App Store Connect team API key with the Developer role** (key file, key ID, issuer ID) in the
+   `release` environment for CI, and a `notarytool` Keychain profile on the Maintainer's Mac. Zip the
+   app with `ditto`, submit with `--wait`, staple.
+2. **An Apple ID with an app-specific password**, in CI and locally. It works, but ties every release
+   to the Maintainer's personal login. Revoking it means changing a credential the Maintainer also
+   uses for other things. And an Apple ID with access to the team can do more than notarize.
 
 ## Decision outcome
 
-**Chosen:** Option 1, with the API key in the `release` environment and the Keychain profile as the
-local alternative. On a status other than "Accepted", the step fetches the submission's log, prints
+**Chosen:** Option 1. The key gets the Developer role, the least that notarization needs, so a leaked
+key cannot manage the account or its apps. The Keychain profile is the local alternative. On a status other than "Accepted", the step fetches the submission's log, prints
 its issue summaries, and stops, naming the step (AC-04).
 
 ## Consequences
 
 **Positive**
-- The app and the image each work offline, and the release check confirms both tickets
-  (`stapler validate`) and Gatekeeper's verdict (`spctl --assess`) after stapling.
+- The app and the image each work offline. After stapling, the release check confirms both tickets
+  with `stapler validate`. It gets Gatekeeper's verdict on the app with `spctl --assess --type
+  execute`, and on the image with `spctl --assess --type open --context
+  context:primary-signature`, because the default execute assessment does not apply to a disk
+  image.
 
 **Negative**
 - Two Apple waits per release; the spec's ≤ 45 min tag-to-draft target includes them, unmeasured

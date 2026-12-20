@@ -35,15 +35,16 @@ as commands to type by hand, and named a script that never existed.
 2. **The release steps written inline in the workflow file**, plus a separate local script for the
    test build. The two paths would share no code, so the gate could not exercise what the tag runs,
    and the workflow could only be run by pushing a tag.
-3. **Xcode's archive and export path driven from the workflow**, with the test build done in Xcode by
-   hand. This needs a checked-in export options file per mode, and still leaves the image and the
-   check to scripts.
+
+*Excluded, not weighed:* a test build made by hand in Xcode, because spec AC-06 asks for one
+command. How the app is signed is ADR-0002.
 
 ## Decision outcome
 
 **Chosen:** Option 1. Every step the tag runs, apart from the keychain import and the draft upload,
 is a script the gate runs in test mode on every pull request. The workflow adds only what needs the
-runner: the temporary keychain, the environment's secrets and the draft. The Maintainer can run
+runner: the pinned toolchain (`setup-toolchain.sh`, itself a script), the temporary keychain, the
+environment's secrets and the draft. The Maintainer can run
 `release.sh` on their own Mac with their Keychain if the workflow is unavailable.
 
 ## Consequences

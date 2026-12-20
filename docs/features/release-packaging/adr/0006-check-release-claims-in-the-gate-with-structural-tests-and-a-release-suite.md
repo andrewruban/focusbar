@@ -30,6 +30,9 @@ existing pattern for a structural source scan.
 
 ## Considered options
 
+Checking only in the release workflow is excluded: AC-05, AC-08, AC-09, AC-12 and AC-13 each say the
+gate fails. The choice left is where in the gate each check lives.
+
 1. **Two layers in the gate.**
    - Swift tests in `App/FocusBarTests` for what is text: `ShippedCodePrivacyTests`,
      `ReleaseWorkflowTests`, `ReleaseDocumentsTests`, plus `AppIconTests` over the built app.
@@ -37,8 +40,9 @@ existing pattern for a structural source scan.
      ad-hoc Release build and its image, the release check on them and on deliberately broken
      re-signed copies, unit tests of the shell functions with stand-ins for `xcrun` and `gh`, and the
      icon `--check`.
-2. **All checks in the release workflow only.** A broken check or document would surface on release
-   day, on the Maintainer's tag. The gate would say nothing about AC-08, AC-09 or AC-13.
+2. **The release suite as its own CI step and make target, outside `make test`.** The local gate
+   stays faster. But CLAUDE.md makes `make test` the gate, and a contributor who ran only the gate
+   would never run the suite.
 3. **All checks as Swift tests.** The test host cannot run `xcodebuild`, `codesign` on a fresh build
    or `hdiutil` reliably from inside a hosted test, so AC-07's negative cases would go unproven.
 

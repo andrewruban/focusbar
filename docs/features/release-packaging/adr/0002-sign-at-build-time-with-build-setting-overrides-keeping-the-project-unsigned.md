@@ -30,7 +30,8 @@ an ad-hoc Release build. Both modes need the build number stamped in (ADR-0004).
 ## Considered options
 
 1. **`xcodebuild build -configuration Release` with signing settings passed on the command line**:
-   `CODE_SIGNING_ALLOWED=YES`, `CODE_SIGN_IDENTITY` ("Developer ID Application" or `-`),
+   `CODE_SIGNING_ALLOWED=YES`, `CODE_SIGNING_REQUIRED=YES`, `CODE_SIGN_IDENTITY` ("Developer ID
+   Application" or `-`),
    `CODE_SIGN_STYLE=Manual`, `DEVELOPMENT_TEAM`, `ENABLE_HARDENED_RUNTIME=YES`,
    `CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO`, `OTHER_CODE_SIGN_FLAGS=--timestamp` (release mode), and
    `CURRENT_PROJECT_VERSION=<build number>`.
@@ -46,8 +47,11 @@ an ad-hoc Release build. Both modes need the build number stamped in (ADR-0004).
 ## Decision outcome
 
 **Chosen:** Option 1. One build command, two sets of overrides, no checked-in signing
-configuration. The overrides are the same ones `make run` already uses for ad-hoc signing, plus
-the release-only settings.
+configuration. The first three overrides are the ones `make run` already uses for ad-hoc signing
+(`CODE_SIGNING_ALLOWED`, `CODE_SIGNING_REQUIRED`, `CODE_SIGN_IDENTITY`). The rest are added here.
+A probe on 2026-12-20 showed the effect of `CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO`: an ad-hoc
+Release build's signed entitlements were exactly `com.apple.security.app-sandbox`. The probe also
+showed that `CURRENT_PROJECT_VERSION=777` reached `CFBundleVersion`.
 
 ## Consequences
 

@@ -30,22 +30,27 @@ down once a build is uploaded, so the scheme is hard to change after the first r
 
 ## Considered options
 
-1. **Version from `MARKETING_VERSION`, compared to the tag character for character. Build number =
-   `git rev-list --count HEAD` of the built commit**, passed as `CURRENT_PROJECT_VERSION` at build
-   time. Test builds use the same rule.
-2. **A date-and-time build number** (for example `202612201530`). It rises over time, but two builds
-   of one commit get different numbers, which fails AC-14's "same for every build of the same
-   commit".
-3. **The workflow's run number.** It rises, but re-running a tag changes it, it differs from any
-   local build of the same commit, and it starts over if the workflow file is renamed.
-4. **The version taken from the tag and written into the build**, with no check against the source.
-   The source would then not say what it ships, and a tag on the wrong commit would build a wrong app
-   with the right number.
+The rules are fixed by the spec. The version is the source's and must equal the tag (AC-03). The
+build number is the count of commits in the built commit's history (AC-14). Date-based numbers,
+run numbers and a version taken from the tag are therefore excluded, not weighed. The choice left
+is where and how the scripts compute both and hand them to the build.
+
+1. **Computed by `lib.sh` from the checkout at build time.** The version is read from `project.yml`'s
+   single `MARKETING_VERSION` line. The build number is `git rev-list --count HEAD`, and `lib.sh`
+   refuses to run in a shallow clone. The number is passed to `xcodebuild` as
+   `CURRENT_PROJECT_VERSION` and given to the release check as the expected value. Test builds and
+   the tag use the same function.
+2. **Computed by the workflow and passed to the scripts as inputs.** The scripts would trust their
+   input. A local test build would need its own computation, so two implementations could drift.
+3. **Written into the project files at build time** (`agvtool` or a `sed` over `project.yml`). That
+   leaves the working tree changed after every build, and a release built from a dirty tree no
+   longer matches its commit.
 
 ## Decision outcome
 
 **Chosen:** Option 1. A later commit on the main line has every earlier commit in its history, plus
-itself, so its count is strictly larger. The workflow checks out full history (`fetch-depth: 0`) so
+itself, so its count is strictly larger. Option 1 is also the only one where the build and its check
+cannot disagree. The workflow checks out full history (`fetch-depth: 0`) so
 the count is complete, and `ReleaseWorkflowTests` asserts that. `CURRENT_PROJECT_VERSION` in
 `project.yml` stays as the value for builds that go through no release script (the gate, `make run`).
 
