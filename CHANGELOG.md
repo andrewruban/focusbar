@@ -5,6 +5,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ## [Unreleased]
 
+## [v0.6.0] — 2026-12-20 — "App settings"
+
+The first of Month 6's four slices, released on its own. It is not `v1.0.0`: that tag is the
+launch, and it needs global hotkeys, first-run onboarding and signed, notarized packaging, none of
+which has started. Numbering this `v0.6.0` is the author's choice under the owner's standing
+instruction, not an owner decision. **Not seen in the running app**; reviewed independently in two
+rounds (PASS), the second round's fixes not re-reviewed. Merged via PR #17; technical report and
+patch `reports/part15/`; tagged on the merge commit of the release PR.
+
 ### Added — App settings (Month 6, slice 1 of 4: `app-chrome-settings`)
 
 The settings window gains an **App** section. **Not yet seen in the running app**: every behaviour

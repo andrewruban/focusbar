@@ -213,10 +213,13 @@ Legend for per-month blocks: **Core** = `FocusCore` engine; **App** = SwiftUI/Ap
 - **Docs:** `docs/deployment/` full runbook, `user-guide/` complete, privacy policy + support URL.
 - **Evidence:** notarization log, submission record, release pipeline log, `diffs/launch.diff`, `v1.0.0` tag.
 - **Expected report volume:** ✅ ≥15pp (largest month — launch + packaging + docs).
-- **Status (2026-12-19):** split into four slices, shipped in order — `app-chrome-settings`
-  (launch at login, Dock icon, menu-bar format, reset local data) implemented and reviewed
-  (two rounds, PASS) on `sdd/app-chrome-settings`, PR to `main` open, not yet run as a real app; `global-hotkeys`, `first-run-onboarding` and release packaging
-  (code-sign, notarization, App Store — needs the owner's Apple Developer account) not started.
+- **Status (2026-12-20):** split into four slices, shipped in order — `app-chrome-settings`
+  (launch at login, Dock icon, menu-bar format, reset local data) reviewed (two rounds, PASS),
+  merged via PR #17 at `cf2e883` and tagged **`v0.6.0`** on the merge commit of its release PR; not
+  yet run as a real app. `v0.6.0` is an interim tag, not the launch — the author's choice under the
+  owner's standing instruction. `global-hotkeys`, `first-run-onboarding` and release packaging
+  (code-sign, notarization, App Store — needs the owner's Apple Developer account) not started;
+  `v1.0.0` waits for all three. Report `reports/part15/`; `CHANGELOG.md` `[v0.6.0]`.
 
 ### Month 7 — `v1.1.0` — Floating widget (S1)
 
