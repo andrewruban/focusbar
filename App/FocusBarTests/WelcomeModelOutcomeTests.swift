@@ -205,9 +205,25 @@ struct WelcomeModelOutcomeTests {
             return seen
         }
 
+        /// Holds the first request until `releaseRequest()`, as macOS's prompt waits for the
+        /// Engineer. Like the launch's one-shot, a later request asks nothing and returns the
+        /// status as it is.
+        var holdsRequest = false
+        private var heldRequest: CheckedContinuation<Void, Never>?
+        private(set) var requests = 0
+        var isHoldingRequest: Bool { heldRequest != nil }
+
         func requestPermissionFromWelcome() async -> NotificationPermissionState {
+            requests += 1
+            guard requests == 1 else { return state }
+            if holdsRequest { await withCheckedContinuation { heldRequest = $0 } }
             state = answer
             return answer
+        }
+
+        func releaseRequest() {
+            heldRequest?.resume()
+            heldRequest = nil
         }
 
         /// Releases the `index`-th held read (in the order they began).
@@ -270,6 +286,26 @@ struct WelcomeModelOutcomeTests {
         gate.release(2)
         await first.value
         #expect(model.notificationState == .denied, "the older read, landing last, is dropped")
+    }
+
+    @Test("a second press while the first request waits does nothing, and the answer stands (review 2026-12-20, round 4)")
+    func secondPressWhileWaitingDoesNothing() async {
+        let gate = GatedWelcomeNotifications()
+        gate.holdsRequest = true
+        let rig = await WelcomeRig(notifications: gate)
+        let model = rig.openWelcome()
+        await model.loadNotificationState()
+
+        let first = Task { await model.allowNotifications() }
+        #expect(await eventually { gate.isHoldingRequest })
+        await model.allowNotifications()
+        #expect(gate.requests == 1, "the second press does nothing while the first waits")
+        #expect(model.notificationState == .notAsked)
+
+        gate.releaseRequest()
+        await first.value
+        #expect(model.notificationState == .allowed)
+        #expect(!model.offersNotificationButton)
     }
 
     @Test("without the button the welcome asks nothing; a focus started from the popover while it is open still asks")

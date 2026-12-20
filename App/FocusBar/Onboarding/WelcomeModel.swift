@@ -97,6 +97,8 @@ final class WelcomeModel {
     /// `await`s return in.
     @ObservationIgnored private var notificationTickets = 0
     @ObservationIgnored private var writtenNotificationTicket = 0
+    /// Set while the button's request waits for macOS's answer (`allowNotifications()`).
+    @ObservationIgnored private var isRequestingNotifications = false
     /// Set by the first ending; a later Start or Skip — the window closing after Start, a second
     /// Return — does nothing, so the welcome applies and reports at most once.
     @ObservationIgnored private var hasEnded = false
@@ -152,10 +154,14 @@ final class WelcomeModel {
     }
 
     /// The row's button: asks macOS through the launch's one-shot (ADR-0005), then shows its answer.
-    /// Does nothing once macOS has an answer, so FocusBar never asks again by itself. The answer is
+    /// Does nothing once macOS has an answer, so FocusBar never asks again by itself, nor while its
+    /// own request is waiting for the Engineer — a second press would find the one-shot spent and
+    /// could land "not asked" just after the answer (review 2026-12-20, round 4). The answer is
     /// numbered when it arrives, so it is newer than every read begun before the Engineer answered.
     func allowNotifications() async {
-        guard notificationState == .notAsked else { return }
+        guard notificationState == .notAsked, !isRequestingNotifications else { return }
+        isRequestingNotifications = true
+        defer { isRequestingNotifications = false }
         let answer = await owners.notifications.requestPermissionFromWelcome()
         writeNotificationState(answer, ticket: takeNotificationTicket())
     }
