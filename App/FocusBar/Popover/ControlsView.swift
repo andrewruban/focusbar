@@ -7,6 +7,8 @@ import FocusCore
 struct ControlsView: View {
 
     let controller: SessionController
+    /// The global shortcuts' hints (global-hotkeys AC-06); `nil` names none.
+    var shortcutHints: ShortcutHints? = nil
 
     var body: some View {
         VStack(spacing: 8) {
@@ -22,6 +24,7 @@ struct ControlsView: View {
                 Button(Self.label(for: action)) { controller.perform(action) }
                     .buttonStyle(.bordered)
                     .frame(maxWidth: .infinity)
+                    .shortcutHint(Self.hint(for: action, from: shortcutHints))
             }
         }
         .padding(12)
@@ -32,6 +35,12 @@ struct ControlsView: View {
     static func orderedActions(for state: TimerState) -> [SessionAction] {
         let valid = SessionAction.validActions(for: state)
         return displayOrder.filter(valid.contains)
+    }
+
+    /// The help text and accessibility hint a control carries — what `body` applies, so a test
+    /// reads exactly that.
+    static func hint(for action: SessionAction, from hints: ShortcutHints?) -> String? {
+        hints?.hint(for: action)
     }
 
     private static let displayOrder: [SessionAction] =

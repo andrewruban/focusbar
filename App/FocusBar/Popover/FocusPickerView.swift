@@ -189,6 +189,15 @@ struct FocusPickerView: View {
     /// Not defaulted, so a construction that forgets it does not compile.
     let namesReloadID: Int
 
+    /// The global shortcuts' hints (global-hotkeys AC-06). Only the stored-length Start carries
+    /// one: it is the button the start/pause shortcut presses from idle.
+    var shortcutHints: ShortcutHints? = nil
+
+    /// The stored-length Start's help text and accessibility hint — what `body` applies.
+    static func storedLengthStartHint(from hints: ShortcutHints?) -> String? {
+        hints?.hint(for: .start)
+    }
+
     /// Not `private` (review round 9, R9-F9): a test reads the model this view holds — built by
     /// `init`, or adopted from `PopoverSideModel.timerDraft(orMake:)` — and drives a start through it, which is the only headless route through the view's own wiring
     /// — its buttons cannot be clicked (see `FocusPickerModel.onStart`). Read outside an installed
@@ -215,8 +224,10 @@ struct FocusPickerView: View {
         onStart: @escaping (Duration, String?) -> Void,
         enrichmentStore: any SessionEnrichmentStoring,
         namesReloadID: Int,
-        model: FocusPickerModel? = nil
+        model: FocusPickerModel? = nil,
+        shortcutHints: ShortcutHints? = nil
     ) {
+        self.shortcutHints = shortcutHints
         self.storedFocusDuration = storedFocusDuration
         self.enrichmentStore = enrichmentStore
         self.namesReloadID = namesReloadID
@@ -233,6 +244,7 @@ struct FocusPickerView: View {
                     model.startQuickPick(storedFocusDuration)
                 }
                 .buttonStyle(.borderedProminent)
+                .shortcutHint(Self.storedLengthStartHint(from: shortcutHints))
             }
 
             HStack {

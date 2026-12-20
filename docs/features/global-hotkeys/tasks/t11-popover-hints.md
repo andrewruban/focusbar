@@ -7,7 +7,7 @@ acs: ["AC-06", "AC-15"]
 files_hint: ["App/FocusBar/Popover/ControlsView.swift", "App/FocusBar/Popover/FocusPickerView.swift", "App/FocusBarTests/PopoverShortcutHintTests.swift"]
 owner: "Andrii R"
 estimate: "S"
-status: "todo"
+status: "done"
 ---
 
 # T11 — Name the combinations in the popover controls' help text

@@ -45,6 +45,9 @@ struct PopoverView: View {
     /// placeholder and partial test popovers — renders no switch and the Timer side only, which is
     /// what this view was before the Today side existed.
     var sides: PopoverSideModel?
+    /// The global shortcuts' hints on the controls they stand for (global-hotkeys AC-06). `nil` —
+    /// the placeholder and partial test popovers — names none.
+    var shortcutHints: ShortcutHints?
 
     /// The same words the app menu's ⌘Q item carries (`AppComposition.makeAppMenu`).
     static let quitButtonTitle = "Quit FocusBar"
@@ -115,7 +118,7 @@ struct PopoverView: View {
         if case .idle = controller.state {
             focusPicker
         } else {
-            ControlsView(controller: controller)
+            ControlsView(controller: controller, shortcutHints: shortcutHints)
         }
     }
 
@@ -153,7 +156,8 @@ struct PopoverView: View {
             onStart: start,
             enrichmentStore: enrichmentStore ?? NoOpSessionEnrichmentStoring(),
             namesReloadID: popoverOpens?.count ?? 0,
-            model: sides?.timerDraft { FocusPickerModel(onStart: start) }
+            model: sides?.timerDraft { FocusPickerModel(onStart: start) },
+            shortcutHints: shortcutHints
         )
     }
 }
@@ -184,12 +188,13 @@ extension PopoverView {
         onOpenSettings: (() -> Void)?,
         onQuit: @escaping () -> Void,
         popoverOpens: PopoverOpenSignal,
-        sides: PopoverSideModel
+        sides: PopoverSideModel,
+        shortcutHints: ShortcutHints?
     ) -> PopoverView {
         PopoverView(
             controller: controller, persistence: persistence, notePrompt: notePrompt,
             enrichmentStore: enrichmentStore, onOpenSettings: onOpenSettings, onQuit: onQuit,
-            popoverOpens: popoverOpens, sides: sides
+            popoverOpens: popoverOpens, sides: sides, shortcutHints: shortcutHints
         )
     }
 }

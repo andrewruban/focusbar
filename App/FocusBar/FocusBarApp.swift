@@ -316,7 +316,8 @@ enum AppComposition {
             controller: controller, persistence: coordinator, notePrompt: notePrompt,
             enrichmentStore: enrichmentStore, onOpenSettings: nil, onQuit: menuBar.quitAction,
             popoverOpens: popoverOpens,
-            sides: popoverSides
+            sides: popoverSides,
+            shortcutHints: nil
         ))
         // today-worklog AC-17: a closed popover stops reading, and (below) every open starts on the
         // Timer side. Both go through the same call; the pre-open one is what the guarantee rests
@@ -451,7 +452,8 @@ enum AppComposition {
             controller: controller, persistence: coordinator, notePrompt: notePrompt,
             enrichmentStore: enrichmentStore, onOpenSettings: openSettingsAction,
             onQuit: menuBar.quitAction, popoverOpens: popoverOpens,
-            sides: popoverSides
+            sides: popoverSides,
+            shortcutHints: nil
         ))
 
         return PersistenceWiring(
