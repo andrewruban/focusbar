@@ -278,3 +278,18 @@ sequenceDiagram
 
 <!-- N/A: reuses the existing app bundle and its sandbox; no new entitlement, target, helper or Info.plist key. The Carbon framework is a system framework linked by the app target. -->
 
+## 8. Crosscutting concepts
+
+| Concept | Convention | Where defined |
+|---|---|---|
+| Key privacy (AC-08) | The only key input FocusBar receives from other apps is the two registered combinations. No global or local key-event monitor and no event tap is added; `addGlobalMonitorForEvents` stays mouse-down only (`MenuBarController.watchOutsideClicks`). A source-level test fails if a key-event mask is passed to a global monitor or an event tap appears in `App/FocusBar` | ADR-0001; §10 QG-1 |
+| Physical keys and labels (AC-06, AC-15) | Each shortcut is a virtual key code (the US-P and US-F positions) plus Control, Option and Command, so input-source switches never change it. Its label is the character that key types in the current ASCII-capable layout, re-read when the input source changes; the US letter when there is none | `GlobalShortcut`, `KeyLabelProviding` |
+| What counts as a press (AC-05) | A key-down after a key-up of the same shortcut. A key-down while the shortcut is already down — a repeat, whether or not the service sends repeats — is dropped before the interpreter and shows nothing. The press time is the key-down's time | `SystemHotKeyRegistrar`, ADR-0002 |
+| Availability (AC-07) | A shortcut is available only when the service granted it and no enabled macOS system shortcut uses the same combination; anything else is unavailable, with one plain-language reason. Other apps' claims that macOS does not refuse cannot be seen (spec §8 OQ — answered here: only refusals and system-shortcut clashes are reported). Retried at launch and when the switch is turned on | `GlobalShortcutController`, ADR-0001 |
+| Confirmation surface (AC-03, AC-14) | One borderless, non-activating panel, owned for the app's lifetime: never key, never main, ignores the mouse, joins all Spaces and shows over full-screen apps, placed on the screen holding the pointer. One text at a time: a newer confirmation replaces the current one and restarts its lifetime (2 s, 4 s with the history notice; the "press again" text until its request lapses). The text is posted as a high-priority accessibility announcement. The task name is never shown (spec §6.1) | `ShortcutConfirmation`, `ShortcutConfirmationPanel` |
+| Command origin | Shortcut commands reach `SessionController` with origin `.shortcut`; every consumer of `StateChangeOrigin` decides explicitly what `.shortcut` means (an exhaustive switch, not `== .command`) | ADR-0003 |
+| Ordering and gating | Presses are handled one at a time in arrival order on the main actor; combinations are claimed after the launch restore; each press waits for a pending wake realignment | ADR-0004 |
+| Preferences and reset | The switch is `FocusBarPreferenceKeys.globalShortcutsEnabled`, default on when absent, in `FocusBarPreferenceKeys.all`; the reset clears it and the controller re-applies the default | ADR-0005 |
+| Testing | Doubles in `App/FocusBarTests/Support/`: a recording registrar (grant / refuse per shortcut, emit presses), a fixed key-label provider, a recording confirmation presenter, an injected clock. Real-app checks (§10) are reported as unmeasured until run | — |
+| Internationalisation | English only, like the rest of the app | — |
+
