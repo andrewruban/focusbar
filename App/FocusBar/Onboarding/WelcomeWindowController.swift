@@ -64,6 +64,14 @@ final class WelcomeWindowController: NSObject, NSWindowDelegate {
         window?.close()
     }
 
+    /// Coming back to the welcome re-reads the notifications row: a focus started from the popover
+    /// while the welcome is open spends the one-shot request and macOS asks (spec AC-04), so the row
+    /// read at opening would still offer a button that can no longer ask (review 2026-12-20, F3).
+    /// Never asks; only reads.
+    func windowDidBecomeKey(_ notification: Notification) {
+        Task { [model] in await model.loadNotificationState() }
+    }
+
     /// The close button, or the close command: Skip (spec AC-03).
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         isClosingFromWindow = true
@@ -79,9 +87,17 @@ final class WelcomeWindowController: NSObject, NSWindowDelegate {
 final class WelcomeWindow: NSWindow {
     var onReturn: (() -> Void)?
     var onEscape: (() -> Void)?
+    /// Whether the window is key — `isKeyWindow`, injectable because the test host never makes a
+    /// window key (its app is not active), so both answers can be tested.
+    var isKeyForKeys: (NSWindow) -> Bool = { $0.isKeyWindow }
 
-    /// Return or the keypad's Enter, with no modifier.
+    /// Return or the keypad's Enter, with no modifier — only while this window is key. AppKit can
+    /// offer a key equivalent to windows other than the key one, and the settings window may be
+    /// key with the welcome open (spec AC-12): a Return committing a minutes field there must not
+    /// start the welcome, nor — through the hosted page's `.keyboardShortcut`s, which `super`
+    /// would reach — an Escape skip it (review 2026-12-20, F1). Not key: nothing here handles it.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard isKeyForKeys(self) else { return false }
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if event.type == .keyDown, modifiers.isEmpty, Self.returnKeyCodes.contains(event.keyCode) {
             onReturn?()

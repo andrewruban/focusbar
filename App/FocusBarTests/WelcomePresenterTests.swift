@@ -25,7 +25,7 @@ struct WelcomePresenterTests {
         private(set) var loginMessages: [String] = []
         private(set) var presenter: WelcomePresenter!
 
-        init(login: LoginItemState = .off, preferences: InMemoryAppChromePreferences? = nil) async {
+        init(login: LoginItemState = .off) async {
             welcome = await WelcomeRig(login: login)
             makePresenter()
         }
@@ -154,6 +154,9 @@ struct WelcomePresenterTests {
         #expect(await restored.presenter.offerAtLaunch() == false)
 
         #expect(preference.windows.isEmpty && finished.windows.isEmpty && restored.windows.isEmpty)
+        // Each decides without the store read (SAD §6; review 2026-12-20, F4).
+        #expect(preference.recordReads == 0 && finished.recordReads == 0 && restored.recordReads == 0)
+        #expect(await finished.presenter.gatherFacts().storedData == .notRead)
     }
 
     @Test("an unreachable store shows nothing and records nothing, and is not read")

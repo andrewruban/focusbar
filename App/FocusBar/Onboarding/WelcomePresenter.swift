@@ -65,24 +65,29 @@ final class WelcomePresenter {
         return true
     }
 
-    /// The facts, cheap ones first. A store that is not durable is not read at all: its in-memory
-    /// fallback is empty by construction (spec AC-06, the unreachable-store bullet); a read that
-    /// throws counts the same way.
+    /// The facts, cheap ones first: the restored state and the two preferences are read without
+    /// waiting, and the store only when they leave the decision open (SAD §6, "A launch that is not a
+    /// first launch") — so a launch after the welcome was finished reads nothing from the store
+    /// (review 2026-12-20, F4). Whether they leave it open is asked of the rule itself, as "would it
+    /// show if the store held nothing", so the rule stays in `FirstLaunchDecision` alone. A store
+    /// that is not durable is not read at all: its in-memory fallback is empty by construction
+    /// (spec AC-06, the unreachable-store bullet); a read that throws counts the same way.
     func gatherFacts() async -> FirstLaunchFacts {
-        let restoredTimerIsIdle = dependencies.session.state == .idle
         let preferences = dependencies.preferences
-        var storedData = StoredDataFact.unreachable
-        if dependencies.storeIsDurable() {
-            if let holds = try? await dependencies.holdsAnyRecord() {
-                storedData = holds ? .holdsARecord : .holdsNoRecord
-            }
-        }
-        return FirstLaunchFacts(
-            storedData: storedData,
-            restoredTimerIsIdle: restoredTimerIsIdle,
+        var facts = FirstLaunchFacts(
+            storedData: .notRead,
+            restoredTimerIsIdle: dependencies.session.state == .idle,
             holdsAnyEngineerPreference: preferences.holdsAnyEngineerPreference,
             welcomeFinished: preferences.welcomeFinished
         )
+        var ifNothingStored = facts
+        ifNothingStored.storedData = .holdsNoRecord
+        guard FirstLaunchDecision.showsWelcome(ifNothingStored) else { return facts }
+        facts.storedData = .unreachable
+        if dependencies.storeIsDurable(), let holds = try? await dependencies.holdsAnyRecord() {
+            facts.storedData = holds ? .holdsARecord : .holdsNoRecord
+        }
+        return facts
     }
 
     /// A successful reset's outcome message has been dismissed: show a fresh welcome (spec AC-10).

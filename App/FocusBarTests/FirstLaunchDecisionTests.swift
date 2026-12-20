@@ -15,7 +15,7 @@ struct FirstLaunchDecisionTests {
     func exactlyOneCombinationShowsTheWelcome() {
         var showing: [FirstLaunchFacts] = []
         var combinations = 0
-        for storedData in [StoredDataFact.unreachable, .holdsNoRecord, .holdsARecord] {
+        for storedData in [StoredDataFact.notRead, .unreachable, .holdsNoRecord, .holdsARecord] {
             for idle in [true, false] {
                 for preference in [true, false] {
                     for finished in [true, false] {
@@ -28,13 +28,14 @@ struct FirstLaunchDecisionTests {
                 }
             }
         }
-        #expect(combinations == 24)
+        #expect(combinations == 32)
         #expect(showing == [FirstLaunchFacts(
             storedData: .holdsNoRecord, restoredTimerIsIdle: true,
             holdsAnyEngineerPreference: false, welcomeFinished: false)])
     }
 
     @Test("each fact alone keeps the welcome shut", arguments: [
+        ("stored data not read", FirstLaunchFacts(storedData: .notRead, restoredTimerIsIdle: true, holdsAnyEngineerPreference: false, welcomeFinished: false)),
         ("stored data not reachable this launch", FirstLaunchFacts(storedData: .unreachable, restoredTimerIsIdle: true, holdsAnyEngineerPreference: false, welcomeFinished: false)),
         ("a record of any kind", FirstLaunchFacts(storedData: .holdsARecord, restoredTimerIsIdle: true, holdsAnyEngineerPreference: false, welcomeFinished: false)),
         ("a session restored", FirstLaunchFacts(storedData: .holdsNoRecord, restoredTimerIsIdle: false, holdsAnyEngineerPreference: false, welcomeFinished: false)),

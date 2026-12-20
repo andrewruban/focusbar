@@ -113,13 +113,17 @@ import FocusData
         return dir
     }
 
-    /// A first launch over `dir` that records one focus and ends its welcome by Skip, then is gone —
-    /// leaving an on-disk store that holds a session.
+    /// A first launch over `dir` that records one focus, stops the timer and ends its welcome by
+    /// Skip, then is gone — leaving an on-disk store that holds a session and an idle timer, so at the
+    /// next launch the store read alone decides (review 2026-12-20, F6).
     static func seedASession(in dir: URL) async throws {
         let first = try await Launch(dir: dir)
         defer { first.tearDown() }
         #expect(await first.offered, "sanity: the seeding launch was a first launch")
         await first.recordFocus()
+        first.controller.cancel()
+        await first.coordinator.drainPendingOperations()
+        #expect(first.controller.state == .idle)
         first.windows.last?.model.skip()
         #expect(try await first.stores.session.loadHistory().sessions.count == 1)
     }

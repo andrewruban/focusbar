@@ -4,9 +4,10 @@ The first time FocusBar opens, it shows one short window — the welcome — so 
 lives, how to find it again, and can make the few choices most people want on day one. It takes a
 few seconds; **Skip** closes it and changes nothing.
 
-> **Not yet seen in the running app.** Every behaviour below is pinned by tests in the test host.
-> The checks that only a real launch on a clean macOS user account can make are listed at the end of
-> this page and have not been run yet.
+> **Not yet seen in the running app.** Most of what follows is pinned by tests in the test host.
+> Reaching each control from the keyboard, what VoiceOver reads, and the routes through the Dock
+> icon and the app switcher are not: only a real launch on a clean macOS user account can check
+> them. Those checks are listed at the end of this page and have not been run yet.
 
 ## What the welcome shows
 
@@ -26,8 +27,10 @@ few seconds; **Skip** closes it and changes nothing.
   macOS has not been asked yet.
 - **Start** (Return) and **Skip** (Escape).
 
-Every control can be reached from the keyboard, and VoiceOver reads what each does and its value.
-The welcome fits on a 1280 × 800 display.
+Return starts and Escape skips wherever the focus is. Each control is meant to be reachable with Tab
+(with *Keyboard navigation* turned on in System Settings › Keyboard) and to be read by VoiceOver by
+what it does and its value — checked on a real launch only, see the end of this page. The welcome
+fits on a 1280 × 800 display.
 
 ## Start and Skip
 
@@ -66,7 +69,9 @@ answer — after a reset, for example — the row shows it and offers no button.
   welcome's applies.
 - If you switch to another app, opening FocusBar again from Finder, Launchpad or Spotlight — or, with
   the Dock icon shown, clicking it or choosing FocusBar in the app switcher — brings the welcome back
-  to the front with your choices kept, even if the settings window is open too.
+  to the front with your choices kept, even if the settings window is open too. With the Dock icon shown,
+  this happens on any switch back to FocusBar — also by clicking its settings window — until the
+  welcome is finished.
 - If you quit with the welcome open, it is not recorded as finished. It opens again at the next
   launch only if you recorded or changed nothing meanwhile.
 
@@ -97,17 +102,21 @@ if macOS did not accept turning it off). A reset that fails or is refused does n
 These need a real launch, which the test host cannot make. They are run on a clean macOS user
 account before `v1.0.0` and reported in the part report as "not run" until then:
 
-1. The welcome opens in front of other apps with the keyboard focus on a real first launch, and
-   VoiceOver reads each control by what it does and its value.
+1. The welcome opens in front of other apps with the keyboard focus on a real first launch;
+   with *Keyboard navigation* on, Tab reaches every control; VoiceOver reads each control by what it
+   does and its value.
 2. Start with Classic, the Dock icon on and open at login on applies all three; the settings window
    opened afterwards shows them. Open at login appears in System Settings › General › Login Items.
 3. Skip, Escape and closing the window each change nothing, and macOS asks for nothing.
 4. Allow Notifications… shows macOS's request; the row shows the answer.
-5. With the welcome behind another app, reopening FocusBar from Spotlight brings the welcome forward.
-6. Relaunching after finishing the welcome shows nothing; relaunching after quitting with it open,
+5. With the welcome behind another app, reopening FocusBar from Spotlight brings the welcome forward;
+   with the Dock icon on, so do clicking the Dock icon and choosing FocusBar in the app switcher.
+6. With the welcome open and the settings window key, Return in a minutes field commits the field
+   and does not start the welcome.
+7. Relaunching after finishing the welcome shows nothing; relaunching after quitting with it open,
    having changed nothing, shows it again.
-7. A reset brings the welcome back once its message is dismissed.
-8. On the dogfood Mac, upgrading from `v0.6.0` shows no welcome and changes no setting.
+8. A reset brings the welcome back once its message is dismissed.
+9. On the dogfood Mac, upgrading from `v0.6.0` shows no welcome and changes no setting.
 
 The measured targets for those runs — time to get past the welcome, a first focus within two
 minutes, no "lost app" — are in the feature's [spec](../features/first-run-onboarding/spec.md) §7.

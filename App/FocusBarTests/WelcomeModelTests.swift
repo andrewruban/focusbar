@@ -107,6 +107,7 @@ struct WelcomeModelTests {
         model.choices = WelcomeChoices(preset: .sprint, showsDockIcon: true, opensAtLogin: true, usesGlobalShortcuts: false)
         model.skip()
         #expect(await rig.writes() == before)
+        #expect((rig.notifications as? FakeWelcomeNotifications)?.requests == 0, "macOS is asked for nothing")
         #expect(rig.endings == [.skipped])
         #expect(rig.session.lastAppliedSettings?.focusDuration == RhythmPreset.deepWork.focusDuration)
     }

@@ -75,8 +75,42 @@ struct WelcomeWindowControllerTests {
         defer { rig.sut.close() }
         rig.sut.show()
         let window = try #require(rig.sut.window)
+        window.isKeyForKeys = { _ in true }      // the host never makes it key
         #expect(window.performKeyEquivalent(with: rig.returnKey(in: window)))
         #expect(await eventually { rig.welcome.endings == [.started(WelcomeStartOutcome())] })
+    }
+
+    @Test("Return pressed while another window is key ends nothing (review 2026-12-20, F1)")
+    func returnElsewhereEndsNothing() async throws {
+        let rig = await Rig()
+        defer { rig.sut.close() }
+        rig.sut.show()
+        let window = try #require(rig.sut.window)
+        // The default check is the window's own key state (the host makes a window key or not
+        // depending on whether its app happens to be active, so that state is read, not assumed).
+        #expect(window.isKeyForKeys(window) == window.isKeyWindow)
+        window.isKeyForKeys = { _ in false }     // the settings window has the key focus
+        #expect(!window.performKeyEquivalent(with: rig.returnKey(in: window)), "not handled here")
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(rig.welcome.endings.isEmpty)
+        #expect(rig.sut.isOpen)
+    }
+
+    @Test("becoming key again re-reads the notifications row, so an answer given meanwhile drops the button (AC-04; review 2026-12-20, F3)")
+    func becomingKeyRereadsNotifications() async throws {
+        let rig = await Rig()
+        defer { rig.sut.close() }
+        let fake = try #require(rig.welcome.notifications as? FakeWelcomeNotifications)
+        await rig.model.loadNotificationState()
+        #expect(rig.model.offersNotificationButton, "sanity: not asked when it opened")
+        rig.sut.show()
+        let window = try #require(rig.sut.window)
+
+        fake.state = .allowed            // e.g. a focus started from the popover, and macOS asked
+        rig.sut.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: window))
+        #expect(await eventually { rig.model.notificationState == .allowed })
+        #expect(!rig.model.offersNotificationButton)
+        #expect(fake.requests == 0, "re-reading never asks")
     }
 
     @Test("bringing it forward keeps the choices made so far and activates the app")

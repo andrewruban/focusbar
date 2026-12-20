@@ -58,6 +58,12 @@ table test like `ActivationResponse` already has, and the delegate keeps one cal
   with them.
 - After a reset the welcome waits for the Engineer to dismiss the outcome message (spec AC-10), so
   the message and the welcome never compete for the front.
+- While the welcome is open, any switch-in with the Dock icon shown brings it forward — also one made
+  by clicking a FocusBar window that is already visible, since the activation cannot tell that click
+  from the app switcher. The rule drops the "no window visible" fact for the welcome because spec
+  AC-08 brings it forward "also when the settings window is open too". Accepted, recorded at review
+  (review 2026-12-20, F2): the welcome is open only until its first ending, and every click that
+  re-fronts it leaves the clicked window one click away.
 
 ## Links
 

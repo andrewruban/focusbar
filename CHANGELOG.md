@@ -26,9 +26,11 @@ pinned by tests in the test host, and what only a real run can show is listed in
 
 ### Added — Welcome on first launch (Month 6, slice 3 of 4: `first-run-onboarding`)
 
-One short window on a first launch. **Not yet seen in the running app**: every behaviour is pinned
-by tests in the test host, and the checks only a real launch on a clean macOS user account can make
-are listed in the [user guide](docs/user-guide/first-launch.md#checks-still-to-run-on-a-clean-account).
+One short window on a first launch. **Not yet seen in the running app**: its behaviour is pinned by
+tests in the test host, except reaching each control from the keyboard, what VoiceOver reads, and
+the routes through the Dock icon and the app switcher — those, with the other checks only a real
+launch on a clean macOS user account can make, are listed in the
+[user guide](docs/user-guide/first-launch.md#checks-still-to-run-on-a-clean-account).
 
 - Says where FocusBar lives and the three ways back when its menu-bar item is hidden: the Dock icon,
   the global shortcuts, or opening it again from Finder, Launchpad or Spotlight.

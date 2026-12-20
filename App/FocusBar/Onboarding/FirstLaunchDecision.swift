@@ -1,9 +1,12 @@
 import Foundation
 
 /// What the stored data says at a launch, for the first-launch decision (first-run-onboarding
-/// ADR-0001). Three cases, not a `Bool`: "nothing stored" and "could not tell" must not look alike,
-/// or a launch whose store cannot be opened would show the welcome every time (spec AC-06).
+/// ADR-0001). Not a `Bool`: "nothing stored" and "could not tell" must not look alike, or a launch
+/// whose store cannot be opened would show the welcome every time (spec AC-06).
 enum StoredDataFact: Equatable, Sendable {
+    /// Not read: a cheaper fact — the welcome record, an Engineer preference, a restored session —
+    /// already keeps the welcome shut (SAD §6, "A launch that is not a first launch").
+    case notRead
     /// Stored data is not reachable this launch — the store fell back to memory, or the read threw.
     case unreachable
     /// The store holds no row of any kind except the live snapshot, which every quit writes.
