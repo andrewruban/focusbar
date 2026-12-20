@@ -7,7 +7,7 @@ acs: ["AC-03"]
 files_hint: ["App/FocusBar/Shortcuts/ShortcutConfirmation.swift", "App/FocusBar/Shortcuts/ShortcutConfirmationPanel.swift", "App/FocusBarTests/ShortcutConfirmationTests.swift"]
 owner: "Andrii R"
 estimate: "M"
-status: "todo"
+status: "done"
 ---
 
 # T7 — Add the ShortcutConfirmation model and the non-activating panel

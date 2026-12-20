@@ -43,3 +43,39 @@ final class FixedKeyLabelProvider: KeyLabelProviding {
         onChange?()
     }
 }
+
+/// A `ConfirmationPresenting` that records every shown (and so announced) text.
+@MainActor
+final class RecordingConfirmationPresenter: ConfirmationPresenting {
+    private(set) var shown: [String] = []
+    private(set) var isShowing = false
+
+    func present(_ text: String) {
+        shown.append(text)
+        isShowing = true
+    }
+
+    func dismiss() { isShowing = false }
+}
+
+/// A `DelayScheduling` driven by hand: `advance(by:)` runs every action whose delay has elapsed.
+@MainActor
+final class ManualDelayScheduler: DelayScheduling {
+    private var now: Duration = .zero
+    private var pending: [(id: Int, due: Duration, action: @MainActor () -> Void)] = []
+    private var nextID = 0
+
+    func schedule(after delay: Duration, _ action: @escaping @MainActor () -> Void) -> ScheduledDelay {
+        nextID += 1
+        let id = nextID
+        pending.append((id, now + delay, action))
+        return ScheduledDelay { [weak self] in self?.pending.removeAll { $0.id == id } }
+    }
+
+    func advance(by duration: Duration) {
+        now += duration
+        let due = pending.filter { $0.due <= now }.sorted { $0.due < $1.due }
+        pending.removeAll { $0.due <= now }
+        for item in due { item.action() }
+    }
+}

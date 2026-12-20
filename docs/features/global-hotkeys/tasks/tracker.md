@@ -11,7 +11,7 @@
 | T4 | Add ShortcutPressInterpreter and ShortcutCommand | domain | Andrii R | M | T1 | done |
 | T5 | Add the GlobalShortcutRegistering port, its recording double and the system hot-key adapter | ports | Andrii R | M | T1 | done |
 | T6 | Add KeyLabelProviding and the Latin-layout adapter | ports | Andrii R | S | T1 | done |
-| T7 | Add the ShortcutConfirmation model and the non-activating panel | ui | Andrii R | M | — | todo |
+| T7 | Add the ShortcutConfirmation model and the non-activating panel | ui | Andrii R | M | — | done |
 | T8 | Add awaitWakeSettled and the history-unavailable fact to the coordinator | app | Andrii R | S | T2 | todo |
 | T9 | Add GlobalShortcutController: queue, interpreter, registrar, draft and status | app | Andrii R | L | T2, T3, T4, T5, T6, T7, T8 | todo |
 | T10 | Add the shortcuts settings section and the preference key | ui | Andrii R | M | T9 | todo |
