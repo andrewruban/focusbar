@@ -1,0 +1,16 @@
+#!/bin/bash
+# Stand-in for `security` that records every call in $STUB_LOG and keeps a fake user search list in
+# $SECURITY_STUB_LIST, so ci-keychain.sh can be checked without touching a real keychain.
+echo "security $*" >> "${STUB_LOG:-/dev/null}"
+case "$1" in
+    list-keychains)
+        # `list-keychains -d user -s <keychains…>` sets the list; `list-keychains -d user` reads it.
+        if [ "${4:-}" = "-s" ]; then
+            shift 4
+            printf '    "%s"\n' "$@" > "$SECURITY_STUB_LIST"
+        else
+            cat "$SECURITY_STUB_LIST"
+        fi
+        ;;
+esac
+exit 0

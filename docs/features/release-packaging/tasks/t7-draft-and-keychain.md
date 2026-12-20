@@ -7,7 +7,7 @@ acs: ["AC-02", "AC-05"]
 files_hint: ["scripts/release/draft-release.sh", "scripts/release/ci-keychain.sh", "scripts/release/tests/draft_tests.sh", "scripts/release/tests/stubs"]
 owner: "Andrii R"
 estimate: "M"
-status: "todo"
+status: "done"
 ---
 
 # T7 — Add draft-release.sh and ci-keychain.sh
@@ -22,5 +22,5 @@ Touches: `scripts/release/draft-release.sh`, `scripts/release/ci-keychain.sh`, `
 
 ## Definition of Done
 
-- [ ] Release-suite cases with a stand-in `gh`: no release → draft created with the image, checksum and toolchain; an earlier draft → deleted then created; a published release → stops naming it, nothing changed. With a stand-in `security`: setup creates, unlocks and imports into a temporary keychain and adds it to the search list; teardown deletes it and restores the list; neither prints a secret.
-- [ ] `make vet && make test` green
+- [x] Release-suite cases with a stand-in `gh`: no release → draft created with the image, checksum and toolchain; an earlier draft → deleted then created; a published release → stops naming it, nothing changed. With a stand-in `security`: setup creates, unlocks and imports into a temporary keychain and adds it to the search list; teardown deletes it and restores the list; neither prints a secret.
+- [x] `make vet && make test` green

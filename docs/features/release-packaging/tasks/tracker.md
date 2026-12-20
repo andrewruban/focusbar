@@ -11,7 +11,7 @@
 | T4 | Add check-release.sh and its broken-copy cases | app | Andrii R | L | T1, T3 | done |
 | T5 | Add test-build.sh and make test-build | app | Andrii R | S | T4 | done |
 | T6 | Add release.sh: credentials, sign, notarize and staple the app, then the image, checksum and toolchain | app | Andrii R | L | T4 | done |
-| T7 | Add draft-release.sh and ci-keychain.sh | app | Andrii R | M | T2 | todo |
+| T7 | Add draft-release.sh and ci-keychain.sh | app | Andrii R | M | T2 | done |
 | T8 | Add setup-toolchain.sh, the release workflow and ReleaseWorkflowTests | wiring | Andrii R | M | T6, T7 | todo |
 | T9 | Add ShippedCodePrivacyTests and the privacy policy | tests | Andrii R | S | — | todo |
 | T10 | Rewrite the runbook, add the install guide and ReleaseDocumentsTests for both | docs | Andrii R | M | T5, T6, T7, T8 | todo |

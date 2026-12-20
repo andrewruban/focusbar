@@ -1,0 +1,16 @@
+#!/bin/bash
+# Stand-in for the GitHub CLI: the tag's release is $GH_STUB_STATE (none, draft or published).
+# Every call is recorded in $STUB_LOG.
+echo "gh $*" >> "${STUB_LOG:-/dev/null}"
+case "$1 $2" in
+    "release view")
+        case "${GH_STUB_STATE:-none}" in
+            none) echo "release not found" >&2; exit 1 ;;
+            draft) echo "true" ;;
+            published) echo "false" ;;
+        esac
+        ;;
+    "release delete") exit 0 ;;
+    "release create") echo "https://example.invalid/releases/draft" ;;
+esac
+exit 0
