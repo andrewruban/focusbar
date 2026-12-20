@@ -250,6 +250,24 @@ struct GlobalShortcutControllerTests {
         await waking.value
     }
 
+    @Test("a press queued behind a wake does nothing once the switch goes off or the quit starts",
+          arguments: [false, true])
+    func queuedPressAfterOffDoesNothing(quitting: Bool) async throws {
+        // Review round 2, N1: `receive` checks the switch, but a press already queued behind a
+        // realignment used to act up to 2 s later regardless (AC-06, AC-09).
+        let rig = await Rig(loadDelay: .milliseconds(300))
+        rig.sut.setEnabled(true)
+        let waking = Task { @MainActor in await rig.coordinator.realignAfterWake() }
+        try #require(await rig.store.waitUntilLoadBegins(atLeast: 2))
+        rig.registrar.emit(.down(.startPause, at: .now))
+        rig.registrar.emit(.up(.startPause))
+        if quitting { rig.sut.releaseAll() } else { rig.sut.setEnabled(false) }
+        await rig.sut.awaitPressesHandled()
+        await waking.value
+        #expect(rig.session.state == .idle, "the queued press must not start a focus")
+        #expect(rig.presenter.shown.isEmpty, "nor confirm anything")
+    }
+
     @Test("turning on claims both; off releases both; availability never names an unheld combination")
     func enableAndAvailability() async {
         let rig = await Rig()

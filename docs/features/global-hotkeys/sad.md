@@ -113,7 +113,7 @@ global key monitor; system services wired in `AppComposition.wirePersistence` be
 | Actor or system | Type | Interaction |
 |---|---|---|
 | Engineer | Person | Presses the two combinations in any app; reads or hears the confirmation; turns the shortcuts on or off in the settings window |
-| macOS hot-key service | System (external) | Grants or refuses each combination, delivers its key-down and key-up to FocusBar, withholds it during protected typing |
+| macOS hot-key service | System (external) | Grants or refuses each combination, delivers its key-down and key-up to FocusBar, may withhold it during protected typing (unverified, §11) |
 | macOS input sources | System (external) | Report the Engineer's Latin keyboard layout, so the physical key can be labelled with the character it types |
 | macOS accessibility | System (external) | Speaks each confirmation through VoiceOver |
 | Other apps | System (external) | Receive the combinations whenever FocusBar does not hold them |
@@ -376,7 +376,7 @@ sequenceDiagram
     else one refused or clashing with a system shortcut
         UI-->>Engineer: that one unavailable with the reason, the other available
     end
-    Note over UI: the section always says shortcuts do not work during protected typing
+    Note over UI: the section always says shortcuts may not work during protected typing
 ```
 
 ### Launch, wake and quit
@@ -542,7 +542,7 @@ ADR files live under `docs/features/global-hotkeys/adr/NNNN-<title>.md`.
 | Risk / debt | Severity | Mitigation | Owner |
 |---|---|---|---|
 | The hot-key service is a C-era API (Carbon); Apple has kept it working in sandboxed apps but could change it | Medium | Behind `GlobalShortcutRegistering` (ADR-0001): a replacement adapter is one file; the rest of the feature is untouched | Andrii R |
-| Spec AC-08 says macOS delivers no shortcut during protected typing; whether registered hot keys are withheld under secure input has not been checked on this macOS | Medium | Manual check in the running app with a terminal's secure keyboard entry and a password field before ship; if presses do arrive, AC-08's sentence and the settings text are corrected — the feature still observes nothing else | Andrii R |
+| Whether registered hot keys are withheld under secure input has not been checked on this macOS. Review 2026-12-20 (F2) softened spec AC-08, the settings text, the adapter doc and the user guide to "may not work", so no text states either outcome as fact | Medium | Manual check in the running app with a terminal's secure keyboard entry and a password field; its result decides whether the texts can drop "may" — the feature observes nothing else either way | Andrii R |
 | Another app's non-exclusive registration of the same combination is invisible to FocusBar; the Engineer then sees "available" while the other app may receive the press | Medium | Settings text says another app may use a combination; system-shortcut clashes are detected; the switch is the way out (spec §3) | Andrii R |
 | The test host cannot deliver real presses, show the panel over another app's full-screen window or switch input sources | Medium | Everything behind the ports is tested with doubles; a manual checklist (§10 QG-1, QG-3) is run and reported in the part report, unmeasured until then | Andrii R |
 | A wake realignment that hangs would hold the press queue; `realignAfterWake()` itself has no time limit | Low | Each press waits at most 2 s and is then refused with a "press again" confirmation (ADR-0004); the realignment's own lack of a bound is pre-existing and unchanged | Andrii R |
@@ -562,6 +562,6 @@ ADR files live under `docs/features/global-hotkeys/adr/NNNN-<title>.md`.
 | Press again to finish | Finish acts on a second press within 2 s in the same running focus or overtime, with no pause or start/pause press between |
 | Shortcut confirmation | The brief, non-activating, announced message after every press FocusBar receives |
 | Unavailable shortcut | A combination macOS refused, or that an enabled macOS system shortcut already uses |
-| Protected typing | Another app's secure keyboard entry; macOS withholds presses while it lasts |
+| Protected typing | Another app's secure keyboard entry; macOS may withhold presses while it lasts (unverified, §11) |
 | Registrar | The `GlobalShortcutRegistering` port and its system adapter |
 | Shortcut origin | `StateChangeOrigin.shortcut` — a state change caused by a global-shortcut press |

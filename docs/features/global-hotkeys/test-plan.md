@@ -45,8 +45,8 @@ feature_size: "M"
 | AC-07 | a refused combination and a system-shortcut clash show unavailable with the reason; the other stays available | integration | T9, T10 |
 | AC-07 | no combination is ever shown available while not held, over every registrar outcome | integration | T9 |
 | AC-08 | no key-event global monitor or event tap exists in the app sources | unit | T5 |
-| AC-08 | the settings section states that shortcuts do not work during protected typing | component | T10 |
-| AC-08 | no permission prompt, password field and secure keyboard entry deliver nothing | e2e-through-UI | T13 (manual) |
+| AC-08 | the settings section states that shortcuts may not work during protected typing | component | T10 |
+| AC-08 | no permission prompt; whether a password field and secure keyboard entry withhold presses (records the fact the "may not work" texts hedge) | e2e-through-UI | T13 (manual) |
 | AC-09 | no combination is claimed before the launch restore completes | integration | T12 |
 | AC-09 | the terminate path releases both combinations | integration | T12 |
 | AC-09 | a press during a pending wake realignment is applied after it; one still waiting after 2 s is refused | integration | T8, T9 |

@@ -59,7 +59,7 @@ pass found ten ways this goes wrong. The ones that reshaped the draft:
   press of AC-02);
 - "finish" in a break meaning Stop and silently breaking the focus-intent chain (hence finish does
   nothing in a break, AC-04);
-- a status that says "working" when macOS withholds presses (hence AC-07 and AC-08's protected
+- a status that says "working" when macOS may withhold presses (hence AC-07 and AC-08's protected
   typing);
 - the notification permission prompt raised by a keystroke in another app (hence AC-13);
 - a keyboard-only Engineer missing the popover-only notice that the history could not be opened
@@ -216,8 +216,8 @@ and a newer confirmation replaces it at once and starts its own two seconds. It 
 Engineer's focus or accept clicks. Its text is announced to assistive technology, and a newer
 confirmation's announcement replaces an unfinished earlier one. Every press
 FocusBar receives gets one, whatever the menu-bar title format and whether or not the menu bar is
-visible. Presses FocusBar never receives — a combination it could not take, protected typing, the
-moments before the restore at launch — get none, and AC-07, AC-08 and AC-09 say when those are.
+visible. Presses FocusBar never receives — a combination it could not take, any that protected typing
+withholds, the moments before the restore at launch — get none, and AC-07, AC-08 and AC-09 say when those are.
 
 ### AC-04 (US-01, US-02, US-03) — domain invariant
 

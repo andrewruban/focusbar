@@ -139,6 +139,11 @@ final class GlobalShortcutController {
         let settled = await wakeSettles()
         // From here on the press is handled synchronously, so it no longer holds the lapse back.
         if press.shortcut == .finish, !queuedFinishKeyDowns.isEmpty { queuedFinishKeyDowns.removeFirst() }
+        // Checked again here, after the wait: `receive` checked the switch when the key went down,
+        // but turning it off, or the quit's `releaseAll()`, may have come while this press waited
+        // for a realignment (review round 2, N1). After the line above, so the queued key-downs
+        // stay in step with the queue.
+        guard isEnabled else { return }
         defer { applyDeferredLapse() }
         guard settled else {
             confirmation.show(ShortcutConfirmationText.catchingUpAfterSleep)
