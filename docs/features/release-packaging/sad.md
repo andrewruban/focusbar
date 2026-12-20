@@ -141,9 +141,9 @@ C4Context
     title release-packaging — System Context
 
     Person(engineer, "Engineer", "Downloads and installs FocusBar")
-    Person(maintainer, "Maintainer", "Holds the account; tags, approves, publishes")
+    Person(maintainer, "Maintainer", "Holds the account — tags, approves, publishes")
     System(focusbar, "FocusBar release path", "Release scripts, release workflow, app with icon, documents")
-    System_Ext(actions, "Repository automation", "CI and the release workflow; release environment")
+    System_Ext(actions, "Repository automation", "CI and the release workflow — release environment")
     System_Ext(releases, "Release page host", "Draft and published releases")
     System_Ext(notary, "Apple notary service", "Notarization and tickets")
     System_Ext(tsa, "Apple timestamp service", "Secure timestamps")
@@ -270,9 +270,9 @@ C4Container
 
     Person(maintainer, "Maintainer", "Tags, approves, publishes")
     System_Boundary(repo, "FocusBar repository") {
-        Container(app, "FocusBar app", "Swift, SwiftUI + AppKit", "desktop-app; gains the icon asset catalog")
-        Container(scripts, "Release scripts", "bash 3.2 + one Swift script", "cli; build, image, release check, release, draft, icon master")
-        Container(workflow, "Release workflow", "GitHub Actions", "Version tag only; gate job, then release job in the release environment")
+        Container(app, "FocusBar app", "Swift, SwiftUI + AppKit", "desktop-app — gains the icon asset catalog")
+        Container(scripts, "Release scripts", "bash 3.2 + one Swift script", "cli — build, image, release check, release, draft, icon master")
+        Container(workflow, "Release workflow", "GitHub Actions", "Version tag only — gate job, then release job in the release environment")
         Container(gate, "Gate", "make vet && make test", "Packages, app bundle with the new structural tests, release suite")
         Container(docs, "Documents", "Markdown", "Runbook, install guide, privacy policy, support page, listing draft")
     }
@@ -340,9 +340,244 @@ Nothing is published.
 
 ### Flows added by `sequences`
 
-<!-- The remaining spec flows (test build, version mismatch, missing or rejected credentials,
-unauthorized runs, install, upgrade, the gate's structural checks, the build number) are drawn by
-`sequences` below, with the AC coverage table. -->
+Added 2026-12-20, one flow for each remaining runtime path in spec §4–§5. The seed flow above is
+unchanged. Participants are the building blocks of §5 and the external systems of §3.
+
+### A test build on the Maintainer's Mac
+
+```mermaid
+sequenceDiagram
+    actor M as Maintainer
+    participant T as test-build.sh
+    participant L as lib.sh
+    participant B as build-app.sh
+    participant D as make-dmg.sh
+    participant C as check-release.sh
+
+    Note over M,T: no release credentials — the runbook says to run the gate first
+    M->>T: make test-build
+    T->>L: version from project.yml, build number from the commit count
+    T->>B: build in test mode (ad hoc, hardened runtime, no injected entitlements)
+    B-->>T: FocusBar.app
+    T->>D: image named as a test build, not for distribution
+    D-->>T: disk image
+    T->>C: check in test mode, expecting the source version and that build number
+    alt every check passes
+        C-->>T: one line per check, size, own timing
+        T-->>M: image path, total time, not for distribution, a signed release needs the credentials
+    else a check fails
+        C-->>T: the failed check named
+        T-->>M: stopped at the release check, naming the check
+    end
+```
+
+### A tag that does not match, or is not a version tag
+
+```mermaid
+sequenceDiagram
+    actor M as Maintainer
+    participant W as Release workflow
+    participant G as gate job
+    participant L as lib.sh
+
+    alt the tag does not have the version-tag form, for example v1.0.0-rc1 or v1.0
+        M->>W: push the tag
+        Note over W: the trigger pattern does not match, so no run starts and no draft is made
+    else a version tag
+        M->>W: push the tag
+        W->>G: start (no credentials)
+        G->>L: compare the tag, without its v, with MARKETING_VERSION
+        alt they differ
+            L-->>G: stop, naming both numbers and that the release PR must raise the version
+            G-->>W: failed before building — the release job never starts, no draft
+        else they match
+            L-->>G: continue to the gate
+        end
+    end
+```
+
+### Missing, expired or rejected credentials, and a re-run
+
+```mermaid
+sequenceDiagram
+    participant R as release job
+    participant S as release.sh
+    participant A as Apple notary service
+    participant P as draft-release.sh
+    participant H as Release page host
+
+    R->>S: release.sh tag
+    alt no Developer ID identity in the keychain, or it is expired or revoked
+        S-->>R: stopped at signing, with the reason — nothing built is kept
+    else notarization credentials missing or refused
+        S-->>R: stopped at notarizing the app, with the reason
+    else Apple rejects the app
+        S->>A: submit the app
+        A-->>S: Invalid
+        S->>A: fetch the submission log
+        S-->>R: stopped at notarizing the app, with Apple's issue summaries
+    else Apple rejects the image
+        S->>A: submit the image
+        A-->>S: Invalid
+        S-->>R: stopped at notarizing the disk image, with Apple's issue summaries
+    else every step passes
+        S-->>R: stapled image, checksum, toolchain file
+        R->>P: draft-release.sh tag
+        P->>H: is there a release for the tag?
+        alt it is published
+            P-->>R: stopped, naming the published release — nothing changed
+        else a draft from an earlier run exists
+            P->>H: delete that draft, then create the draft with the three files
+        else none
+            P->>H: create the draft with the three files
+        end
+    end
+    Note over R,H: a stopped run uploads nothing, so no partial draft exists — the temporary keychain is deleted in every case
+```
+
+### Runs that are not the Maintainer releasing a merged commit
+
+```mermaid
+sequenceDiagram
+    actor X as Someone else, or a branch
+    actor M as Maintainer
+    participant CI as CI workflow
+    participant W as Release workflow
+    participant G as gate job
+    participant E as release environment
+
+    alt a pull request, a fork, or a workflow changed on a branch
+        X->>CI: push or open a pull request
+        CI->>CI: make -k test, no environment, no release secret
+        Note over CI: the release environment admits only version-tag refs, so no secret reaches it
+    else a version tag pushed by someone other than the Maintainer
+        X->>W: create a version tag
+        Note over X,W: the repository's tag rule refuses tags not made by the Maintainer
+        W->>G: (if the rule is not yet set) the gate job runs without credentials
+        G-->>W: passed
+        W->>E: the release job asks for the environment
+        E->>M: approval requested
+        Note over E: not approved, so the job never starts and no secret is released
+    else the Maintainer tags a commit that is not on the main line
+        M->>W: push the version tag
+        W->>G: start (no credentials)
+        G->>G: is the tagged commit an ancestor of origin/main?
+        G-->>W: no, so stop naming the commit — the release job never starts
+    end
+```
+
+### Installing from the disk image
+
+```mermaid
+sequenceDiagram
+    actor U as Engineer
+    participant H as Release page host
+    participant I as Disk image
+    participant K as macOS (Gatekeeper)
+    participant F as FocusBar
+
+    U->>H: download the image
+    U->>I: open it
+    Note over I: FocusBar, the Applications link and the read-me whose name says to drag FocusBar there — nothing runs
+    alt the Engineer drags FocusBar to Applications and opens it from there
+        U->>K: open FocusBar
+        K->>K: valid Developer ID signature, stapled ticket, so no network needed
+        K-->>U: macOS's one-time downloaded-from-the-Internet confirmation only
+        K->>F: launch
+        F-->>U: its icon — the welcome on a first launch
+    else the Engineer opens FocusBar from the image or from Downloads
+        U->>F: open, then turn on open at login
+        Note over F: unchanged behaviour — the read-me and the install guide say open at login needs FocusBar in Applications
+    end
+```
+
+### Upgrading keeps the data
+
+```mermaid
+sequenceDiagram
+    actor U as Engineer
+    participant K as macOS (container manager)
+    participant F as FocusBar (signed release)
+    participant S as Stored data in the container
+
+    Note over U,S: history and settings were made by an earlier sandboxed build with the same bundle identifier
+    U->>F: install the signed release, open it
+    F->>K: open the com.focusbar.app container
+    opt the container was made by a build with another signature
+        K->>U: ask once whether to let FocusBar open its data
+        alt the Engineer allows it
+            U-->>K: allow
+        else the Engineer refuses
+            U-->>K: do not allow
+            K-->>F: access denied
+            F->>F: store cannot be opened, so run in memory for this session
+            F-->>U: the existing could-not-save notice — the stored data is left as it was
+        end
+    end
+    K-->>F: access granted
+    F->>S: open the store
+    S-->>F: the same history and settings
+```
+
+### The gate's release checks on a pull request
+
+```mermaid
+sequenceDiagram
+    actor D as Author of a change
+    participant CI as CI workflow
+    participant AB as App-bundle tests
+    participant RS as Release suite
+    participant C as check-release.sh
+
+    D->>CI: open or update a pull request
+    CI->>CI: make -k test (packages, app bundle, release suite)
+    CI->>AB: ShippedCodePrivacyTests, ReleaseWorkflowTests, ReleaseDocumentsTests, AppIconTests
+    alt shipped code gains network, analytics or logging
+        AB-->>CI: fails naming the file, the call and the privacy claim it breaks
+    else the workflow loses a pin, its environment, its main-line check, or prints a credential
+        AB-->>CI: fails naming the step
+    else the runbook names a missing file or make target, the install guide lacks a heading, or the listing has a placeholder, an untraced feature or an address with no file
+        AB-->>CI: fails naming it
+    else all pass
+        AB-->>CI: passed
+    end
+    CI->>RS: make test-release
+    RS->>RS: build one test build and its image
+    RS->>C: check the good build
+    C-->>RS: passes
+    loop each broken copy (unsigned, extra entitlement, get-task-allow, no sandbox, other bundle id, no icon, wrong version, wrong build number, ad hoc checked as release, no Applications link, over the size limit)
+        RS->>C: check the copy
+        C-->>RS: fails naming that check
+    end
+    RS->>RS: make-app-icon.swift --check, lib.sh and draft-release.sh unit cases
+    RS-->>CI: passed, or the failing case named
+```
+
+### Coverage
+
+| Spec item | Where it is shown |
+|---|---|
+| US-01 Install from a download | Installing from the disk image |
+| US-02 Publish a version with one tag | A version tag becomes a draft release · A tag that does not match · Missing, expired or rejected credentials · Runs that are not the Maintainer releasing |
+| US-03 Check the packaging without an account | A test build on the Maintainer's Mac · The gate's release checks |
+| US-04 Submit to the App Store from a prepared listing | The gate's release checks (the listing branch); the listing itself is a document, not a runtime flow |
+| US-05 Know what happens to my data and where to get help | The gate's release checks (privacy branch); the policy and support page are documents |
+| US-06 Keep my data when I upgrade | Upgrading keeps the data |
+| US-07 Recognise FocusBar | Installing from the disk image (icon); The gate's release checks (icon check) |
+| AC-01 | Installing from the disk image |
+| AC-02 | A version tag becomes a draft release · Missing, expired or rejected credentials (re-run branch) |
+| AC-03 | A tag that does not match, or is not a version tag |
+| AC-04 | Missing, expired or rejected credentials |
+| AC-05 | Runs that are not the Maintainer releasing a merged commit · The gate's release checks (workflow branch) |
+| AC-06 | A test build on the Maintainer's Mac |
+| AC-07 | A version tag becomes a draft release (both checks) · A test build · The gate's release checks (broken copies) |
+| AC-08 | The gate's release checks (privacy branch) |
+| AC-09 | The gate's release checks (listing branch) |
+| AC-10 | Installing from the disk image (opened from the image or Downloads) |
+| AC-11 | Upgrading keeps the data |
+| AC-12 | Installing from the disk image (icon) · The gate's release checks (icon check) |
+| AC-13 | The gate's release checks (runbook and install-guide branch) |
+| AC-14 | A test build (build number from the commit count) · A version tag becomes a draft release (build number stamped); the rule itself is a pure function tested in the release suite — non-runtime |
 
 ## 7. Deployment view
 
