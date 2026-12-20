@@ -7,7 +7,7 @@ acs: ["AC-08"]
 files_hint: ["App/FocusBarTests/ShippedCodePrivacyTests.swift", "PRIVACY.md"]
 owner: "Andrii R"
 estimate: "S"
-status: "todo"
+status: "done"
 ---
 
 # T9 — Add ShippedCodePrivacyTests and the privacy policy
@@ -22,5 +22,5 @@ Touches: `App/FocusBarTests/ShippedCodePrivacyTests.swift`, `PRIVACY.md`.
 
 ## Definition of Done
 
-- [ ] `ShippedCodePrivacyTests` pass on `App/FocusBar` and `Packages/*/Sources` and fail, naming the file, the call and the claim, for a planted networking call, logging call or package dependency from outside the repository; `PRIVACY.md` states no data collected, everything kept on the Mac, no network connection, and names the gate checks that back each claim.
-- [ ] `make vet && make test` green
+- [x] `ShippedCodePrivacyTests` pass on `App/FocusBar` and `Packages/*/Sources` and fail, naming the file, the call and the claim, for a planted networking call, logging call or package dependency from outside the repository; `PRIVACY.md` states no data collected, everything kept on the Mac, no network connection, and names the gate checks that back each claim.
+- [x] `make vet && make test` green

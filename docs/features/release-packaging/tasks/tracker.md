@@ -13,7 +13,7 @@
 | T6 | Add release.sh: credentials, sign, notarize and staple the app, then the image, checksum and toolchain | app | Andrii R | L | T4 | done |
 | T7 | Add draft-release.sh and ci-keychain.sh | app | Andrii R | M | T2 | done |
 | T8 | Add setup-toolchain.sh, the release workflow and ReleaseWorkflowTests | wiring | Andrii R | M | T6, T7 | done |
-| T9 | Add ShippedCodePrivacyTests and the privacy policy | tests | Andrii R | S | — | todo |
+| T9 | Add ShippedCodePrivacyTests and the privacy policy | tests | Andrii R | S | — | done |
 | T10 | Rewrite the runbook, add the install guide and ReleaseDocumentsTests for both | docs | Andrii R | M | T5, T6, T7, T8 | todo |
 | T11 | Add the App Store listing draft, the support page, and the listing checks | docs | Andrii R | M | T9, T10 | todo |
 
