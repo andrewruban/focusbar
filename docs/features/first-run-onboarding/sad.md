@@ -508,7 +508,7 @@ entitlement, permission string or build setting. -->
 
 ## 8. Crosscutting concepts
 
-- **Concurrency.** Every new type is `@MainActor`; the one store read (`holdsAnyLocalData`) runs on
+- **Concurrency.** Every new type is `@MainActor`; the one store read (`holdsAnyRecord()`) runs on
   the `LocalDataStore` actor and is awaited, so the main thread never blocks on disk.
 - **Activation of an agent app.** The welcome window is made key with `NSApplication.activate` only
   when the presenter shows it (launch, reset) or brings it forward (activation routing); this is the
