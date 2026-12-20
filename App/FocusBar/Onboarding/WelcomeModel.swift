@@ -120,6 +120,16 @@ final class WelcomeModel {
         }
     }
 
+    /// Both shortcuts as the settings section lists them — action, combination in the current
+    /// layout, and why one is unavailable (spec AC-11, global-hotkeys AC-07). With the welcome's
+    /// switch turned off no row gives a reason: turning it off is what Start would apply, and a
+    /// combination FocusBar is about to release is not "unavailable".
+    var shortcutRows: [GlobalShortcutsSettingsModel.Row] {
+        let rows = owners.shortcuts.rows
+        guard !choices.usesGlobalShortcuts else { return rows }
+        return rows.map { .init(shortcut: $0.shortcut, action: $0.action, combination: $0.combination, status: nil) }
+    }
+
     /// The row offers its button only while macOS has not been asked (spec AC-04).
     var offersNotificationButton: Bool { notificationState == .notAsked }
 
