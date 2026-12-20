@@ -52,7 +52,7 @@ echo "▶ checking the credentials"
 if [ -z "${RELEASE_SIGNING_IDENTITY:-}" ] || [ -z "${RELEASE_TEAM_ID:-}" ]; then
     rel_fail "signing" "RELEASE_SIGNING_IDENTITY and RELEASE_TEAM_ID must name the Maintainer's Developer ID"
 fi
-if ! "$SECURITY" find-identity -v -p codesigning | grep -qF "\"$RELEASE_SIGNING_IDENTITY\""; then
+if ! rel_has_signing_identity "$RELEASE_SIGNING_IDENTITY"; then
     rel_fail "signing" "no valid Developer ID identity of that name in the keychain (missing, expired or revoked)"
 fi
 if [ -n "${NOTARY_KEYCHAIN_PROFILE:-}" ]; then
@@ -142,10 +142,12 @@ echo "▶ checksum and toolchain"
     echo "build number $build"
     echo
     xcodebuild -version
-    swift --version 2>&1 | head -1
+    # `sed -n 1p`, not `head -1`: head stops reading at its line, and under `pipefail` a tool that
+    # writes on after that fails with SIGPIPE (see lib.sh `rel_has_signing_identity`).
+    swift --version 2>&1 | sed -n 1p
     sw_vers
     echo "xcodegen $(xcodegen --version 2>/dev/null || echo unknown)"
-    echo "gh $(gh --version 2>/dev/null | head -1 || echo unknown)"
+    echo "gh $(gh --version 2>/dev/null | sed -n 1p || echo unknown)"
 } > "$out/toolchain.txt"
 
 echo "release: $out"

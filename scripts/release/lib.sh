@@ -104,3 +104,16 @@ rel_image_size_ok() { # file limit-bytes
     fi
     echo "$bytes"
 }
+
+# Whether the keychain search list holds a valid code-signing identity named exactly $1 — the
+# Developer ID that build-app.sh and release.sh sign with. `SECURITY` can point at a stand-in.
+#
+# The listing is read in full before it is searched. Under `pipefail`, `find-identity | grep -q`
+# fails whenever grep stops reading at its match before `security` has written the rest: the rest
+# hits a closed pipe (SIGPIPE), the pipeline's status is non-zero, and a present identity reads as
+# missing. The release suite hit this once in a gate run; stubs/security-long-listing reproduces it.
+rel_has_signing_identity() { # identity
+    local identities
+    identities=$("${SECURITY:-security}" find-identity -v -p codesigning 2>/dev/null) || return 1
+    grep -qF "\"$1\"" <<< "$identities"
+}

@@ -75,13 +75,13 @@ plist_value() { /usr/libexec/PlistBuddy -c "Print :$1" "$info" 2>/dev/null || tr
 details=$(codesign -dvv "$app" 2>&1 || true)
 if ! verify=$(codesign --verify --strict --deep "$app" 2>&1); then
     miss "signature" "not validly signed: $verify"
-elif ! printf '%s' "$details" | grep -q '^CodeDirectory.*flags=.*runtime'; then
+elif ! grep -q '^CodeDirectory.*flags=.*runtime' <<< "$details"; then
     miss "signature" "no hardened runtime"
-elif [ "$mode" = "test" ] && ! printf '%s' "$details" | grep -q '^Signature=adhoc'; then
+elif [ "$mode" = "test" ] && ! grep -q '^Signature=adhoc' <<< "$details"; then
     miss "signature" "a test build is signed ad hoc"
-elif [ "$mode" = "release" ] && ! printf '%s' "$details" | grep -q '^Authority=Developer ID Application:'; then
+elif [ "$mode" = "release" ] && ! grep -q '^Authority=Developer ID Application:' <<< "$details"; then
     miss "signature" "not signed with a Developer ID Application identity"
-elif [ "$mode" = "release" ] && ! printf '%s' "$details" | grep -q '^Timestamp='; then
+elif [ "$mode" = "release" ] && ! grep -q '^Timestamp=' <<< "$details"; then
     miss "signature" "no secure timestamp"
 else
     pass "signature"
@@ -103,7 +103,7 @@ print("missing=" + " ".join(missing))
 print("changed=" + " ".join(changed))
 PY
 )
-if printf '%s\n' "$compare" | grep -q '^sandbox=yes$'; then pass "App Sandbox"; else miss "App Sandbox" "com.apple.security.app-sandbox is not on"; fi
+if grep -q '^sandbox=yes$' <<< "$compare"; then pass "App Sandbox"; else miss "App Sandbox" "com.apple.security.app-sandbox is not on"; fi
 extra=$(printf '%s\n' "$compare" | sed -n 's/^extra=//p')
 missing=$(printf '%s\n' "$compare" | sed -n 's/^missing=//p')
 changed=$(printf '%s\n' "$compare" | sed -n 's/^changed=//p')
@@ -171,7 +171,7 @@ if [ -n "$image" ]; then
 
     if [ "$mode" = "release" ]; then
         image_details=$(codesign -dvv "$image" 2>&1 || true)
-        if codesign --verify "$image" >/dev/null 2>&1 && printf '%s' "$image_details" | grep -q '^Authority=Developer ID Application:'; then
+        if codesign --verify "$image" >/dev/null 2>&1 && grep -q '^Authority=Developer ID Application:' <<< "$image_details"; then
             pass "image signature"
         else
             miss "image signature" "the image is not signed with a Developer ID Application identity"
@@ -183,7 +183,7 @@ fi
 if [ "$stapled" = "yes" ]; then
     if "$XCRUN" stapler validate "$app" >/dev/null 2>&1; then pass "app ticket"; else miss "app ticket" "no stapled notarization ticket on the app"; fi
     assessment=$("$SPCTL" --assess --type execute -vv "$app" 2>&1 || true)
-    if printf '%s' "$assessment" | grep -q ': accepted' && printf '%s' "$assessment" | grep -q 'source=Notarized Developer ID'; then
+    if grep -q ': accepted' <<< "$assessment" && grep -q 'source=Notarized Developer ID' <<< "$assessment"; then
         pass "Gatekeeper on the app"
     else
         miss "Gatekeeper on the app" "$(printf '%s' "$assessment" | tr '\n' ' ')"
@@ -192,7 +192,7 @@ if [ "$stapled" = "yes" ]; then
         if "$XCRUN" stapler validate "$image" >/dev/null 2>&1; then pass "image ticket"; else miss "image ticket" "no stapled notarization ticket on the image"; fi
         # The default assessment type is execute, which does not apply to a disk image.
         assessment=$("$SPCTL" --assess --type open --context context:primary-signature -vv "$image" 2>&1 || true)
-        if printf '%s' "$assessment" | grep -q ': accepted' && printf '%s' "$assessment" | grep -q 'source=Notarized Developer ID'; then
+        if grep -q ': accepted' <<< "$assessment" && grep -q 'source=Notarized Developer ID' <<< "$assessment"; then
             pass "Gatekeeper on the image"
         else
             miss "Gatekeeper on the image" "$(printf '%s' "$assessment" | tr '\n' ' ')"

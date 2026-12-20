@@ -36,7 +36,7 @@ if [ "$mode" = "--release" ]; then
         rel_fail "signing" "RELEASE_SIGNING_IDENTITY and RELEASE_TEAM_ID must name the Maintainer's Developer ID"
     fi
     # `find-identity -v` lists only valid identities: an expired or revoked certificate is absent.
-    if ! "$SECURITY" find-identity -v -p codesigning | grep -qF "\"$RELEASE_SIGNING_IDENTITY\""; then
+    if ! rel_has_signing_identity "$RELEASE_SIGNING_IDENTITY"; then
         rel_fail "signing" "no valid identity \"$RELEASE_SIGNING_IDENTITY\" in the keychain (missing, expired or revoked)"
     fi
 fi

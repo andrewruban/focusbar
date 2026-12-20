@@ -137,3 +137,10 @@ test_a_keychain_profile_is_used_when_set() {
     assert_succeeds "$RELEASE" "$TAG"
     assert_contains "$(calls | grep 'notarytool submit' | head -1)" "--keychain-profile focusbar-notary"
 }
+
+test_an_identity_listed_before_the_rest_of_the_listing_is_found() {
+    with_stand_ins
+    export SECURITY="$TESTS_DIR/stubs/security-long-listing"
+    assert_succeeds "$RELEASE" "$TAG"
+    assert_contains "$OUTPUT" "▶ building and signing"
+}

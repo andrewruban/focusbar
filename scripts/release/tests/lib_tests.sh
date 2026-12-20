@@ -99,3 +99,16 @@ test_a_failing_named_step_stops_and_names_the_step() {
     assert_contains "$OUTPUT" "Apple said no"
     assert_contains "$OUTPUT" "stopped at: notarizing the app"
 }
+
+test_a_signing_identity_listed_before_the_rest_of_the_listing_is_found() {
+    export SECURITY="$TESTS_DIR/stubs/security-long-listing"
+    ( set -o pipefail; rel_has_signing_identity "Developer ID Application: Test Maintainer (TEAM000000)" ) \
+        || fail "a listed identity read as missing"
+}
+
+test_a_signing_identity_not_listed_is_not_found() {
+    export SECURITY="$TESTS_DIR/stubs/security-long-listing"
+    if ( set -o pipefail; rel_has_signing_identity "Developer ID Application: Someone Else (OTHER00000)" ); then
+        fail "an identity that is not listed was found"
+    fi
+}
