@@ -39,6 +39,10 @@ targets:
         INFOPLIST_FILE: App/FocusBar/Info.plist
         SWIFT_EMIT_LOC_STRINGS: "NO"
         CODE_SIGN_ENTITLEMENTS: App/FocusBar/FocusBar.entitlements
+        # The icon (release-packaging AC-12): the asset compiler adds CFBundleIconName and
+        # CFBundleIconFile to the built Info.plist only when this names a set in the catalog.
+        # The set's ten PNGs are rendered by scripts/release/make-app-icon.swift (`make app-icon`).
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
   FocusBarTests:
     type: bundle.unit-test
     platform: macOS

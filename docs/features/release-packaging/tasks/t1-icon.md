@@ -7,7 +7,7 @@ acs: ["AC-12"]
 files_hint: ["scripts/release/make-app-icon.swift", "App/FocusBar/Assets.xcassets", "App/FocusBar/Info.plist", "project.yml", "App/FocusBarTests/AppIconTests.swift", "Makefile"]
 owner: "Andrii R"
 estimate: "M"
-status: "todo"
+status: "done"
 ---
 
 # T1 — Add the icon master script, the AppIcon catalog and the App Store plist keys

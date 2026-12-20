@@ -16,7 +16,7 @@ TESTING_FLAGS := -Xswiftc -F -Xswiftc $(FW) \
                  -Xlinker -rpath -Xlinker $(FW) \
                  -Xlinker -rpath -Xlinker $(INTEROP)
 
-.PHONY: test test-packages test-app test-release vet build app-build run run-signed app-path report verify-report-series
+.PHONY: test test-packages test-app test-release app-icon vet build app-build run run-signed app-path report verify-report-series
 
 # `test` is the gate. It must cover BOTH the SwiftPM packages and the app-level bundle
 # (App/FocusBarTests) — the app suite is where the persistence coordinator, the composition
@@ -94,6 +94,12 @@ test-app:
 # The release suite — see `test` above and the header of scripts/release/tests/run.sh.
 test-release:
 	scripts/release/tests/run.sh
+
+# Regenerates the app icon's ten PNGs and its Contents.json from the master drawing
+# (release-packaging AC-12). Commit the result with the change to the drawing; the release suite's
+# icon case fails the gate if the committed images and the master disagree.
+app-icon:
+	swift scripts/release/make-app-icon.swift --write App/FocusBar/Assets.xcassets/AppIcon.appiconset
 
 vet:
 	$(foreach pkg,$(PKGS),swift build --package-path $(pkg) &&) true
