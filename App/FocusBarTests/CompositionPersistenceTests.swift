@@ -1888,6 +1888,12 @@ struct CompositionEnrichmentSurfaceTests {
     /// development host — stood in for the seeded task's "×", and the poll could end with the
     /// history not yet loaded and still match.
     ///
+    /// Between the Worklog and the App sections sits the "Global shortcuts" section
+    /// (global-hotkeys T10), measured the same way (`HostedToggleBridging.globalShortcutsSectionButtons`)
+    /// and added too: its one switch bridges on CI's runner, which failed here with 13 against 12
+    /// while it was left out (run 50607829599, 2026-12-20). It renders after the mute checkbox, so
+    /// that checkbox stays the sixth.
+    ///
     /// The count was 7 until the Worklog section was wired into this window, and this test was not
     /// updated with it: the development host does not bridge checkboxes, so the count there is 4
     /// before and after, and the gate stayed green. CI's runner does bridge them and failed here
@@ -1921,7 +1927,9 @@ struct CompositionEnrichmentSurfaceTests {
         let appSectionButtons = HostedToggleBridging.appChromeSectionButtons(AppChromeSection(
             model: app.wiring.appChromeModel, resetPrompt: app.wiring.localDataResetPrompt))
         #expect(appSectionButtons >= 1, "sanity: the section's \"Reset local data…\" button bridges")
-        let expectedButtonCount = 3 + HostedToggleBridging.checkboxButtons(for: 4) + 1 + appSectionButtons
+        let shortcutsSectionButtons = HostedToggleBridging.globalShortcutsSectionButtons(app.wiring.globalShortcutsModel)
+        let expectedButtonCount = 3 + HostedToggleBridging.checkboxButtons(for: 4) + 1 + shortcutsSectionButtons
+            + appSectionButtons
         let loaded = await eventually {
             content.layoutSubtreeIfNeeded()
             let buttons = findAllButtons(in: content)
@@ -1935,7 +1943,7 @@ struct CompositionEnrichmentSurfaceTests {
         )
         try #require(
             buttons.count == expectedButtonCount,
-            "presets ×3, one removal button for the seeded task, the App section's own, and — where this host bridges checkboxes — rhythm checkboxes ×2, mute ×1 and the worklog checkbox ×1"
+            "presets ×3, one removal button for the seeded task, the Global shortcuts and App sections' own, and — where this host bridges checkboxes — rhythm checkboxes ×2, mute ×1 and the worklog checkbox ×1"
         )
         if checkboxesBridge {
             #expect(buttons[5].state == .on, "the mute checkbox must read the seeded muted value back from the launch's real enrichment store")

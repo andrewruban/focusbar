@@ -74,13 +74,25 @@ enum HostedToggleBridging {
     /// development host by the section's own "Reset local data…" button standing in for the
     /// seeded task's removal button before the history had loaded (app-chrome-settings T12).
     static func appChromeSectionButtons(_ section: AppChromeSection) -> Int {
+        hostedButtons(AppChromeSectionView(section: section))
+    }
+
+    /// The same for the "Global shortcuts" section (global-hotkeys T10): its one switch is a
+    /// checkbox `Toggle`, so it bridges only where `checkboxToggleIsAnNSButton` holds. The wired
+    /// window's count left it out and went red on CI's runner, which bridges it (13, expected 12 —
+    /// run 50607829599, 2026-12-20), while the development host, which does not, stayed green.
+    static func globalShortcutsSectionButtons(_ model: GlobalShortcutsSettingsModel) -> Int {
+        hostedButtons(GlobalShortcutsSectionView(model: model))
+    }
+
+    private static func hostedButtons(_ view: some View) -> Int {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: SettingsWindowController.contentWidth, height: 300),
             styleMask: [.titled], backing: .buffered, defer: false
         )
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        let host = NSHostingView(rootView: AppChromeSectionView(section: section))
+        let host = NSHostingView(rootView: view)
         window.contentView = host
         host.layoutSubtreeIfNeeded()
         return findAllButtons(in: host).count
