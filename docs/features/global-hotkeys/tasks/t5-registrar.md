@@ -7,7 +7,7 @@ acs: ["AC-07", "AC-08"]
 files_hint: ["App/FocusBar/Shortcuts/GlobalShortcutRegistering.swift", "App/FocusBar/Shortcuts/SystemHotKeyRegistrar.swift", "App/FocusBarTests/Support/ShortcutTestDoubles.swift", "App/FocusBarTests/KeyPrivacyTests.swift", "project.yml"]
 owner: "Andrii R"
 estimate: "M"
-status: "todo"
+status: "done"
 ---
 
 # T5 — Add the GlobalShortcutRegistering port, its recording double and the system hot-key adapter
