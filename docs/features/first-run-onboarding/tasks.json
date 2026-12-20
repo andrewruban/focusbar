@@ -1,0 +1,218 @@
+{
+  "slug": "first-run-onboarding",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Add holdsAnyRecord to the reset port, LocalDataStore and the coordinator",
+      "layer": "infra",
+      "deps": [],
+      "acs": [
+        "AC-06",
+        "AC-13"
+      ],
+      "dod": "FocusData tests show the store reports no record when empty or holding only the live snapshot and a record for each other kind of the current schema; app tests show the coordinator's read throws when the store is not durable or has no reset port; every LocalDataResetting conformer compiles with the new method.",
+      "files_hint": [
+        "Packages/FocusData/Sources/FocusData/LocalDataResetting.swift",
+        "Packages/FocusData/Sources/FocusData/LocalDataStore.swift",
+        "Packages/FocusData/Tests/FocusDataTests/LocalDataStoreTests.swift",
+        "App/FocusBar/Session/SessionPersistenceCoordinator.swift",
+        "App/FocusBarTests/Support/LocalDataResetTestDoubles.swift",
+        "App/FocusBarTests/FirstLaunchRecordReadTests.swift"
+      ]
+    },
+    {
+      "id": "T2",
+      "title": "Add the first-launch facts and rule, the welcome record and the preference presence check",
+      "layer": "domain",
+      "deps": [],
+      "acs": [
+        "AC-06",
+        "AC-13"
+      ],
+      "dod": "Unit tests show the rule answers yes exactly when the store is reachable and holds no record, the timer restored idle, no Engineer preference is present and no welcome record exists, over the whole fact matrix; the presence check counts each Engineer preference saved at its default and ignores the note-prompt bookkeeping and the record; the record's key is in FocusBarPreferenceKeys.all.",
+      "files_hint": [
+        "App/FocusBar/Onboarding/FirstLaunchDecision.swift",
+        "App/FocusBar/AppChrome/AppChromePreferences.swift",
+        "App/FocusBarTests/Support/AppChromeTestDoubles.swift",
+        "App/FocusBarTests/AppChromeFlowTests.swift",
+        "App/FocusBarTests/FirstLaunchDecisionTests.swift"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "Add the permission state and the welcome's request to NotificationManager",
+      "layer": "app",
+      "deps": [],
+      "acs": [
+        "AC-04"
+      ],
+      "dod": "Unit tests with a fake centre show the state maps not asked, allowed (and provisional) and denied; the welcome's request makes exactly one authorization request and spends the launch's one-shot so a later focus start makes none; a second request from the welcome makes none.",
+      "files_hint": [
+        "App/FocusBar/Notifications/NotificationManager.swift",
+        "App/FocusBarTests/NotificationManagerWelcomeTests.swift"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "Add WelcomeModel: opening snapshot, Start and Skip through the settings owners",
+      "layer": "app",
+      "deps": [],
+      "acs": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-11",
+        "AC-12"
+      ],
+      "dod": "Tests over the real settings owners and doubles show the snapshot reads what is in effect, Start applies exactly the changed choices (preset through the settings commit keeping the toggles, Dock, shortcuts) and writes nothing for an unchanged one, Skip writes nothing, a settings-window change made meanwhile is kept unless changed in the welcome, and a changed preset replaces unsaved rhythm edits in the settings form.",
+      "files_hint": [
+        "App/FocusBar/Onboarding/WelcomeModel.swift",
+        "App/FocusBarTests/WelcomeModelTests.swift",
+        "App/FocusBarTests/Support/WelcomeTestRig.swift"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "Add the login rule, the rhythm outcome, the session line and the notification row to WelcomeModel",
+      "layer": "app",
+      "deps": [
+        "T3",
+        "T4"
+      ],
+      "acs": [
+        "AC-04",
+        "AC-05",
+        "AC-07",
+        "AC-09"
+      ],
+      "dod": "Tests show macOS is asked for open at login only when the switch differs from both the opening and the current state, approval needed or refused and a failed rhythm commit are reported in the Start outcome with the other choices still applied, the session line follows the timer, the notification row offers its button only while macOS has not been asked, and a BENCH line reports Start applied within 1 s.",
+      "files_hint": [
+        "App/FocusBar/Onboarding/WelcomeModel.swift",
+        "App/FocusBarTests/WelcomeModelOutcomeTests.swift",
+        "App/FocusBarTests/Support/WelcomeTestRig.swift"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "Add WelcomeView: one page, labelled controls, Return and Escape",
+      "layer": "ui",
+      "deps": [
+        "T5"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-09",
+        "AC-11"
+      ],
+      "dod": "View tests show the page names where FocusBar lives and the three ways back, lists the three presets with their lengths, shows the shortcut rows with the settings window's unavailable text and the session line when the model says so, gives every control a label, makes Start the default and Skip the cancel action, and fits 1280 \u00d7 800 less the menu bar.",
+      "files_hint": [
+        "App/FocusBar/Onboarding/WelcomeView.swift",
+        "App/FocusBarTests/WelcomeViewTests.swift"
+      ]
+    },
+    {
+      "id": "T7",
+      "title": "Add WelcomeWindowController: fitted window, close as Skip, show and bring to front",
+      "layer": "ui",
+      "deps": [
+        "T6"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-03",
+        "AC-08"
+      ],
+      "dod": "Tests show the window is sized to its content, closing it ends the welcome as Skip exactly once, showing it calls the injected activation once and bringing it forward keeps the model's choices; no test orders a window on screen.",
+      "files_hint": [
+        "App/FocusBar/Onboarding/WelcomeWindowController.swift",
+        "App/FocusBarTests/WelcomeWindowControllerTests.swift"
+      ]
+    },
+    {
+      "id": "T8",
+      "title": "Add the welcome activation target and WelcomePresenter",
+      "layer": "app",
+      "deps": [
+        "T1",
+        "T2",
+        "T4",
+        "T5"
+      ],
+      "acs": [
+        "AC-02",
+        "AC-03",
+        "AC-05",
+        "AC-06",
+        "AC-07",
+        "AC-08",
+        "AC-10",
+        "AC-13"
+      ],
+      "dod": "Unit tests show the activation rule targets the welcome for a reopen and a switch-in while it is open and nothing for the own click; integration tests show the presenter shows the welcome only on a first launch (unreachable store, any record, a restored session, an Engineer preference or the record each prevent it; open at login decides nothing), records it on every ending and never on a quit, opens the settings window when a choice did not take effect, and shows it after a reset.",
+      "files_hint": [
+        "App/FocusBar/AppChrome/AppPresentation.swift",
+        "App/FocusBar/Onboarding/WelcomePresenter.swift",
+        "App/FocusBarTests/WelcomePresenterTests.swift",
+        "App/FocusBarTests/AppPresentationTests.swift"
+      ]
+    },
+    {
+      "id": "T9",
+      "title": "Call back once a successful reset's outcome message is dismissed",
+      "layer": "app",
+      "deps": [],
+      "acs": [
+        "AC-10"
+      ],
+      "dod": "Tests with recording alerts show the callback runs once, after the done message returns, for a reset that is done or done with open at login still on, and never for one that failed, was refused or was cancelled.",
+      "files_hint": [
+        "App/FocusBar/AppChrome/LocalDataResetPrompt.swift",
+        "App/FocusBarTests/LocalDataResetPromptCallbackTests.swift"
+      ]
+    },
+    {
+      "id": "T10",
+      "title": "Wire the presenter into the launch, the reset and activation routing",
+      "layer": "wiring",
+      "deps": [
+        "T7",
+        "T8",
+        "T9"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-06",
+        "AC-08",
+        "AC-10",
+        "AC-13"
+      ],
+      "dod": "Composition tests through `completeLaunchWiring` show a fresh store shows the welcome after the restore, a store with data does not, the reset callback reaches the presenter, activations route to the welcome while open and \u2318, still opens settings; BENCH lines report welcome shown \u2264 1 s and the decision \u2264 20 ms p95 on an on-disk store holding data.",
+      "files_hint": [
+        "App/FocusBar/FocusBarApp.swift",
+        "App/FocusBarTests/WelcomeCompositionTests.swift",
+        "App/FocusBarTests/WelcomeBudgetTests.swift",
+        "App/FocusBarTests/Support/CompositionTestWiring.swift"
+      ]
+    },
+    {
+      "id": "T11",
+      "title": "Write the welcome user guide, the changelog entry and the roadmap status",
+      "layer": "docs",
+      "deps": [
+        "T10"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-04",
+        "AC-05"
+      ],
+      "dod": "`docs/user-guide/first-launch.md` describes the welcome and the clean-account checks still to run; `CHANGELOG.md` [Unreleased] and `ROADMAP.md` Month 6 name the slice as not yet seen in the running app; the architecture map lists `App/FocusBar/Onboarding/`.",
+      "files_hint": [
+        "docs/user-guide/first-launch.md",
+        "CHANGELOG.md",
+        "ROADMAP.md",
+        "docs/architecture-map.md"
+      ]
+    }
+  ]
+}
