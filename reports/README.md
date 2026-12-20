@@ -24,6 +24,8 @@ plain-text sentences) for a scan without opening the full report.
 | [part13](part13/) | Carried debts | — (after `v0.5.0`) | The exit flush waits for a note being saved; the store open at launch is bounded at 10 s; `MARKETING_VERSION` 0.5.0 | ⏳ Not sent | — |
 | [part14](part14/) | Carried debts | — (after `v0.5.0`) | The note prompt reads note status in one call per popover open; a task name that failed to save is retried on the next open | ⏳ Not sent | — |
 | [part15](part15/) | `app-chrome-settings` | Month 6 (`v1.0.0`), unreleased | The settings window's App section: open at login, Dock icon, menu-bar format, and "Reset local data" behind a latch and a coordinator hold; two review rounds, PASS | ⏳ Not sent | — |
+| [part16](part16/) | `global-hotkeys` | Month 6 (`v1.0.0`), unreleased | Two system-wide shortcuts (⌃⌥⌘P start/pause/resume, ⌃⌥⌘F twice to finish), their confirmation and settings section; no permission; three review rounds, PASS | ⏳ Not sent | — |
+| [part17](part17/) | `first-run-onboarding` | Month 6 (`v1.0.0`), unreleased | The welcome on a first launch: where FocusBar lives, preset, Dock icon, open at login, global shortcuts, notifications button; never on an upgrade, back after a reset; four review rounds, PASS | ⏳ Not sent | — |
 
 **Sent** column: fill in the date you actually sent it (`2026-08-31`, etc.) when you flip a row to
 ✅. Left blank above for part1/part2 since the exact date isn't tracked yet — fill in if it matters.

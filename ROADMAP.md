@@ -226,7 +226,8 @@ Legend for per-month blocks: **Core** = `FocusCore` engine; **App** = SwiftUI/Ap
   never shown on an upgrade; back after a reset) has been reviewed in four rounds (PASS) and is
   shipped on `sdd/first-run-onboarding`, stacked on `sdd/global-hotkeys`, for its PR to `main`. It
   has not yet been run as a real app, and its clean-account checks
-  (`docs/user-guide/first-launch.md`) have not been run. Release packaging (code-sign,
+  (`docs/user-guide/first-launch.md`) have not been run. Report `reports/part17/`;
+  `CHANGELOG.md` `[Unreleased]`. Release packaging (code-sign,
   notarization, App Store — needs the owner's Apple Developer account) has not started; `v1.0.0`
   waits for it.
 
