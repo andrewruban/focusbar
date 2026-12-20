@@ -293,6 +293,181 @@ sequenceDiagram
     end
 ```
 
+### Flows added by `sequences`
+
+Participants are generic: `<ui>` is the popover, menu bar, settings window and confirmation panel;
+`<service>` is the app's shortcut and session logic; `<external-system>` is macOS (hot-key service,
+input sources, accessibility); `<data-store>` is the preferences domain. No flow writes session data.
+
+### A start/pause press from idle or while resting
+
+```mermaid
+sequenceDiagram
+    actor Engineer
+    participant OS as external-system (macOS)
+    participant Svc as service
+    participant UI as ui
+    Note over Engineer,UI: shortcuts on and claimed, another app active
+    Engineer->>OS: presses the start/pause combination
+    OS->>Svc: key-down with its time
+    alt a reset holds the start latch
+        Svc->>UI: confirmation "Starting waits for the reset to finish"
+    else idle
+        Svc->>UI: reads the typed task name from the popover draft
+        Svc->>Svc: starts a focus of the stored length, origin shortcut
+        Svc->>UI: empties the draft, menu bar shows the focus
+        Note over Svc: no notification-permission request for a shortcut origin
+        alt history could not be opened this launch
+            Svc->>UI: confirmation "Focus started · 25:00" plus the history notice, 4 s
+        else history available
+            Svc->>UI: confirmation "Focus started · 25:00", 2 s
+        end
+    else resting between segments
+        Svc->>Svc: starts the next segment, origin shortcut
+        Svc->>UI: confirmation names the new segment and its time
+    end
+    UI->>OS: posts the confirmation as an announcement
+    Note over Engineer,UI: the active app stays active
+```
+
+### A press that does nothing
+
+```mermaid
+sequenceDiagram
+    actor Engineer
+    participant OS as external-system (macOS)
+    participant Svc as service
+    participant UI as ui
+    Engineer->>OS: holds a combination down
+    OS->>Svc: key-down, then repeats while held
+    Svc->>Svc: the press filter keeps the first key-down, drops the repeats
+    alt start/pause during overtime
+        Svc->>UI: confirmation "Overtime ends with Finish or Convert to Break"
+    else finish while idle or resting
+        Svc->>UI: confirmation "No focus to finish"
+    else finish on a paused focus
+        Svc->>UI: confirmation "Resume the focus before finishing it"
+    else finish on a break, running or paused
+        Svc->>UI: confirmation "A break is paused or stopped from the menu bar"
+    end
+    Note over Svc: the timer is unchanged in every branch
+```
+
+### Turning the shortcuts on or off, and a combination macOS refuses
+
+```mermaid
+sequenceDiagram
+    actor Engineer
+    participant UI as ui
+    participant Svc as service
+    participant Prefs as data-store (preferences)
+    participant OS as external-system (macOS)
+    Engineer->>UI: turns the switch off
+    UI->>Svc: shortcuts off
+    Svc->>Prefs: saves off at once
+    Svc->>OS: releases both combinations
+    UI-->>Engineer: switch off, popover help text no longer names them
+    Engineer->>UI: turns the switch on
+    UI->>Svc: shortcuts on
+    Svc->>Prefs: saves on at once
+    Svc->>OS: asks for each combination and checks enabled system shortcuts
+    alt both granted
+        UI-->>Engineer: both listed as available, labelled from the Latin layout
+    else one refused or clashing with a system shortcut
+        UI-->>Engineer: that one unavailable with the reason, the other available
+    end
+    Note over UI: the section always says shortcuts do not work during protected typing
+```
+
+### Launch, wake and quit
+
+```mermaid
+sequenceDiagram
+    participant OS as external-system (macOS)
+    participant Svc as service
+    participant Prefs as data-store (preferences)
+    Note over Svc: launch, the restore of a running session in progress
+    Svc->>Svc: waits for the launch restore to finish
+    Svc->>Prefs: reads the switch, absent means on
+    Svc->>OS: claims both combinations if on
+    Note over OS,Svc: the Mac wakes
+    OS->>Svc: key-down during the wake realignment
+    alt realignment settles within 2 s
+        Svc->>Svc: applies the press to the caught-up state
+    else still realigning after 2 s
+        Svc->>Svc: refuses, confirmation "FocusBar is catching up after sleep, press again"
+    end
+    Note over OS,Svc: the Engineer quits
+    Svc->>OS: releases both combinations in the quit sequence
+```
+
+### A reset turns the shortcuts back on
+
+```mermaid
+sequenceDiagram
+    actor Engineer
+    participant UI as ui
+    participant Svc as service
+    participant Prefs as data-store (preferences)
+    participant OS as external-system (macOS)
+    Note over Engineer,OS: shortcuts off, the Engineer confirms a reset
+    Svc->>Prefs: the reset clears every FocusBar preference, the switch included
+    alt the data was removed
+        Svc->>Svc: re-applies the switch, now absent so on
+        Svc->>OS: claims both combinations
+        UI-->>Engineer: an open settings window shows the switch on
+    else the reset failed
+        Note over Svc,Prefs: nothing was cleared, the switch stays off
+    end
+```
+
+### The input source changes
+
+```mermaid
+sequenceDiagram
+    actor Engineer
+    participant OS as external-system (macOS)
+    participant Svc as service
+    participant UI as ui
+    Engineer->>OS: switches to another input source
+    OS->>Svc: input source changed
+    Svc->>OS: reads the Latin keyboard layout
+    alt a Latin layout exists
+        Svc->>UI: labels each key by the character it types there
+    else no Latin layout
+        Svc->>UI: labels each key by its US letter
+    end
+    Engineer->>OS: presses the same physical keys
+    OS->>Svc: key-down, unchanged by the input source
+```
+
+### Coverage
+
+| Spec item | Where it is shown |
+|---|---|
+| US-01 | "A start/pause press from idle or while resting"; Critical flow 1 |
+| US-02 | Critical flow 2 |
+| US-03 | every flow's confirmation; "A press that does nothing" |
+| US-04 | "Turning the shortcuts on or off…"; "A reset turns the shortcuts back on" |
+| US-05 | "Launch, wake and quit"; "Turning the shortcuts on or off…" |
+| AC-01 | Critical flow 1 (pause); "A start/pause press…" (start, start next, draft) |
+| AC-02 | Critical flow 2 |
+| AC-03 | the confirmation step and announcement in every flow |
+| AC-04 | "A press that does nothing", four branches |
+| AC-05 | Critical flow 2 (lapse branch); "A press that does nothing" (repeats) |
+| AC-06 | "Turning the shortcuts on or off…" |
+| AC-07 | "Turning the shortcuts on or off…", refused branch |
+| AC-08 | non-runtime for its core: no facility observes other key presses (SAD §8, structural check); its settings text is the note in "Turning the shortcuts on or off…" |
+| AC-09 | "Launch, wake and quit" |
+| AC-10 | "A start/pause press…", latch branch |
+| AC-11 | "A reset turns the shortcuts back on" |
+| AC-12 | "Turning the shortcuts on or off…" (saved at once in the preferences domain, independent of the store) |
+| AC-13 | "A start/pause press…", the no-permission note |
+| AC-14 | "A start/pause press…", history branch |
+| AC-15 | "The input source changes" |
+
+No participant outside §5 was needed; nothing is flagged for an ADR.
+
 ## 7. Deployment view
 
 <!-- N/A: reuses the existing app bundle and its sandbox; no new entitlement, target, helper or Info.plist key. The Carbon framework is a system framework linked by the app target. -->
