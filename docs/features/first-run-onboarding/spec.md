@@ -117,6 +117,14 @@ so that none of them reads as an owner decision; any of them can be reopened:
   approval or refused, or the rhythm not saved — FocusBar opens the settings window, which already
   shows what is in effect and how to fix it, carrying the message for what went wrong, instead of
   adding a second way to report it.
+- Every tightening made in `clarify` (2026-12-20) — ten findings — was resolved the same way. The
+  ones that change what the Engineer sees: a focus started from the popover while the welcome is
+  open still asks for notification permission (AC-04); approval needed counts as on and macOS is
+  never asked to undo a change made in System Settings meanwhile (AC-05); a successful Start opens
+  no other window (AC-02); every route back to FocusBar brings the welcome forward while it is open
+  (AC-08); the next-segment line follows the timer (AC-09); unsaved settings-window rhythm edits
+  give way to a preset changed in the welcome (AC-12); any value saved before counts as local data,
+  even a default one (AC-06).
 - **No "show the welcome again" entry.** Apple's guidance asks for a skipped flow to stay findable;
   every choice in the welcome is in the settings window, which is that place.
 
@@ -184,7 +192,7 @@ reset local data
 ### AC-01 (US-01, US-03) — happy path
 
 **Given** an Engineer on a first launch
-**When** FocusBar has finished starting
+**When** FocusBar has finished restoring at launch
 **Then** the welcome opens in front of other apps and has the keyboard focus, so the keyboard and
 VoiceOver land in it. It shows:
 - where FocusBar lives — the menu bar at the top of the screen — and what to do if the item cannot
@@ -193,8 +201,9 @@ VoiceOver land in it. It shows:
 - the three presets — Classic, Deep Work and Sprint — each with its focus and break lengths, with
   the one the rhythm settings match selected (Deep Work on a first launch);
 - the Dock icon switch, off;
-- the open-at-login switch, showing the state macOS reports: off on a clean install; after a reset
-  it may be on, or waiting for approval, which the row names as such (`app-chrome-settings` AC-03);
+- the open-at-login switch, showing the state macOS reports when the welcome opens: off on a clean
+  install; after a reset it may be on, or waiting for approval, which the row names as such
+  (`app-chrome-settings` AC-03) and which counts as on, since the Engineer has asked for it;
 - the global shortcuts switch, on, with both combinations named as the settings window names them;
 - the notifications row (AC-04);
 - Start, the default action (Return), and Skip (Escape).
@@ -214,8 +223,8 @@ one the welcome showed when it opened — and only those:
 - the global shortcuts are taken or released;
 - open at login is turned on or off with macOS (AC-05).
 
-The welcome closes, is recorded as finished, and the settings window then shows the values now in
-effect.
+The welcome closes and is recorded as finished. When every choice takes effect nothing else opens;
+a settings window opened afterwards shows the values now in effect.
 
 ### AC-03 (US-02) — happy path
 
@@ -233,17 +242,20 @@ for
 **Then** macOS's own permission request appears at once, and once the Engineer answers it the row
 shows macOS's answer: that notifications are on, or that they are off and where in System Settings
 to turn them on. FocusBar never asks again by itself (session-flow AC-10). If the Engineer does not
-choose the button, macOS is asked nothing while the welcome is open, and the first focus started by
-a route other than a global shortcut asks, as it does today (session-flow AC-10, `global-hotkeys`
-AC-13). If macOS already has an answer when the welcome opens — after a reset, for
+choose the button, the welcome itself asks macOS nothing, and the first focus started by a route
+other than a global shortcut asks, as it does today (session-flow AC-10, `global-hotkeys` AC-13) —
+including a focus started from the popover while the welcome is still open. If macOS already has an answer when the welcome opens — after a reset, for
 example — the row shows that answer and offers no button
 
 ### AC-05 (US-04) — authorization
 
 **Given** an Engineer in the welcome
 **When** the Engineer changes the open-at-login switch and chooses Start
-**Then** FocusBar asks macOS to turn open at login on or off, as the settings window does. If macOS
-does what was asked, nothing more is shown. If macOS needs the Engineer's approval first, or does
+**Then** FocusBar asks macOS to turn open at login on or off, as the settings window does — only if
+the switch at Start differs both from the state the welcome showed when it opened and from the
+state macOS reports at Start, so a change the Engineer made meanwhile in System Settings is never
+undone. The welcome does not re-read macOS's state while it is open. If macOS does what was asked,
+nothing more is shown. If macOS needs the Engineer's approval first, or does
 not accept the change, FocusBar does not present the choice as made: it opens the settings window,
 whose open-at-login setting shows the state macOS reports and, as after a change made in that
 window, says in plain language that macOS did not accept the change, or, for approval needed, where
@@ -258,13 +270,18 @@ by Skip, by Start with the switch left as it was, or by any launch
 (`app-chrome-settings` AC-06b):
 - once the welcome has been recorded as finished;
 - when FocusBar holds any local data — a recorded session, a note, a recent task name, a session to
-  restore, or any setting or preference saved by an earlier version;
-- in a launch whose stored data is not reachable. Nothing is recorded in that launch, and the
-  welcome opens at the first later launch that is a first launch.
+  restore, or any setting or preference saved before, by this version or an earlier one, even one
+  saved back to its default value. The bookkeeping FocusBar writes on its own while starting — the
+  note prompt's starting point — is not counted; anything the Engineer records or changes is;
+- in a launch whose stored data — the history and rhythm settings that can fail to open — is not
+  reachable. The welcome is neither shown nor recorded as finished in that launch. Preferences kept
+  outside the stored data (the Dock icon, the menu-bar title format, the global shortcuts setting)
+  are still saved in such a launch, as `app-chrome-settings` keeps them, and count at the next
+  launch like any other local data.
 
 If FocusBar quits while the welcome is open, it is not recorded as finished. It opens again at the
-next launch only if that launch is still a first launch — that is, if nothing was recorded or
-changed while it was open. Open at login is held by macOS, not local data, so it decides nothing
+next launch only if that launch is still a first launch — that is, if the Engineer recorded or
+changed nothing while it was open. Open at login is held by macOS, not local data, so it decides nothing
 here: an Engineer whose only trace is open at login on is on a first launch
 
 ### AC-07 (US-01) — error
@@ -273,17 +290,22 @@ here: an Engineer whose only trace is open at login on is on a first launch
 **When** the Engineer chooses Start and FocusBar cannot save the rhythm settings
 **Then** the chosen preset is in effect for this launch but not saved, as for a rhythm the settings
 window could not save (`settings-presets` AC-10, AC-11); the Engineer's other choices are still
-applied; the welcome closes and is recorded as finished; and FocusBar opens the settings window,
-which says in plain language that the rhythm could not be saved
+applied; the welcome closes and is recorded as finished — the record does not depend on the stored
+data, so it is kept even though the rhythm is not; and FocusBar opens the settings window, which
+says in plain language that the rhythm could not be saved. When open at login also did not take
+effect (AC-05), the one settings window carries both messages, each where that setting is shown
 
 ### AC-08 (US-03) — cross-context
 
 **Given** an Engineer with the welcome open who has switched to another app, so the welcome is
 behind it
-**When** the Engineer opens FocusBar again from Finder, Launchpad or Spotlight
+**When** the Engineer comes back to FocusBar by any route that would bring the settings window
+forward — opening FocusBar again from Finder, Launchpad or Spotlight, or, with the Dock icon shown,
+clicking it or choosing FocusBar in the app switcher
 **Then** the welcome comes to the front, in place of the settings window that `app-chrome-settings`
-AC-17 brings forward; the welcome keeps the choices made in it so far. Clicking the menu-bar item
-opens the popover as usual while the welcome is open
+AC-06 and AC-17 bring forward — also when the settings window is open too — and keeps the choices
+made in it so far. Clicking the menu-bar item opens the popover as usual, and the settings command
+(⌘,) opens the settings window as usual, while the welcome is open
 
 ### AC-09 (US-01) — cross-context
 
@@ -291,8 +313,10 @@ opens the popover as usual while the welcome is open
 popover or with a global shortcut
 **When** the Engineer looks at the presets in the welcome and then chooses Start with a different
 preset
-**Then** the welcome says, next to the presets, that a new preset applies from the next segment, and
-after Start the running segment keeps its length while the next one uses the chosen preset, as
+**Then** while a session is in progress — a focus, overtime, a break or a paused segment, not resting
+between segments or idle — the welcome says, next to the presets, that a new preset applies from the
+next segment; the line appears and disappears as the timer changes while the welcome is open. After
+Start the running segment keeps its length while the next one uses the chosen preset, as
 next-segment application says
 
 ### AC-10 (US-05) — cross-context
@@ -320,7 +344,11 @@ rhythm, the Dock icon, open at login or the global shortcuts
 **Then** the setting changed in the settings window keeps that value, unless the Engineer also
 changed the same choice in the welcome, in which case the welcome's choice applies. Start never
 writes back a value the Engineer did not change in the welcome, and the welcome does not follow the
-change made in the settings window while it is open
+change made in the settings window while it is open. A rhythm edited but not yet saved in an open
+settings window (it saves when that window closes) counts as changed there: when the Engineer also
+changed the preset in the welcome, Start replaces those unsaved edits with the preset's numbers in
+the window too, so the window's later save keeps the preset; otherwise Start leaves them for the
+window to save
 
 ### AC-13 (US-05) — domain invariant
 
@@ -334,12 +362,12 @@ they were before the upgrade
 
 | Aspect | Target | Measurement |
 |---|---|---|
-| Welcome shown (AC-01) | ≤ 1 s from FocusBar finishing its launch restore to the welcome being on screen with the keyboard focus | in-suite test of the launch wiring with an injected clock, on the CI runner |
+| Welcome shown (AC-01) | ≤ 1 s from the launch restore returning to the welcome window being key | in-suite test of the launch wiring with an injected clock, on the CI runner |
 | Start applied (AC-02) | every changed choice in effect ≤ 1 s from Start; 0 writes of a choice whose value at Start equals the one shown when the welcome opened | test with substitutes for the preference store, the login service and the settings store, counting writes |
 | Skip applies nothing (AC-03) | 0 settings, preference or login writes and 0 permission requests after Skip, Escape or closing the window | same substitutes, over the three ways of ending |
-| Permission asked only on request (AC-04) | 0 permission requests while the welcome is open unless the button is chosen; exactly 1 when it is | test with a substitute for the notification centre |
+| Permission asked only on request (AC-04) | 0 permission requests made by the welcome unless the button is chosen; exactly 1 when it is | test with a substitute for the notification centre |
 | Shown only on a first launch (AC-06, AC-13) | the welcome shown exactly when it is a first launch, over every combination of: welcome recorded or not, each kind of local data present or absent, stored data reachable or not, and open at login off, on or waiting for approval (which decides nothing) | unit test over the launch-state matrix |
-| Work added to a launch that is not a first launch | ≤ 20 ms to decide not to show the welcome, none of it on the main thread while the menu bar is drawn | in-suite measurement on the CI runner |
+| Work added to a launch that is not a first launch | ≤ 20 ms p95 from the launch restore returning to the decision not to show the welcome, on an on-disk store holding data; the store read runs off the main thread | in-suite benchmark on the CI runner, one warm-up then p95 over at least 20 iterations |
 | Fits the smallest supported display | the whole welcome visible without scrolling in 1280 × 800 points, less the menu bar | test of the window's fitting size |
 | Keyboard and VoiceOver (AC-01) | every control reachable by Tab and announced with a label and value; Return starts, Escape skips | test over the view's controls and key handling, plus a manual VoiceOver pass reported as unmeasured until run |
 
