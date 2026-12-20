@@ -5,7 +5,7 @@
 
 | # | Task | Layer | Owner | Estimate | Blocked by | Status |
 |---|---|---|---|---|---|---|
-| T1 | Add GlobalShortcut and the pure ShortcutPressFilter | domain | Andrii R | S | — | todo |
+| T1 | Add GlobalShortcut and the pure ShortcutPressFilter | domain | Andrii R | S | — | done |
 | T2 | Add StateChangeOrigin.shortcut with exhaustive consumers | app | Andrii R | M | — | todo |
 | T3 | Add an observable segmentGeneration to SessionController | app | Andrii R | S | T2 | todo |
 | T4 | Add ShortcutPressInterpreter and ShortcutCommand | domain | Andrii R | M | T1 | todo |

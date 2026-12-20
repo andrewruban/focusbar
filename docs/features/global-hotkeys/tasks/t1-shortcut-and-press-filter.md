@@ -7,7 +7,7 @@ acs: ["AC-05", "AC-15"]
 files_hint: ["App/FocusBar/Shortcuts/GlobalShortcut.swift", "App/FocusBar/Shortcuts/ShortcutPressFilter.swift", "App/FocusBarTests/ShortcutPressFilterTests.swift"]
 owner: "Andrii R"
 estimate: "S"
-status: "todo"
+status: "done"
 ---
 
 # T1 — Add GlobalShortcut and the pure ShortcutPressFilter
