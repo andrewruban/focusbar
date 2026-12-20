@@ -165,3 +165,63 @@ reach); the one new window, the confirmation panel, is AppKit because it must no
 5. **The switch lives with the other app-chrome preferences** — one key in the preferences domain,
    cleared and re-applied by the reset like the Dock icon and the menu-bar format (ADR-0005).
 
+## 5. Building block view
+
+The app keeps its layering: system services behind app-layer protocols, models in `@Observable`
+classes on the main actor, the composition root in `AppComposition`. The new code is one folder,
+`App/FocusBar/Shortcuts/`, plus small changes to five existing types. Nothing changes in
+`FocusCore` or `FocusData`.
+
+**Internal decomposition:**
+
+```
+App/FocusBar/Shortcuts/
+├── GlobalShortcut.swift                 enum startPause / finish: physical key code, modifiers, US letter
+├── GlobalShortcutRegistering.swift      port: claim / release a shortcut, press events (down, up, time)
+├── SystemHotKeyRegistrar.swift          adapter: the macOS hot-key service + system-shortcut clash check
+├── KeyLabelProviding.swift              port + adapter: label a physical key from the Latin layout
+├── ShortcutPressInterpreter.swift       pure: press × timer facts × pending finish → outcome
+├── GlobalShortcutController.swift       @MainActor: owns registrar, interpreter, press queue, status
+├── ShortcutConfirmation.swift           model: text, lifetime, replacement (injected clock)
+├── ShortcutConfirmationPanel.swift      adapter: non-activating panel + accessibility announcement
+└── GlobalShortcutsSection.swift         settings model + section view (switch, list, status)
+
+Changed:
+  Session/SessionController.swift        StateChangeOrigin.shortcut; commands issued with that origin
+  Session/SessionPersistenceCoordinator  engineer-origin test covers .shortcut; awaitWakeSettled();
+                                         read-only history-unavailable fact
+  Notifications/NotificationManager      unchanged rule (.command only) — doc names .shortcut
+  Popover/PopoverView.swift              PopoverSideModel exposes the typed task name of the draft
+  Popover/ControlsView, FocusPickerView  help text + accessibility hint while a shortcut is usable
+  AppChrome/AppChromePreferences.swift   FocusBarPreferenceKeys.globalShortcutsEnabled (in `all`)
+  AppChrome/LocalDataReset.swift         re-applies the switch after the preferences are cleared
+  FocusBarApp.swift                      wiring after the restore; release in `terminate`
+```
+
+**C4 Container (L2):**
+
+```mermaid
+C4Container
+    title global-hotkeys — Containers
+
+    Person(engineer, "Engineer")
+
+    Container_Boundary(app, "FocusBar (desktop-app)") {
+        Container(shortcuts, "Global shortcuts", "Swift, AppKit, Carbon hot-key API", "Claims the two combinations, interprets presses, confirms them")
+        Container(session, "Session control", "Swift, main actor", "SessionController and the persistence coordinator")
+        Container(ui, "Popover, menu bar and settings", "SwiftUI + AppKit", "Shows state, the switch and each shortcut's status")
+        ContainerDb(prefs, "Preferences domain", "UserDefaults", "The global shortcuts switch, with the other app-chrome preferences")
+    }
+
+    System_Ext(hotkeys, "macOS hot-key service", "Grants and delivers combinations")
+    System_Ext(ax, "macOS accessibility", "VoiceOver")
+
+    Rel(engineer, hotkeys, "Presses the combinations")
+    Rel(hotkeys, shortcuts, "Delivers key-down / key-up")
+    Rel(shortcuts, session, "Issues popover actions with origin .shortcut")
+    Rel(session, ui, "State changes")
+    Rel(ui, shortcuts, "Switch on / off")
+    Rel(shortcuts, prefs, "Reads and writes the switch")
+    Rel(shortcuts, ax, "Announces the confirmation")
+```
+
