@@ -7,7 +7,7 @@ acs: ["AC-03", "AC-04", "AC-14"]
 files_hint: ["scripts/release/lib.sh", "scripts/release/tests/run.sh", "scripts/release/tests/lib_tests.sh", "Makefile"]
 owner: "Andrii R"
 estimate: "M"
-status: "todo"
+status: "done"
 ---
 
 # T2 — Add lib.sh (version, tag check, build number, named steps) and the release suite runner

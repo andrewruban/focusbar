@@ -16,7 +16,7 @@ TESTING_FLAGS := -Xswiftc -F -Xswiftc $(FW) \
                  -Xlinker -rpath -Xlinker $(FW) \
                  -Xlinker -rpath -Xlinker $(INTEROP)
 
-.PHONY: test test-packages test-app vet build app-build run run-signed app-path report verify-report-series
+.PHONY: test test-packages test-app test-release vet build app-build run run-signed app-path report verify-report-series
 
 # `test` is the gate. It must cover BOTH the SwiftPM packages and the app-level bundle
 # (App/FocusBarTests) — the app suite is where the persistence coordinator, the composition
@@ -34,7 +34,12 @@ TESTING_FLAGS := -Xswiftc -F -Xswiftc $(FW) \
 # same URL from independent instances — that they share one physical file. See that function's
 # own doc comment and `sad.md` §11 for the full history and the three residuals this still
 # doesn't cover.
-test: test-packages test-app
+#
+# The third suite, `test-release`, is release-packaging's (ADR-0006): the release scripts' own
+# cases, plus — as later tasks add them — one real ad-hoc Release build, its disk image, and the
+# release check run on it and on deliberately broken copies. It is in the gate, not a separate CI
+# step, so that a contributor who runs only the gate still runs it.
+test: test-packages test-app test-release
 
 # `--no-parallel` is load-bearing, not caution. SwiftData/Core Data cannot load persistent
 # stores concurrently from a cold model: with parallel cases the FocusData bundle died with
@@ -85,6 +90,10 @@ test-app:
 	  -destination 'platform=macOS' -parallel-testing-enabled NO -quiet \
 	  -resultBundlePath $(APP_TEST_RESULTS)
 	scripts/check-test-run.sh $(APP_TEST_RESULTS)
+
+# The release suite — see `test` above and the header of scripts/release/tests/run.sh.
+test-release:
+	scripts/release/tests/run.sh
 
 vet:
 	$(foreach pkg,$(PKGS),swift build --package-path $(pkg) &&) true
