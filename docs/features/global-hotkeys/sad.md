@@ -44,3 +44,53 @@ global-hotkeys" on 2026-12-20. Every decision in this document and its ADRs was 
 document's author as the recommended option and has **not** been reviewed by the owner. The ADRs
 name "the author, under the owner's standing instruction" as decider.
 
+## 2. Constraints
+
+**Technical.**
+- Swift 6 language mode; macOS 14.0 minimum (`project.yml` `deploymentTarget`); SwiftUI with AppKit
+  where SwiftUI cannot reach. No third-party dependencies (`CLAUDE.md`), so no shortcut library;
+  Apple's own frameworks only.
+- App Sandbox is on (`FocusBar.entitlements` holds only `com.apple.security.app-sandbox`). No new
+  entitlement. Spec AC-08 rules out any facility that observes other apps' key presses — a global
+  key-event monitor or an event tap — because each needs an Accessibility or Input Monitoring grant
+  and would receive every key press. `focusbar_v1_plan.md` §9's "monitored-events approach" is kept
+  for its constraint only (spec §1).
+- `Packages/FocusCore` is frozen (`docs/features/timer-core/contracts/public-api.md`). Every
+  shortcut command reaches the engine through an existing `SessionController` command — `start`,
+  `pause`, `resume`, `startNext`, `endEarly`, `finishOvertime` — so the session-start latch
+  (`takeStartLatch`) and every guard those commands carry apply unchanged.
+- All engine access is on the main actor through `SessionController`; all store access through
+  `SessionPersistenceCoordinator`. This feature writes nothing to the store.
+- `SessionController.StateChangeOrigin` has two cases today, `.command` and `.timer`. It is read by
+  `NotificationManager.observationPlan(for:origin:)` (a focus reached by `.command` requests
+  notification permission), by `SoundPlayer.soundToPlay(for:origin:)` (only `.timer` plays) and by
+  the coordinator (`.command` bumps `userCommandGeneration`, which arbitrates restore races).
+- The launch restore runs in `AppComposition.makeLaunchRestoreTask`; `AppComposition.terminate`
+  awaits it, the reset end and the settings commit under one timeout. The wake realignment
+  (`SessionPersistenceCoordinator.realignAfterWake()`) is `async`, chained on `pendingWake`, and is
+  deferred while a reset holds the store.
+- The preferences outside the store live in `UserDefaults.standard` under `FocusBarPreferenceKeys`;
+  `FocusBarPreferenceKeys.all` is what a reset clears and what `LocalDataResetCompletenessTests`
+  checks (`app-chrome-settings` ADR-0001, ADR-0004).
+- The gate is `make vet && make test`. The test host cannot deliver a real system-wide key press,
+  show a panel over another app or switch input sources; those are manual checks.
+
+**Organisational.**
+- One owner working with coding agents; no second human reviewer. `ROADMAP.md` Month 6 (`v1.0.0`),
+  slice 2 of 4; no hard deadline. Size M, route standard (`.size`, `.route`).
+
+**Conventions.**
+- `CLAUDE.md` — architecture boundaries and writing rules: cite by symbol, never by line number;
+  never claim verified when only compiled; a comment explains why.
+- A system service sits behind an app-layer protocol with a production adapter and a test double
+  (`LoginItemControlling` / `FakeLoginItem`, `Pasteboarding`, the notification centre seam).
+- A dependency production always supplies is a required parameter, not a defaulted optional
+  (`session-flow` review R7-F2).
+- Tests use Swift Testing. New UI is tested through its models, not by counting hosted AppKit
+  controls (`HostedToggleBridging`). Benchmarks print a `BENCH` line (`AppChromeBudgetTests`).
+
+**Regulatory / external.**
+- No network and no telemetry (N4).
+- Security review: N/A, per spec §6.1 — no new authorization boundary; the privacy property is
+  AC-08 and is structural (§8).
+
