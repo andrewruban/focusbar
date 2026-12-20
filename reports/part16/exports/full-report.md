@@ -1,7 +1,8 @@
 # FocusBar — Technical Report — Part 16
 
 > **Milestone:** Month 6 of the roadmap (`v1.0.0`), not released — listed under `[Unreleased]` in
-> `CHANGELOG.md` · **Status:** REVIEWED, READY TO SHIP — PR #1 open, CI green on its latest run, not merged (see §9)
+> `CHANGELOG.md` · **Status:** REVIEWED, READY TO SHIP — PR #1 open, not merged. No test of this feature failed on
+> any CI run; whether a run is green depends on an earlier part's flaky reset budget (see §6, §9)
 > **Feature:** `global-hotkeys` · **Size:** M · **Surface:** `desktop-app` — two system-wide key
 > combinations, a confirmation panel, the settings window's new Global shortcuts section, hints on
 > the popover's controls
@@ -50,10 +51,10 @@ preference key.
   more in the fixes, round 3 was clean. Five fixes (F1, F4, F5, F7, N1) each have a test that fails
   without them — a good red before the fix or a mutation after it (§7).
 - `make vet && make test` at `679112b`: exit 0. FocusCore 89, FocusData 88, app bundle 988 (987
-  passed, 1 skipped). CI on PR #1 passed on its latest run (50616313127, `875b8d3`). Four earlier
-  runs failed only on the 2 s reset budget of `app-chrome-settings`, whose margin the new
-  repository's runner does not always leave; in one of them the app bundle ran all 988 tests and
-  only that budget failed (§6). No test of this feature failed on any run.
+  passed, 1 skipped). On PR #1's CI no test of this feature failed on any run. Run 50616313127
+  (`875b8d3`) passed in full; every other run failed only on the 2 s reset budget of
+  `app-chrome-settings`, whose margin the new repository's runner does not always leave. In run
+  50615133275 the app bundle ran all 988 tests and only that budget failed (§6).
 
 **What it does not prove:** none of it was seen in the running app. A real press from another app,
 the panel over a full-screen app, VoiceOver, protected typing, a non-US layout, the absence of a
@@ -2275,6 +2276,7 @@ func queuedPressAfterOffDoesNothing(quitting: Bool) async throws {
   | CI, workflow_dispatch, archive repository | `a1f4266` (pre-rewrite `ce94526`) — run 50610072661 | success, both jobs; app bundle 987 of 987 passed |
   | CI, PR #1 | `86d3515` — run 50613967351, attempts 1 and 2 | failure in FocusData: `BENCH reset-removal` p95 2237.3 ms, then 2403.8 ms, over its 2 s budget. `make` stopped there, so the app bundle did not run |
   | CI, PR #1 | `4810369` — run 50614869988 | cancelled by the next push, after FocusData failed the same way (p95 2105.8 ms) |
+  | CI, PR #1 | `8b3407e` — run 50616893442 | failure in FocusData only: `BENCH reset-removal` p95 2480.6 ms. The app bundle passed with no test-host restart (`BENCH app-reset` p95 1842.4 ms) |
   | CI, PR #1 | `875b8d3` — run 50616313127 | **success.** FocusCore 89 and FocusData 88 passed (`BENCH reset-removal` p95 1532.2 ms); the app bundle passed with no test-host restart (`BENCH app-reset` p95 1446.9 ms). Its test count is not in the log: `-quiet`, and the result bundle is uploaded only on failure |
   | CI, PR #1 | `0bfafec` — run 50615133275 | failure, on the reset budget only. FocusData: `BENCH reset-removal` p95 2650.9 ms. App bundle: 988 tests — 987 passed, 1 failed (`AppChromeBudgetTests.resetLatency`, `BENCH app-reset` p95 2512.8 ms), 0 skipped, no test-host restart. Every global-hotkeys test passed |
 
@@ -2301,11 +2303,12 @@ developer-machine figure is labelled and does not close the row.
 
 **Not this feature's row, observed on this PR's runs.** `app-chrome-settings` spec §6 gives the
 removal of all local data ≤ 2 s p95. Its FocusData benchmark measured, run by run on PR #1:
-2237.3, 2403.8, 2105.8 and 2650.9 ms (failed), then 1532.2 ms (passed). On the same runner image it
+2237.3, 2403.8, 2105.8 and 2650.9 ms (failed), 1532.2 ms (passed), 2480.6 ms (failed). On the same runner image it
 measured 1158.3 ms (run 50607829599) and 1026.4 ms (run 50610072661) in the archive repository,
 and about 660 ms on the development machine. The app bundle's whole-reset benchmark
-(`AppChromeBudgetTests.resetLatency`) ran twice on this repository's runner: 2512.8 ms (failed,
-run 50615133275) and 1446.9 ms (passed, run 50616313127), against 1047.6 and 1068.7 ms in the
+(`AppChromeBudgetTests.resetLatency`) ran three times on this repository's runner: 2512.8 ms
+(failed, run 50615133275), 1446.9 ms and 1842.4 ms (passed, runs 50616313127 and 50616893442),
+against 1047.6 and 1068.7 ms in the
 archive runs and 659.5 ms on the development machine. No FocusData file differs between `0b4b47b`
 and `679112b`. In the failing runs FocusData's other benchmarks were slower too: the whole
 FocusData suite took 47.4–58.3 s against 25.2–27.6 s in the archive runs, and `recordTaskName`'s
@@ -2390,7 +2393,7 @@ and preferences.
 |---|---|
 | Implementation | ✅ T1–T13, `46f90ae` … `9844f5c` on `sdd/global-hotkeys` |
 | Review | ✅ PASS, three rounds; fixes `70ddfb1`, `a1f4266`, `acf2e8b`; record `c56f2fd` (§7) |
-| Gate (`make vet && make test`) | ✅ at `679112b` and `86d3515` on the development machine; ✅ CI on PR #1, run 50616313127 (`875b8d3`); four earlier runs red only on `app-chrome-settings`' reset budget (§6) |
+| Gate (`make vet && make test`) | ✅ at `679112b` and `86d3515` on the development machine; ✅ CI on PR #1, run 50616313127 (`875b8d3`); every other run red only on `app-chrome-settings`' reset budget (§6) |
 | Changelog | ✅ `CHANGELOG.md` `[Unreleased]`; `docs/features/global-hotkeys/changelog.md` |
 | PR | ✅ PR #1, open |
 | Merge to `main` | — not merged; the owner's decision |
@@ -2427,7 +2430,7 @@ and preferences.
 | Review record | `docs/features/global-hotkeys/_review/review-2026-12-20.md` (PASS) |
 | Task outcomes | `docs/features/global-hotkeys/tasks/t1`–`t13` |
 | User guide | `docs/user-guide/global-shortcuts.md` |
-| CI | archive runs 50607829599, 50610072661; PR #1 runs 50613967351, 50614869988, 50615133275, 50616313127 |
+| CI | archive runs 50607829599, 50610072661; PR #1 runs 50613967351, 50614869988, 50615133275, 50616313127, 50616893442 |
 | Gate | `make vet && make test` → exit 0 — FocusCore 89, FocusData 88, app bundle 988 (987 passed, 1 skipped), no test-host restart |
 | Benchmarks | `BENCH shortcut-press`, `BENCH shortcut-claim` (`GlobalShortcutBudgetTests`) |
 
@@ -2448,9 +2451,10 @@ and preferences.
 - **A press during a wake's catch-up waits up to 2 s, then is refused** and has to be pressed again.
   The 2 s is the author's choice.
 - **The reset budget is flaky on the new repository's CI runner.** Its two benchmarks — the
-  FocusData removal and the whole reset in the app bundle — measured 2105.8–2650.9 ms and 2512.8 ms
-  p95 on four of PR #1's runs against a 2 s budget, and 1532.2 and 1446.9 ms on the fifth; the
-  archive repository's runs on the same image measured about 1.0–1.2 s. A red run there can be the
+  FocusData removal and the whole reset in the app bundle — have a 2 s budget. The removal failed
+  it in five of the six PR #1 runs and attempts that reached it (p95 2105.8–2650.9 ms) and passed
+  once (1532.2 ms); the whole reset failed once (2512.8 ms) and passed twice (1446.9, 1842.4 ms).
+  The archive repository's runs on the same image measured about 1.0–1.2 s. A red run there can be the
   runner alone. The budget belongs to `app-chrome-settings` spec §6 and was not changed. What a
   run that fails only on it should mean is the owner's decision.
 - **The app bundle's `BENCH` lines left the CI log when the duplicate job was removed** and are
