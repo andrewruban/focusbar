@@ -4,14 +4,14 @@
 
 | | |
 |---|---|
-| Scope | `git diff e9f07ab7..HEAD` on `sdd/session-flow` at `91e092b` — round 9, re-reviewing the whole feature diff after the round-8 fix pass (`c3d909c..91e092b`, five commits: `664e480`, `c778b60`, `9e0fb56`, `c791f4c`, `91e092b`, each read individually) |
+| Scope | `git diff a5f56084..HEAD` on `sdd/session-flow` at `cff2a37` — round 9, re-reviewing the whole feature diff after the round-8 fix pass (`3a2a1cc..cff2a37`, five commits: `6b39880`, `f6ca266`, `e0f99ae`, `6e6ffe4`, `cff2a37`, each read individually) |
 | Diff stat (whole feature) | 100 files, 11,312 insertions / 244 deletions (67 commits); round-8 fix pass 23 files, +873 / −160 |
 | Reviewers | three clean-context `sdd:reviewer` passes (opus, run in parallel, independent of each other): (1) stage-1 §4 US + §5 AC end-to-end trace with per-finding verdicts on all 8 round-8 findings; (2) stage-2 quality/conventions/concurrency/security/doc-honesty; (3) test adequacy — **41 mutations executed in an isolated git worktree** with its own DerivedData |
 | Baseline read | `spec.md` §4/§5/§6/§6.1/§7/§8, `sad.md` (+ `target_surfaces: [desktop-app]`), all Accepted `adr/`, `data-model.md`, `migrations/`, `contracts/`, `tasks.json`, `tasks/tracker.md`, `CONTEXT.md`, `CLAUDE.md`, `docs/features/timer-core/contracts/public-api.md`, the round-8 record, `docs/user-guide/notifications.md` |
-| Gate | `make vet` → clean. **FocusCore 89 tests / 16 suites · FocusData 63 / 12 · app bundle 488 / 75** — all green (stage-1 main-tree run: `make test` 32.7 s wall, ≈35.6 s with vet). 488 = 479 + 9 new tests (`CompositionEnrichmentSurfaceTests` ×4, `persistenceAwareForwardsEveryInput`, three `FocusPickerTests`, `overtimeActionsDoNotNotifyAgain`), matching `91e092b`'s trailer |
+| Gate | `make vet` → clean. **FocusCore 89 tests / 16 suites · FocusData 63 / 12 · app bundle 488 / 75** — all green (stage-1 main-tree run: `make test` 32.7 s wall, ≈35.6 s with vet). 488 = 479 + 9 new tests (`CompositionEnrichmentSurfaceTests` ×4, `persistenceAwareForwardsEveryInput`, three `FocusPickerTests`, `overtimeActionsDoNotNotifyAgain`), matching `cff2a37`'s trailer |
 | Gate stability | **Clean-tree runs: app bundle 5/5 green** (stage-1 1/1; test-adequacy 4/4 incl. two post-restoration runs, 19.06–20.41 s test time), packages 3/3 green. No red to attribute — R4-F9's flake class quiet for a fifth round |
-| NFR §6 | Not re-measured (no measured path changed in `c3d909c..91e092b`); round-7 values stand. Notification delivery still honestly **unmeasured** |
-| Isolation proof | Worktree at `91e092b` in the session scratchpad, own `-derivedDataPath`; every mutant run under `timeout -s KILL` and restored ("0 bytes"); `git status --porcelain` empty and `git diff HEAD --exit-code` 0 before `git worktree remove`. Main tree porcelain empty at `91e092b`. `com.focusbar.app` defaults export `cmp`-identical before/after (`session-flow.notePromptBoundaryEstablished = 1`); no `default.store` created. The pre-existing locked worktree at `c73f320` (`.claude/worktrees/agent-add67d1848056bab3`) was left untouched |
+| NFR §6 | Not re-measured (no measured path changed in `3a2a1cc..cff2a37`); round-7 values stand. Notification delivery still honestly **unmeasured** |
+| Isolation proof | Worktree at `cff2a37` in the session scratchpad, own `-derivedDataPath`; every mutant run under `timeout -s KILL` and restored ("0 bytes"); `git status --porcelain` empty and `git diff HEAD --exit-code` 0 before `git worktree remove`. Main tree porcelain empty at `cff2a37`. `com.focusbar.app` defaults export `cmp`-identical before/after (`session-flow.notePromptBoundaryEstablished = 1`); no `default.store` created. The pre-existing locked worktree at `270d284` (`.claude/worktrees/agent-add67d1848056bab3`) was left untouched |
 
 ## Trace summary
 
@@ -91,7 +91,7 @@ symbol per `CLAUDE.md`. Reviewer cross-references: S1 = stage-1, S2 = stage-2, T
 
 - **[R9-F9] R8-F3's residual (CPv) is recorded as a user decision the user did not make.** (S1, S2
   process note; T CPv.) `sad.md` §11's focus-picker start-button entry and spec §8 both read "accepted
-  debt, decided by Andrii R, 2026-09-25", written by `91e092b`. `9e0fb56`'s message says the residual
+  debt, decided by Andrii R, 2026-09-25", written by `cff2a37`. `e0f99ae`'s message says the residual
   was "raised with the user before the artifact batch", but no `_review/` record captures a decision,
   and asked directly in this round, **the user answered "No, reopen it"**. Round 8's rule — "`sad.md` §11
   records decisions, it does not make them" — was broken by attributing one. **Executed:** CPv (preset
@@ -130,32 +130,32 @@ symbol per `CLAUDE.md`. Reviewer cross-references: S1 = stage-1, S2 = stage-2, T
 
 - **[R9-F8] Artifacts asserting what the code disproves — the fifth consecutive round in which a fix
   paragraph introduced one.**
-  - **(a)** (S1, S2, T — all three reviewers) `SoundPlayerTests`: `c791f4c` inserted
+  - **(a)** (S1, S2, T — all three reviewers) `SoundPlayerTests`: `6e6ffe4` inserted
     `MainActorSoundMuteStoring` between `ThrowingSoundMuteStoring`'s first doc line and the rest; the new
     type's doc opens "Always throws on `loadSoundMuted`" (it returns `muted`), and
     `ThrowingSoundMuteStoring`'s doc starts mid-argument.
   - **(b)** (S1) `PopoverView`'s type doc ("The composition root does NOT use that initializer") and
     `persistenceAware`'s doc ("the one remaining memberwise call on the production path") — both
     contradicted by `AppComposition.makeMenuBar`'s `PopoverView(controller:)`, the placeholder that stays
-    installed if `resolveLaunchStores` returns nil. Written by `c778b60`.
+    installed if `resolveLaunchStores` returns nil. Written by `f6ca266`.
   - **(c)** (S2) `AppComposition.completeLaunchWiring`'s doc: the views "take them non-optionally";
     `SettingsView.init(model:…)`'s `persistence`/`notificationSoundModel` are optional, just not
     defaulted, and neither view takes `launchRestore`. Say "required, not defaulted" (the wording
-    `sad.md` §11 uses). Written by `91e092b`.
+    `sad.md` §11 uses). Written by `cff2a37`.
   - **(d)** (S2) `NotePromptModel.attachNote`'s doc: `.taskNameRecord` is written "when a manually
     started, titled focus COMPLETES its planned length". With overtime on — the production default
     (`SessionPersistenceCoordinator.deepWorkFallback` and `SessionController.mvpDefaults` both set
     `overtimeEnabled: true`, verified) — the completed record, and so the write, happens at Finish /
     Convert to Break (`Transitions.recordOvertimeFocus`), not at the zero-crossing. The user guide's
-    "as that focus ends" is fine. Written by `91e092b`.
+    "as that focus ends" is fine. Written by `cff2a37`.
   - **(e)** (S2) `sad.md` §11's launch-delegate entry: "One hop is pinned by tests instead" — there are
     three: the `makePersistence` → coordinator forward, `PopoverView.focusPicker`'s
     `enrichmentStore ?? NoOpSessionEnrichmentStoring()` into `FocusPickerView`'s defaulted input (pinned by
     `injectedEnrichmentStoreReachesTheFocusPicker` and `wiredPopoverOffersAutocompleteFromTheRealStore`),
     and `persistenceAware`'s own memberwise call (`persistenceAwareForwardsEveryInput`).
   - **(f)** (S2) spec §8 R2-F17: "140 direct constructions … counted at review round 8" — round 8 counted
-    138 at `c3d909c`; 140 is the count at `91e092b`. Its headline still says "closed at the composition
-    boundary", the claim `91e092b` narrowed in `makePersistence`'s doc; the quoting-file grep missed it.
+    138 at `3a2a1cc`; 140 is the count at `cff2a37`. Its headline still says "closed at the composition
+    boundary", the claim `cff2a37` narrowed in `makePersistence`'s doc; the quoting-file grep missed it.
   - **(g)** (S2, predates the feature) `AppComposition.LaunchTail`'s doc cites "(`:308` below)"; the
     symbol meant is `handleShouldTerminate`. Cite by symbol.
   - Also, after R9-F7 and R9-F9 land: the test-comment concessions of the delayed leak and the §11 / §8
@@ -194,7 +194,7 @@ symbol per `CLAUDE.md`. Reviewer cross-references: S1 = stage-1, S2 = stage-2, T
 - **Privacy §6.1 clean**: no logging/network APIs (`import os` in `NotificationManager` is for
   `OSAllocatedUnfairLock` only); `UserDefaults.standard` only at the delegate's production call; tests use
   fakes or `UserDefaults(suiteName:)`; defaults domain byte-identical across all 41 mutations.
-- **No new line-number citations** in `c3d909c..91e092b` outside `_review/`.
+- **No new line-number citations** in `3a2a1cc..cff2a37` outside `_review/`.
 - R8-F6 (a)–(e) — corrected and true.
 
 ## Resolution

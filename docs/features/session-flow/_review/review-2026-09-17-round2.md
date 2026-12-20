@@ -4,9 +4,9 @@
 
 | | |
 |---|---|
-| Scope | `git diff e9f07ab7..HEAD` on `sdd/session-flow` — round 2, re-reviewing the whole feature diff after commit `13b2f89` (round 1's F1–F13 fix pass) |
+| Scope | `git diff a5f56084..HEAD` on `sdd/session-flow` — round 2, re-reviewing the whole feature diff after commit `6076a1c` (round 1's F1–F13 fix pass) |
 | Diff stat (whole feature) | 78 files, 5,668 insertions / 53 deletions |
-| Fix-commit stat | `13b2f89` alone: 28 files, 722 insertions / 75 deletions |
+| Fix-commit stat | `6076a1c` alone: 28 files, 722 insertions / 75 deletions |
 | Reviewers | three clean-context `sdd:reviewer` passes (opus, effort high, run in parallel, whole-feature diff, independent of each other): (1) stage-1 §4 US + §5 AC end-to-end trace, with explicit per-finding F1–F13 genuinely-fixed/partially-fixed/not-fixed/regressed verdicts; (2) stage-2 conventions/error-edge-handling/concurrency/security/boundary-violations, closest scrutiny on the fix commit; (3) test adequacy — verifies F12's strengthened assertions and F13's new benchmarks are honest, sweeps the new regression tests for tautologies |
 | Baseline read | `spec.md` §4/§5/§6/§6.1/§7/§8, `sad.md` §5/§6/§8/§9/§10 + `target_surfaces`, all three Accepted `adr/`, `data-model.md`, `migrations/`, `tasks.json`, `tasks/tracker.md`, `CONTEXT.md`, `CLAUDE.md`, `docs/features/session-flow/_review/review-2026-09-17.md` (round 1's record and its 13 findings), `docs/user-guide/notifications.md`, `docs/troubleshooting/notifications.md` |
 | Gate | `make vet` → clean (`Build complete! (0.76s)`, `0.77s` on independent re-run). `make test` → green: FocusData 59 tests/11 suites (storage budget measured 806–843 B/record retained, well under the 2 KB target), app-bundle `xcodebuild test` exit 0 under `set -o pipefail`. Confirmed independently by two of the three reviewers plus the parent session. |

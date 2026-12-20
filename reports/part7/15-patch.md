@@ -1,6 +1,6 @@
 # Code Patch — Part 7 — remaining test files
 
-> **Version:** `v0.3.0` — Settings presets · **Range:** `ff2bb85..8b3a98c` (branch `sdd/settings-presets`, merged `6090722`)
+> **Version:** `v0.3.0` — Settings presets · **Range:** `3f82fd6..37030c0` (branch `sdd/settings-presets`, merged `9b81a36`)
 > This patch covers twelve focused test files: unit tests, validation tests, and smaller extensions
 > to existing persistence suites.
 
@@ -10,7 +10,7 @@ The patch is **not inlined here**. It lives at [`diffs/code.diff`](diffs/code.di
 ## How to (re)generate
 
 ```bash
-git diff ff2bb85..8b3a98c -- \
+git diff 3f82fd6..37030c0 -- \
   App/FocusBarTests/SessionPersistenceCoordinatorTests.swift \
   App/FocusBarTests/RhythmValidationTests.swift \
   App/FocusBarTests/SessionPersistenceNoticeTests.swift \

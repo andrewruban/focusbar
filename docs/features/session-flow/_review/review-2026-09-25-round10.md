@@ -4,14 +4,14 @@
 
 | | |
 |---|---|
-| Scope | `git diff e9f07ab7..HEAD` on `sdd/session-flow` at `44a00fa` — round 10, re-reviewing the whole feature diff after the round-9 fix pass (`91e092b..44a00fa`, five commits: `abcabd0`, `4a118b1`, `f3182b4`, `5d98530`, `44a00fa`, each read individually) |
+| Scope | `git diff a5f56084..HEAD` on `sdd/session-flow` at `9661ea3` — round 10, re-reviewing the whole feature diff after the round-9 fix pass (`cff2a37..9661ea3`, five commits: `b215be5`, `c5f8d79`, `5a079cd`, `e1ec8ab`, `9661ea3`, each read individually) |
 | Diff stat (whole feature) | 102 files, 12,031 insertions / 313 deletions (72 commits); round-9 fix pass 22 files, +873 / −223 |
 | Reviewers | three clean-context `sdd:reviewer` passes (opus, run in parallel, independent of each other): (1) stage-1 §4 US + §5 AC end-to-end trace with per-finding verdicts on all 9 round-9 findings; (2) stage-2 quality/conventions/concurrency/privacy/doc-honesty; (3) test adequacy — **56 mutations executed in an isolated git worktree** with its own DerivedData (the agent hit an API rate limit after its batch completed and was resumed to write the report; the batch itself was not re-run) |
 | Baseline read | `spec.md` §4/§5/§6/§6.1/§7/§8, `sad.md` (+ `target_surfaces: [desktop-app]`), all Accepted `adr/`, `data-model.md`, `migrations/`, `contracts/`, `tasks.json`, `tasks/tracker.md`, `CONTEXT.md`, `CLAUDE.md`, `docs/features/timer-core/contracts/public-api.md`, the round-9 record incl. its Addendum |
-| Gate | `make vet && make test` → exit 0, 35 s wall (main tree, stage-1 run). **FocusCore 89 tests / 16 suites · FocusData 63 / 12 · app bundle 493 / 75** — all green. 493 = 488 + 2 (`4a118b1`: `wireNotificationAndSoundWiresBothObserversTheControllerAndTheMuteStore`, `wiredSettingsWindowReadsTheRealEnrichmentStore`) + 1 (`f3182b4`: `wakeCompletedManualFocusRecordsItsTaskName`) + 2 (`5d98530`: `observationPlanNeverDeliversForACommand`, `soundToPlayIsNilForEveryCommand`), matching each commit's trailer; no test removed |
+| Gate | `make vet && make test` → exit 0, 35 s wall (main tree, stage-1 run). **FocusCore 89 tests / 16 suites · FocusData 63 / 12 · app bundle 493 / 75** — all green. 493 = 488 + 2 (`c5f8d79`: `wireNotificationAndSoundWiresBothObserversTheControllerAndTheMuteStore`, `wiredSettingsWindowReadsTheRealEnrichmentStore`) + 1 (`5a079cd`: `wakeCompletedManualFocusRecordsItsTaskName`) + 2 (`e1ec8ab`: `observationPlanNeverDeliversForACommand`, `soundToPlayIsNilForEveryCommand`), matching each commit's trailer; no test removed |
 | Gate stability | **Clean-tree runs: app bundle 5/5 green** (stage-1 1/1; test-adequacy 4/4, incl. one after all 56 mutants; 19.30–19.88 s test time), packages 4/4 green. No red to attribute — R4-F9's flake class quiet for a sixth round |
-| NFR §6 | Not re-measured (no measured path changed in `91e092b..44a00fa`); round-7 values stand. Notification delivery still honestly **unmeasured** |
-| Isolation proof | Worktree at `44a00fa` in the session scratchpad, own `-derivedDataPath`; every mutant a literal single-match replacement under `timeout -s KILL 600`, restored with `git checkout --`, `git diff --quiet` checked before and after (56/56 "restore: clean"). Worktree porcelain empty and `git diff HEAD --exit-code` 0 before `git worktree remove`; main tree porcelain empty at `44a00fa`. `com.focusbar.app` defaults export `cmp`-identical before/after; the `default.store` list under `~/Library` identical, and the app's existing container store unchanged in mtime/size. The pre-existing locked worktree at `c73f320` was left untouched |
+| NFR §6 | Not re-measured (no measured path changed in `cff2a37..9661ea3`); round-7 values stand. Notification delivery still honestly **unmeasured** |
+| Isolation proof | Worktree at `9661ea3` in the session scratchpad, own `-derivedDataPath`; every mutant a literal single-match replacement under `timeout -s KILL 600`, restored with `git checkout --`, `git diff --quiet` checked before and after (56/56 "restore: clean"). Worktree porcelain empty and `git diff HEAD --exit-code` 0 before `git worktree remove`; main tree porcelain empty at `9661ea3`. `com.focusbar.app` defaults export `cmp`-identical before/after; the `default.store` list under `~/Library` identical, and the app's existing container store unchanged in mtime/size. The pre-existing locked worktree at `270d284` was left untouched |
 
 ## Trace summary
 
@@ -38,7 +38,7 @@ were proven by full-bundle-green mutants; F1 by the absence of any caller in the
 | R9-F5 | **CLOSED** at `DelayedSessionStoring` | HANG1 now fails in 51 s, slowest test 5.1 s, no host restart, full 493/75 summary (round 9: killed at 240 s). The terminate-reply waits are the sibling the sweep missed — R10-F5 |
 | R9-F6 | **CLOSED** at the named sites | SV-preset fails cleanly with the full summary. The class survives at force-unwraps and `try!` — R10-F4 |
 | R9-F7 | **CLOSED as amended by the round-9 Addendum** | `NotificationManager.observe` → `run(_:generation:)`, which takes only the plan and generation; M11-od / S2n-od (the one-token delayed forms) RED; `observationPlan` / `soundToPlay` cells (OP-*, SND-*Cell) RED. `SoundPlayer` is not the same shape — stronger: its `guard` returns before any `Task` exists for `.command`; its doc overstates parity — R10-F6(c) |
-| R9-F8 | **CLOSED-WITH-NEW-DEFECT** | (a)–(g) each true against the code; no new line-number citation in `e9f07ab..HEAD` outside `_review/` and `reports/`. New false sentences — R10-F6(a)(b) |
+| R9-F8 | **CLOSED-WITH-NEW-DEFECT** | (a)–(g) each true against the code; no new line-number citation in `a5f5608..HEAD` outside `_review/` and `reports/`. New false sentences — R10-F6(a)(b) |
 | R9-F9 | **CLOSED; debt confirmed by the user in this round** | CPv is now a compile error (`FocusPickerView.body` has no `onStart` in scope); CPv-init RED at `popoverStartActionCarriesTheTitle`; FPM-commitNil/qpNil/qpDur, FPV-task, FPV-titleBind all RED — the debt stays exactly as narrow as recorded. The stage-1 reviewer noted the Addendum's decision was written by the fix pass itself and could not be verified from the artifacts; **asked directly in this round, the user confirmed "Yes, confirm the debt"** |
 
 **7 closed, 1 closed-with-unimplemented-clause (R9-F1), 1 closed-with-new-defect (R9-F8), 0 not closed.**
@@ -138,9 +138,9 @@ per `CLAUDE.md`. Reviewer cross-references: S1 = stage-1, S2 = stage-2, T = test
 - **[R10-F6] Artifacts asserting what the code disproves — the sixth consecutive round in which a fix
   pass left one.**
   - **(a)** (S1, S2) `PopoverView.enrichmentStore`'s doc: "`nil` uses `FocusPickerView`'s own no-op
-    default." `f3182b4` removed that default — `FocusPickerView.enrichmentStore` is a required `let`;
+    default." `5a079cd` removed that default — `FocusPickerView.enrichmentStore` is a required `let`;
     the fallback is `PopoverView.focusPicker`'s `enrichmentStore ?? NoOpSessionEnrichmentStoring()`, as
-    `sad.md` §11 (written later, in `44a00fa`) correctly says. `44a00fa` rewrote `PopoverView`'s type doc
+    `sad.md` §11 (written later, in `9661ea3`) correctly says. `9661ea3` rewrote `PopoverView`'s type doc
     a few lines above and did not re-read this property. Also rename
     `injectedEnrichmentStoreReachesTheFocusPicker`'s "not the NoOp default" to "fallback".
   - **(b)** (S1) `AppComposition.completeLaunchWiring`'s doc — the R9-F8(c) correction itself: "
@@ -153,14 +153,14 @@ per `CLAUDE.md`. Reviewer cross-references: S1 = stage-1, S2 = stage-2, T = test
     `guard let sound = Self.soundToPlay(…)` returns before any `Task` exists for a `.command` event.
     State that.
   - **(d)** (S2) The round-9 resolution said the delayed-leak test-comment concessions are "removed, not
-    amended"; `5d98530` rewrote them. `NotificationManagerTests.observeIgnoresCommandOrigin` ("A delayed
+    amended"; `e1ec8ab` rewrote them. `NotificationManagerTests.observeIgnoresCommandOrigin` ("A delayed
     leak would outrun this barrier …", plus "the `Task` is not handed the event's origin or state",
     exact only for `.command`) and `SoundPlayerTests.commandOriginNeverSounds` ("A delayed leak would
     still outrun this barrier …"). Delete the concession; keep only the pointer to
     `observationPlanNeverDeliversForACommand` / `soundToPlayIsNilForEveryCommand`.
   - **(e)** (S2) `FocusPickerAutocompleteTests.actionRoutesTheExactNameForEachRow`'s doc points at
     "`PopoverViewTests.storedDurationActionStartsMatchingFocus`'s own honestly-tracked residual" — text
-    `f3182b4` removed; the tracking now lives in `sad.md` §11's focus-picker start-button entry.
+    `5a079cd` removed; the tracking now lives in `sad.md` §11's focus-picker start-button entry.
 
   **Fix now**, as one batch **strictly after the last code batch**, per `CLAUDE.md`: re-read every
   comment in each touched symbol, grep for every file quoting each claim, state only what a named test
@@ -193,7 +193,7 @@ per `CLAUDE.md`. Reviewer cross-references: S1 = stage-1, S2 = stage-2, T = test
 - **W-lastAttempted**, **W-resetFail** → green; pre-existing session-persistence code (anchor re-emit
   after two failed wakes; failure counter not reset by a successful wake write). Outside this feature's
   ACs.
-- Commit-message nit: `abcabd0` says "All 20 call sites"; there are 19.
+- Commit-message nit: `b215be5` says "All 20 call sites"; there are 19.
 - Round-9 OWS / NS-info not re-run (code unchanged).
 
 ## Verified clean / genuinely fixed (do not re-litigate in round 11)

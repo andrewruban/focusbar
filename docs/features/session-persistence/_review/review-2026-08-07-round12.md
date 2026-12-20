@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| Scope | `git diff 209205e..HEAD` — the round-11 fix delta (`ee89e10` F127, `7cb9923` F128, `8ce0054` F129, `dd5bc83` F130–F132, `65eb459` tracker), read against the whole feature diff `git diff main...HEAD` |
+| Scope | `git diff a66bdb1..HEAD` — the round-11 fix delta (`7cc9308` F127, `7f69bc7` F128, `a672294` F129, `1bff123` F130–F132, `4161406` tracker), read against the whole feature diff `git diff main...HEAD` |
 | Reviewers | two clean-context `sdd:reviewer` passes (sonnet, effort high — opus hit the account's monthly spend limit mid-run on the first attempt and was re-dispatched on sonnet): stage-1 round-11 closure re-verification + whole-AC-set trace; stage-2 concurrency/test-adequacy/comment-truth/convention over the delta |
 | Gate | `make vet` clean; `make test` exit 0 |
 | Dispatcher cross-checks | Independently re-verified the two load-bearing claims before accepting either reviewer's report: `TimerEngine` is a value `struct` (`TimerEngine.swift:7`) so `previewReconcile`'s `var scratch = self` (`:281-284`) is a real, independent copy — the F127 fix cannot mutate live state; and the F127 write chain persists `advancingTo: advanced` (`controller.snapshot()`, the Engineer's live state), not the stale read snapshot (`SessionPersistenceCoordinator.swift:381,387`) |

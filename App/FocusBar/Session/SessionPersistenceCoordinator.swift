@@ -399,8 +399,9 @@ final class SessionPersistenceCoordinator {
     /// `TransitionFanOutTracking` — see `fannedOutWriteGeneration`.
     var hasTransitionAwaitingFanOut: Bool { fannedOutWriteGeneration != owedWriteGeneration }
 
-    /// Bumped on the subset of the above that the ENGINEER caused — `StateChangeOrigin.command`,
-    /// i.e. everything except the tick loop.
+    /// Bumped on the subset of the above that the ENGINEER caused — `StateChangeOrigin.command` or
+    /// `.shortcut` (a global-shortcut press, global-hotkeys ADR-0003), i.e. everything except the
+    /// tick loop.
     ///
     /// **`restore()`'s counter.** Its question is different: "did the Engineer act during my read?"
     /// — used to tell "nothing has happened yet" from "the Engineer already acted", so a session
@@ -1026,7 +1027,13 @@ final class SessionPersistenceCoordinator {
             // ...but only a COMMAND is the Engineer acting. A case-crossing tick owes a write while
             // being nobody's action, and `restore()` must not read it as "the Engineer already
             // acted" (round 10, F112). See both counters' docs for the two questions they answer.
-            if origin == .command { self.userCommandGeneration += 1 }
+            // An exhaustive switch, not `== .command`: a shortcut press is the Engineer acting too
+            // (global-hotkeys ADR-0003), and the next origin added must be decided here, not
+            // silently left out of the restore arbitration.
+            switch origin {
+            case .command, .shortcut: self.userCommandGeneration += 1
+            case .timer: break
+            }
 
             // Writes are chained rather than fired independently, so they land in the order the
             // transitions happened and so `flushBeforeExit()` has a single handle to await
@@ -1197,7 +1204,7 @@ final class SessionPersistenceCoordinator {
             // The status item and popover are live while the read above was in flight, so the
             // Engineer may have started a focus in that window; applying the stored snapshot now
             // would clobber it. `userCommandGeneration > 0` is the sole signal (review F16, round 5
-            // F54) — ticks never bump it (`origin == .timer` is excluded, round 10 F112), and a
+            // F54) — ticks never bump it (`.timer` is the one origin the bump's switch excludes, round 10 F112), and a
             // racing wake can't either: `performWakeRealignment` refuses to run until
             // `hasCompletedRestore` is true, which this call has not yet set (its OWN guard, round
             // 11 F128 — see that guard's doc; not this function's `hasCompletedRestore` guard above,
@@ -1398,9 +1405,20 @@ final class SessionPersistenceCoordinator {
     /// it after a failed removal and drops it after a successful one, when the engine is idle and
     /// there is nothing left to realign.
     func realignAfterWake() async {
+        await beginWakeRealignment()?.value
+    }
+
+    /// The synchronous half of `realignAfterWake()`: defers the realignment or chains it onto
+    /// `pendingWake` before returning, and returns the chained task (`nil` when deferred).
+    /// `AppLifecycleObserver` calls this straight from the wake notification, with no `Task` hop
+    /// first, so the realignment is pending — and `awaitWakeSettled()` waits for it — from the
+    /// moment the notification is delivered. With the hop, a shortcut press handled in between
+    /// found nothing pending and acted on the pre-sleep state (global-hotkeys review F4).
+    @discardableResult
+    func beginWakeRealignment() -> Task<Void, Never>? {
         if localDataResetHold != .none {
             isLocalDataResetWakeDeferred = true
-            return
+            return nil
         }
         let previous = pendingWake
         let task = Task { @MainActor [weak self] in
@@ -1408,7 +1426,20 @@ final class SessionPersistenceCoordinator {
             await self?.performWakeRealignment()
         }
         pendingWake = task
-        await task.value
+        return task
+    }
+
+    /// Returns once no wake realignment is in flight (global-hotkeys ADR-0004, AC-09): a shortcut
+    /// press waits on this so it acts on the state the timer is in after catching up with sleep,
+    /// never on the pre-sleep one. Returns at once when nothing is pending — including when a reset
+    /// deferred the realignment (`realignAfterWake()` then sets no `pendingWake`; the reset holds
+    /// the start latch and no session runs, so there is nothing for a press to race). Loops so a
+    /// wake chained while it waited is awaited too. Waits indefinitely — the caller bounds it.
+    func awaitWakeSettled() async {
+        while let tail = pendingWake {
+            await tail.value
+            if pendingWake == tail { return }
+        }
     }
 
     private func performWakeRealignment() async {
@@ -1682,6 +1713,21 @@ final class SessionPersistenceCoordinator {
     func localDataCounts() async throws -> LocalDataCounts {
         guard let localDataResetter else { throw LocalDataResetUnavailable() }
         return try await localDataResetter.localDataCounts()
+    }
+
+    /// Whether the store holds any record other than the live snapshot — the stored half of the
+    /// first-launch decision (first-run-onboarding ADR-0001, spec AC-06). The one path to that read,
+    /// like every other store access.
+    ///
+    /// Throws, rather than answering `false`, when stored data cannot be reached this launch: the
+    /// in-memory fallback is empty by construction, so reading it would call every such launch a
+    /// first launch and show the welcome each time (spec AC-06, the unreachable-store bullet). The
+    /// port is not even asked then (`FirstLaunchRecordReadTests.notDurableThrows`). Throws too with
+    /// no reset port, for `localDataCounts()`'s reason.
+    func holdsAnyRecord() async throws -> Bool {
+        guard isStoreDurable else { throw StoredDataNotReachable() }
+        guard let localDataResetter else { throw LocalDataResetUnavailable() }
+        return try await localDataResetter.holdsAnyRecord()
     }
 
     /// Where the coordinator stands in a reset. `.holding` from `beginLocalDataReset()` until
@@ -1999,6 +2045,10 @@ final class SessionPersistenceCoordinator {
 /// Thrown by the coordinator's reset methods when it was built without a reset port — never a
 /// silent zero or a silent success (app-chrome-settings ADR-0002).
 struct LocalDataResetUnavailable: Error, Equatable {}
+
+/// Thrown by `holdsAnyRecord()` in a launch whose store fell back to memory (CONTEXT, "Stored data not
+/// reachable this launch") — so the first-launch decision can tell "could not tell" from "nothing".
+struct StoredDataNotReachable: Error, Equatable {}
 
 /// Carries an error out of the write chain's non-throwing `Task` back to the caller that owned it.
 /// `@MainActor` throughout, so a plain reference type is sufficient.

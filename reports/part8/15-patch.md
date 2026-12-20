@@ -54,18 +54,18 @@ The part maps exactly one committed development step. Re-running is rejected onc
 
 ## What the diff does *not* show
 
-- **The history.** This part is one squashed commit (`90262f6`) of a 113-commit branch
-  (`sdd/session-flow` at `d568700`). Code rewritten across the 21 review rounds survives only in its
+- **The history.** This part is one squashed commit (`684b9ae`) of a 113-commit branch
+  (`sdd/session-flow` at `cde09a1`). Code rewritten across the 21 review rounds survives only in its
   final form. The per-round reasoning is in the doc comments and in
   `docs/features/session-flow/_review/`.
 - **`scripts/check-test-run.sh`**, which is outside `code.diff`'s scope but inside the patch (see above).
 - **Two branch changes deliberately not in this part:**
   - `main`'s internal report-tooling `Makefile` targets, never delivered as a part, so the squash is
-    based on `8b3a98c`, where the preceding parts leave the tree;
+    based on `37030c0`, where the preceding parts leave the tree;
   - the `.github/workflows/ci.yml` wiring of the same crash-restart check, since the sequence has
     never carried `ci.yml`.
 
-  Every other source path is byte-identical to `sdd/session-flow` at `d568700`.
+  Every other source path is byte-identical to `sdd/session-flow` at `cde09a1`.
 - **Docs, specs, ADRs, review records and the staged migration** under `docs/` are not source and
   are not in the patch.
 - **`FocusBar.xcodeproj`** is generated from `project.yml` and not tracked.

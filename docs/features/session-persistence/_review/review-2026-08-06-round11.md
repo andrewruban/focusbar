@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| Scope | `git diff 6d5870e..HEAD` on `sdd/session-persistence` — 64 commits, since round 10 adds `518af6a`, `ac3546b`, `64f1da6`, `97bc4aa` (claims F110, F112, F113/F124, F120–F126 closed) |
+| Scope | `git diff 14e4984..HEAD` on `sdd/session-persistence` — 64 commits, since round 10 adds `4eb69e0`, `79fc6eb`, `7b35b98`, `f581b92` (claims F110, F112, F113/F124, F120–F126 closed) |
 | Reviewers | two clean-context `sdd:reviewer` passes (opus, effort high): stage-1 round-10 closure re-verification + whole-AC-set trace; stage-2 concurrency/test-adequacy/comment-truth over the delta since round 10 |
 | Baseline read | `spec.md`, `sad.md`, `data-model.md`, `test-plan.md`, `tasks.json`, `adr/0001`–`0005`, `CONTEXT.md`, review records rounds 8–10, `SessionPersistenceCoordinator.swift`, `SessionController.swift`, `FocusBarApp.swift`, `AppLifecycleObserver.swift`, `SessionStore.swift`, `Transitions.swift`, `TimerEngine.swift`, all cases of `SessionPersistenceLifecycleRaceTests.swift` |
 | Gate | `make vet` clean; `make test` green (150 tests, 32 suites, 0 failures) |

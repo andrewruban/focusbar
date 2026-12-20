@@ -35,6 +35,28 @@ extension UNUserNotificationCenter: UserNotificationCentering {
     }
 }
 
+/// What macOS allows for FocusBar's notifications, as the welcome shows it (first-run-onboarding
+/// AC-04). FocusBar has no notifications setting of its own; this is only ever a fresh reading.
+enum NotificationPermissionState: Equatable, Sendable {
+    /// macOS has not been asked yet: the welcome offers its button.
+    case notAsked
+    /// Allowed — provisional delivery included, which shows notifications quietly.
+    case allowed
+    /// Declined in macOS's prompt or turned off in System Settings, where it can be turned back on.
+    case denied
+
+    /// Any status a later macOS adds reads as denied: the row then says where to turn notifications
+    /// on, which is never wrong, rather than claiming they are on.
+    init(status: UNAuthorizationStatus) {
+        switch status {
+        case .notDetermined: self = .notAsked
+        case .authorized, .provisional: self = .allowed
+        case .denied: self = .denied
+        @unknown default: self = .denied
+        }
+    }
+}
+
 /// What `NotificationManager` needs to know about the coordinator's fan-out, and nothing more — a
 /// read-only seam, so the notifier holds no path to the store (review round 11, R11-F5).
 @MainActor
@@ -182,6 +204,22 @@ final class NotificationManager: NSObject {
         _ = try? await center.requestAuthorization(options: [.alert])
     }
 
+    /// What the welcome's notifications row shows (first-run-onboarding AC-04, ADR-0005): macOS's
+    /// answer, read fresh like every other read of it here (AC-10). Never asks.
+    func permissionState() async -> NotificationPermissionState {
+        NotificationPermissionState(status: await center.currentAuthorizationStatus())
+    }
+
+    /// The welcome's "Allow notifications" button (first-run-onboarding AC-04, ADR-0005): asks
+    /// through `requestPermissionIfNeeded()`, the same one-shot a focus start spends, then answers
+    /// with what macOS reports. So a launch asks at most once, whichever comes first — the button or
+    /// a focus started from the popover — and choosing the button again asks nothing
+    /// (`NotificationManagerWelcomeTests.welcomeRequestSpendsTheOneShot`).
+    func requestPermissionFromWelcome() async -> NotificationPermissionState {
+        await requestPermissionIfNeeded()
+        return await permissionState()
+    }
+
     /// The coordinator's secondary-observer closure shape (T7). Invalidates the staleness token
     /// FIRST (AC-09: a tap that arrives after ANY later transition — a manual start/cancel just as
     /// much as a new completion — must be a no-op) — *unless a newer `observe` has already
@@ -199,8 +237,9 @@ final class NotificationManager: NSObject {
     /// segment ended; it simply carries no button that would be guaranteed to no-op.
     ///
     /// **The `.command` carve-out is decided here, synchronously, never inside the `Task`** (review
-    /// round 9, R9-F7). `observationPlan(for:origin:)` — a pure function, pinned for every state and
-    /// both origins by `NotificationManagerTests.observationPlanNeverDeliversForACommand` — turns
+    /// round 9, R9-F7). `observationPlan(for:origin:)` — a pure function, pinned for every state by
+    /// `NotificationManagerTests.observationPlanNeverDeliversForACommand` (`.command`/`.timer`) and
+    /// `ShortcutOriginTests.shortcutFocusRequestsNoPermission` (`.shortcut`) — turns
     /// the event into what is owed, and `run(_:generation:)` spawns the `Task` from that plan alone:
     /// neither `state` nor `origin` is in its scope, so nothing in the `Task` can deliver for a
     /// `.command` event. The carve-out used to be a `guard origin == .timer` inside the `Task`, where
@@ -220,7 +259,8 @@ final class NotificationManager: NSObject {
     struct ObservationPlan: Equatable {
         /// AC-10: "requested only at a focus start" — a MANUAL start (`.command`-origin arrival at
         /// `.focus`; a chained/auto-started one is `.timer`-origin and already covered by the manual
-        /// start that began its chain). `requestPermissionIfNeeded()` is itself a one-shot no matter
+        /// start that began its chain). A `.shortcut`-origin start is manual too but never prompts
+        /// (global-hotkeys AC-13): the request waits for the next `.command` start. `requestPermissionIfNeeded()` is itself a one-shot no matter
         /// how many focuses this is set for — spent before its `await`, so even while the first
         /// request is in flight (review round 16, R16-T1:
         /// `secondManualStartDuringAHeldPermissionRequestDoesNotRequestAgain`).
@@ -234,9 +274,18 @@ final class NotificationManager: NSObject {
     nonisolated static func observationPlan(
         for state: TimerState, origin: SessionController.StateChangeOrigin
     ) -> ObservationPlan {
-        let isManualFocusStart: Bool
-        if case .focus = state, origin == .command { isManualFocusStart = true } else { isManualFocusStart = false }
-        return ObservationPlan(requestsPermission: isManualFocusStart, deliverable: origin == .timer ? state : nil)
+        // Exhaustive per origin, never `==` (global-hotkeys ADR-0003): a `.shortcut` focus start is
+        // manual but must not prompt (AC-13) — the request waits for the next `.command` start.
+        let isFocus: Bool
+        if case .focus = state { isFocus = true } else { isFocus = false }
+        switch origin {
+        case .command:
+            return ObservationPlan(requestsPermission: isFocus, deliverable: nil)
+        case .shortcut:
+            return ObservationPlan(requestsPermission: false, deliverable: nil)
+        case .timer:
+            return ObservationPlan(requestsPermission: false, deliverable: state)
+        }
     }
 
     /// Spawns the one `Task` an observation needs, from its plan alone — see `observe`'s doc for why

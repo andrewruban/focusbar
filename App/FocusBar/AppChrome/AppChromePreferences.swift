@@ -31,10 +31,26 @@ enum FocusBarPreferenceKeys {
     /// `NotePromptModel`'s upgrade boundary (session-flow R2-F2).
     static let notePromptBoundaryEstablished = "session-flow.notePromptBoundaryEstablished"
     static let notePromptBoundarySessionID = "session-flow.notePromptBoundarySessionID"
+    /// The global shortcuts switch (global-hotkeys ADR-0005). Absent means on.
+    static let globalShortcutsEnabled = "global-hotkeys.enabled"
+    /// The welcome record (first-run-onboarding ADR-0002): written when the welcome ends by Start,
+    /// Skip or closing. Listed below so a reset clears it and the welcome comes back (spec AC-10).
+    static let welcomeFinished = "first-run-onboarding.welcomeFinished"
 
     static let all: [String] = [
         showsDockIcon, menuBarTitleFormat, notePromptBoundaryEstablished, notePromptBoundarySessionID,
+        globalShortcutsEnabled, welcomeFinished,
     ]
+
+    /// The keys that hold a choice the Engineer made — every key above except FocusBar's own
+    /// bookkeeping: the note-prompt boundary, which the launch establishes on its own, and the
+    /// welcome record, which the welcome writes. Their presence, whatever the value, means the
+    /// Engineer has used FocusBar before (first-run-onboarding ADR-0001, spec AC-06). Derived from
+    /// `all`, so a preference added there counts here unless it is named as bookkeeping
+    /// (`FirstLaunchDecisionTests.everyKeyIsClassified`).
+    static let engineerPreferenceKeys: [String] = all.filter {
+        ![notePromptBoundaryEstablished, notePromptBoundarySessionID, welcomeFinished].contains($0)
+    }
 }
 
 /// The Dock and menu-bar format choices (ADR-0001). Kept in the preferences domain, not the store,
@@ -47,6 +63,18 @@ enum FocusBarPreferenceKeys {
 protocol AppChromePreferenceStoring: AnyObject {
     var showsDockIcon: Bool { get set }
     var menuBarTitleFormat: MenuBarTitleFormat { get set }
+    /// The global shortcuts switch (global-hotkeys ADR-0005) — here rather than in the store for
+    /// the same reasons as the two above: it is read at launch whether or not the store opens, so a
+    /// launch with an unreachable history neither blocks nor loses it (spec AC-12).
+    var globalShortcutsEnabled: Bool { get set }
+    /// The welcome record (first-run-onboarding ADR-0002). Here, not in the store, so it does not
+    /// depend on the store opening: a welcome ended in a launch whose rhythm could not be saved is
+    /// still recorded (spec AC-07). Absent reads as `false`.
+    var welcomeFinished: Bool { get set }
+    /// Whether any key of `FocusBarPreferenceKeys.engineerPreferenceKeys` is present, whatever its
+    /// value — a presence check, because the getters above cannot tell "absent" from "saved at the
+    /// default", and spec AC-06 counts a value saved back to its default (ADR-0001).
+    var holdsAnyEngineerPreference: Bool { get }
     /// Removes every key in `FocusBarPreferenceKeys.all` — the reset's preferences step
     /// (ADR-0003). Afterwards every reader sees its first-launch default.
     func clearFocusBarPreferences()
@@ -74,6 +102,22 @@ final class UserDefaultsAppChromePreferences: AppChromePreferenceStoring {
                 .flatMap(MenuBarTitleFormat.init(rawValue:)) ?? .default
         }
         set { defaults.set(newValue.rawValue, forKey: FocusBarPreferenceKeys.menuBarTitleFormat) }
+    }
+
+    /// Absent reads as `true`: the shortcuts are on by default (spec AC-06), including straight
+    /// after a reset removed the key (AC-11).
+    var globalShortcutsEnabled: Bool {
+        get { defaults.object(forKey: FocusBarPreferenceKeys.globalShortcutsEnabled) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: FocusBarPreferenceKeys.globalShortcutsEnabled) }
+    }
+
+    var welcomeFinished: Bool {
+        get { defaults.bool(forKey: FocusBarPreferenceKeys.welcomeFinished) }
+        set { defaults.set(newValue, forKey: FocusBarPreferenceKeys.welcomeFinished) }
+    }
+
+    var holdsAnyEngineerPreference: Bool {
+        FocusBarPreferenceKeys.engineerPreferenceKeys.contains { defaults.object(forKey: $0) != nil }
     }
 
     func clearFocusBarPreferences() {

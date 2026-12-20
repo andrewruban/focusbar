@@ -166,7 +166,7 @@ closing:** `TodayWorklogBudgetTests`, on-disk store of 1 500 sessions with 50 to
 copy figure is against the pasteboard double; the real `NSPasteboard` write is not in it. The rows
 close when the same suite runs on the CI runner.
 
-**Measured, CI runner (2026-12-18; run 50263831840 at `ea3dfea`, `macos-26`, macOS 26.7.3, Xcode
+**Measured, CI runner (2026-12-18; run 50263831840 at `2d67e7b`, `macos-26`, macOS 26.7.3, Xcode
 26.6 build 17F113) — closing:** the same suite, figures from the run's log.
 
 | Row | p50 | p95 | max | Budget (p95) |

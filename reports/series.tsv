@@ -1,16 +1,18 @@
 # part	parent	source_base	source_head	paths	gate	status
-1	initial	1c67ad9	0d7cd50	reports/part1/patch-paths.txt	make test	delivered
-2	initial	v0.1.0	77a1293	reports/part2/patch-paths.txt	make test	delivered
-3	initial	ff2bb85	8b3a98c	reports/part3/patch-paths.txt	make test-packages	sent-foundation
-4	part3	ff2bb85	8b3a98c	reports/part4/patch-paths.txt	xcodegen generate && xcodebuild build -project FocusBar.xcodeproj -scheme FocusBar -destination 'platform=macOS' -quiet	pending
-5	part4	ff2bb85	8b3a98c	reports/part5/patch-paths.txt	xcodegen generate && xcodebuild build -project FocusBar.xcodeproj -scheme FocusBar -destination 'platform=macOS' -quiet	pending
-6	part5	ff2bb85	8b3a98c	reports/part6/patch-paths.txt	xcodegen generate && xcodebuild build -project FocusBar.xcodeproj -scheme FocusBar -destination 'platform=macOS' -quiet	pending
-7	part6	ff2bb85	8b3a98c	reports/part7/patch-paths.txt	make test	pending
-8	part7	8b3a98cd95fe35275d76302ab08b45b3599b7cf8	90262f6bbebdb90de296701878379e5c6886ae74	reports/part8/patch-paths.txt	make test	pending
-9	part8	90262f6bbebdb90de296701878379e5c6886ae74	c099196331b204dc38c49ca377f6346377b9a7d3	reports/part9/patch-paths.txt	make test	pending
-10	part9	c099196331b204dc38c49ca377f6346377b9a7d3	f3324a8946e760cac5bac65592160c2c71f72f91	reports/part10/patch-paths.txt	make test	pending
-11	part10	f3324a8946e760cac5bac65592160c2c71f72f91	4253e99d89d159b577040443e68df452e9b233ca	reports/part11/patch-paths.txt	make test	pending
-12	part11	4253e99d89d159b577040443e68df452e9b233ca	16308c1b2ffd5fb6c1517862846e6129d8f75ba6	reports/part12/patch-paths.txt	make test	pending
-13	part12	16308c1b2ffd5fb6c1517862846e6129d8f75ba6	388b1c4ef7cb1c9870432e35f4087c9ca4ec0eb4	reports/part13/patch-paths.txt	make test	pending
-14	part13	388b1c4ef7cb1c9870432e35f4087c9ca4ec0eb4	cb149ca24101433fb3719315b25bb2932f722565	reports/part14/patch-paths.txt	make test	pending
-15	part14	cb149ca24101433fb3719315b25bb2932f722565	de8349576c7c17b0ac328f2142e10389a04829e8	reports/part15/patch-paths.txt	make test	pending
+1	initial	6a723a9	ccfe853	reports/part1/patch-paths.txt	make test	delivered
+2	initial	v0.1.0	f61eca4	reports/part2/patch-paths.txt	make test	delivered
+3	initial	3f82fd6	37030c0	reports/part3/patch-paths.txt	make test-packages	sent-foundation
+4	part3	3f82fd6	37030c0	reports/part4/patch-paths.txt	xcodegen generate && xcodebuild build -project FocusBar.xcodeproj -scheme FocusBar -destination 'platform=macOS' -quiet	pending
+5	part4	3f82fd6	37030c0	reports/part5/patch-paths.txt	xcodegen generate && xcodebuild build -project FocusBar.xcodeproj -scheme FocusBar -destination 'platform=macOS' -quiet	pending
+6	part5	3f82fd6	37030c0	reports/part6/patch-paths.txt	xcodegen generate && xcodebuild build -project FocusBar.xcodeproj -scheme FocusBar -destination 'platform=macOS' -quiet	pending
+7	part6	3f82fd6	37030c0	reports/part7/patch-paths.txt	make test	pending
+8	part7	37030c0d8d06cda7649dbb8e935d8982742bc0cd	684b9ae5f0d348fbbbe776e79c030cc466043bcf	reports/part8/patch-paths.txt	make test	pending
+9	part8	684b9ae5f0d348fbbbe776e79c030cc466043bcf	523df3db9b48ee3f6545e2faa5e1b675a8ac3e3a	reports/part9/patch-paths.txt	make test	pending
+10	part9	523df3db9b48ee3f6545e2faa5e1b675a8ac3e3a	aab1e272820bca4ac44a613d05d66af854025a7a	reports/part10/patch-paths.txt	make test	pending
+11	part10	aab1e272820bca4ac44a613d05d66af854025a7a	3126c51b1e47a1e0acbbaeb92c1f7603e32a761a	reports/part11/patch-paths.txt	make test	pending
+12	part11	3126c51b1e47a1e0acbbaeb92c1f7603e32a761a	5e0e35cc30003ca2d47eac3ae6e864f2802a4463	reports/part12/patch-paths.txt	make test	pending
+13	part12	5e0e35cc30003ca2d47eac3ae6e864f2802a4463	497d999d88c2213ce689e51b95ce2d4513d3db25	reports/part13/patch-paths.txt	make test	pending
+14	part13	497d999d88c2213ce689e51b95ce2d4513d3db25	a8d9b17a1ce99960b0c1e5bafddecfd96143efeb	reports/part14/patch-paths.txt	make test	pending
+15	part14	a8d9b17a1ce99960b0c1e5bafddecfd96143efeb	0b4b47bf71094bc77295d4da81894793ae69c3e8	reports/part15/patch-paths.txt	make test	pending
+16	part15	0b4b47bf71094bc77295d4da81894793ae69c3e8	679112ba932cc6e09e30f46f1ffb4f6683631870	reports/part16/patch-paths.txt	make test	pending
+17	part16	679112ba932cc6e09e30f46f1ffb4f6683631870	30b28481b2d69132a5386365fce0bd3b32adcaa3	reports/part17/patch-paths.txt	make test	pending

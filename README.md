@@ -7,6 +7,9 @@ did.
 No Dock icon, no main window, no network, no account. Everything lives on-device inside the app's
 sandbox container.
 
+**Installing a release:** [docs/user-guide/install.md](docs/user-guide/install.md). Privacy:
+[PRIVACY.md](PRIVACY.md). Support: [SUPPORT.md](SUPPORT.md).
+
 ---
 
 ## Requirements
@@ -132,6 +135,18 @@ forward.
 
 User guide: [`docs/user-guide/app-settings.md`](docs/user-guide/app-settings.md). Design and
 decisions: [`docs/features/app-chrome-settings/`](docs/features/app-chrome-settings/).
+
+### Global shortcuts
+
+**⌃⌥⌘P** starts, pauses or resumes from any app; **⌃⌥⌘F** pressed twice within two seconds finishes
+the focus. Each press shows a short confirmation on the pointer's display that takes no focus and is
+read by VoiceOver. A press the popover would not allow in that state does nothing and says why. The
+shortcuts need no permission, stay on the same physical keys in every keyboard layout, and are turned
+on or off together in **Settings → Global shortcuts**. Running the test suite never claims them: tests
+use a recording double.
+
+User guide: [`docs/user-guide/global-shortcuts.md`](docs/user-guide/global-shortcuts.md). Design and
+decisions: [`docs/features/global-hotkeys/`](docs/features/global-hotkeys/).
 
 ### Verifying persistence by hand
 

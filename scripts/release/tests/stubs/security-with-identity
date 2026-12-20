@@ -1,0 +1,9 @@
+#!/bin/bash
+# Stand-in for `security` holding one valid Developer ID identity.
+echo "security $*" >> "${STUB_LOG:-/dev/null}"
+case "$1" in
+    find-identity)
+        echo '  1) 0123456789ABCDEF0123456789ABCDEF01234567 "Developer ID Application: Test Maintainer (TEAM000000)"'
+        echo '     1 valid identities found'
+        ;;
+esac

@@ -224,6 +224,9 @@ while no FocusBar window is open
 focus away from the app they are using, exactly as starting with the Dock icon off shows nothing
 but the menu-bar item
 
+> Narrowed by `first-run-onboarding` (2026-12-20, AC-01 and AC-06 there): on a first launch the
+> welcome opens and takes the keyboard focus; every other launch keeps this rule unchanged.
+
 ### AC-07 (US-03) — happy path
 
 **Given** an Engineer in any timer state, including a session in progress
@@ -381,11 +384,13 @@ met until it is.
 
 ## 8. Open questions
 
-- [ ] Does a reset bring first-run onboarding back? Default now: yes — AC-09's "first-launch state"
-  includes it once onboarding exists. — owner: Andrii R (default taken by the author under the standing instruction), due: `specify` of
+- [x] Does a reset bring first-run onboarding back? Default now: yes — AC-09's "first-launch state"
+  includes it once onboarding exists. Closed by `first-run-onboarding` AC-10 (2026-12-20): yes, at
+  once, without waiting for the next launch. — owner: Andrii R (default taken by the author under the standing instruction), due: `specify` of
   `first-run-onboarding`
 - [ ] Should a minutes-only format be offered for crowded menu bars? Default now: no — the three
   formats of AC-07; revisit with the dogfood log's "State misread" and "Unreachable app" entries. —
   owner: Andrii R (default taken by the author under the standing instruction), due: `specify` of Month 7 (`v1.1.0`)
-- [ ] Which setting does onboarding write when it offers open at login — the same one this feature
-  shows? Default now: the same one, so AC-04 holds whichever surface changed it. — owner: Andrii R (default taken by the author under the standing instruction), due: `specify` of `first-run-onboarding`
+- [x] Which setting does onboarding write when it offers open at login — the same one this feature
+  shows? Default now: the same one, so AC-04 holds whichever surface changed it. Closed by
+  `first-run-onboarding` AC-05 (2026-12-20): the same one. — owner: Andrii R (default taken by the author under the standing instruction), due: `specify` of `first-run-onboarding`

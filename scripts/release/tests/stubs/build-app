@@ -1,0 +1,5 @@
+#!/bin/bash
+# Stand-in for build-app.sh: records the call and makes an empty app folder.
+echo "build-app $*" >> "${STUB_LOG:-/dev/null}"
+mkdir -p "$CASE_TMP/fake/FocusBar.app/Contents"
+echo "app: $CASE_TMP/fake/FocusBar.app"

@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| Scope | `git diff 6d5870e..HEAD` on `sdd/session-persistence` — 35 commits, 51 files, +5179 / −65 |
+| Scope | `git diff 14e4984..HEAD` on `sdd/session-persistence` — 35 commits, 51 files, +5179 / −65 |
 | Reviewers | two clean-context `sdd:reviewer` passes (opus, effort high): stage-1 AC trace, stage-2 quality |
 | Baseline read | `spec.md` §4/§5/§6/§6.1/§8, `sad.md`, `data-model.md`, `test-plan.md`, `tasks.json`, `adr/0001`–`0005`, `CONTEXT.md`, review records rounds 1 + 2, frozen `timer-core/contracts/public-api.md`, `reports/2026-08/ac-08-sandbox-container-evidence.md`, `Makefile`, `project.yml` |
 | Findings | 11 (5 stage-1, 6 stage-2) — 11 fix now, 0 deferred, 0 dismissed |
@@ -128,7 +128,7 @@ store caller), ADR-0005 (notices ride in the announcing commit and degrade to me
   `XCTestConfigurationFilePath` is already always set by `xcodebuild test`, so the clause buys
   nothing. **Fix:** drop the `NSClassFromString` disjunct.
 - **[F42] `.DS_Store` and `.claude/settings.json` were committed by the AC-08 fix** — repo root, added
-  by `9b196e2`; `.gitignore` has no `.DS_Store` rule; n/a. A 6 KB Finder binary is now tracked and
+  by `db959b3`; `.gitignore` has no `.DS_Store` rule; n/a. A 6 KB Finder binary is now tracked and
   will churn, and a tool permission allow-list landed inside a persistence commit. **Fix:**
   `git rm --cached` both, add `.DS_Store` to `.gitignore`.
 - **[F43] Script damage from the twelve-call-site rewrite** —

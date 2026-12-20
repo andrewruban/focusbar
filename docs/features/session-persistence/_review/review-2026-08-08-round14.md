@@ -11,7 +11,7 @@ feature_size: "M"
 
 | | |
 |---|---|
-| Scope | `git diff 189a35d..HEAD` — the round-13 fix delta (`5099adf` F145, `d8d1453` F143/F144/F146, `f5cdc32` F147, `76d37d1` tracker), read against the whole feature diff `git diff 6d5870ec4de7e29cf339e25576fe0a22c4727d15..HEAD` |
+| Scope | `git diff ab938f2..HEAD` — the round-13 fix delta (`f493a82` F145, `8125394` F143/F144/F146, `2bef2e6` F147, `7fdad2a` tracker), read against the whole feature diff `git diff 14e49842f621a39a6ec7820ff8c06f16253dd1df..HEAD` |
 | Reviewers | two clean-context `sdd:reviewer` passes (opus, effort high): stage-1 round-13 closure re-verification + whole-AC/user-story trace; stage-2 `@ObservationIgnored`-safety / comment-truth / concurrency / test-adequacy over the delta |
 | Gate | `make vet` clean (exit 0); `make test` exit 0 (FocusCore + FocusData SwiftPM suites + `xcodebuild` app bundle) |
 | Dispatcher cross-checks | Independently re-read every cited line before accepting either report: confirmed `pendingWrite`'s doc (`:76-79`) does state the "cited by function name" convention the test now invokes; confirmed `previewReconcile` (`TimerEngine.swift:281-284`) is a genuine non-mutating scratch-copy operation (`TimerEngine` is a `struct`); confirmed no view reads `SessionController.engine` or `SessionPersistenceCoordinator.controller` (`MenuBarController.swift:74-75`, `PopoverView.swift:17,22`, `ControlsView.swift:13` only ever read `state`/`pendingNotice`); independently re-derived the `attach`-closure race that falsifies `hasCompletedRestore`'s `pendingWrite`-is-nil claim (`:307-308` vs `:206-208`); confirmed `store`/`tickInterval` are `let` (outside `@Observable`'s tracking, but still contradicting the new rule's literal wording) |

@@ -173,6 +173,35 @@ enum AppComposition {
         let appChromeModel: AppChromeSettingsModel
         let localDataReset: LocalDataReset
         let localDataResetPrompt: LocalDataResetPrompt
+        /// global-hotkeys T12: the shortcut controller, the settings section's model, and the task
+        /// that claims the combinations once the launch restore has finished (AC-09) — exposed so a
+        /// test can await the claim instead of sleeping.
+        let globalShortcuts: GlobalShortcutController
+        let globalShortcutsModel: GlobalShortcutsSettingsModel
+        let globalShortcutsClaimed: Task<Void, Never>
+        /// first-run-onboarding T10: the welcome's one owner, and the launch's offer — which answers
+        /// whether the welcome was shown — exposed so a test can await the decision instead of
+        /// sleeping.
+        let welcomePresenter: WelcomePresenter
+        let welcomeOffered: Task<Bool, Never>
+    }
+
+    /// What the global shortcuts act on outside FocusBar (global-hotkeys ADR-0001): the system
+    /// hot-key service, the input sources, the confirmation's on-screen surface and its clock.
+    /// Required by `wirePersistence`, with no default: production passes the real ones from
+    /// `applicationDidFinishLaunching` only; a test passes doubles, so no test claims the owner's
+    /// real combinations or shows a panel over their screen.
+    struct GlobalShortcutDependencies {
+        let registrar: any GlobalShortcutRegistering
+        let labelProvider: any KeyLabelProviding
+        let presenter: any ConfirmationPresenting
+        let scheduler: any DelayScheduling
+
+        @MainActor
+        static func system() -> Self {
+            Self(registrar: SystemHotKeyRegistrar(), labelProvider: SystemKeyLabelProvider(),
+                 presenter: ShortcutConfirmationPanel(), scheduler: TaskDelayScheduler())
+        }
     }
 
     /// What the "App" settings section acts on outside FocusBar's own state: the preferences
@@ -184,6 +213,22 @@ enum AppComposition {
         let preferences: any AppChromePreferenceStoring
         let loginItem: any LoginItemControlling
         let presentation: any PresentationApplying
+    }
+
+    /// What the welcome acts on outside FocusBar's own state: its window, which orders itself front
+    /// and activates the app, and the notification permission it can ask for (first-run-onboarding
+    /// SAD §8, "Testing seams"). Required by `wirePersistence`, with no default: production passes
+    /// `system(notifications:)` from `applicationDidFinishLaunching` only, with the launch's own
+    /// `NotificationManager`; a test passes a recording window and a scripted permission, so no test
+    /// puts a window in front of the owner's apps or asks macOS for permission.
+    struct WelcomeDependencies {
+        let makeWindow: @MainActor (WelcomeModel) -> any WelcomeWindowing
+        let notifications: any WelcomeNotificationAsking
+
+        @MainActor
+        static func system(notifications: NotificationManager) -> Self {
+            Self(makeWindow: { WelcomeWindowController(model: $0) }, notifications: notifications)
+        }
     }
 
     /// The production Today model (today-worklog T12): the system pasteboard, the autoupdating
@@ -266,6 +311,8 @@ enum AppComposition {
         /// the Engineer's real clipboard with it.
         todayModel: TodayModel,
         appChrome: AppChromeDependencies,
+        globalShortcuts shortcutDependencies: GlobalShortcutDependencies,
+        welcome welcomeDependencies: WelcomeDependencies,
         notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
         notificationAuthorizationCenter: any UserNotificationCentering = UNUserNotificationCenter.current(),
         /// Threaded into `SettingsWindowController`'s own `commitTimeout` (review round 8, R8-1) —
@@ -312,11 +359,26 @@ enum AppComposition {
         // is shared: the side the Engineer sees must be the side the hooks reset.
         let popoverSides = PopoverSideModel(today: todayModel)
         let worklogSettingsModel = WorklogSettingsModel(coordinator: coordinator)
+        // global-hotkeys T12: built before the first popover swap so both swaps carry the hints.
+        // Nothing is claimed here — see `globalShortcutsClaimed` below.
+        let shortcutLabels = ShortcutLabels(provider: shortcutDependencies.labelProvider)
+        let globalShortcuts = GlobalShortcutController(
+            session: controller, persistence: coordinator, registrar: shortcutDependencies.registrar,
+            sides: popoverSides,
+            confirmation: ShortcutConfirmation(presenter: shortcutDependencies.presenter,
+                                               scheduler: shortcutDependencies.scheduler),
+            scheduler: shortcutDependencies.scheduler
+        )
+        let globalShortcutsModel = GlobalShortcutsSettingsModel(
+            preferences: appChrome.preferences, shortcuts: globalShortcuts, labels: shortcutLabels
+        )
+        let shortcutHints = ShortcutHints(shortcuts: globalShortcuts, labels: shortcutLabels)
         menuBar.setPopoverContent(PopoverView.persistenceAware(
             controller: controller, persistence: coordinator, notePrompt: notePrompt,
             enrichmentStore: enrichmentStore, onOpenSettings: nil, onQuit: menuBar.quitAction,
             popoverOpens: popoverOpens,
-            sides: popoverSides
+            sides: popoverSides,
+            shortcutHints: shortcutHints
         ))
         // today-worklog AC-17: a closed popover stops reading, and (below) every open starts on the
         // Timer side. Both go through the same call; the pre-open one is what the guarantee rests
@@ -389,11 +451,17 @@ enum AppComposition {
             owners: LocalDataReset.FirstLaunchOwners(
                 settingsController: settingsController, settingsForm: settingsFormModel,
                 sound: notificationSoundModel, worklog: worklogSettingsModel,
-                notePrompt: notePrompt, appChrome: appChromeModel
+                notePrompt: notePrompt, appChrome: appChromeModel,
+                globalShortcuts: globalShortcutsModel
             )
         )
+        // first-run-onboarding AC-10: a reset that ran brings the welcome back once its message is
+        // dismissed. The presenter needs the settings window, built below, so the prompt reaches it
+        // the way the alerts reach that window.
+        weak var welcomeSource: WelcomePresenter?
         let localDataResetPrompt = LocalDataResetPrompt(
-            reset: localDataReset, alerts: SystemResetAlerts(window: { alertWindowSource?.window })
+            reset: localDataReset, alerts: SystemResetAlerts(window: { alertWindowSource?.window }),
+            onResetDone: { welcomeSource?.showAfterReset() }
         )
         let appChromeSection = AppChromeSection(model: appChromeModel, resetPrompt: localDataResetPrompt)
 
@@ -409,7 +477,8 @@ enum AppComposition {
                 persistence: coordinator,
                 notificationSoundModel: notificationSoundModel,
                 worklogModel: worklogSettingsModel,
-                appChrome: appChromeSection
+                appChrome: appChromeSection,
+                globalShortcuts: globalShortcutsModel
             ))
         }
         alertWindowSource = settingsWindowController
@@ -450,8 +519,48 @@ enum AppComposition {
             controller: controller, persistence: coordinator, notePrompt: notePrompt,
             enrichmentStore: enrichmentStore, onOpenSettings: openSettingsAction,
             onQuit: menuBar.quitAction, popoverOpens: popoverOpens,
-            sides: popoverSides
+            sides: popoverSides,
+            shortcutHints: shortcutHints
         ))
+
+        // AC-09: the combinations are claimed only once any running session has been restored, so
+        // a press can never race the restore. A launch whose store could not be opened still
+        // finishes its restore and claims them (AC-12).
+        let globalShortcutsClaimed = Task { @MainActor in
+            await restored.value
+            globalShortcutsModel.apply()
+        }
+
+        // first-run-onboarding T10 (ADR-0004): the welcome's one owner. Each showing builds its model
+        // over the owners as they are then, so a welcome after a reset snapshots the defaults.
+        // The settings window's own commit path: the write through the coordinator, then the rhythm
+        // on the engine unless a reset intervened (`settingsCommit`'s doc).
+        let welcomeRhythmCommit = settingsCommit(coordinator: coordinator, controller: controller)
+        let welcomePresenter = WelcomePresenter(dependencies: WelcomePresenter.Dependencies(
+            preferences: appChrome.preferences,
+            storeIsDurable: { [weak coordinator] in coordinator?.canReachStoredData ?? false },
+            holdsAnyRecord: { [weak coordinator] in
+                guard let coordinator else { throw StoredDataNotReachable() }
+                return try await coordinator.holdsAnyRecord()
+            },
+            session: controller,
+            makeModel: {
+                WelcomeModel(owners: WelcomeOwners(
+                    session: controller, settingsForm: settingsFormModel, commitRhythm: welcomeRhythmCommit,
+                    appChrome: appChromeModel, shortcuts: globalShortcutsModel,
+                    notifications: welcomeDependencies.notifications))
+            },
+            makeWindow: welcomeDependencies.makeWindow,
+            showSettings: { [weak settingsWindowController] in settingsWindowController?.show() },
+            presentLoginMessage: { appChromeModel.presentLoginItemMessage($0) }
+        ))
+        welcomeSource = welcomePresenter
+        // Spec AC-06: decided once the restore has returned — after the claim, which awaits it too,
+        // so the welcome's shortcut rows show whether each combination was claimed.
+        let welcomeOffered = Task { @MainActor in
+            await globalShortcutsClaimed.value
+            return await welcomePresenter.offerAtLaunch()
+        }
 
         return PersistenceWiring(
             coordinator: coordinator, lifecycleObserver: observer, restored: restored,
@@ -459,7 +568,10 @@ enum AppComposition {
             settingsFormModel: settingsFormModel, openSettingsAction: openSettingsAction,
             todayModel: todayModel, popoverSides: popoverSides, worklogSettingsModel: worklogSettingsModel,
             appChromeModel: appChromeModel, localDataReset: localDataReset,
-            localDataResetPrompt: localDataResetPrompt
+            localDataResetPrompt: localDataResetPrompt,
+            globalShortcuts: globalShortcuts, globalShortcutsModel: globalShortcutsModel,
+            globalShortcutsClaimed: globalShortcutsClaimed,
+            welcomePresenter: welcomePresenter, welcomeOffered: welcomeOffered
         )
     }
 
@@ -549,11 +661,24 @@ enum AppComposition {
         notifier.onResponse = { [weak menuBar] in menuBar?.markOwnActivation() }
     }
 
+    /// What `handleActivation`'s `bringWelcomeForward` is for this presenter: the presenter's
+    /// `bringToFront` while its welcome is open, `nil` otherwise — including before the launch wiring
+    /// has built it (first-run-onboarding ADR-0004).
+    @MainActor
+    static func welcomeForward(_ presenter: WelcomePresenter?) -> (@MainActor () -> Void)? {
+        guard let presenter, presenter.isOpen else { return nil }
+        return { presenter.bringToFront() }
+    }
+
+    /// - `bringWelcomeForward`: non-`nil` exactly while the welcome is open — the rule's
+    ///   `welcomeIsOpen` fact, as `showSettings`'s presence is its `launchFinished` (first-run-
+    ///   onboarding ADR-0004). Required, with no default, so a caller cannot forget the welcome.
     @MainActor
     @discardableResult
     static func handleActivation(
         _ event: ActivationEvent, presentation: AppPresentation, menuBar: MenuBarController?,
-        hasVisibleWindow: Bool, isLaunchActivation: Bool, showSettings: (@MainActor () -> Void)?
+        hasVisibleWindow: Bool, isLaunchActivation: Bool, showSettings: (@MainActor () -> Void)?,
+        bringWelcomeForward: (@MainActor () -> Void)?
     ) -> Bool {
         let fromMenuBarClick = event == .becameActive && (menuBar?.consumeOwnClickMark() ?? false)
         let facts = ActivationFacts(
@@ -561,11 +686,21 @@ enum AppComposition {
             hasVisibleWindow: hasVisibleWindow,
             launchFinished: showSettings != nil,
             activationFromMenuBarClick: fromMenuBarClick,
-            isLaunchActivation: isLaunchActivation
+            isLaunchActivation: isLaunchActivation,
+            welcomeIsOpen: bringWelcomeForward != nil
         )
-        guard ActivationResponse.showsSettingsWindow(for: event, facts), let showSettings else { return false }
-        showSettings()
-        return true
+        switch ActivationResponse.target(for: event, facts) {
+        case .none:
+            return false
+        case .settings:
+            guard let showSettings else { return false }
+            showSettings()
+            return true
+        case .welcome:
+            guard let bringWelcomeForward else { return false }
+            bringWelcomeForward()
+            return true
+        }
     }
 
     struct LaunchTail {
@@ -574,6 +709,13 @@ enum AppComposition {
         let settingsWindowController: SettingsWindowController
         let settingsMenuTarget: SettingsMenuTarget
         let appChromeModel: AppChromeSettingsModel
+        /// Released by the quit path (global-hotkeys AC-09).
+        let globalShortcuts: GlobalShortcutController
+        /// Where activations go while the welcome is open (first-run-onboarding AC-08).
+        let welcomePresenter: WelcomePresenter
+        /// The launch's offer of the welcome, answering whether it showed — carried so a test
+        /// through this exact function can await the decision instead of sleeping.
+        let welcomeOffered: Task<Bool, Never>
     }
 
     /// `wirePersistence` above, plus `installAppMenu`, as the ONE call
@@ -615,18 +757,21 @@ enum AppComposition {
         launchRestore: LaunchRestore,
         enrichmentStore: any SessionEnrichmentStoring,
         todayModel: TodayModel,
-        appChrome: AppChromeDependencies
+        appChrome: AppChromeDependencies,
+        globalShortcuts: GlobalShortcutDependencies,
+        welcome: WelcomeDependencies
     ) async -> LaunchTail {
         let wiring = await wirePersistence(
             controller: controller, menuBar: menuBar, coordinator: coordinator,
             launchRestore: launchRestore, enrichmentStore: enrichmentStore, todayModel: todayModel,
-            appChrome: appChrome
+            appChrome: appChrome, globalShortcuts: globalShortcuts, welcome: welcome
         )
         let target = installAppMenu(windowController: wiring.settingsWindowController)
         return LaunchTail(
             lifecycleObserver: wiring.lifecycleObserver, settingsController: wiring.settingsController,
             settingsWindowController: wiring.settingsWindowController, settingsMenuTarget: target,
-            appChromeModel: wiring.appChromeModel
+            appChromeModel: wiring.appChromeModel, globalShortcuts: wiring.globalShortcuts,
+            welcomePresenter: wiring.welcomePresenter, welcomeOffered: wiring.welcomeOffered
         )
     }
 
@@ -805,8 +950,15 @@ enum AppComposition {
         awaitingSettingsCommit settingsCommit: Task<Void, Never>? = nil,
         restoreTimeout: Duration = terminateRestoreTimeout,
         flushTimeout: Duration = terminateFlushTimeout,
+        releasing shortcuts: GlobalShortcutController? = nil,
         reply: @escaping @MainActor (Bool) -> Void
     ) -> NSApplication.TerminateReply {
+        // global-hotkeys AC-09: first and synchronously, before any wait below, so neither
+        // combination is held for the rest of the quit — whichever other app uses them gets them.
+        // `releaseAll()` also refuses every later claim, so the launch claim still waiting on the
+        // restore awaited below, or a reset finishing during the quit, cannot take them back
+        // (review F1, pinned by `GlobalShortcutCompositionTests.quitBeforeTheClaimStaysReleased`).
+        shortcuts?.releaseAll()
         guard let coordinator else { return .terminateNow }
         Task { @MainActor in
             await awaitWithTimeout(restored, timeout: restoreTimeout)
@@ -839,12 +991,14 @@ enum AppComposition {
         coordinator: SessionPersistenceCoordinator?,
         launchRestoreTask: Task<Void, Never>?,
         settingsWindowController: SettingsWindowController?,
+        globalShortcuts: GlobalShortcutController?,
         reply: @escaping @MainActor (Bool) -> Void
     ) -> NSApplication.TerminateReply {
         terminate(
             coordinator: coordinator,
             awaiting: launchRestoreTask,
             awaitingSettingsCommit: settingsWindowController?.pendingCloseCommit,
+            releasing: globalShortcuts,
             reply: reply
         )
     }
@@ -1311,7 +1465,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     preferences: UserDefaultsAppChromePreferences(defaults: .standard),
                     loginItem: SystemLoginItem(),
                     presentation: ApplicationPresentation(application: NSApplication.shared)
-                )
+                ),
+                globalShortcuts: .system(),
+                welcome: .system(notifications: notificationAndSound.notifier)
             )
         }
     }
@@ -1360,7 +1516,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // and popover windows cannot, so an open popover is not a "FocusBar window" here.
             hasVisibleWindow: app.windows.contains { $0.isVisible && $0.canBecomeMain },
             isLaunchActivation: isLaunchActivation,
-            showSettings: showSettings
+            showSettings: showSettings,
+            bringWelcomeForward: AppComposition.welcomeForward(launchTail?.welcomePresenter)
         )
     }
 
@@ -1368,7 +1525,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppComposition.handleShouldTerminate(
             coordinator: persistenceCoordinator,
             launchRestoreTask: launchRestoreTask,
-            settingsWindowController: launchTail?.settingsWindowController
+            settingsWindowController: launchTail?.settingsWindowController,
+            globalShortcuts: launchTail?.globalShortcuts
         ) { success in
             NSApp.reply(toApplicationShouldTerminate: success)
         }

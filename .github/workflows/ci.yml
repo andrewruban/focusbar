@@ -1,31 +1,30 @@
 # CI — build + test on every PR and push to main (ROADMAP.md Month 1 DevOps).
 #
-# Two jobs (review round 8, R8-20 corrected this comment — `make test` has run
-# the FocusCore/FocusData package suites + the full app bundle since review round 7, R7-3, not
-# "FocusCore package suite" alone as this comment previously claimed; the app-bundle test count
-# is 300+, not 45; round 14 retired the separate AC-12 text-scan guard step this comment used to
-# name — AC-12 is now enforced by an app-bundle test, so it runs as part of the app bundle below,
-# not as a distinct build-time script):
-#   core — `make test`: both SwiftPM package suites AND the app bundle (test-app depends on
-#          xcodegen — installed here for that reason, not only for Xcode's own benefit). The
-#          Makefile's CLT-only search-path flags are no-ops on the runner's full Xcode.
-#   app  — XcodeGen → `xcodebuild test` directly (not through `make`): a second, independent run
-#          of the app bundle that uploads its .xcresult as a build artifact — `make test-app`
-#          writes its own bundle under `.build/` only to check it, and does not upload it.
-#          (Corrected, review round 19, R19-G2: this said part reports "collect" this artifact via
-#          scripts/reports/collect-evidence.sh; that script runs its own tests by hand and never
-#          downloads it.) Both jobs fail a run whose test host crashed and was restarted
-#          (`scripts/check-test-run.sh`, review round 18, R18-G1), which xcodebuild alone can
-#          report as passed. On this runner it has only seen a clean run (see the script's
-#          header).
-#          Code signing is disabled in project.yml, so no certificates are needed.
+# One job, `core` — `make -k test`: both SwiftPM package suites AND the app bundle (test-app depends
+# on xcodegen — installed here for that reason). The Makefile's CLT-only search-path flags are
+# no-ops on the runner's full Xcode. `make test-app` fails a run whose test host crashed and was
+# restarted (`scripts/check-test-run.sh`, review round 18, R18-G1), which xcodebuild alone can
+# report as passed. Code signing is disabled in project.yml, so no certificates are needed.
 #
-# Both jobs run on `macos-26`, whose default Xcode is the 26.x line the app is developed with.
-# They ran on `macos-15` until 2026-12-17. Its default is Xcode 16.4, and in the 2026-12-07 run on
+# Until 2026-12-20 a second job, `app`, ran the same app bundle again through `xcodebuild test`
+# directly, only to upload its .xcresult. On a private repository every macOS minute is billed
+# (GitHub Free's included usage covers roughly 190 of them a month, at $0.062 each), and the
+# duplicate cost 3 of each run's 7 billed minutes (run 50610072661: `core` 3 m 19 s, billed 4;
+# `app` 2 m 22 s, billed 3). In December 2026 the allowance ran out and GitHub stopped starting
+# jobs. Removed at the owner's request. The one thing it added — the result bundle as a download —
+# is kept below, uploaded only when the run fails and kept 7 days, so a CI-only failure can still
+# be inspected without filling the artifact storage quota. The repository has been public since
+# 2026-12-20, where standard runners are not billed; the single job stays.
+#
+# The job runs on `macos-26`, whose default Xcode is 26.6 — the version the release workflow pins
+# (scripts/release/setup-toolchain.sh, release-packaging ADR-0005). The app is developed with Xcode
+# 27.3; the gate passes with both. (Until 2026-12-20 this line said the runner's 26.x line was the one
+# the app is developed with, which had stopped being true.)
+# CI ran on `macos-15` until 2026-12-17. Its default is Xcode 16.4, and in the 2026-12-07 run on
 # `main` that Xcode rejected `NotificationManager.swift` with Sendable errors against
 # UserNotifications, so the app target never built and no app-bundle test ran (the package suites
 # in `core` did pass). No run after 2026-08-09 was green; only that one run's log was read, and the
-# August runs' logs could no longer be retrieved, so their cause is not known. Each job prints the
+# August runs' logs could no longer be retrieved, so their cause is not known. The job prints the
 # runner's Xcode so a default that moves is visible in the log rather than inferred.
 
 name: CI
@@ -47,6 +46,11 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The full history: `make test` includes the release suite, whose test build takes its
+          # build number from the commit count (release-packaging ADR-0004), and lib.sh
+          # `rel_build_number` refuses the one-commit clone checkout makes by default.
+          fetch-depth: 0
       - name: Toolchain
         run: |
           xcodebuild -version
@@ -58,40 +62,34 @@ jobs:
         # xcodegen happening to be preinstalled on the runner image, which was never verified.
         run: brew install xcodegen
       - name: Run make test
-        run: make test
+        # `-k`: a failing suite must not hide the others. `test` is `test-packages test-app`, and
+        # plain make stops at the first prerequisite that fails — in run 50613967351 (both
+        # attempts) FocusData's reset benchmark failed and the app bundle, where most of the
+        # app's tests live, never ran. With `-k` make still builds every prerequisite it can and
+        # still exits non-zero when any of them failed, so the job is exactly as red as before.
+        run: make -k test
 
-  app:
-    name: FocusBar app build + tests (xcodebuild)
-    runs-on: macos-26
-    steps:
-      - uses: actions/checkout@v4
-      - name: Toolchain
+      - name: App bundle benchmarks
+        # Latency rows in the features' specs (§6) are closed by figures from this runner. Some of
+        # the app bundle's benchmarks print a `BENCH` line (`app-reset`, `shortcut-press`,
+        # `shortcut-claim`). `make test-app` runs xcodebuild with `-quiet`, which keeps those lines
+        # out of this log; until 2026-12-20 the `app` job, which ran xcodebuild without `-quiet`,
+        # was where they could be read. They are in the result bundle's action log, so this prints
+        # them from there, pass or fail.
+        if: success() || failure()
         run: |
-          xcodebuild -version
-          sw_vers
-      - name: Install XcodeGen
-        run: brew install xcodegen
-      - name: Generate Xcode project
-        run: xcodegen generate
-      - name: Build and test
-        run: |
-          set -o pipefail
-          xcodebuild test \
-            -project FocusBar.xcodeproj \
-            -scheme FocusBar \
-            -destination 'platform=macOS' \
-            -parallel-testing-enabled NO \
-            -resultBundlePath TestResults.xcresult \
-            | tee xcodebuild-test.log
-      - name: Fail on a crashed and restarted test host
-        run: scripts/check-test-run.sh TestResults.xcresult
-      - name: Upload test results
-        if: always()
+          if [ -d .build/app-tests.xcresult ]; then
+            xcrun xcresulttool get log --type action --path .build/app-tests.xcresult \
+              | grep -oE 'BENCH [a-z-]+ [^"\\]*' | sort -u
+          else
+            echo "no app result bundle: the app bundle did not run"
+          fi
+
+      - name: Upload test results on failure
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: app-test-results
-          path: |
-            TestResults.xcresult
-            xcodebuild-test.log
+          path: .build/app-tests.xcresult
           if-no-files-found: ignore
-          retention-days: 30
+          retention-days: 7

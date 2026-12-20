@@ -68,7 +68,7 @@ oldest-first, skippable prompt that survives re-reconcile (AC-12/13). The last t
 inheritance across a chain and its independence from rhythm edits (AC-14/15).
 
 **Verified against the real app** (Andrii R, 2026-09-27, by hand, signed + sandboxed `make run`
-build at `d568700`, the user's real store, 1-minute focus, auto-start off):
+build at `cde09a1`, the user's real store, 1-minute focus, auto-start off):
 - **AC-07 + AC-11:** at the planned end a notification arrived with the state-matched action and
   exactly one sound played; tapping the action did what the popover button does.
 - **AC-12:** the next popover open showed a note prompt for the completed focus; after Save and a

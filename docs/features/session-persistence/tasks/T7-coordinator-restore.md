@@ -16,7 +16,7 @@ status: "todo"
 
 Derives from [sad.md §6, flows 1 and 5](../sad.md) — both triggered by the same launch entrypoint, so
 combined into one task. Flow 1 was the one the design-stage critic caught routing around the
-coordinator; this task is where that fix ([commit `580bd85`](../../../../)) becomes real code, not
+coordinator; this task is where that fix ([commit `817372f`](../../../../)) becomes real code, not
 just a corrected diagram.
 
 ## What

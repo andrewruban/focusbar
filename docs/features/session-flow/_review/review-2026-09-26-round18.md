@@ -5,12 +5,12 @@ stage-2 findings (one medium).
 
 | | |
 |---|---|
-| Scope | `git diff e9f07ab7..HEAD` on `sdd/session-flow` at `0ae03ff` — round 18, re-reviewing the whole feature diff after the round-17 fix pass (`956f67c..0ae03ff`, two commits: `960cde5`, `0ae03ff`, each read individually) |
+| Scope | `git diff a5f56084..HEAD` on `sdd/session-flow` at `dcffd6a` — round 18, re-reviewing the whole feature diff after the round-17 fix pass (`859b598..dcffd6a`, two commits: `fe9bb06`, `dcffd6a`, each read individually) |
 | Reviewers | three clean-context `sdd:reviewer` passes (opus, parallel, independent) — the round-17 fixes were written in the orchestrating session, so the verdict rests on these: (1) stage-1 §4 US + §5 AC trace (AC-10 clause by clause), per-finding verdicts on round 17, and the gate; (2) stage-2 quality/boundaries/doc honesty (read-only); (3) test adequacy — **25 mutated full-bundle runs** (24 compiled, 1 compile error) in an isolated worktree, applying round 17's rule to every `UserNotificationCentering` method; 4 clean full-bundle runs, 10 single-test flake runs |
 | Gate | `make vet` → exit 0 (2 s); `make test` → exit 0 (35 s wall; app testing phase 28.5 s). **FocusCore 89 / 16 · FocusData 63 / 12 · app bundle 508 tests / 75 suites, 602 test cases** (29 parameterised tests / 123 cases). Delta from round 17: 0 tests, +2 cases (`requestPermissionIfNeededIsOneShot` parameterised: 1 → 3) |
 | Gate stability | Clean HEAD runs: **5/5 green** (stage-1 1/1; test-adequacy 4/4 — 50.2 s cold, then 34.3 / 32.6 / 33.0 s; 508 / 602 each, 0 "Restarting" lines). Flake runs: `requestPermissionIfNeededIsOneShot` 5/5 (each xcresult exactly its 3 cases), `secondManualStartDuringAHeldPermissionRequestDoesNotRequestAgain` 5/5 — 0 %. **But see R18-G1: the gate itself can pass a crashed case** |
 | NFR §6 | Not re-measured (no measured path changed); round-7 values stand. Notification delivery still honestly **unmeasured** |
-| Isolation proof | Worktree `wt18` detached at `0ae03ff` in the session scratchpad; every `xcodegen`/`xcodebuild` call through a script that aborts unless `pwd -P` and `git rev-parse --show-toplevel` equal the worktree, own `-derivedDataPath` / `-clonedSourcePackagesDirPath`, under `caffeinate -dims` + `timeout -s KILL 600`. Each mutant an asserted single-match replacement, restored with `git checkout -- .` and an asserted empty porcelain. The 9 `default.store*` files and the `defaults export` md5s byte-identical before and after. Only `wt18` removed; the locked worktree at `c73f320` untouched; main tree porcelain empty at `0ae03ff`. The REQ-tryBang and PROBE runs left six `FocusBar-2026-09-26-16*.ips` crash reports in `~/Library/Logs/DiagnosticReports` — expected, from deliberately crashing mutants |
+| Isolation proof | Worktree `wt18` detached at `dcffd6a` in the session scratchpad; every `xcodegen`/`xcodebuild` call through a script that aborts unless `pwd -P` and `git rev-parse --show-toplevel` equal the worktree, own `-derivedDataPath` / `-clonedSourcePackagesDirPath`, under `caffeinate -dims` + `timeout -s KILL 600`. Each mutant an asserted single-match replacement, restored with `git checkout -- .` and an asserted empty porcelain. The 9 `default.store*` files and the `defaults export` md5s byte-identical before and after. Only `wt18` removed; the locked worktree at `270d284` untouched; main tree porcelain empty at `dcffd6a`. The REQ-tryBang and PROBE runs left six `FocusBar-2026-09-26-16*.ips` crash reports in `~/Library/Logs/DiagnosticReports` — expected, from deliberately crashing mutants |
 
 ## Trace summary
 
@@ -38,7 +38,7 @@ AC-10, clause by clause (reviewer 1):
 | R17-T1 | **CLOSED** | **Executed:** REQ-reaskOnDecline RED in `.declined` and `.throwing` ("the app asked 3 times"), REQ-reaskOnThrow RED in `.throwing` only; `.granted` passed under both — the granted case alone catches neither. GREEN on HEAD |
 | R17-T1 doc side | **CLOSED** | `hasRequestedPermission` and `requestPermissionIfNeeded` cite the declined/throwing cases, which assert exactly that |
 | R17-Q1 | **CLOSED** (sibling gap → R18-Q1, premise wording → R18-Q2) | **Executed at HEAD:** BAR-reorder + AW3 RED, BAR-yieldOnly + AW3 RED, BAR-dropAll + AW3 GREEN (false green, as the doc says), BAR-reorder on HEAD GREEN. "`eventually` checks once, then suspends" matches `EventuallyWait.swift` |
-| Batch order | **CLOSED** | `960cde5` tests only → `0ae03ff` comments only |
+| Batch order | **CLOSED** | `fe9bb06` tests only → `dcffd6a` comments only |
 
 ## Findings and resolutions
 
@@ -111,7 +111,7 @@ same shape — `NotificationManagerTests.observeIgnoresCommandOrigin`,
 `observeDoesNotRequestPermissionOnChainedFocusStart`, `SessionFlowIntegrationTests.overtimeActionsDoNotNotifyAgain`,
 `SoundPlayerTests.commandOriginNeverSounds` — say the barrier works "only because" the main executor
 starts Tasks FIFO; `SoundPlayerTests.mutedSilencesSound` states FIFO as fact with no PREMISE label.
-`0ae03ff` kept them as "already stated as premises" — which checked the label, not the meaning, and was
+`dcffd6a` kept them as "already stated as premises" — which checked the label, not the meaning, and was
 not even true of `mutedSilencesSound`.
 
 **Fix now (reword, no new runs — user's choice):** "only because" → sufficient, not shown necessary,

@@ -175,7 +175,7 @@ pair co-located in `FocusData` (`ADR-0002`); it also modifies two existing `Focu
 migration plan gaining a stage) and the composition root (wiring the new observers in).
 
 **Correction (review round 3, R3-F9/S2-F7):** this section previously stated "it modifies zero
-`FocusCore` types" — true when written, no longer true as of the round-2 fix commit (`b96799c`),
+`FocusCore` types" — true when written, no longer true as of the round-2 fix commit (`dddace4`),
 which added `SessionStoring.updateSessionTitle(_:for:)` — one new protocol method on the frozen
 `SessionStoring` port in `Packages/FocusCore`. **Updated (review round 5, R5-F6):** that method
 shipped with a default no-op extension, and this sentence still described it after batch 4 of round
@@ -520,7 +520,7 @@ new read is in flight, and a cancelled older load never writes (round 20, R20-S1
 `CompositionEnrichmentSurfaceTests.removedNameIsNoLongerSuggestedAfterTheNextPopoverOpen`, checked on
 the first layout after the hook; `FocusPickerAutocompleteTests.cancelledLoadNeverOverwritesANewerOne`).
 **Run against the real app** (review round 21, R21-S1; 2026-09-27, by hand, signed + sandboxed
-`make run` build at `7c24faa`, by Andrii R): with a recorded name and "cl" typed, the suggestion
+`make run` build at `47c8f66`, by Andrii R): with a recorded name and "cl" typed, the suggestion
 was still offered after closing and reopening the popover twice (so SwiftUI does re-run the
 `.task(id:)` reload inside a reopened `NSPopover` — the gate never left the list empty); after
 removing the name in Settings and reopening, it was not suggested at any point, and did not return

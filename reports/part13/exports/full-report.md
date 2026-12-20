@@ -4,8 +4,8 @@
 > `CHANGELOG.md` · **Status:** merged via PR #12, not tagged (see §9)
 > **Features touched:** `session-flow`, `settings-presets`, the build configuration · **Size:** S ·
 > **Surface:** none visible in normal use — the quit path, the launch path, the app's version string
-> **Head:** `388b1c4` — the three changes' source as one committed step, taken from `main` at
-> `a0ebfb7` onto `16308c1` · **Feature range:** `HEAD^..HEAD`
+> **Head:** `497d999` — the three changes' source as one committed step, taken from `main` at
+> `1ac0a4b` onto `5e0e35c` · **Feature range:** `HEAD^..HEAD`
 > This single file **is** this part's report — narrative + the curated key source code inline. Parts
 > are numbered per shipped feature/release, not keyed to calendar time — see
 > `docs/conventions/part-reports.md`.
@@ -32,7 +32,7 @@ Three debts that every recent part report restated in its §11 are cleared:
 **How it's proven:**
 
 - Each code fix has a pinning test that failed first, on its assertion, and passes now (§6).
-- `make vet && make test` at `388b1c4` on the applied patch chain: exit 0 — FocusCore 89,
+- `make vet && make test` at `497d999` on the applied patch chain: exit 0 — FocusCore 89,
   FocusData 83, app bundle 802 (801 passed, 1 skipped), no test-host restart.
 - The launch benchmarks, which go through the changed open, measured 29 ms from launch to the
   correct state and 10 ms for a 1000-record upgrade (§6).
@@ -480,10 +480,10 @@ struct StoreOpenTimeoutTests {
 
   | Where | Tree | Result |
   |---|---|---|
-  | Development machine | `388b1c4` on the applied chain | exit 0 — FocusCore 89, FocusData 83, app bundle 802 (801 passed, 1 skipped), no test-host restart |
+  | Development machine | `497d999` on the applied chain | exit 0 — FocusCore 89, FocusData 83, app bundle 802 (801 passed, 1 skipped), no test-host restart |
   | Development machine | `fix/carried-debts` before its commits were split | exit 0 — 89 + 83 + 802 (801 passed, 1 skipped), no test-host restart |
-  | CI, PR #12 | `1482413` — run 50517832736 | success, both jobs |
-  | CI, `main` | `a0ebfb7`, the merge commit — run 50518289850 | success, both jobs |
+  | CI, PR #12 | `e40de31` — run 50517832736 | success, both jobs |
+  | CI, `main` | `1ac0a4b`, the merge commit — run 50518289850 | success, both jobs |
 
 **Measured NFRs** (development machine, 2026-12-19, `RestoreLatencyTests` at the merged source,
 printed by the tests themselves, one run each):
@@ -528,7 +528,7 @@ builds before these changes.
   `isDurable: false` to the notice is covered by `CompositionSettingsWiringTests` and
   `forcedUpgradeTimeout`, not seen on screen for this cause.
 - **The squashed commit ran on one host.** CI ran the PR branch and `main`, whose `App`,
-  `Packages` and `project.yml` are identical to `388b1c4`. The commit itself has not run on the CI
+  `Packages` and `project.yml` are identical to `497d999`. The commit itself has not run on the CI
   runner.
 
 ---
@@ -537,20 +537,20 @@ builds before these changes.
 
 | Step | State |
 |---|---|
-| Implementation | ✅ `609ccca`, `8016977`, `5cf719b` on `fix/carried-debts` |
+| Implementation | ✅ `a69a159`, `0315608`, `211b04b` on `fix/carried-debts` |
 | Review | ⚠️ none (§7) |
-| Gate (`make vet && make test`) | ✅ at `388b1c4`; ✅ CI on PR #12 and on `main` |
+| Gate (`make vet && make test`) | ✅ at `497d999`; ✅ CI on PR #12 and on `main` |
 | Changelog | ✅ `CHANGELOG.md` `[Unreleased]` |
 | PR | ✅ PR #12 |
-| Merge to `main` | ✅ `a0ebfb7`, 2026-12-19, at the owner's request |
-| Tag | — none; `v0.5.0` stays on `18d2dea` |
+| Merge to `main` | ✅ `1ac0a4b`, 2026-12-19, at the owner's request |
+| Tag | — none; `v0.5.0` stays on `e6936d2` |
 | Patch series | ✅ structure verified through this part (`verify-patch-series.sh --skip-gate`); earlier parts' gates not re-run |
 
 - **Migration / rollback:** no schema change. Reverting this part's commit restores the unbounded
   open and the unwaited note write. It touches no stored data.
-- **About this part's commit:** `388b1c4` carries the source change from `1f5e0ab` to `a0ebfb7`
-  for `App`, `Packages`, `project.yml` and the `Makefile`, based on `16308c1`. Its `App`,
-  `Packages` and `project.yml` are byte-identical to `main` at `a0ebfb7`.
+- **About this part's commit:** `497d999` carries the source change from `b91b928` to `1ac0a4b`
+  for `App`, `Packages`, `project.yml` and the `Makefile`, based on `5e0e35c`. Its `App`,
+  `Packages` and `project.yml` are byte-identical to `main` at `1ac0a4b`.
 
 ---
 
@@ -559,8 +559,8 @@ builds before these changes.
 | Item | Value |
 |------|-------|
 | Milestone | none — `[Unreleased]` after `v0.5.0` |
-| Source commits | `609ccca`, `8016977`, `5cf719b` on `fix/carried-debts` |
-| This part's commit | `388b1c4` (base `16308c1`), 6 files, +287 / −25 |
+| Source commits | `a69a159`, `0315608`, `211b04b` on `fix/carried-debts` |
+| This part's commit | `497d999` (base `5e0e35c`), 6 files, +287 / −25 |
 | **Archived patch** | [`../patches/part13.patch`](../patches/part13.patch) · [`../diffs/code.diff`](../diffs/code.diff) · [`../15-patch.md`](../15-patch.md) |
 | Fix records | the two listed in §3 |
 | Doc corrections | `docs/features/settings-presets/spec.md` §6 NFR row, `sad.md` §10 QG-3 and §11, `test-plan.md`, `tasks/T8-ac11-misattribution-fix.md` |

@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| Scope | `git diff 70b784c..HEAD` on `sdd/settings-presets` — re-review of the four fix commits `8ed8663`, `11107b9`, `e140ed0`, `9ca0ba8` against the prior record, `_review/review-2026-08-23.md` (round 3, H1–H16) |
+| Scope | `git diff 7ffbd12..HEAD` on `sdd/settings-presets` — re-review of the four fix commits `ff6efc2`, `8903d8e`, `6c4605d`, `1b469ae` against the prior record, `_review/review-2026-08-23.md` (round 3, H1–H16) |
 | Diff stat | 71 files, +7102 / −60 (whole feature); the four fix commits alone touch `App/FocusBar`, `App/FocusBarTests`, `Packages/FocusCore`, `docs/features/settings-presets/`, `docs/user-guide/presets.md` |
 | Reviewers | three clean-context `sdd:reviewer` passes (opus, effort high, run in parallel), each with its own throwaway clone/worktree for mutation testing (never the user's tree): (1) H1–H8 fix verification by mutation + probe; (2) H9–H16 fix verification by mutation + probe, plus artifact cross-checks; (3) whole §4 US + §5 AC end-to-end trace with mutation testing on every AC, independent of the H-finding verification |
 | Baseline read | `spec.md` (§4, §5, §6, §7, §8), `sad.md` (§6, §8, §10, §11, frontmatter `target_surfaces`), all three Accepted `adr/`, `data-model.md`, `test-plan.md`, `tasks.json`, `tasks/tracker.md`, all `tasks/T*.md`, `CONTEXT.md`, `docs/features/timer-core/contracts/public-api.md`, `CLAUDE.md`, `ROADMAP.md`, `docs/user-guide/presets.md`, `_review/review-2026-08-22.md`, `_review/review-2026-08-22-round2.md`, `_review/review-2026-08-23.md` |
@@ -79,7 +79,7 @@ site).
   ("closing it returns the app to ordinary menu-bar-only operation") and **AC-11** ("the app does not
   block: … the rhythm can still be edited, running in memory for that launch") — this is exactly AC-11's
   Given state. Makes `docs/user-guide/presets.md`'s "The app keeps working in memory for that launch
-  either way" untrue of this window. Introduced by `e140ed0` (H15's fix). Third consecutive round in
+  either way" untrue of this window. Introduced by `6c4605d` (H15's fix). Third consecutive round in
   which a round's own fix introduced a fresh stage-1 regression (round 2→3: G1/G3 → H1-H3; round 3→4:
   H15 → F1).
 - **[F2] The staged-preview note fires for a field the Engineer never staged.**
@@ -88,13 +88,13 @@ site).
   `staged` vs. `latched`. Probe-verified: toggling only auto-start renders the next-segment rhythm note
   for a focus-duration difference nobody touched, on top of the AC-09 note that already explains that
   difference. Violates **AC-06**, **AC-07** (whose note must be "distinct rather than repeating the
-  next-segment wording"). Introduced by `e140ed0`.
+  next-segment wording"). Introduced by `6c4605d`.
 - **[F3] During a one-shot-override segment, a genuine staged focus-length edit gets no live note.**
   `App/FocusBar/Session/SessionController.swift:225` (`!isOneShotOverrideSegment && staged.focusDuration
   != latched.focusDuration`). Probe-verified: editing Focus during a running override yields
   `hasPendingSegmentRhythmChange(against:) == false`; the note only appears on a later reopen. The
   override exclusion is correct for AC-09's restored-difference report but wrong here. Violates
-  **AC-06**. Introduced by `e140ed0`.
+  **AC-06**. Introduced by `6c4605d`.
 - **[F4] AC-06/AC-07's composition-root wiring is executed by no test.**
   `App/FocusBar/FocusBarApp.swift:128` (`controller?.applyCommittedSettings(settings)` inside
   `settingsController.onCommit`). Mutation-verified: deleting the line leaves the whole app bundle

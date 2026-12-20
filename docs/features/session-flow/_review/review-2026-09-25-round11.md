@@ -4,14 +4,14 @@
 
 | | |
 |---|---|
-| Scope | `git diff e9f07ab7..HEAD` on `sdd/session-flow` at `329eb57` — round 11, re-reviewing the whole feature diff after the round-10 fix pass (`44a00fa..329eb57`, five commits: `f36dc29`, `6dff4f5`, `9edfcbb`, `a5382a0`, `329eb57`, each read individually) |
+| Scope | `git diff a5f56084..HEAD` on `sdd/session-flow` at `c4f9110` — round 11, re-reviewing the whole feature diff after the round-10 fix pass (`9661ea3..c4f9110`, five commits: `cd4293f`, `f237ae2`, `cb16c41`, `3f45065`, `c4f9110`, each read individually) |
 | Diff stat (whole feature) | 105 files, 12,602 insertions / 357 deletions (77 commits); round-10 fix pass 20 files, +616 / −89 |
 | Reviewers | three clean-context `sdd:reviewer` passes (opus, run in parallel, independent of each other): (1) stage-1 §4 US + §5 AC end-to-end trace with per-finding verdicts on all 8 round-10 findings; (2) stage-2 quality/concurrency/conventions/privacy/doc-honesty; (3) test adequacy — **66 mutations executed in an isolated git worktree** with its own DerivedData and SwiftPM scratch path |
-| Baseline read | `spec.md` §4/§5/§6/§6.1/§7/§8, `sad.md` (+ `target_surfaces: [desktop-app]`), all Accepted `adr/`, `data-model.md`, `migrations/`, `contracts/`, `tasks.json`, `tasks/tracker.md`, `CONTEXT.md` (and its pre-`329eb57` text), `CLAUDE.md`, `docs/features/timer-core/contracts/public-api.md`, the round-10 record |
-| Gate | `make vet && make test` → exit 0 (vet 2.6 s, test 32.4 s wall; main tree, stage-1 run). **FocusCore 89 tests / 16 suites · FocusData 63 / 12 · app bundle 495 / 75** — all green (app count read from the xcresult bundle, since `-quiet` hides the summary). 495 = 493 + 2 (`9edfcbb`: `commandTransitionClearsTheCurrentToken(state:)`, `firstTickAfterReconcileIntoOvertimeIsSilent(path:)`); `f36dc29`, `6dff4f5`, `a5382a0`, `329eb57` add none, matching each commit's gate line; no test removed (the only `@Test` changes are three `throws` additions and one display-name change) |
+| Baseline read | `spec.md` §4/§5/§6/§6.1/§7/§8, `sad.md` (+ `target_surfaces: [desktop-app]`), all Accepted `adr/`, `data-model.md`, `migrations/`, `contracts/`, `tasks.json`, `tasks/tracker.md`, `CONTEXT.md` (and its pre-`c4f9110` text), `CLAUDE.md`, `docs/features/timer-core/contracts/public-api.md`, the round-10 record |
+| Gate | `make vet && make test` → exit 0 (vet 2.6 s, test 32.4 s wall; main tree, stage-1 run). **FocusCore 89 tests / 16 suites · FocusData 63 / 12 · app bundle 495 / 75** — all green (app count read from the xcresult bundle, since `-quiet` hides the summary). 495 = 493 + 2 (`cb16c41`: `commandTransitionClearsTheCurrentToken(state:)`, `firstTickAfterReconcileIntoOvertimeIsSilent(path:)`); `cd4293f`, `f237ae2`, `3f45065`, `c4f9110` add none, matching each commit's gate line; no test removed (the only `@Test` changes are three `throws` additions and one display-name change) |
 | Gate stability | **Clean-tree runs: app bundle 6/6 green** (stage-1 1/1; test-adequacy 5/5 incl. one cold build and one after all 66 mutants; 19.10–19.81 s test time), packages 3/3 green. No red to attribute — R4-F9's flake class quiet for a seventh round. Two xcresult runtime warnings in cases the round-10 pass did not touch (a QoS priority inversion in `CompositionPersistenceTests`' `wirePersistence … resyncContent` case; "Multiple Runtime Warnings" in the `SettingsView` preset-picker/duration-fields rendering case) — observed, not filed |
-| NFR §6 | Not re-measured (no measured path changed in `44a00fa..329eb57`); round-7 values stand. Notification delivery still honestly **unmeasured** |
-| Isolation proof | Worktree at `329eb57` in the session scratchpad; every mutant a literal single-match replacement under `timeout -s KILL 600`, restored with `git checkout --`, `git diff --quiet` checked before and after (67/67 runs "restore: clean" — 66 mutants + one re-run). One run invalidated by the Mac sleeping mid-run (1319 s wall, pmset Idle/Maintenance Sleep) and re-run under `caffeinate` (177 s). Worktree porcelain empty and `git diff HEAD --exit-code` 0 before `git worktree remove`; main tree porcelain empty at `329eb57`. `com.focusbar.app` defaults export `cmp`-identical before/after; the 9 `default.store*` files under `~/Library` identical; the app's container store unchanged in size and mtime. The pre-existing locked worktree at `c73f320` left untouched |
+| NFR §6 | Not re-measured (no measured path changed in `9661ea3..c4f9110`); round-7 values stand. Notification delivery still honestly **unmeasured** |
+| Isolation proof | Worktree at `c4f9110` in the session scratchpad; every mutant a literal single-match replacement under `timeout -s KILL 600`, restored with `git checkout --`, `git diff --quiet` checked before and after (67/67 runs "restore: clean" — 66 mutants + one re-run). One run invalidated by the Mac sleeping mid-run (1319 s wall, pmset Idle/Maintenance Sleep) and re-run under `caffeinate` (177 s). Worktree porcelain empty and `git diff HEAD --exit-code` 0 before `git worktree remove`; main tree porcelain empty at `c4f9110`. `com.focusbar.app` defaults export `cmp`-identical before/after; the 9 `default.store*` files under `~/Library` identical; the app's container store unchanged in size and mtime. The pre-existing locked worktree at `270d284` left untouched |
 
 ## Trace summary
 
@@ -39,7 +39,7 @@ token outlives the state change by the length of the store write.
 | R10-F4 | **CLOSED** | No `try!`, `as!` or `fatalError` in any test target; every listed site and every sweep hit uses `try #require` in a `throws` function. MENU-key RED in 4 tests, NOTICE-offer RED in 8, both with the full 495/75 summary and no crash. The remaining `!`s (`SettingsViewTests`' `toggleCheckboxes.first!`/`.last!`) sit behind `try #require(buttons.count == 5)`; `flushing: Task<Void, Never>!` is assigned synchronously inside `awaitCallback`'s `start` |
 | R10-F5 | **CLOSED** | All five `terminate` / `handleShouldTerminate` waits and both `onDrainBegan` waits go through `BoundedCallbackWait.awaitCallback` + `try #require`. AWT-noTimeout RED in 38 s wall with the full summary and no host restart (round 10: 171 s, two restarts). BCW-zero, BCW-noResume, BCW-sentinelTrue RED; BCW-neverTimeout (the helper disabled) reproduces round 10's two-restart shape — the helper is what bounds the hang. Remaining `withCheckedContinuation` uses are fakes' holds, not test waits |
 | R10-F6 | **PARTIALLY CLOSED** (R11-F7) | (a)–(e) each match the granted text and the code. One place quoting (c)'s retired framing was missed |
-| R10-F7 | **CLOSED** | All six `CONTEXT.md` entries match the pre-`329eb57` Ukrainian entry by entry, NOT clauses included; term names unchanged |
+| R10-F7 | **CLOSED** | All six `CONTEXT.md` entries match the pre-`c4f9110` Ukrainian entry by entry, NOT clauses included; term names unchanged |
 | R10-F8 | **CLOSED** | FPM-commitErr RED at `validIssuesStart`, which now commits `"abc"`, requires an error, then commits validly and expects it cleared |
 
 There was no R10-F9. **6 closed, 1 closed-with-new-defect, 1 partially closed, 0 not closed.**
@@ -52,7 +52,7 @@ per `CLAUDE.md`. Reviewer cross-references: S1 = stage-1, S2 = stage-2, T = test
 
 ### Group A — Stage-1 test gaps: AC outcomes no test fails on (blocking)
 
-Each is correct in the code at `329eb57`; each would ship broken with the gate green under the named
+Each is correct in the code at `c4f9110`; each would ship broken with the gate green under the named
 executed mutant.
 
 - **[R11-F1] The popover's task name during overtime is pinned by nothing.** (T.)
@@ -84,7 +84,7 @@ executed mutant.
   → green; TAP-wrongAction (the `startNext` constant) → RED, so only the one tested value survives.
   Regression consequence: "Start Break" / "Start Next" would call `finishOvertime()` from
   `.awaitingNext`, which the engine rejects, and "Convert to Break" would finish instead. R10-F1's and
-  R9-F1's granted fixes both named a tapped `startNext`; `6dff4f5` taps Finish and neither the commit
+  R9-F1's granted fixes both named a tapped `startNext`; `f237ae2` taps Finish and neither the commit
   nor the round-10 record notes it. AC-07, AC-09. **Fix now:** parameterize the delegate-entry tap in
   `SessionFlowIntegrationTests` over (overtime, Convert → `.breakRunning`), (overtime, Finish →
   `.awaitingNext`), (`.awaitingNext(.shortBreak)`, startNext → `.breakRunning`), each through
@@ -102,7 +102,7 @@ executed mutant.
   `[.authorized, .notDetermined, .provisional]`, expecting `false`.
 
 - **[R11-F5] A stale tap is accepted until the new transition's store write lands.** (S2; pre-existing
-  — `6dff4f5` only moved the hop.) `NotificationManager.handleTappedAction` checks only
+  — `f237ae2` only moved the hop.) `NotificationManager.handleTappedAction` checks only
   `currentActionableNotificationID`, which `clearStaleTokenIfCurrent` clears inside `run(_:generation:)`'s
   `Task`; `SessionPersistenceCoordinator.attach(to:)` fans out to observers only after
   `await previous?.value` and `performTransitionWrite` — a chain with no timeout. `controller.state`
@@ -147,9 +147,9 @@ executed mutant.
   this pure function returns before any `Task` exists for a `.command` event."
 
 - **[R11-F8] Two round-10 commit trailers name the wrong AC.** (S1.) Corrected here, **history not
-  rewritten**: `a5382a0`'s `SDD-AC: AC-01` — `validIssuesStart` tests `FocusPickerModel.commit`'s
+  rewritten**: `3f45065`'s `SDD-AC: AC-01` — `validIssuesStart` tests `FocusPickerModel.commit`'s
   duration-validation error clearing, menu-bar-mvp's inline AC-03 guard, not session-flow AC-01;
-  `f36dc29`'s `SDD-AC: AC-13` — the terminate-reply and `onDrainBegan` waits cover session-persistence /
+  `cd4293f`'s `SDD-AC: AC-13` — the terminate-reply and `onDrainBegan` waits cover session-persistence /
   settings-presets exit behaviour, not AC-13 (a note survives a re-reconcile), and session-flow
   `spec.md` §6 has no exit-bound row; the round-10 record's "AC-13 (spec §6 exit bound)" for R10-F5 was
   the source and is wrong in the same way. No fix commit owed.
@@ -197,7 +197,7 @@ executed mutant.
 - **66 mutations executed**: 46 RED, 1 compile error, 1 hang by design (BCW-neverTimeout — the helper
   disabled), 18 GREEN (SC-noOvertimeIntent, CV-noIntentText, TAP-hardFinish, NSSM-declinedNotAuth →
   filed; 14 observed above). Every round-10 GREEN or crashing mutant is now RED with the full summary.
-- **Delegate-entry concurrency** (`6dff4f5`): `receiveTappedAction` captures only two `String`s, a
+- **Delegate-entry concurrency** (`f237ae2`): `receiveTappedAction` captures only two `String`s, a
   `@Sendable` completion and `[weak self]` of a `@MainActor` class; the completion is called exactly once
   on every path (self gone, stale token, unknown action), on the main actor, after `handleTappedAction`
   ran synchronously; the doc's "hop, dispatch, then call the completion handler" matches the code.
@@ -206,10 +206,10 @@ executed mutant.
   resuming (no double resume); the timer always settles (no leak); the timer is armed before `start`, so
   a synchronous callback still cancels it; a late fire is ignored; the 5 s bound and `Bool` /
   `try #require` contract are stated honestly.
-- **Round-10 doc sweep (`329eb57`)** (a)–(e) each true against the code; no leftover "NoOp default",
+- **Round-10 doc sweep (`c4f9110`)** (a)–(e) each true against the code; no leftover "NoOp default",
   "same shape" or "delayed leak would outrun" claims in `App/`, `sad.md` or `spec.md`; user docs
   (`docs/user-guide/notifications.md`, `docs/troubleshooting/notifications.md`) agree with the code; no
-  line-number citation added in `44a00fa..HEAD` outside `_review/`.
+  line-number citation added in `9661ea3..HEAD` outside `_review/`.
 - **Architecture boundaries hold**: nothing under `Packages/` or `project.yml` changed in the fix pass;
   `Packages/FocusCore/Sources` imports `Foundation` only; `import SwiftData` in the app only in
   `FocusBarApp.swift`; every production store write goes through `SessionPersistenceCoordinator`; no

@@ -1,18 +1,18 @@
 # Review — session-flow — round 21 — 2026-09-27
 
 **Verdict: PASS** — every finding resolved: the one stage-1 finding (R21-S1) closed by a run against
-the real app, the three stage-2 findings fixed in `7c24faa` with executed mutants and a green gate.
+the real app, the three stage-2 findings fixed in `47c8f66` with executed mutants and a green gate.
 
 | | |
 |---|---|
-| Scope | `git diff e9f07ab7..HEAD` on `sdd/session-flow` at `204eac6` — round 21, re-reviewing the whole feature diff after the round-20 fix pass (`7ac7086..204eac6`: `7364301`, `df7dca7`, `204eac6`, each read individually) |
+| Scope | `git diff a5f56084..HEAD` on `sdd/session-flow` at `a03cffb` — round 21, re-reviewing the whole feature diff after the round-20 fix pass (`940fc68..a03cffb`: `8ebcb86`, `8eaa87a`, `a03cffb`, each read individually) |
 | Reviewers | three clean-context `sdd:reviewer` passes (opus, parallel, independent), each confined to its own scratch folder (`r21a/`, `r21b/`, `r21c/`) after round 20's script collision: (1) stage-1 AC-level trace + clause-by-clause AC-03 and AC-05, per-finding verdicts, gate; (2) stage-2 quality/concurrency/UX/doc honesty (read-only); (3) adequacy by execution — 26 mutant runs + 6 probes, every run's test count asserted, 4 clean runs, 12 flake runs |
 | Gate (review) | `make vet` → exit 0; `make test` → exit 0 (36 s). **FocusCore 89 / 16 · FocusData 63 / 12 · app bundle 515 tests / 75 suites / 610 cases**; `check-test-run: no test-host restart`. Delta from round 20: +1 test (`cancelledLoadNeverOverwritesANewerOne`) |
-| Gate (after `7c24faa`) | `make vet && make test` → exit 0; 515 tests / 610 cases (the fix adds an assertion, not a test); check clean |
+| Gate (after `47c8f66`) | `make vet && make test` → exit 0; 515 tests / 610 cases (the fix adds an assertion, not a test); check clean |
 | Gate stability | 5/5 clean runs; composition test 6/6 alone, `cancelledLoadNeverOverwritesANewerOne` 6/6 alone — the exact `height() == oneRow` held in all 10; 0 % flake |
-| Real app | **Run by hand** (Andrii R, 2026-09-27) on the signed + sandboxed `make run` build at `7c24faa` — see R21-S1 |
+| Real app | **Run by hand** (Andrii R, 2026-09-27) on the signed + sandboxed `make run` build at `47c8f66` — see R21-S1 |
 | NFR §6 | Not re-measured; round-7 values stand. Notification delivery still **unmeasured** |
-| Isolation proof (reviewer 3) | Worktree `r21c/wt` at `204eac6`; builds only through a script that aborts unless `pwd -P` and `git rev-parse --show-toplevel` equal it; direct `xcodebuild` with `r21c/dd` / `r21c/spm` and a fresh bundle per run — **no new `~/Library/Developer/Xcode/DerivedData` folder**; single-match mutants restored with `git checkout -- .` + asserted empty porcelain; the 9 `default.store*` and both `defaults export` md5s identical before/after; only `r21c/wt` removed; main tree porcelain empty. Left behind: one `FocusBar-2026-09-27-144121.ips` (deliberate ADD-tryBang crash) |
+| Isolation proof (reviewer 3) | Worktree `r21c/wt` at `a03cffb`; builds only through a script that aborts unless `pwd -P` and `git rev-parse --show-toplevel` equal it; direct `xcodebuild` with `r21c/dd` / `r21c/spm` and a fresh bundle per run — **no new `~/Library/Developer/Xcode/DerivedData` folder**; single-match mutants restored with `git checkout -- .` + asserted empty porcelain; the 9 `default.store*` and both `defaults export` md5s identical before/after; only `r21c/wt` removed; main tree porcelain empty. Left behind: one `FocusBar-2026-09-27-144121.ips` (deliberate ADD-tryBang crash) |
 
 ## Trace summary
 
@@ -51,7 +51,7 @@ would no longer be stale names (AC-05) but **every** suggestion hidden after the
 until the picker is rebuilt. No test window can show the real popover's lifecycle.
 
 **Resolution — run against the real app** (Andrii R, 2026-09-27, by hand, signed + sandboxed
-`make run` build at `7c24faa`, the user's real store): a titled 1-minute focus recorded "client x";
+`make run` build at `47c8f66`, the user's real store): a titled 1-minute focus recorded "client x";
 with "cl" typed, the suggestion was offered (3), still offered after closing and reopening (4), and
 after a second reopen (5); after removing "client x" in Settings and reopening, it was not suggested at
 any point and did not return (7). **All as described.** So `.task(id:)` does re-run in the real
@@ -66,20 +66,20 @@ unchanged — still true (the run checked the fix, not the pre-fix behaviour).
 which the gate does not filter. **Executed:** CANCEL-setIDOnly (the cancelled path records its id) and
 CANCEL-idOrderSwap (id recorded before the cancellation check) → **full bundle GREEN 515/610**. Not
 equivalent — a probe through a hosted popover showed both hide every suggestion for the open (height
-136 vs one row 157). **Fixed in `7c24faa`:** `#expect(model.loadedForReloadID == 1)`. **Executed:**
+136 vs one row 157). **Fixed in `47c8f66`:** `#expect(model.loadedForReloadID == 1)`. **Executed:**
 both mutants → RED at it ("(model.loadedForReloadID → 0) == 1"); HEAD green (9/9).
 
 ### R21-Q1 — Two docs still quoted the pre-gate render condition (stage-2, low, doc) — FIXED
 
 (S and Q, independently.) `SuggestionListView`'s doc and `typingIntoHostedTaskFieldRendersSuggestions`'
-doc quoted `if !model.suggestions.isEmpty { … }`; `df7dca7` edited the next line of the latter and left
-the quote. **Fixed in `7c24faa`:** both cite "the condition in `FocusPickerView.body`" by symbol and note
+doc quoted `if !model.suggestions.isEmpty { … }`; `8eaa87a` edited the next line of the latter and left
+the quote. **Fixed in `47c8f66`:** both cite "the condition in `FocusPickerView.body`" by symbol and note
 the reload-id gate.
 
 ### R21-Q2 — `PopoverView.popoverOpens` said "a single load" (stage-2, low, doc) — FIXED
 
 (Q.) The last place asserting the reopened-popover `.task` behaviour as fact; the round-20 sweep's terms
-did not match it. **Fixed in `7c24faa`:** "no per-open reload".
+did not match it. **Fixed in `47c8f66`:** "no per-open reload".
 
 ### Observed, not filed
 
@@ -93,7 +93,7 @@ did not match it. **Fixed in `7c24faa`:** "no per-open reload".
   same constant. (T.)
 - `taskField.stringValue == "cl"` is timing-dependent under HT-clearTitle; no doc claims it catches
   anything. (Q, T.)
-- `df7dca7`'s "RED first (executed on the unfixed code)" for the cancelled-load test ran with the new
+- `8eaa87a`'s "RED first (executed on the unfixed code)" for the cancelled-load test ran with the new
   signature and without the guard — imprecise wording in commit history, not filed. (S.)
 - `sad.md` §4 seed 4 says the history is "read in full on each keystroke" (it is read per open) —
   pre-existing, predates this pass. (Q.)
@@ -112,7 +112,7 @@ did not match it. **Fixed in `7c24faa`:** "no per-open reload".
   RELOAD-plainTask, HOOK-noBump, ID-beforeAwait, ID-noRecord, GATE-ne, GATE-le, GATE-notnil,
   GATE-positive (breaks the id-0 case — caught by `typingIntoHostedTaskFieldRendersSuggestions`),
   TASK-id0, TASK-idPlus1, STALE-cache, STALE-cacheClearTitle, NP-resolveReadFailOffers,
-  CHAIN-dropAfterHop, AW3-flagAfterAwait, ADD-tryBang (check exit 1), TAP-idGate; after `7c24faa`,
+  CHAIN-dropAfterHop, AW3-flagAfterAwait, ADD-tryBang (check exit 1), TAP-idGate; after `47c8f66`,
   CANCEL-setIDOnly and CANCEL-idOrderSwap.
 - `guard !Task.isCancelled` is after the only `await` and before both writes; `loadedForReloadID` is
   `@Observable`-tracked; `HoldingRecentNamesStore` cannot double-resume.
@@ -121,7 +121,7 @@ did not match it. **Fixed in `7c24faa`:** "no per-open reload".
 
 ## What was not independently reviewed
 
-`7c24faa` (one test assertion, three doc comments) and this round's `sad.md` Flow H edit landed after the
+`47c8f66` (one test assertion, three doc comments) and this round's `sad.md` Flow H edit landed after the
 three reviewers reported. They were verified by execution in the orchestrating session — both surviving
 mutants RED at the new assertion, the full gate green — and not by a fourth clean-context pass. Their
 content is exactly what the findings asked for; a round 22 over them is available if wanted.
@@ -129,7 +129,7 @@ content is exactly what the findings asked for; a round 22 over them is availabl
 ## Resolution
 
 All four findings resolved via `AskUserQuestion` (Andrii R, 2026-09-27): **R21-S1 closed by the user's
-real-app run ("all as described")**; **R21-T1, R21-Q1, R21-Q2 fixed in `7c24faa`**. None deferred, none
+real-app run ("all as described")**; **R21-T1, R21-Q1, R21-Q2 fixed in `47c8f66`**. None deferred, none
 dismissed. No open stage-1 finding remains.
 
 ## Gate

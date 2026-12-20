@@ -99,7 +99,7 @@ switcher, what its menu-bar item draws — and adds the one action that removes 
 stored. Three of these four touch state owned by macOS rather than by FocusBar, which is what makes
 "show what is really in effect" (quality goal 2) a design problem rather than a binding.
 
-<!-- brownfield: scanned 2026-12-19 at c84ec65. `docs/architecture-map.md` (reflects a2588bf,
+<!-- brownfield: scanned 2026-12-19 at 98581a0. `docs/architecture-map.md` (reflects a2588bf,
      greenfield bootstrap) predates the code and was not used. Findings that shape this design:
      the agent presentation is fixed twice (Info.plist and `AppDelegate.main()`); the menu-bar title
      is a pure function of state (`TitleFormatter`) and the item's accessibility value is the bare

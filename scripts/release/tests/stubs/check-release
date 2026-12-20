@@ -1,0 +1,8 @@
+#!/bin/bash
+# Stand-in for check-release.sh: records the call; fails when its arguments contain
+# $CHECK_STUB_FAIL_ON (for example `--stapled`), as the real check would on a broken build.
+echo "check-release $*" >> "${STUB_LOG:-/dev/null}"
+if [ -n "${CHECK_STUB_FAIL_ON:-}" ]; then
+    case " $* " in *" $CHECK_STUB_FAIL_ON "*) echo "✗ signature: stand-in failure"; echo "release check: failed (signature)"; exit 1 ;; esac
+fi
+echo "release check: passed (release mode)"

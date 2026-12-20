@@ -1,9 +1,9 @@
 # FocusBar — Technical Report — Part 8
 
-> **Milestone:** `v0.4.0` — **"Session flow"** · **Status:** merged to `main` via PR #6 at `f915f0a` (2026-09-27), tagged `v0.4.0` at `5e8065c` (see §9)
+> **Milestone:** `v0.4.0` — **"Session flow"** · **Status:** merged to `main` via PR #6 at `52f8a8b` (2026-09-27), tagged `v0.4.0` at `c0d3a67` (see §9)
 > **Feature:** `session-flow` · **Size:** M · **Surface:** `desktop-app`
-> **Head:** `90262f6` — the feature's source as one committed step, squashed from `sdd/session-flow`
-> at `d568700` (113 commits, 21 review rounds) onto `8b3a98c` · **Feature range:** `HEAD^..HEAD`
+> **Head:** `684b9ae` — the feature's source as one committed step, squashed from `sdd/session-flow`
+> at `cde09a1` (113 commits, 21 review rounds) onto `37030c0` · **Feature range:** `HEAD^..HEAD`
 > This single file **is** this part's report — narrative + the curated key source code inline. Parts
 > are numbered per shipped feature/release, not keyed to calendar time — see
 > `docs/conventions/part-reports.md`.
@@ -32,7 +32,7 @@ part makes the timer talk back, in four pieces:
 A session only *discovered* after the fact (the app was asleep or closed) gets no notification and no
 sound. It is still recorded, and still gets its note prompt.
 
-**How it's proven:** `make vet && make test` is green at `d568700` and on the applied patch chain.
+**How it's proven:** `make vet && make test` is green at `cde09a1` and on the applied patch chain.
 The counts are FocusCore **89**, FocusData **63**, app bundle **515 tests / 610 cases** (+187 tests
 over the previous part). Review ran **21 rounds**: 20 returned CHANGES REQUESTED, and round 21
 returned **PASS**. Against the real app, run by hand on the signed, sandboxed build, the Engineer
@@ -801,7 +801,7 @@ struct SessionEnrichmentReconcileTests {
 
 ## 6. Testing / QA
 
-- **Counts (at `d568700`, re-run fresh for this report):** FocusCore **89** tests / 16 suites
+- **Counts (at `cde09a1`, re-run fresh for this report):** FocusCore **89** tests / 16 suites
   (unchanged in number; `SessionStoringTests` was edited for the new port member and notice case),
   FocusData **63** / 12 (+23 over the previous part's 40), app bundle **515 tests / 610 cases**
   (+164 over 351; parameterised tests expand to cases). **+187 tests** in all.
@@ -819,7 +819,7 @@ struct SessionEnrichmentReconcileTests {
 - **Mutation testing** was part of the review from round 7 onward. Round 21 alone ran 26 mutants and
   6 probes. §7 has the outcomes.
 - **Gate command:** `make vet && make test`, packages *and* the app bundle. Since this part the
-  gate also runs `scripts/check-test-run.sh` (no test-host restart). Result at `d568700`: exit 0,
+  gate also runs `scripts/check-test-run.sh` (no test-host restart). Result at `cde09a1`: exit 0,
   `check-test-run: no test-host restart`.
 
 **Measured NFRs (spec §6):**
@@ -880,14 +880,14 @@ The review record for every round is in `docs/features/session-flow/_review/`.
 **Run against the real app** (signed, sandboxed `make run` build, the Engineer's real store, by hand
 by Andrii R):
 
-- **2026-09-27, build of `d568700`**, 1-minute focus, auto-start off:
+- **2026-09-27, build of `cde09a1`**, 1-minute focus, auto-start off:
   - **AC-07 + AC-11:** at the planned end, a notification arrived with the state-matched action
     and exactly one sound played. Tapping the action did what the popover button does.
   - **AC-12:** the next popover open showed a note prompt for the completed focus. After Save and
     a reopen, it did not return.
   - **AC-11, mute:** with *Mute completion sound* on, the next completion delivered the
     notification with no sound.
-- **2026-09-27, build of `7c24faa` (review round 21, R21-S1):**
+- **2026-09-27, build of `47c8f66` (review round 21, R21-S1):**
   - **AC-03:** a completed titled focus ("client x") was suggested for "cl", and still offered after
     one reopen and after a second.
   - **AC-05:** after removing it in Settings and reopening, it was not suggested at any point and
@@ -930,11 +930,11 @@ by Andrii R):
 |---|---|
 | Implementation | ✅ complete: 16 `SDD-Task` commits (T1–T16) of 113 on `sdd/session-flow` |
 | Review | ✅ PASS at round 21 (`_review/review-2026-09-27-round21.md`) |
-| Gate (`make vet && make test`) | ✅ exit 0 at `d568700`, re-run fresh for this report; ✅ the patch chain `verify-report-series` (part1 → part8, every gate) → `patch-series: PASS` (part8 applied after part7; its `make test` ran green on the applied tree, no test-host restart) |
+| Gate (`make vet && make test`) | ✅ exit 0 at `cde09a1`, re-run fresh for this report; ✅ the patch chain `verify-report-series` (part1 → part8, every gate) → `patch-series: PASS` (part8 applied after part7; its `make test` ran green on the applied tree, no test-host restart) |
 | Changelog | ✅ `docs/features/session-flow/changelog.md` + root `CHANGELOG.md` `[v0.4.0]` |
 | PR | ✅ **PR #6**, `andrewruban/sdd/session-flow` → `main` |
-| Merge to `main` | ✅ done: `f915f0a`, 2026-09-27, merged by Andrii R |
-| Tag `v0.4.0` | ✅ annotated tag on `5e8065c` (main after PR #7), pushed 2026-09-27. Cut **without** the spec §7 dogfood window: the owner's decision; the KPIs are now checked after release (§11) |
+| Merge to `main` | ✅ done: `52f8a8b`, 2026-09-27, merged by Andrii R |
+| Tag `v0.4.0` | ✅ annotated tag on `c0d3a67` (main after PR #7), pushed 2026-09-27. Cut **without** the spec §7 dogfood window: the owner's decision; the KPIs are now checked after release (§11) |
 
 - **Migration:** `SchemaV2` → `SchemaV3` is one additive `.lightweight` stage in
   `SessionSchemaMigrationPlan`, adding `StoredSessionNote`, `StoredRecentTask` and
@@ -945,14 +945,14 @@ by Andrii R):
   reverting is clean. After that, a build whose plan stops at `SchemaV2` **fails to open** the store,
   so a pull-back must keep `SchemaV3` in the plan and leave the three tables unread
   (`migrations/01_add_sessionenrichment.down.md`).
-- **About this part's commit:** `90262f6` is a squash of the feature's source, made for this report
-  because the feature branch's own `HEAD` is a docs commit. It is based on `8b3a98c`, the state the
+- **About this part's commit:** `684b9ae` is a squash of the feature's source, made for this report
+  because the feature branch's own `HEAD` is a docs commit. It is based on `37030c0`, the state the
   preceding parts reconstruct. Two differences from `sdd/session-flow`, both outside the product:
   - it omits `main`'s three report-tooling `Makefile` commits, which were never delivered as parts;
   - it omits the `.github/workflows/ci.yml` wiring of the same crash-restart check, because the
     sequence has never carried `ci.yml`.
 
-  Every other source path is byte-identical to `sdd/session-flow` at `d568700`. The PR ships the
+  Every other source path is byte-identical to `sdd/session-flow` at `cde09a1`. The PR ships the
   branch, not this commit.
 
 ---
@@ -961,9 +961,9 @@ by Andrii R):
 
 | Item | Value |
 |------|-------|
-| Milestone | `v0.4.0`: Session flow (**merged via PR #6 at `f915f0a`, tagged at `5e8065c`**, §9) |
-| Feature branch | `sdd/session-flow` at `d568700`: 113 commits over `main` (`e9f07ab`), 16 `SDD-Task` trailers |
-| This part's commit | `90262f6` (squash, base `8b3a98c`), 63 files, +9,065 / −357 |
+| Milestone | `v0.4.0`: Session flow (**merged via PR #6 at `52f8a8b`, tagged at `c0d3a67`**, §9) |
+| Feature branch | `sdd/session-flow` at `cde09a1`: 113 commits over `main` (`a5f5608`), 16 `SDD-Task` trailers |
+| This part's commit | `684b9ae` (squash, base `37030c0`), 63 files, +9,065 / −357 |
 | **Archived patch** | [`../patches/part8.patch`](../patches/part8.patch) · [`../diffs/code.diff`](../diffs/code.diff) (App, Packages, project.yml, Makefile: 11,293 lines) · [`../15-patch.md`](../15-patch.md) |
 | New schema version | `SchemaV3` (`FocusData`): 3 entities, 77 LOC; adapter `SessionEnrichmentStore` 105 LOC; port 20 LOC |
 | Core change | `SessionStoring.updateSessionTitle` + `PendingNotice.enrichmentWriteFailure` (+75 / −11, §5.1); engine untouched |
@@ -971,7 +971,7 @@ by Andrii R):
 | Tests | 667 total (89 / 63 / 515; 610 app cases), +187 this part; test code +6,549 / −236 |
 | ADRs | 3 Accepted (`docs/features/session-flow/adr/`) |
 | Review records | 21 rounds (`docs/features/session-flow/_review/`), PASS at round 21 |
-| Real-app runs | §8: 2026-09-27 at `d568700` (AC-07, AC-11, AC-12) and at `7c24faa` (AC-03, AC-05) |
+| Real-app runs | §8: 2026-09-27 at `cde09a1` (AC-07, AC-11, AC-12) and at `47c8f66` (AC-03, AC-05) |
 | SDD artifacts | `docs/features/session-flow/`: spec, sad, 3 ADRs, data-model, staged migration, API sync report, tasks, changelog; user guide `docs/user-guide/notifications.md`; `docs/troubleshooting/notifications.md` |
 | Gate | `make vet && make test` → exit 0; `check-test-run: no test-host restart` |
 

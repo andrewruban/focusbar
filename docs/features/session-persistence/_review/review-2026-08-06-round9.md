@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| Scope | `git diff 6d5870e..HEAD` on `sdd/session-persistence` — 57 commits, since round 8 adds `83ea9fc` (F80–F84) and `2ad67bc` (F85–F87) |
+| Scope | `git diff 14e4984..HEAD` on `sdd/session-persistence` — 57 commits, since round 8 adds `e98bfb0` (F80–F84) and `3370b3d` (F85–F87) |
 | Reviewers | two clean-context `sdd:reviewer` passes (opus, effort high): stage-1 whole-AC-set trace + round-8 closure re-verification; stage-2 concurrency/comment-truth/test-adequacy |
 | Baseline read | `spec.md`, `sad.md`, `data-model.md`, `test-plan.md`, `tasks.json`, `adr/0001`–`0005`, `CONTEXT.md`, review records rounds 1–8, `TimerEngine.swift`, `SessionController.swift`, `AppLifecycleObserver.swift`, `FocusBarApp.swift` |
 | Findings | 11 (4 stage-1: F88–F91; 7 stage-2: F100–F106) |

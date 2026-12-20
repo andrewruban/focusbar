@@ -2,8 +2,8 @@
 
 > **Milestone:** `v0.5.0` — **"Today view & worklog"** · **Status:** REVIEWED, PR #10 OPEN — not merged, not tagged, **not yet run as a real app** (see §8, §9)
 > **Feature:** `today-worklog` · **Size:** M · **Surface:** `desktop-app`
-> **Head:** `f3324a8` — the feature's source as one committed step, squashed from `sdd/today-worklog`
-> at `ea3dfea` (35 commits, 3 review rounds) onto `c099196` · **Feature range:** `HEAD^..HEAD`
+> **Head:** `aab1e27` — the feature's source as one committed step, squashed from `sdd/today-worklog`
+> at `2d67e7b` (35 commits, 3 review rounds) onto `523df3d` · **Feature range:** `HEAD^..HEAD`
 > This single file **is** this part's report — narrative + the curated key source code inline. Parts
 > are numbered per shipped feature/release, not keyed to calendar time — see
 > `docs/conventions/part-reports.md`.
@@ -32,8 +32,8 @@ a completed focus whose record failed to save — Today and the copied text say 
 the setting cannot be read at all, Today says that instead and shows no figures. Break figures, on
 the roadmap's list for this month, are **not** included: the store keeps no break records.
 
-**How it's proven:** `make vet && make test` is green on the applied patch chain at `f3324a8` and
-on the feature branch at `ea3dfea`: FocusCore **89**, FocusData **83**, app bundle **778** tests
+**How it's proven:** `make vet && make test` is green on the applied patch chain at `aab1e27` and
+on the feature branch at `2d67e7b`: FocusCore **89**, FocusData **83**, app bundle **778** tests
 (777 passed, 1 skipped on the development machine; **+283 tests** over the previous part). CI run
 50263831840 on the branch passed all 778 with none skipped. Review ran **3 rounds** and ended
 **PASS**; every one of its 27 findings was fixed.
@@ -1087,11 +1087,11 @@ CI run (§7):
     added to `TodayModel.swift` failed two tests, and the change was reverted.
 - **Gate command:** `make vet && make test`, packages *and* the app bundle, then
   `scripts/check-test-run.sh`.
-  - Development machine (Apple M4 Pro, macOS 27.2.1, Xcode 26.6), at `f3324a8` on the applied patch
-    chain and at `ea3dfea` on the feature branch: exit 0; 89 + 83 passed; app bundle 777 passed,
+  - Development machine (Apple M4 Pro, macOS 27.2.1, Xcode 26.6), at `aab1e27` on the applied patch
+    chain and at `2d67e7b` on the feature branch: exit 0; 89 + 83 passed; app bundle 777 passed,
     0 failed, **1 skipped** (the checkbox-state test that only runs where a checkbox is an
     `NSButton`); no test-host restart.
-  - CI, run 50263831840 at `ea3dfea` (`macos-26` runner, macOS 26.7.3, Xcode 26.6 build 17F113):
+  - CI, run 50263831840 at `2d67e7b` (`macos-26` runner, macOS 26.7.3, Xcode 26.6 build 17F113):
     both jobs successful; `Test run with 778 tests in 94 suites passed`; no test-host restart.
 
 **Measured NFRs (spec §6).** `TodayWorklogBudgetTests`: an on-disk store of 1,500 sessions with 50
@@ -1147,7 +1147,7 @@ work on scalars, and round 3 checked that claim over the whole Unicode range ins
 buttons in the launch-wired settings window and expected 7. This feature had added a fourth
 checkbox to that window and the count was not updated. Neither the author nor any reviewer could
 have seen it fail locally: the development machine does not render a checkbox `Toggle` as an
-`NSButton`, so the count there is 4 before and after. The fix (`ea3dfea`, in this part) corrects
+`NSButton`, so the count there is 4 before and after. The fix (`2d67e7b`, in this part) corrects
 the count and its doc (§5.13). **It was verified by CI only** — run 50263831840 passed — and by no
 reviewer.
 
@@ -1213,7 +1213,7 @@ first):
 |---|---|
 | Implementation | ✅ complete: 15 tasks (T1–T15) on `sdd/today-worklog` |
 | Review | ✅ PASS at round 3 (`_review/review-2026-12-17.md`); one CI-found test fix after it (§7) |
-| Gate (`make vet && make test`) | ✅ exit 0 at `f3324a8` on the applied chain and at `ea3dfea` on the branch; ✅ CI run 50263831840 |
+| Gate (`make vet && make test`) | ✅ exit 0 at `aab1e27` on the applied chain and at `2d67e7b` on the branch; ✅ CI run 50263831840 |
 | Real-app run | ❌ **not done** (§8) |
 | Changelog | ✅ `docs/features/today-worklog/changelog.md` + root `CHANGELOG.md` `[Unreleased]` |
 | PR | ✅ **PR #10**, `sdd/today-worklog` → `main`, open |
@@ -1229,10 +1229,10 @@ first):
   store, so a pull-back must keep `SchemaV4` in the plan and leave the entity unread
   (`migrations/01_add_worklogpreference.down.md`).
 - **Blocking whoever merges:** the real-app run above. Everything else on the PR is green.
-- **About this part's commit:** `f3324a8` is a squash of the feature's source, made for this report
-  because the feature branch's own head is a docs commit. It is based on `c099196`, the state the
+- **About this part's commit:** `aab1e27` is a squash of the feature's source, made for this report
+  because the feature branch's own head is a docs commit. It is based on `523df3d`, the state the
   preceding parts reconstruct. `App`, `Packages` and `project.yml` are byte-identical to
-  `sdd/today-worklog` at `ea3dfea`. As in the preceding parts, it does not carry `main`'s
+  `sdd/today-worklog` at `2d67e7b`. As in the preceding parts, it does not carry `main`'s
   report-tooling `Makefile` targets or `.github/workflows/ci.yml`. The PR ships the branch, not
   this commit.
 
@@ -1243,8 +1243,8 @@ first):
 | Item | Value |
 |------|-------|
 | Milestone | `v0.5.0`: Today view & worklog (**PR #10 open; not merged, not tagged**, §9) |
-| Feature branch | `sdd/today-worklog` at `ea3dfea`: 35 commits over `main` (`b9ed59d`), 15 tasks |
-| This part's commit | `f3324a8` (squash, base `c099196`), 54 files, +8,009 / −99 |
+| Feature branch | `sdd/today-worklog` at `2d67e7b`: 35 commits over `main` (`6eb83d7`), 15 tasks |
+| This part's commit | `aab1e27` (squash, base `523df3d`), 54 files, +8,009 / −99 |
 | **Archived patch** | [`../patches/part10.patch`](../patches/part10.patch) · [`../diffs/code.diff`](../diffs/code.diff) (App, Packages, project.yml, Makefile: 9,126 lines) · [`../15-patch.md`](../15-patch.md) |
 | New schema version | `SchemaV4` (`FocusData`): 1 entity, 45 LOC; adapter `WorklogStore` 83 LOC; ports `WorklogReading` 61 LOC and `WorklogPreferenceStoring` 13 LOC |
 | Core change | none — `Packages/FocusCore` is not in the patch |
@@ -1252,7 +1252,7 @@ first):
 | Tests | 950 total (89 / 83 / 778), +283 this part; test code +6,395 / −45 |
 | ADRs | 6 Accepted (`docs/features/today-worklog/adr/`) |
 | Review record | `docs/features/today-worklog/_review/review-2026-12-17.md`: 3 rounds, 27 findings, PASS |
-| CI | run 50261770897 (2026-12-18): failed, 1 test of 778 · run 50263831840 at `ea3dfea`: success, both jobs, 778 passed |
+| CI | run 50261770897 (2026-12-18): failed, 1 test of 778 · run 50263831840 at `2d67e7b`: success, both jobs, 778 passed |
 | Budgets | §6; CI figures from the log of run 50263831840 |
 | Real-app runs | **none** (§8) |
 | SDD artifacts | `docs/features/today-worklog/`: spec, sad, 6 ADRs, data-model, staged migration, API sync report, test plan, tasks, review record, changelog; user guide `docs/user-guide/worklog.md` |

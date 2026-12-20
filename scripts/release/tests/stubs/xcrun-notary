@@ -1,0 +1,20 @@
+#!/bin/bash
+# Stand-in for `xcrun` in the release suite: `notarytool` answers with the next status in
+# $NOTARY_STUB_STATUSES (space-separated, one per submission, counted in $NOTARY_STUB_COUNTER);
+# `notarytool log` returns two issues; `stapler` succeeds. Every call is recorded in $STUB_LOG.
+echo "xcrun $*" >> "${STUB_LOG:-/dev/null}"
+case "$1 $2" in
+    "notarytool submit")
+        n=$(cat "$NOTARY_STUB_COUNTER" 2>/dev/null || echo 0)
+        n=$((n + 1))
+        echo "$n" > "$NOTARY_STUB_COUNTER"
+        status=$(echo "$NOTARY_STUB_STATUSES" | awk -v i="$n" '{print $i}')
+        echo "{\"id\":\"submission-$n\",\"status\":\"${status:-Accepted}\",\"message\":\"Processing complete\"}"
+        ;;
+    "notarytool log")
+        echo '{"status":"Invalid","issues":[{"severity":"error","path":"FocusBar.zip/FocusBar.app/Contents/MacOS/FocusBar","message":"The signature does not include a secure timestamp."},{"severity":"error","path":"FocusBar.zip/FocusBar.app/Contents/MacOS/FocusBar","message":"The executable does not have the hardened runtime enabled."}]}'
+        ;;
+    "stapler staple") echo "The staple and validate action worked!" ;;
+    "stapler validate") echo "The validate action worked!" ;;
+esac
+exit 0

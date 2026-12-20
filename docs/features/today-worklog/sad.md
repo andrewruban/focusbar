@@ -88,7 +88,7 @@ note — and one new way for that data to leave the app: the system clipboard, o
 explicit action. Nothing else crosses the app's boundary; there is still no network, no account and
 no file export.
 
-<!-- brownfield: scanned 2026-12-17 at b9ed59d. `docs/architecture-map.md` predates the code and was
+<!-- brownfield: scanned 2026-12-17 at 6eb83d7. `docs/architecture-map.md` predates the code and was
      not used. Findings that shape this design: `FocusSession` drops the stored timestamp on read;
      notes live in a separate `StoredSessionNote` row joined by id; the coordinator wraps writes but
      no reads; no signal exists for "a session was saved" or for a day change; `NotePromptModel`

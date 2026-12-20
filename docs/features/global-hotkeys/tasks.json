@@ -1,0 +1,255 @@
+{
+  "slug": "global-hotkeys",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Add GlobalShortcut and the pure ShortcutPressFilter",
+      "layer": "domain",
+      "deps": [],
+      "acs": [
+        "AC-05",
+        "AC-15"
+      ],
+      "dod": "Unit tests pin both shortcuts' physical key codes and modifiers, and show the filter turns a held key's repeats into one press and a re-pressed letter with modifiers still down into a new press.",
+      "files_hint": [
+        "App/FocusBar/Shortcuts/GlobalShortcut.swift",
+        "App/FocusBar/Shortcuts/ShortcutPressFilter.swift",
+        "App/FocusBarTests/ShortcutPressFilterTests.swift"
+      ]
+    },
+    {
+      "id": "T2",
+      "title": "Add StateChangeOrigin.shortcut with exhaustive consumers",
+      "layer": "app",
+      "deps": [],
+      "acs": [
+        "AC-13"
+      ],
+      "dod": "Tests show a shortcut-origin focus requests no notification permission and plays no sound, a later command-origin focus makes the deferred request, and a shortcut command bumps the coordinator's Engineer generation; no consumer compares origin with ==.",
+      "files_hint": [
+        "App/FocusBar/Session/SessionController.swift",
+        "App/FocusBar/Session/SessionPersistenceCoordinator.swift",
+        "App/FocusBar/Notifications/NotificationManager.swift",
+        "App/FocusBar/Sound/SoundPlayer.swift",
+        "App/FocusBarTests/ShortcutOriginTests.swift"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "Add an observable segmentGeneration to SessionController",
+      "layer": "app",
+      "deps": [
+        "T2"
+      ],
+      "acs": [
+        "AC-05"
+      ],
+      "dod": "Tests show segmentGeneration increments once per new segment on the command, tick and reconcile paths, and not on pause, resume or a tick within a segment.",
+      "files_hint": [
+        "App/FocusBar/Session/SessionController.swift",
+        "App/FocusBarTests/SegmentGenerationTests.swift"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "Add ShortcutPressInterpreter and ShortcutCommand",
+      "layer": "domain",
+      "deps": [
+        "T1"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-02",
+        "AC-04",
+        "AC-05",
+        "AC-10",
+        "AC-14"
+      ],
+      "dod": "A table test over every timer state \u00d7 press sequence shows only popover-offered commands, finish only on a valid second press, every lapse rule, the latch refusal and the history notice flag, with each refusal reason.",
+      "files_hint": [
+        "App/FocusBar/Shortcuts/ShortcutPressInterpreter.swift",
+        "App/FocusBarTests/ShortcutPressInterpreterTests.swift"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "Add the GlobalShortcutRegistering port, its recording double and the system hot-key adapter",
+      "layer": "ports",
+      "deps": [
+        "T1"
+      ],
+      "acs": [
+        "AC-07",
+        "AC-08"
+      ],
+      "dod": "The recording double grants, refuses or reports a system-shortcut clash per shortcut and counts held combinations; the system adapter builds and links; a source-level test fails if a key-event global monitor or an event tap appears in App/FocusBar.",
+      "files_hint": [
+        "App/FocusBar/Shortcuts/GlobalShortcutRegistering.swift",
+        "App/FocusBar/Shortcuts/SystemHotKeyRegistrar.swift",
+        "App/FocusBarTests/Support/ShortcutTestDoubles.swift",
+        "App/FocusBarTests/KeyPrivacyTests.swift",
+        "project.yml"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "Add KeyLabelProviding and the Latin-layout adapter",
+      "layer": "ports",
+      "deps": [
+        "T1"
+      ],
+      "acs": [
+        "AC-15"
+      ],
+      "dod": "Tests with a fixed provider show labels follow the provider and fall back to the US letter; the adapter builds and re-reads on an input-source change notification.",
+      "files_hint": [
+        "App/FocusBar/Shortcuts/KeyLabelProviding.swift",
+        "App/FocusBarTests/KeyLabelTests.swift"
+      ]
+    },
+    {
+      "id": "T7",
+      "title": "Add the ShortcutConfirmation model and the non-activating panel",
+      "layer": "ui",
+      "deps": [],
+      "acs": [
+        "AC-03"
+      ],
+      "dod": "With an injected clock, tests show 2 s and 4 s lifetimes, replacement, dismissal at a request's lapse and an announcement per shown text; the panel is asserted non-activating, never key or main, mouse-transparent and on all Spaces.",
+      "files_hint": [
+        "App/FocusBar/Shortcuts/ShortcutConfirmation.swift",
+        "App/FocusBar/Shortcuts/ShortcutConfirmationPanel.swift",
+        "App/FocusBarTests/ShortcutConfirmationTests.swift"
+      ]
+    },
+    {
+      "id": "T8",
+      "title": "Add awaitWakeSettled and the history-unavailable fact to the coordinator",
+      "layer": "app",
+      "deps": [
+        "T2"
+      ],
+      "acs": [
+        "AC-09",
+        "AC-14"
+      ],
+      "dod": "Tests show awaitWakeSettled returns at once with no pending realignment, after it when one is pending, and at once when a reset defers it; the fact is true exactly when markStoreNotDurable ran.",
+      "files_hint": [
+        "App/FocusBar/Session/SessionPersistenceCoordinator.swift",
+        "App/FocusBarTests/CoordinatorWakeSettledTests.swift"
+      ]
+    },
+    {
+      "id": "T9",
+      "title": "Add GlobalShortcutController: queue, interpreter, registrar, draft and status",
+      "layer": "app",
+      "deps": [
+        "T2",
+        "T3",
+        "T4",
+        "T5",
+        "T6",
+        "T7",
+        "T8"
+      ],
+      "acs": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04",
+        "AC-05",
+        "AC-06",
+        "AC-07",
+        "AC-09",
+        "AC-10",
+        "AC-13",
+        "AC-14"
+      ],
+      "dod": "With the recording registrar, tests show each press reaches SessionController with origin shortcut, the draft is read and discarded only after a start that left idle, a press waits at most 2 s for a wake realignment, availability is never shown for an unheld combination, on/off claims and releases both, and a BENCH line reports press-to-state p95 \u2264 100 ms and claim \u2264 20 ms.",
+      "files_hint": [
+        "App/FocusBar/Shortcuts/GlobalShortcutController.swift",
+        "App/FocusBar/Popover/PopoverView.swift",
+        "App/FocusBarTests/GlobalShortcutControllerTests.swift",
+        "App/FocusBarTests/GlobalShortcutBudgetTests.swift"
+      ]
+    },
+    {
+      "id": "T10",
+      "title": "Add the shortcuts settings section and the preference key",
+      "layer": "ui",
+      "deps": [
+        "T9"
+      ],
+      "acs": [
+        "AC-06",
+        "AC-07",
+        "AC-08",
+        "AC-12"
+      ],
+      "dod": "Model tests show the switch defaults on, saves at once to FocusBarPreferenceKeys.globalShortcutsEnabled (listed in all), lists both shortcuts with labels and availability reasons, and carries the protected-typing text; the reset completeness test covers the key.",
+      "files_hint": [
+        "App/FocusBar/Shortcuts/GlobalShortcutsSection.swift",
+        "App/FocusBar/Settings/SettingsView.swift",
+        "App/FocusBar/AppChrome/AppChromePreferences.swift",
+        "App/FocusBarTests/GlobalShortcutsSectionTests.swift"
+      ]
+    },
+    {
+      "id": "T11",
+      "title": "Name the combinations in the popover controls' help text",
+      "layer": "ui",
+      "deps": [
+        "T9"
+      ],
+      "acs": [
+        "AC-06",
+        "AC-15"
+      ],
+      "dod": "Tests show Start for the stored length, Pause, Resume, Start Next, End Early and Finish carry the label in help text and accessibility hint while the shortcut is on and available, and none otherwise.",
+      "files_hint": [
+        "App/FocusBar/Popover/ControlsView.swift",
+        "App/FocusBar/Popover/FocusPickerView.swift",
+        "App/FocusBarTests/PopoverShortcutHintTests.swift"
+      ]
+    },
+    {
+      "id": "T12",
+      "title": "Wire the shortcuts after the launch restore, release them at quit, re-apply after a reset",
+      "layer": "wiring",
+      "deps": [
+        "T9",
+        "T10",
+        "T11"
+      ],
+      "acs": [
+        "AC-09",
+        "AC-11",
+        "AC-12"
+      ],
+      "dod": "Composition tests show no combination is claimed before the restore task completes, both are released by the terminate path, a successful reset re-claims them with the switch on and a failed one leaves them, and an unreachable-store launch still claims them.",
+      "files_hint": [
+        "App/FocusBar/FocusBarApp.swift",
+        "App/FocusBar/AppChrome/LocalDataReset.swift",
+        "App/FocusBarTests/GlobalShortcutCompositionTests.swift"
+      ]
+    },
+    {
+      "id": "T13",
+      "title": "Write the shortcuts user guide and correct the architecture map",
+      "layer": "docs",
+      "deps": [
+        "T12"
+      ],
+      "acs": [
+        "AC-06",
+        "AC-08"
+      ],
+      "dod": "docs/user-guide/global-shortcuts.md describes both shortcuts, the second press, refusals, protected typing and the switch; architecture-map.md no longer says the hotkeys use event monitors; README links the guide.",
+      "files_hint": [
+        "docs/user-guide/global-shortcuts.md",
+        "docs/architecture-map.md",
+        "README.md"
+      ]
+    }
+  ]
+}

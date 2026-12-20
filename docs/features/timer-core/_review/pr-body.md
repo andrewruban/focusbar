@@ -41,7 +41,7 @@ time so a session survives quit and sleep/wake (N1 — never lose a session). Sp
 ## Tasks (commits)
 
 ```
-3a9fa2c…253800f  feat(timer-core): value types → Clock port → engine skeleton → start/cancel →
+8fa92ac…c61a877  feat(timer-core): value types → Clock port → engine skeleton → start/cancel →
                  tick → pause/resume → overtime terminals → cycle sequencing → reconcile → KPI suites
 + review fixes:  title-on-restore (AC-19 across relaunch) + deterministic reconcile session id (§7)
 ```

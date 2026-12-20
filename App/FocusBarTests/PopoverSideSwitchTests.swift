@@ -237,7 +237,7 @@ struct PopoverSideSwitchViewTests {
         let popover = PopoverView.persistenceAware(
             controller: rig.controller, persistence: rig.coordinator, notePrompt: notePrompt,
             enrichmentStore: NoOpSessionEnrichmentStoring(), onOpenSettings: { opened += 1 }, onQuit: {},
-            popoverOpens: popoverOpens, sides: sides)
+            popoverOpens: popoverOpens, sides: sides, shortcutHints: nil)
 
         #expect(popover.sides === sides)
         #expect(popover.persistence === rig.coordinator)

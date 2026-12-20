@@ -5,6 +5,49 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ## [Unreleased]
 
+### Added — Global shortcuts (Month 6, slice 2 of 4: `global-hotkeys`)
+
+Two system-wide shortcuts, on by default. **Not yet seen in the running app**: every behaviour is
+pinned by tests in the test host, and what only a real run can show is listed in the feature's
+[changelog](docs/features/global-hotkeys/changelog.md) and
+[review record](docs/features/global-hotkeys/_review/review-2026-12-20.md) (three rounds, PASS).
+
+- **⌃⌥⌘P** starts, pauses or resumes, exactly as the popover's button for the moment would.
+- **⌃⌥⌘F, pressed twice within two seconds,** ends a focus early or finishes overtime.
+- Each press shows a short confirmation that takes no focus and is read by VoiceOver.
+- After a wake, presses wait for the timer to catch up. At launch, the shortcuts are taken only
+  after a running session is restored.
+- **Settings → Global shortcuts** has one switch for both, shows which combinations are
+  unavailable and why, and labels them in the current keyboard layout. The popover's buttons show
+  the matching combination.
+- Both combinations are released at quit. No permission is asked for, and FocusBar receives no other
+  key press. During protected typing (password fields, secure keyboard entry) the shortcuts may not
+  work.
+
+### Added — Welcome on first launch (Month 6, slice 3 of 4: `first-run-onboarding`)
+
+One short window on a first launch. **Not yet seen in the running app**: its behaviour is pinned by
+tests in the test host, except reaching each control from the keyboard, what VoiceOver reads, and
+the routes through the Dock icon and the app switcher — those, with the other checks only a real
+launch on a clean macOS user account can make, are listed in the
+[user guide](docs/user-guide/first-launch.md#checks-still-to-run-on-a-clean-account).
+
+- Says where FocusBar lives and the three ways back when its menu-bar item is hidden: the Dock icon,
+  the global shortcuts, or opening it again from Finder, Launchpad or Spotlight.
+- Offers the rhythm preset, the Dock icon, open at login, the global shortcuts and a button to allow
+  notifications. **Start** (Return) applies only what was changed; **Skip** (Escape, or closing the
+  window) changes nothing and asks macOS for nothing. A choice that did not take effect opens the
+  settings window, which says why.
+- Opens only on a first launch: never once finished, never when FocusBar holds any data or setting
+  from before — so upgrading shows nothing and changes nothing — and never in a launch whose stored
+  data could not be opened. A successful **Reset local data…** brings it back at once.
+- While it is open, reopening FocusBar brings it forward in place of the settings window.
+
+No schema change: the welcome's record is one preference, cleared by a reset. Reviewed
+independently in four rounds (PASS, [review record](docs/features/first-run-onboarding/_review/review-2026-12-20.md));
+feature changelog `docs/features/first-run-onboarding/changelog.md`; user guide
+`docs/user-guide/first-launch.md`.
+
 ## [v0.6.0] — 2026-12-20 — "App settings"
 
 The first of Month 6's four slices, released on its own. It is not `v1.0.0`: that tag is the
@@ -113,8 +156,8 @@ launch; no downgrade once a v4 build has opened the store.
 
 The timer talks back: the Month 4 roadmap milestone, plus the focus-intent scope deferred from
 v0.3.0. Spec at `docs/features/session-flow/`, full changelog at
-`docs/features/session-flow/changelog.md`, technical report at `reports/part8/`. Merged via PR #6 (`f915f0a`);
-tagged at `5e8065c`.
+`docs/features/session-flow/changelog.md`, technical report at `reports/part8/`. Merged via PR #6 (`52f8a8b`);
+tagged at `c0d3a67`.
 
 **What:** a focus or break that ends while FocusBar is tracking it sends an actionable notification
 matching the moment (Start Break / Start Next / Finish / Convert to Break). The notification is

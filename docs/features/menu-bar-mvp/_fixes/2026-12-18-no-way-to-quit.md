@@ -14,7 +14,7 @@ recurrence_of: none
 In the running app the popover offered no way to quit, and ⌘Q did nothing. Expected, per
 `README.md` and the `Makefile`: "⌘Q with the popover focused". Got: the only way to end the app was
 `pkill -x FocusBar`. Reported by the owner from the first run of the real app, on a build of
-`8ed52cf`. Scope: every user. ⌘Q has had no menu item to carry it since the app was written; the
+`cccc2a7`. Scope: every user. ⌘Q has had no menu item to carry it since the app was written; the
 README sentence dates from the first monthly report and was never checked against the app.
 
 ## Root cause

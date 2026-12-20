@@ -4,14 +4,14 @@
 
 | | |
 |---|---|
-| Scope | `git diff e9f07ab7..HEAD` on `sdd/session-flow` at `c73f320` — round 7, re-reviewing the whole feature diff after the round-6 fix pass (`131eaa4..c73f320`, six commits: batches 1–6) |
+| Scope | `git diff a5f56084..HEAD` on `sdd/session-flow` at `270d284` — round 7, re-reviewing the whole feature diff after the round-6 fix pass (`bd192d1..270d284`, six commits: batches 1–6) |
 | Diff stat (whole feature) | 91 files, 9,817 insertions / 119 deletions (57 commits) |
 | Reviewers | three clean-context `sdd:reviewer` passes (opus, run in parallel, whole-feature diff, independent of each other): (1) stage-1 §4 US + §5 AC end-to-end trace with per-finding verdicts on all 15 round-6 findings; (2) stage-2 quality/conventions/concurrency/security/doc-honesty, the six round-6 commits read individually; (3) test adequacy — **43 mutations executed in an isolated git worktree** (new this round: round 6 mutated the shared tree while two readers worked in it) |
 | Baseline read | `spec.md` §4/§5/§6/§6.1/§7/§8, `sad.md` (+ `target_surfaces`), all Accepted `adr/`, `data-model.md`, `migrations/`, `contracts/`, `tasks.json`, `tasks/tracker.md`, `CONTEXT.md`, `CLAUDE.md` (incl. the doc-honesty rule added after round 6), `docs/features/timer-core/contracts/public-api.md`, the round-6 record, `docs/user-guide/notifications.md` |
 | Gate | `make vet` → clean. **FocusCore 89 tests / 16 suites · FocusData 63 / 12 · app bundle 476 / 74** — all green (review owner's run: 41 s wall; +1 FocusData and +5 app tests since round 6, matching the round-6 additions) |
 | Gate stability | **7 of 7 clean-tree full-bundle runs green** (review owner 1/1; test-adequacy reviewer 6/6, 18.7–19.4 s test time, the last run after all mutations as a restoration check). No red to attribute. R4-F9's flake class quiet for a third round. |
 | NFR §6 | `recordTaskName` p50 0.509 ms / **p95 0.740 ms** · `attachNote` (200 chars) p50 0.245 ms / **p95 0.508 ms** · autocomplete full path **p95 0.348–0.418 ms** (in-memory filter alone p95 0.0034–0.0039 ms) — all vs ≤50 ms. Retained storage **806–839 B** vs ≤2 KB (journal-inclusive 2,858 B, excluded by §6's own definition note). Notification delivery still honestly **unmeasured** (0 `TestClock` in `NotificationManagerTests`). |
-| Isolation proof | Worktree at `c73f3201`: `git status --porcelain` empty, `git diff HEAD` 0 bytes after the last mutation. Main tree untouched (the review owner confirmed the worktree's `xcodebuild` wrote to its own DerivedData, keyed by its own `WorkspacePath`). `com.focusbar.app` defaults domain identical before and after (`notePromptBoundaryEstablished = 1`; no test UUID leaked). |
+| Isolation proof | Worktree at `270d2841`: `git status --porcelain` empty, `git diff HEAD` 0 bytes after the last mutation. Main tree untouched (the review owner confirmed the worktree's `xcodebuild` wrote to its own DerivedData, keyed by its own `WorkspacePath`). `com.focusbar.app` defaults domain identical before and after (`notePromptBoundaryEstablished = 1`; no test UUID leaked). |
 
 ## Trace summary
 
@@ -121,7 +121,7 @@ symbol per `CLAUDE.md`.
   late) GREEN** — exactly the race R6-F8 was filed on. Its comment ("would leave
   `[overtime, informational]`… immune") names an unreachable value — R6-F5's failure recurring inside
   R6-F8's fix. `SoundPlayerTests.commandOriginNeverSounds` has the same shape (`completionSound` maps
-  both events to `.focusEnd`): S1 RED, **S2 (delayed) GREEN**; commit `62c7eb0` said the sweep found no
+  both events to `.focusEnd`): S1 RED, **S2 (delayed) GREEN**; commit `ab09cfe` said the sweep found no
   other instance. AC-07, AC-11 `.command` carve-out. **Fix now:** R6-F5's control-instance barrier for
   both — the SUT receives only the `.command` event and asserts `addedRequests.isEmpty` /
   `playCount == 0`; rewrite both comments.
@@ -131,7 +131,7 @@ symbol per `CLAUDE.md`.
   deleting the branch outright, must turn this red". **Executed:** M13 (delete) RED; **M12 (unwrap
   `chainedThrowing` in `performWakeRealignment` to a bare `await performTitleWrite`) GREEN** — round
   6's resolution explicitly required a `writeLog` ordering assertion that was not added, and commit
-  `5deb4a7` mutation-verified only the deletion. `restore()`'s copy of the branch is deletable
+  `b7b71a1` mutation-verified only the deletion. `restore()`'s copy of the branch is deletable
   full-bundle green (M14); the commit itself calls it dead in production. AC-14. **Fix now:** add the
   ordering assertion (a transition write started while the wake write is in flight, order asserted on
   the spy's `writeLog`), or narrow the doc if it cannot be built; delete the dead `restore()` branch or
@@ -161,7 +161,7 @@ symbol per `CLAUDE.md`.
      `SessionStoreUpdateTitleTests`' doc ("the port carries a default no-op extension") — present tense
      about a default removed at R4-F3.
   5. `CLAUDE.md`'s new writing rule: "round 6's fix for a non-existent banner-copy claim" — that fix
-     was R5-F8, landed in round 5's pass (`6e2073d`); round 6 *found* its side-effect (R6-F10).
+     was R5-F8, landed in round 5's pass (`3381cef`); round 6 *found* its side-effect (R6-F10).
   6. `SuspendingHistorySessionStoring`'s type doc still says "the exact interleaving
      `applicationDidFinishLaunching` produces" — R6-F15 corrected the using test's comment to "the
      mirror image of production" and left the type doc.

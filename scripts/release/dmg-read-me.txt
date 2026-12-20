@@ -1,0 +1,13 @@
+Drag FocusBar onto the Applications folder beside it, then open FocusBar from Applications.
+
+FocusBar lives in the menu bar, at the top right of your screen: look for its timer there. It has
+no window of its own until you open its settings.
+
+Open at login needs FocusBar in Applications. If you turned open at login on while running
+FocusBar from this disk image or from your Downloads folder, quit FocusBar, drag it to
+Applications, open it from there, and turn open at login off and on again in its settings.
+
+FocusBar keeps everything on your Mac and makes no network connection.
+
+The install guide, the privacy policy and where to get help are in FocusBar's repository:
+https://github.com/andrewruban/focusbar

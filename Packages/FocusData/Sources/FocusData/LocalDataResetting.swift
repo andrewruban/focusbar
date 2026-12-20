@@ -29,4 +29,13 @@ public protocol LocalDataResetting: Sendable {
     /// Removes every row of every kind of the current schema, all-or-nothing: either the call
     /// returns and nothing is left, or it throws and nothing was removed.
     func removeAllLocalData() async throws
+
+    /// Whether any row of any kind of the current schema other than the live snapshot exists — the
+    /// stored half of "a first launch" (first-run-onboarding ADR-0001). The live snapshot is left
+    /// out because every quit writes an idle one (`flushBeforeExit`), so its presence says nothing
+    /// about the Engineer; any other row — a session, a note, a recent task name, the rhythm, the
+    /// sound or worklog preference, even one saved back to its default — does (spec AC-06).
+    /// Read-only. Same holder rule as the rest of this port: the coordinator's
+    /// `holdsAnyRecord()` is the only caller.
+    func holdsAnyRecord() async throws -> Bool
 }

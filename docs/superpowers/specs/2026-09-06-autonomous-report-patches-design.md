@@ -31,7 +31,7 @@ make test
 
 The parent is always the commit created by the preceding part in the series. `part1` begins at
 the committed predecessor of `v0.1.0`; `part2` begins at `v0.1.0`; `part3` begins at
-`ff2bb85`; and `part4` begins at the reconstructed `part3` patch commit.
+`3f82fd6`; and `part4` begins at the reconstructed `part3` patch commit.
 
 ## Series shape
 

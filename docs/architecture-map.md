@@ -41,7 +41,7 @@ C4Container
     Container(widget, "FloatingWidgetController", "AppKit / NSPanel", "Always-on-top compact timer (stretch S1)")
     Container(engine, "TimerEngine", "Swift / FocusCore", "State machine, tick, overtime, live-state restore")
     Container(notifier, "NotificationManager", "UserNotifications", "Actionable end-of-session/break notifications")
-    Container(hotkeys, "HotkeyManager", "AppKit event monitors", "System-wide start/pause/finish hotkeys")
+    Container(hotkeys, "GlobalShortcutController", "Carbon hot-key service", "System-wide start/pause and finish shortcuts")
     Container(services, "Stats + Export", "Swift / FocusCore", "Today aggregation + Markdown worklog")
     ContainerDb(store, "SwiftData store", "SwiftData / SQLite-backed", "FocusSession history + AppSettings, on-device")
 
@@ -73,7 +73,8 @@ and the app.
 | `SettingsStore` | `Packages/FocusData/Sources/FocusData/` | infra | app | SwiftData impl of `SettingsStoring` |
 | `MenuBarController` | `App/FocusBar/MenuBar/` | ui/infra | `FocusBarApp` | `NSStatusItem`, title formatting, popover |
 | `NotificationManager` | `App/FocusBar/System/` | infra | `FocusBarApp` | `Notifying` adapter over UserNotifications |
-| `HotkeyManager` | `App/FocusBar/System/` | infra | `FocusBarApp` | Global hotkeys via sandbox-safe event monitors (F15) |
+| `GlobalShortcutController` | `App/FocusBar/Shortcuts/` | app/infra | `FocusBarApp` | Global shortcuts (F15): the two combinations claimed from the system hot-key service behind `GlobalShortcutRegistering` (adapter `SystemHotKeyRegistrar`), presses interpreted by the pure `ShortcutPressInterpreter` — global-hotkeys ADR-0001/0002 |
+| `WelcomePresenter` | `App/FocusBar/Onboarding/` | app/ui | `FocusBarApp` | The welcome on a first launch (F16): the pure `FirstLaunchDecision`, `WelcomeModel` over the settings owners, `WelcomeView`, `WelcomeWindowController`, and the presenter that owns when it shows and its record — first-run-onboarding ADR-0001/0003/0004 |
 | `FloatingWidgetController` | `App/FocusBar/Widget/` | ui/infra | `FocusBarApp` | Stretch (S1) `NSPanel` always-on-top widget |
 
 ## Conventions (the rules a new feature must match)
@@ -125,15 +126,21 @@ composes SwiftUI + AppKit primitives — do not introduce a third-party UI kit o
   its `Clock` injection. Ships with Swift Testing unit tests.
 - New **persistence** → a `@Model` + a port impl in `Packages/FocusData/…`, modelled on `SessionStore`.
 - New **menu-bar / popover UI** → `App/FocusBar/MenuBar/`, composed from SwiftUI, modelled on the popover.
-- New **system integration** (notifications, hotkeys, login item) → `App/FocusBar/System/` as a port
-  adapter, modelled on `NotificationManager`.
+- New **system integration** (notifications, login item) → `App/FocusBar/System/` as a port
+  adapter, modelled on `NotificationManager`. The global shortcuts are the exception, kept together
+  in `App/FocusBar/Shortcuts/` with their port, adapters and pure rules (global-hotkeys SAD §5).
+- The **welcome** keeps its rule, model, view, window and presenter together in
+  `App/FocusBar/Onboarding/` (first-run-onboarding SAD §5); it changes settings only through the
+  owners the settings window uses.
 
 ## Constraints & known tech-debt
 
 - **macOS 14.0+ pin** — SwiftData / Observation / Swift Testing / `SMAppService` all require it; excludes
   older macOS. Accepted for v1.
-- **App Sandbox on** (`focusbar_v1_plan.md` §9): global hotkeys (F15) must use sandbox-safe event monitors
-  (no Accessibility permission); any future file export must go through `NSSavePanel`. No arbitrary paths.
+- **App Sandbox on** (`focusbar_v1_plan.md` §9): global shortcuts (F15) claim their two combinations from
+  the system hot-key service, which needs no permission — never a key-event monitor or event tap, which
+  would see every key (`KeyPrivacyTests` fails on one; global-hotkeys ADR-0001); any future file export
+  must go through `NSSavePanel`. No arbitrary paths.
 - **No network by default** (N4) — no analytics/telemetry code in v1; keeps privacy labels trivial.
 - **`.xcodeproj` is generated** (XcodeGen) and git-ignored — never hand-edit it; change `project.yml`.
 - **Floating widget (S1) is a stretch** — scoped as an isolated module so it can be cut without touching

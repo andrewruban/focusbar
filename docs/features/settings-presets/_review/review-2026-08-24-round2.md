@@ -4,8 +4,8 @@
 
 | | |
 |---|---|
-| Scope | `git diff 70b784c..HEAD` on `sdd/settings-presets` — re-review of round 7's fix commit `60f5a32` against `_review/review-2026-08-24.md` (round 7, R7-1…R7-17) |
-| Diff stat | 79 files, whole feature (`70b784c..HEAD`); production + test surface unchanged in shape from round 7, `60f5a32` itself touched ~20 files |
+| Scope | `git diff 7ffbd12..HEAD` on `sdd/settings-presets` — re-review of round 7's fix commit `a72fdb7` against `_review/review-2026-08-24.md` (round 7, R7-1…R7-17) |
+| Diff stat | 79 files, whole feature (`7ffbd12..HEAD`); production + test surface unchanged in shape from round 7, `a72fdb7` itself touched ~20 files |
 | Reviewers | three clean-context `sdd:reviewer` passes (opus, effort high, run in parallel, whole-feature diff, independent of each other): (1) stage-1 §4 US + §5 AC end-to-end traceability by mutation/probe testing; (2) stage-2 quality/conventions/boundaries/error-handling/security/mechanization-honesty; (3) test adequacy (decorative tests, untested production seams, NFR assertion honesty, test isolation) |
 | Baseline read | `spec.md` (§4, §5, §6, §8), `sad.md` (§5, §6, §8, §10, §11, `target_surfaces`), all three Accepted `adr/`, `data-model.md`, `migrations/`, `test-plan.md`, `tasks.json`, `tasks/tracker.md`, all `tasks/T*.md`, `CONTEXT.md`, `docs/features/timer-core/contracts/public-api.md`, `CLAUDE.md`, `Makefile`, `.github/workflows/ci.yml`, `docs/user-guide/presets.md`, all seven prior `_review/` records |
 | Gate | `make vet` → clean; `make test` → **green**, re-run independently by this pass (twice, before and after all three reviewers' mutation probes) and by all three reviewers: FocusCore 88/88, FocusData 39/39, app bundle `xcodebuild test` exit 0 (308 tests) |

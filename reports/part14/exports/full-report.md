@@ -4,8 +4,8 @@
 > `CHANGELOG.md` · **Status:** merged via PR #14, not tagged (see §9)
 > **Features touched:** `session-flow` (with one new read on the `FocusData` adapter's port) ·
 > **Size:** S · **Surface:** the popover open — no new control or text
-> **Head:** `cb149ca` — the two changes' source as one committed step, taken from `main` at
-> `6a0f8e5` onto `388b1c4` · **Feature range:** `HEAD^..HEAD`
+> **Head:** `a8d9b17` — the two changes' source as one committed step, taken from `main` at
+> `346e840` onto `497d999` · **Feature range:** `HEAD^..HEAD`
 > This single file **is** this part's report — narrative + the curated key source code inline. Parts
 > are numbered per shipped feature/release, not keyed to calendar time — see
 > `docs/conventions/part-reports.md`.
@@ -35,7 +35,7 @@ Two more debts that the part reports have carried since part 8:
 
 - Each fix has a pinning test that failed first, on its assertion, and passes now (§6).
 - The popover-open cost was measured before and after against a real store (§6).
-- `make vet && make test` at `cb149ca` on the applied patch chain: exit 0 — FocusCore 89,
+- `make vet && make test` at `a8d9b17` on the applied patch chain: exit 0 — FocusCore 89,
   FocusData 84, app bundle 805 (804 passed, 1 skipped), no test-host restart.
 - CI was green on PR #14 and on `main` after the merge (§6).
 
@@ -421,10 +421,10 @@ struct TaskNameRetryTests {
 
   | Where | Tree | Result |
   |---|---|---|
-  | Development machine | `cb149ca` on the applied chain | exit 0 — FocusCore 89, FocusData 84, app bundle 805 (804 passed, 1 skipped), no test-host restart |
+  | Development machine | `a8d9b17` on the applied chain | exit 0 — FocusCore 89, FocusData 84, app bundle 805 (804 passed, 1 skipped), no test-host restart |
   | Development machine | `fix/note-prompt-and-banner` before its commits | exit 0 — 89 + 84 + 805 (804 passed, 1 skipped), no test-host restart |
   | CI, PR #14 | run 50523333840 | success, both jobs |
-  | CI, `main` | `6a0f8e5`, the merge commit — run 50524625610 | success, both jobs |
+  | CI, `main` | `346e840`, the merge commit — run 50524625610 | success, both jobs |
 
 **Measured** (development machine, 2026-12-19). A throwaway test, not committed, built a real
 on-disk store with N completed sessions, all noted but the last. It timed `refresh()` over the
@@ -467,7 +467,7 @@ host.
   one write.
 - **The popover's speed in the running app** was not timed.
 - **The squashed commit ran on one host.** CI ran the PR branch and `main`, whose `App`,
-  `Packages` and `project.yml` are identical to `cb149ca`. The commit itself has not run on the CI
+  `Packages` and `project.yml` are identical to `a8d9b17`. The commit itself has not run on the CI
   runner.
 
 ---
@@ -476,20 +476,20 @@ host.
 
 | Step | State |
 |---|---|
-| Implementation | ✅ `37b80db`, `3171f03` on `fix/note-prompt-and-banner` |
+| Implementation | ✅ `cb72926`, `8aa1744` on `fix/note-prompt-and-banner` |
 | Review | ⚠️ none (§7) |
-| Gate (`make vet && make test`) | ✅ at `cb149ca`; ✅ CI on PR #14 and on `main` |
+| Gate (`make vet && make test`) | ✅ at `a8d9b17`; ✅ CI on PR #14 and on `main` |
 | Changelog | ✅ `CHANGELOG.md` `[Unreleased]` |
 | PR | ✅ PR #14 |
-| Merge to `main` | ✅ `6a0f8e5`, 2026-12-19, at the owner's request |
+| Merge to `main` | ✅ `346e840`, 2026-12-19, at the owner's request |
 | Tag | — none |
 | Patch series | ✅ structure verified through this part (`verify-patch-series.sh --skip-gate`); earlier parts' gates not re-run |
 
 - **Migration / rollback:** no schema change. Reverting restores the per-session reads and drops
   the retry. It touches no stored data.
-- **About this part's commit:** `cb149ca` carries the source change from `5a75bbe` to `6a0f8e5` for
-  `App`, `Packages`, `project.yml` and the `Makefile`, based on `388b1c4`. Its `App`, `Packages` and
-  `project.yml` are byte-identical to `main` at `6a0f8e5`.
+- **About this part's commit:** `a8d9b17` carries the source change from `d6f94ba` to `346e840` for
+  `App`, `Packages`, `project.yml` and the `Makefile`, based on `497d999`. Its `App`, `Packages` and
+  `project.yml` are byte-identical to `main` at `346e840`.
 
 ---
 
@@ -498,8 +498,8 @@ host.
 | Item | Value |
 |------|-------|
 | Milestone | none — `[Unreleased]` after `v0.5.0` |
-| Source commits | `37b80db`, `3171f03` on `fix/note-prompt-and-banner` |
-| This part's commit | `cb149ca` (base `388b1c4`), 8 files, +211 / −21 |
+| Source commits | `cb72926`, `8aa1744` on `fix/note-prompt-and-banner` |
+| This part's commit | `a8d9b17` (base `497d999`), 8 files, +211 / −21 |
 | **Archived patch** | [`../patches/part14.patch`](../patches/part14.patch) · [`../diffs/code.diff`](../diffs/code.diff) · [`../15-patch.md`](../15-patch.md) |
 | Fix records | the two listed in §3 |
 | Register updates | `docs/features/session-flow/spec.md` §8 (R2-F16); `docs/features/today-worklog/sad.md` §11 |

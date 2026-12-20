@@ -2,8 +2,8 @@
 
 ## Prerequisite
 
-Apply Part 8 first. This part is the single commit `c099196`
-(`c099196331b204dc38c49ca377f6346377b9a7d3`), based on `90262f6bbebdb90de296701878379e5c6886ae74`.
+Apply Part 8 first. This part is the single commit `523df3d`
+(`523df3db9b48ee3f6545e2faa5e1b675a8ac3e3a`), based on `684b9ae5f0d348fbbbe776e79c030cc466043bcf`.
 
 ## Apply
 

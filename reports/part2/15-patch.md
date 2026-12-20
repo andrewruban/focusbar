@@ -1,6 +1,6 @@
 # Code Patch — Part 2
 
-> **Version:** `v0.2.0` — Session persistence · **Range:** `v0.1.0..77a1293` (branch `sdd/session-persistence`, merged `ff2bb85`)
+> **Version:** `v0.2.0` — Session persistence · **Range:** `v0.1.0..f61eca4` (branch `sdd/session-persistence`, merged `3f82fd6`)
 > This part's code changes, archived as raw diffs alongside this file.
 
 The patch itself is **not inlined here** — at 6 751 lines it would drown the document. It lives at
@@ -10,11 +10,11 @@ area, and which hunks are worth reading.
 ## How to (re)generate
 
 ```bash
-./scripts/reports/create-part-report.sh 2 v0.1.0 77a1293
+./scripts/reports/create-part-report.sh 2 v0.1.0 f61eca4
 ```
 
 Re-running never touches this file or the report — only the diff is refreshed. Substitute a tag for
-`77a1293` once `v0.2.0` is actually tagged.
+`f61eca4` once `v0.2.0` is actually tagged.
 
 ## What changed, per area
 

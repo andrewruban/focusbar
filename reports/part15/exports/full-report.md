@@ -4,8 +4,8 @@
 > `CHANGELOG.md` · **Status:** REVIEWED, READY TO SHIP — PR #17 open, CI green, not merged (see §9)
 > **Feature:** `app-chrome-settings` · **Size:** M · **Surface:** `desktop-app` — the settings
 > window's new App section, the menu-bar item, the Dock
-> **Head:** `de83495` — the feature's source as one committed step, taken from
-> `sdd/app-chrome-settings` at `a425f77` onto `cb149ca` · **Feature range:** `HEAD^..HEAD`
+> **Head:** `0b4b47b` — the feature's source as one committed step, taken from
+> `sdd/app-chrome-settings` at `f44b75c` onto `a8d9b17` · **Feature range:** `HEAD^..HEAD`
 > This single file **is** this part's report — narrative + the curated key source code inline. Parts
 > are numbered per shipped feature/release, not keyed to calendar time — see
 > `docs/conventions/part-reports.md`.
@@ -40,7 +40,7 @@ files).** `FocusCore` is untouched. `FocusData` gains one port and one adapter. 
 - Two clean-context review rounds: **PASS**. Round 1 found 9 issues (4 major), round 2 found 5
   more in the fixes (1 major). All 14 are fixed, and every fix but one is pinned by a test that
   fails with it reverted (§7).
-- `make vet && make test` at `de83495`: exit 0. FocusCore 89, FocusData 88, app bundle 901 (900
+- `make vet && make test` at `0b4b47b`: exit 0. FocusCore 89, FocusData 88, app bundle 901 (900
   passed, 1 skipped). CI on PR #17 ran all 901 app tests and passed them all.
 
 **What it does not prove:** none of it was seen in the running app. The Dock icon, a real login,
@@ -129,7 +129,7 @@ Six ADRs, each in one line of consequence:
 
 **Boundaries held:**
 
-- `Packages/FocusCore` is untouched: `git diff cb149ca de83495 --stat -- Packages/FocusCore` is
+- `Packages/FocusCore` is untouched: `git diff a8d9b17 0b4b47b --stat -- Packages/FocusCore` is
   empty. The latch is on `SessionController`, which commands the engine; it is not in the engine.
 - No store access bypasses `SessionPersistenceCoordinator`. `LocalDataStore` is constructed in
   `AppComposition.makeStores` and handed only to the coordinator. The reset reaches the store only
@@ -1317,10 +1317,10 @@ func failedSaveRemovesNothing() async throws {
 
   | Where | Tree | Result |
   |---|---|---|
-  | Development machine | `de83495` on the applied chain | exit 0 — FocusCore 89, FocusData 88, app bundle 901 (900 passed, 1 skipped), no test-host restart |
-  | Development machine | `f45c47c` on the feature branch | exit 0 — the same counts |
-  | CI, workflow_dispatch | `25b83ac` (round-1 fixes) — run 50541625614 | success |
-  | CI, PR #17 | `a425f77` — run 50542705027 | success, both jobs; app bundle 901 of 901 passed, none skipped |
+  | Development machine | `0b4b47b` on the applied chain | exit 0 — FocusCore 89, FocusData 88, app bundle 901 (900 passed, 1 skipped), no test-host restart |
+  | Development machine | `84aae6f` on the feature branch | exit 0 — the same counts |
+  | CI, workflow_dispatch | `3c8c7e1` (round-1 fixes) — run 50541625614 | success |
+  | CI, PR #17 | `f44b75c` — run 50542705027 | success, both jobs; app bundle 901 of 901 passed, none skipped |
 
   The one skip on the development machine predates this feature. CI runs it.
 
@@ -1330,7 +1330,7 @@ developer-machine figure is labelled and does not close the row.
 | Aspect | Target | Measured |
 |---|---|---|
 | Reset duration — the whole `LocalDataReset.confirm()` (AC-09) | ≤ 2 s p95, on-disk, 10 000 sessions + 10 000 notes + 500 task names | **CI: p95 1187.6 ms, max 1197.1 ms, n = 20** (run 50542705027, `BENCH app-reset`). Earlier CI run 50539496246: p95 1252.3 ms. Developer machine: 642.8 ms |
-| The removal alone (`LocalDataStore`) | — (component of the above) | CI: p95 1192.0 ms (run 50542705027, `BENCH reset-removal`); developer machine 669.9 ms at `de83495` |
+| The removal alone (`LocalDataStore`) | — (component of the above) | CI: p95 1192.0 ms (run 50542705027, `BENCH reset-removal`); developer machine 669.9 ms at `0b4b47b` |
 | Format change visible (AC-07) | ≤ 1 s | Asserted with the injected clock unmoved: the title is set before the choice returns (`AppChromeFlowTests.formatChangeIsImmediate`). Not a wall-clock figure |
 | Dock switch applied (AC-05) | applied before the choice returns | Read back from `NSApplication.activationPolicy()` in the test host (`dockSwitchAppliedBeforeReturn`) |
 | Dock icon visible in the Dock | ≤ 1 s | **Unmeasured** — needs the real Dock |
@@ -1346,9 +1346,9 @@ developer-machine figure is labelled and does not close the row.
 **Two clean-context rounds, PASS**
 ([`docs/features/app-chrome-settings/_review/review-2026-12-19.md`](../../../docs/features/app-chrome-settings/_review/review-2026-12-19.md)).
 
-- **Round 1** reviewed the whole diff, `c84ec65..dc37372`. It traced all 18 acceptance criteria and
+- **Round 1** reviewed the whole diff, `98581a0..46f13e6`. It traced all 18 acceptance criteria and
   found **9 issues: 4 major, 5 minor.**
-- **Round 2** reviewed only the fix, `dc37372..25b83ac`. It found **5 more: 1 major, 3 minor, 1
+- **Round 2** reviewed only the fix, `46f13e6..3c8c7e1`. It found **5 more: 1 major, 3 minor, 1
   nit.** Those five fixes were checked by the author, by mutation and by the gate, **not by a third
   reviewer.**
 
@@ -1407,7 +1407,7 @@ would delete them.
 - **A Finder launch with the Dock icon on** opening no window, and the 2 s launch window. Nothing
   can construct `AppDelegate` in a test.
 - **The squashed commit ran on one host.** CI ran the feature branch, whose `App` and `Packages`
-  are byte-identical to `de83495`. The commit itself has not run on the CI runner.
+  are byte-identical to `0b4b47b`. The commit itself has not run on the CI runner.
 
 ---
 
@@ -1415,9 +1415,9 @@ would delete them.
 
 | Step | State |
 |---|---|
-| Implementation | ✅ T1–T14, `0ebb161` … `dc37372` on `sdd/app-chrome-settings` |
-| Review | ✅ PASS, two rounds; fixes `25b83ac`, `f45c47c` (§7) |
-| Gate (`make vet && make test`) | ✅ at `de83495` and `f45c47c`; ✅ CI on PR #17 |
+| Implementation | ✅ T1–T14, `5d44986` … `46f13e6` on `sdd/app-chrome-settings` |
+| Review | ✅ PASS, two rounds; fixes `3c8c7e1`, `84aae6f` (§7) |
+| Gate (`make vet && make test`) | ✅ at `0b4b47b` and `84aae6f`; ✅ CI on PR #17 |
 | Changelog | ✅ `CHANGELOG.md` `[Unreleased]`; `docs/features/app-chrome-settings/changelog.md` |
 | PR | ✅ PR #17, open |
 | Merge to `main` | — not merged; the owner's decision |
@@ -1428,9 +1428,9 @@ would delete them.
   `app-chrome.showsDockIcon` and `app-chrome.menuBarTitleFormat`. To roll back, revert; an earlier
   build ignores the keys. A reset that has already run cannot be undone by any rollback. That is
   its contract, and the confirmation says so.
-- **About this part's commit:** `de83495` carries the source change from `c84ec65` to `a425f77`
-  for `App` and `Packages`, based on `cb149ca`. `project.yml` and the `Makefile` are not part of
-  the change. `App` and `Packages` are byte-identical to the feature branch at `a425f77`.
+- **About this part's commit:** `0b4b47b` carries the source change from `98581a0` to `f44b75c`
+  for `App` and `Packages`, based on `a8d9b17`. `project.yml` and the `Makefile` are not part of
+  the change. `App` and `Packages` are byte-identical to the feature branch at `f44b75c`.
 
 ---
 
@@ -1439,8 +1439,8 @@ would delete them.
 | Item | Value |
 |------|-------|
 | Milestone | Month 6 (`v1.0.0`), not released — `[Unreleased]` |
-| Source commits | `0ebb161` … `dc37372` (T1–T14), `25b83ac`, `f45c47c` on `sdd/app-chrome-settings` |
-| This part's commit | `de83495` (base `cb149ca`), 49 files, +4823 / −93 |
+| Source commits | `5d44986` … `46f13e6` (T1–T14), `3c8c7e1`, `84aae6f` on `sdd/app-chrome-settings` |
+| This part's commit | `0b4b47b` (base `a8d9b17`), 49 files, +4823 / −93 |
 | **Archived patch** | [`../patches/part15.patch`](../patches/part15.patch) · [`../diffs/code.diff`](../diffs/code.diff) · [`../15-patch.md`](../15-patch.md) |
 | Spec · SAD · ADRs | `docs/features/app-chrome-settings/` — `spec.md`, `sad.md`, `adr/0001`–`0006` |
 | Review record | `docs/features/app-chrome-settings/_review/review-2026-12-19.md` (PASS) |

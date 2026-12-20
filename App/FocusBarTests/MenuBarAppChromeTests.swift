@@ -128,10 +128,10 @@ func clickableMenuBar() -> MenuBarController {
         let menu = MenuBarController(controller: SessionController(clock: TestClock()), statusBar: NSStatusBar())
         var shown = 0
         let beforeLaunch = AppComposition.handleActivation(.reopen, presentation: .agent, menuBar: menu,
-                                                           hasVisibleWindow: false, isLaunchActivation: false, showSettings: nil)
+                                                           hasVisibleWindow: false, isLaunchActivation: false, showSettings: nil, bringWelcomeForward: nil)
         #expect(!beforeLaunch)
         let afterLaunch = AppComposition.handleActivation(.reopen, presentation: .agent, menuBar: menu,
-                                                          hasVisibleWindow: true, isLaunchActivation: false, showSettings: { shown += 1 })
+                                                          hasVisibleWindow: true, isLaunchActivation: false, showSettings: { shown += 1 }, bringWelcomeForward: nil)
         #expect(afterLaunch)
         #expect(shown == 1)
     }
@@ -142,11 +142,11 @@ func clickableMenuBar() -> MenuBarController {
         var shown = 0
         menu.handleClick(isSecondary: false)
         let byClick = AppComposition.handleActivation(.becameActive, presentation: .regular, menuBar: menu,
-                                                      hasVisibleWindow: false, isLaunchActivation: false, showSettings: { shown += 1 })
+                                                      hasVisibleWindow: false, isLaunchActivation: false, showSettings: { shown += 1 }, bringWelcomeForward: nil)
         #expect(!byClick)
         #expect(shown == 0)
         let switchIn = AppComposition.handleActivation(.becameActive, presentation: .regular, menuBar: menu,
-                                                       hasVisibleWindow: false, isLaunchActivation: false, showSettings: { shown += 1 })
+                                                       hasVisibleWindow: false, isLaunchActivation: false, showSettings: { shown += 1 }, bringWelcomeForward: nil)
         #expect(switchIn)
         #expect(shown == 1)
     }
@@ -156,7 +156,7 @@ func clickableMenuBar() -> MenuBarController {
         let menu = clickableMenuBar()
         menu.handleClick(isSecondary: false)
         _ = AppComposition.handleActivation(.reopen, presentation: .regular, menuBar: menu,
-                                            hasVisibleWindow: false, isLaunchActivation: false, showSettings: {})
+                                            hasVisibleWindow: false, isLaunchActivation: false, showSettings: {}, bringWelcomeForward: nil)
         #expect(menu.hasOwnClickMark)
     }
 

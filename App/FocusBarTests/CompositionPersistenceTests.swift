@@ -387,7 +387,7 @@ struct CompositionPersistenceTests {
             controller: controller, menuBar: menuBar, coordinator: preBuilt,
             launchRestore: launchRestore, enrichmentStore: NoOpSessionEnrichmentStoring(),
             todayModel: AppComposition.makeTodayModelForTesting(coordinator: preBuilt),
-            appChrome: .forTesting(),
+            appChrome: .forTesting(), globalShortcuts: .forTesting(), welcome: .forTesting(),
             notificationCenter: notificationCenter
         )
 
@@ -429,7 +429,7 @@ struct CompositionPersistenceTests {
             controller: controller, menuBar: menuBar, coordinator: preBuiltCoordinator,
             launchRestore: launchRestore, enrichmentStore: NoOpSessionEnrichmentStoring(),
             todayModel: AppComposition.makeTodayModelForTesting(coordinator: preBuiltCoordinator),
-            appChrome: .forTesting(),
+            appChrome: .forTesting(), globalShortcuts: .forTesting(), welcome: .forTesting(),
             notificationCenter: notificationCenter
         )
 
@@ -509,7 +509,8 @@ struct CompositionPersistenceTests {
             _ = AppComposition.handleShouldTerminate(
                 coordinator: wiring.coordinator,
                 launchRestoreTask: wiring.restored,
-                settingsWindowController: windowController
+                settingsWindowController: windowController,
+                globalShortcuts: wiring.globalShortcuts
             ) { _ in
                 replyCount += 1
                 resume()
@@ -1298,7 +1299,7 @@ struct CompositionSettingsWiringTests {
             controller: controller, menuBar: menuBar, coordinator: launch.coordinator,
             launchRestore: launchRestore, enrichmentStore: launch.stores.enrichment,
             todayModel: AppComposition.makeTodayModelForTesting(coordinator: launch.coordinator),
-            appChrome: .forTesting()
+            appChrome: .forTesting(), globalShortcuts: .forTesting(), welcome: .forTesting()
         )
         defer { tail.settingsWindowController.window?.close() }
 
@@ -1554,7 +1555,7 @@ struct LaunchRestoreBoundaryOrderingTests {
             controller: controller, menuBar: menuBar, coordinator: coordinator,
             launchRestore: launchRestore, enrichmentStore: enrichmentStore,
             todayModel: AppComposition.makeTodayModelForTesting(coordinator: coordinator),
-            appChrome: .forTesting()
+            appChrome: .forTesting(), globalShortcuts: .forTesting(), welcome: .forTesting()
         )
         defer { tail.settingsWindowController.window?.close() }
         await launchRestore.task.value
@@ -1845,14 +1846,15 @@ struct CompositionEnrichmentSurfaceTests {
         let rhythm = try #require(app.controller.lastAppliedSettings, "sanity: launch seeds the applied rhythm")
 
         // Every other section the wired window renders is rendered here too, so the height can
-        // differ only by the Notifications & Sound section: the Worklog and App sections each add
+        // differ only by the Notifications & Sound section: the Worklog, Global shortcuts and App sections each add
         // height of their own, and without them here the comparison held with that section gone.
         let withoutSection = NSHostingView(rootView: SettingsView(
             model: SettingsFormModel(controller: app.wiring.settingsController),
             sessionController: app.controller, storedRhythmAtLaunch: rhythm,
             persistence: app.wiring.coordinator, notificationSoundModel: nil,
             worklogModel: app.wiring.worklogSettingsModel,
-            appChrome: AppChromeSection(model: app.wiring.appChromeModel, resetPrompt: app.wiring.localDataResetPrompt)
+            appChrome: AppChromeSection(model: app.wiring.appChromeModel, resetPrompt: app.wiring.localDataResetPrompt),
+            globalShortcuts: app.wiring.globalShortcutsModel
         ))
         withoutSection.layout()
 
@@ -1885,6 +1887,12 @@ struct CompositionEnrichmentSurfaceTests {
     /// count in this doc. Before they were, its "Reset local data…" button — which bridges on the
     /// development host — stood in for the seeded task's "×", and the poll could end with the
     /// history not yet loaded and still match.
+    ///
+    /// Between the Worklog and the App sections sits the "Global shortcuts" section
+    /// (global-hotkeys T10), measured the same way (`HostedToggleBridging.globalShortcutsSectionButtons`)
+    /// and added too: its one switch bridges on CI's runner, which failed here with 13 against 12
+    /// while it was left out (run 50607829599, 2026-12-20). It renders after the mute checkbox, so
+    /// that checkbox stays the sixth.
     ///
     /// The count was 7 until the Worklog section was wired into this window, and this test was not
     /// updated with it: the development host does not bridge checkboxes, so the count there is 4
@@ -1919,7 +1927,9 @@ struct CompositionEnrichmentSurfaceTests {
         let appSectionButtons = HostedToggleBridging.appChromeSectionButtons(AppChromeSection(
             model: app.wiring.appChromeModel, resetPrompt: app.wiring.localDataResetPrompt))
         #expect(appSectionButtons >= 1, "sanity: the section's \"Reset local data…\" button bridges")
-        let expectedButtonCount = 3 + HostedToggleBridging.checkboxButtons(for: 4) + 1 + appSectionButtons
+        let shortcutsSectionButtons = HostedToggleBridging.globalShortcutsSectionButtons(app.wiring.globalShortcutsModel)
+        let expectedButtonCount = 3 + HostedToggleBridging.checkboxButtons(for: 4) + 1 + shortcutsSectionButtons
+            + appSectionButtons
         let loaded = await eventually {
             content.layoutSubtreeIfNeeded()
             let buttons = findAllButtons(in: content)
@@ -1933,7 +1943,7 @@ struct CompositionEnrichmentSurfaceTests {
         )
         try #require(
             buttons.count == expectedButtonCount,
-            "presets ×3, one removal button for the seeded task, the App section's own, and — where this host bridges checkboxes — rhythm checkboxes ×2, mute ×1 and the worklog checkbox ×1"
+            "presets ×3, one removal button for the seeded task, the Global shortcuts and App sections' own, and — where this host bridges checkboxes — rhythm checkboxes ×2, mute ×1 and the worklog checkbox ×1"
         )
         if checkboxesBridge {
             #expect(buttons[5].state == .on, "the mute checkbox must read the seeded muted value back from the launch's real enrichment store")

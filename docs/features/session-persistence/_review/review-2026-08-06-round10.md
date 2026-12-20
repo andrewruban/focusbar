@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| Scope | `git diff 6d5870e..HEAD` on `sdd/session-persistence` — 60 commits, since round 9 adds `39a2676` (claims F88–F91, F100–F106 closed) |
+| Scope | `git diff 14e4984..HEAD` on `sdd/session-persistence` — 60 commits, since round 9 adds `a990d80` (claims F88–F91, F100–F106 closed) |
 | Reviewers | two clean-context `sdd:reviewer` passes (opus, effort high): stage-1 whole-AC-set trace + round-9 closure re-verification; stage-2 concurrency/comment-truth/test-adequacy |
 | Baseline read | `spec.md`, `sad.md`, `data-model.md`, `test-plan.md`, `tasks.json`, `adr/0001`–`0005`, `CONTEXT.md`, review records rounds 6–9, `SessionPersistenceCoordinator.swift`, `SessionController.swift`, `FocusBarApp.swift`, `AppLifecycleObserver.swift`, `SessionStore.swift`, all 14 cases of `SessionPersistenceLifecycleRaceTests.swift` |
 | Gate | `make vet` clean; `make test` green (24 package tests + full app suite); `SessionPersistenceLifecycleRaceTests` run **12/12 consecutive** with no failure (round-9's ≈1-in-20 false pass, F88, is no longer reproducible) |
@@ -48,7 +48,7 @@ All 13 ACs trace end-to-end to code and to a non-tautological test across the `d
 
 ## Checked and clean
 
-`flushBeforeExit`'s loop terminates, cannot deadlock, is externally bounded, and preserves AC-06b's record-before-advance ordering. The F91 fix does not re-open F85/F64. The wake path cannot reach a confirmation banner in the ordinary case (AC-02's silence holds, asserted by a live test). No test disabled, skipped, or weakened in `39a2676`; every changed test fails under the mutation it names except F90/F100's reissue half (F110/F120 above). No `print`/`os_log`/`NSLog`/`debugPrint` anywhere in the changed packages — §6.1 privacy holds. `data-model.md`/`contracts/` untouched. §8-deferred F18–F20 remain deferred by decision. `hasSeenLiveInput` has no orphaned references.
+`flushBeforeExit`'s loop terminates, cannot deadlock, is externally bounded, and preserves AC-06b's record-before-advance ordering. The F91 fix does not re-open F85/F64. The wake path cannot reach a confirmation banner in the ordinary case (AC-02's silence holds, asserted by a live test). No test disabled, skipped, or weakened in `a990d80`; every changed test fails under the mutation it names except F90/F100's reissue half (F110/F120 above). No `print`/`os_log`/`NSLog`/`debugPrint` anywhere in the changed packages — §6.1 privacy holds. `data-model.md`/`contracts/` untouched. §8-deferred F18–F20 remain deferred by decision. `hasSeenLiveInput` has no orphaned references.
 
 ## Resolution
 

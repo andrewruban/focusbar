@@ -2,7 +2,7 @@
 
 > **Milestone:** `v0.1.0` — **"Menu-bar MVP"** · **Status:** SHIPPED (merged to `main`, tag `v0.1.0`)
 > **Feature:** `menu-bar-mvp` · **Size:** S · **Surface:** `desktop-app`
-> **Head:** `02b34f8` (Merge PR #1) · **Feature range:** `1c67ad9..0d7cd50` (15 commits)
+> **Head:** `d1196c4` (Merge PR #1) · **Feature range:** `6a723a9..ccfe853` (15 commits)
 > This single file **is** this part's report — narrative + the curated key source code inline. Parts
 > are numbered per shipped feature/release, not keyed to calendar time — see
 > `docs/conventions/part-reports.md`.
@@ -835,8 +835,8 @@ Beyond green tests, the real app was built and launched:
 
 ## 9. Release
 
-- **Merged:** PR #1 `sdd/menu-bar-mvp` → `main` (merge commit `02b34f8`); feature branch deleted (local + remote).
-- **Tagged:** annotated `v0.1.0` on `02b34f8`.
+- **Merged:** PR #1 `sdd/menu-bar-mvp` → `main` (merge commit `d1196c4`); feature branch deleted (local + remote).
+- **Tagged:** annotated `v0.1.0` on `d1196c4`.
 - **Changelog:** `CHANGELOG.md` → `[v0.1.0] — Menu-bar MVP`. **Roadmap:** Month 1 marked ✅ implemented.
 - **Migration / rollback:** none — in-memory only; revert the PR to remove the app target.
 
@@ -847,8 +847,8 @@ Beyond green tests, the real app was built and launched:
 | Item | Value |
 |------|-------|
 | Milestone / tag | `v0.1.0` — Menu-bar MVP |
-| Feature commit range | `1c67ad9..0d7cd50` (15 commits) — 11 test-first `SDD-Task` commits + 1 fix + 1 test + 2 docs |
-| Merge | PR #1, merge commit `02b34f8` |
+| Feature commit range | `6a723a9..ccfe853` (15 commits) — 11 test-first `SDD-Task` commits + 1 fix + 1 test + 2 docs |
+| Merge | PR #1, merge commit `d1196c4` |
 | App production code | 515 LOC (`App/FocusBar/*.swift`) |
 | App tests | 670 LOC, 45 `@Test` in 11 suites (`App/FocusBarTests/`) |
 | Engine | `Packages/FocusCore` — **unmodified** (frozen public API consumed) |

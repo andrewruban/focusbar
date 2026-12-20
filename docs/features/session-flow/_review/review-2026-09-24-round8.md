@@ -4,14 +4,14 @@
 
 | | |
 |---|---|
-| Scope | `git diff e9f07ab7..HEAD` on `sdd/session-flow` at `c3d909c` — round 8, re-reviewing the whole feature diff after the round-7 fix pass (`c73f320..c3d909c`, five commits: `95f9c5e`, `9f48158`, `1595980`, `da20eba`, `c3d909c`, each read individually) |
+| Scope | `git diff a5f56084..HEAD` on `sdd/session-flow` at `3a2a1cc` — round 8, re-reviewing the whole feature diff after the round-7 fix pass (`270d284..3a2a1cc`, five commits: `6f4b54e`, `cee2744`, `29b1a94`, `b8e56ad`, `3a2a1cc`, each read individually) |
 | Diff stat (whole feature) | 95 files, 10,555 insertions / 200 deletions (62 commits); round-7 fix pass 26 files, +1,066 / −409 |
 | Reviewers | three clean-context `sdd:reviewer` passes (opus, run in parallel, independent of each other): (1) stage-1 §4 US + §5 AC end-to-end trace with per-finding verdicts on all 8 round-7 findings; (2) stage-2 quality/conventions/concurrency/security/doc-honesty; (3) test adequacy — **48 mutations executed in an isolated git worktree** with its own DerivedData |
 | Baseline read | `spec.md` §4/§5/§6/§6.1/§7/§8, `sad.md` (+ `target_surfaces: [desktop-app]`), all Accepted `adr/`, `data-model.md`, `migrations/`, `contracts/`, `tasks.json`, `tasks/tracker.md`, `CONTEXT.md`, `CLAUDE.md`, `docs/features/timer-core/contracts/public-api.md`, the round-7 record, `docs/user-guide/notifications.md` |
 | Gate | `make vet` → clean. **FocusCore 89 tests / 16 suites · FocusData 63 / 12 · app bundle 479 / 74** — all green (stage-1 reviewer's main-tree run: 37 s wall for vet + test). 479 = 476 − 1 deleted + 4 added by the round-7 pass, matching the commit trailers |
 | Gate stability | **Clean-tree runs: app bundle 6/6 green** (stage-1 1/1; test-adequacy 5/5 incl. a post-mutation restoration run, 19.65–20.15 s test time), packages 4/4 green. No red to attribute — R4-F9's flake class quiet for a fourth round |
-| NFR §6 | Not re-measured this round (no code on the measured paths changed in `c73f320..c3d909c` beyond default removal); round-7 values stand. Notification delivery still honestly **unmeasured** |
-| Isolation proof | Worktree at `c3d909c`: `git status --porcelain` empty and `git diff HEAD` 0 bytes after the last mutation; worktree removed. Main tree porcelain empty at `c3d909c`. `com.focusbar.app` defaults domain byte-identical before and after (`session-flow.notePromptBoundaryEstablished = 1`); no `default.store` created. A pre-existing locked worktree at `c73f320` (`.claude/worktrees/agent-add67d1848056bab3`) was left untouched |
+| NFR §6 | Not re-measured this round (no code on the measured paths changed in `270d284..3a2a1cc` beyond default removal); round-7 values stand. Notification delivery still honestly **unmeasured** |
+| Isolation proof | Worktree at `3a2a1cc`: `git status --porcelain` empty and `git diff HEAD` 0 bytes after the last mutation; worktree removed. Main tree porcelain empty at `3a2a1cc`. `com.focusbar.app` defaults domain byte-identical before and after (`session-flow.notePromptBoundaryEstablished = 1`); no `default.store` created. A pre-existing locked worktree at `270d284` (`.claude/worktrees/agent-add67d1848056bab3`) was left untouched |
 
 ## Trace summary
 
@@ -147,7 +147,7 @@ symbol per `CLAUDE.md`. Reviewer cross-references: S1 = stage-1, S2 = stage-2, T
     or a chained focus (title via `performTitleWrite`), shows the history banner instead.
   - **(b)** (S1-F5, S2-F6) `chainedFocusCompletedAtWakePersistsInheritedIntentOntoItsOwnRecord`'s doc
     opens by describing `restore()`'s `inheritedIntentToRecordAcrossReconcile` branch in the present
-    tense; `1595980` deleted it while editing the same doc's tail.
+    tense; `29b1a94` deleted it while editing the same doc's tail.
   - **(c)** (S2-F3) `AppComposition.completeLaunchWiring`'s doc: the old missing-`enrichmentStore` bug
     gave "a mute toggle that never saved". It saved (through `coordinator.saveSoundMuted` over the real
     store); it read back unmuted on every reopen, and the recent-task list was empty.
@@ -192,7 +192,7 @@ symbol per `CLAUDE.md`. Reviewer cross-references: S1 = stage-1, S2 = stage-2, T
 - **Privacy §6.1 clean**: no logging/network APIs; `UserDefaults` holds only the two note-prompt
   boundary keys; no test references `UserDefaults.standard`; defaults domain byte-identical across all
   48 mutations.
-- **No new line-number citations** in `c73f320..c3d909c` outside `_review/`.
+- **No new line-number citations** in `270d284..3a2a1cc` outside `_review/`.
 - R7-F7 items 1, 2, 4, 5, 6, 7, 8 — corrected and true.
 
 ## Resolution

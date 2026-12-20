@@ -56,8 +56,8 @@ import FocusData
                 notePrompt: NotePromptModel(
                     sessionStore: SessionStore(container: container), enrichmentStore: enrichment,
                     coordinator: coordinator, boundaryStore: throwaway.defaults),
-                appChrome: model))
-        let prompt = LocalDataResetPrompt(reset: reset, alerts: FakeResetAlerts())
+                appChrome: model, globalShortcuts: nil))
+        let prompt = LocalDataResetPrompt(reset: reset, alerts: FakeResetAlerts(), onResetDone: {})
         return (AppChromeSectionView(section: AppChromeSection(model: model, resetPrompt: prompt)), login, presentation, throwaway)
     }
 
@@ -123,7 +123,7 @@ import FocusData
             let host = NSHostingView(rootView: SettingsView(
                 model: SettingsFormModel(controller: settings), sessionController: controller,
                 storedRhythmAtLaunch: settings.stagedSettings, persistence: nil,
-                notificationSoundModel: nil, worklogModel: nil, appChrome: appChrome))
+                notificationSoundModel: nil, worklogModel: nil, appChrome: appChrome, globalShortcuts: nil))
             host.layout()
             return host.fittingSize.height
         }
@@ -182,7 +182,7 @@ import FocusData
 
     static func prompt(_ rig: LocalDataResetTests.Rig) -> (LocalDataResetPrompt, FakeResetAlerts) {
         let alerts = FakeResetAlerts()
-        let prompt = LocalDataResetPrompt(reset: rig.reset, alerts: alerts)
+        let prompt = LocalDataResetPrompt(reset: rig.reset, alerts: alerts, onResetDone: {})
         alerts.prompt = prompt
         return (prompt, alerts)
     }
@@ -334,7 +334,7 @@ import FocusData
 
         let shown = AppComposition.handleActivation(
             .becameActive, presentation: .regular, menuBar: menuBar, hasVisibleWindow: false,
-            isLaunchActivation: false, showSettings: {})
+            isLaunchActivation: false, showSettings: {}, bringWelcomeForward: nil)
         #expect(!shown, "the activation a notification click caused does not open the settings window")
     }
 }

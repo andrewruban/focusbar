@@ -9,7 +9,7 @@ Migrations are staged — nothing has been written into `Packages/FocusData/`. `
 the `.up.swift` content into `Packages/FocusData/Sources/FocusData/Schema/SchemaV4.swift` and
 replaces the `SessionSchemaMigrationPlan` block in `Schema/SchemaV1.swift`.
 
-**Promote-time hint:** the live schema's next version is `SchemaV4` (`main` at `b9ed59d` has
+**Promote-time hint:** the live schema's next version is `SchemaV4` (`main` at `6eb83d7` has
 `SchemaV1`–`SchemaV3`), and the next free fixed id is …0004. `implement` confirms that no other
 in-flight work has claimed either before promoting.
 

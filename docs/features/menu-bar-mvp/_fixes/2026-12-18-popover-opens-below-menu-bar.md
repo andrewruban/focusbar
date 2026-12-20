@@ -15,7 +15,7 @@ Clicking the menu-bar item with a focus running opened the popover some 160–19
 bar, its top edge hanging in the middle of whatever was underneath. Expected: the popover directly
 under the item, the way a menu-bar app's menu sits. Reported by the owner with a screenshot from
 the third run of the real app on 2026-12-18. The owner's first screenshot of the day, from a build
-of `8ed52cf`, shows the same gap — the defect is older than any of that day's fixes. Scope: every
+of `cccc2a7`, shows the same gap — the defect is older than any of that day's fixes. Scope: every
 user, whenever the popover's content was shorter at this opening than at the previous one.
 
 ## Root cause

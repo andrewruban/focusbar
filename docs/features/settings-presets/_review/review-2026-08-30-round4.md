@@ -2,7 +2,7 @@
 
 ## Scope
 
-`git diff 70b784c75b1c6230973d0ae670bcf98d6b8a725c..HEAD` (the whole feature branch against its
+`git diff 7ffbd12b0a6421e7500271bef873728080d7e4ed..HEAD` (the whole feature branch against its
 base). Three independent, clean-context reviewers ran in parallel, each explicitly told
 `REVIEW_CLEAN` is a legitimate outcome. All three re-read the two most recent records
 (`review-2026-08-30-round3.md` = round 16, `review-2026-08-30-round2.md` = round 15). Test-adequacy

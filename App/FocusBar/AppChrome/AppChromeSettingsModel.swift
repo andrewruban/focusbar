@@ -73,6 +73,14 @@ final class AppChromeSettingsModel {
         }
     }
 
+    /// Puts a refusal macOS gave elsewhere on the open-at-login row. The welcome's Start asks macOS
+    /// itself, then opens the settings window for a choice that did not take effect — whose showing
+    /// re-reads the login item and so drops the message (`refreshLoginItem()`); this puts the words
+    /// back once the window is open (first-run-onboarding AC-05).
+    func presentLoginItemMessage(_ message: String) {
+        loginItemMessage = message
+    }
+
     func openLoginItemsSettings() {
         loginItem.openLoginItemsSettings()
     }

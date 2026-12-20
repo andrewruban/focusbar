@@ -2,8 +2,8 @@
 
 > **Milestone:** `v0.5.0` — **"Today view & worklog"** (fixes inside it) · **Status:** merged via PR #10 and tagged `v0.5.0` (see §9)
 > **Features touched:** `today-worklog`, `menu-bar-mvp`, `settings-presets` · **Size:** S · **Surface:** the popover, the menu-bar item, the settings window
-> **Head:** `16308c1` — the five fixes' source as one committed step, taken from `main` at
-> `18d2dea` onto `4253e99` · **Feature range:** `HEAD^..HEAD`
+> **Head:** `5e0e35c` — the five fixes' source as one committed step, taken from `main` at
+> `e6936d2` onto `3126c51` · **Feature range:** `HEAD^..HEAD`
 > This single file **is** this part's report — narrative + the curated key source code inline. Parts
 > are numbered per shipped feature/release, not keyed to calendar time — see
 > `docs/conventions/part-reports.md`.
@@ -38,7 +38,7 @@ content *asks* for, in a window larger than it needed.
 - Each fix has a pinning test that failed first, on an assertion, and passes now (§6).
 - Each layout or position fix was reproduced and measured **outside the app**, with a real
   status item, popover or window, before and after (§6).
-- `make vet && make test` at `16308c1` on the applied patch chain: exit 0 — FocusCore 89, FocusData 83, app bundle 798 (797 passed, 1 skipped), no test-host restart.
+- `make vet && make test` at `5e0e35c` on the applied patch chain: exit 0 — FocusCore 89, FocusData 83, app bundle 798 (797 passed, 1 skipped), no test-host restart.
 - CI was green on every commit that carried these fixes, and on `main` after the merge (§6).
 - The owner's runs confirmed, one by one: the popover's quit control, the popover's position,
   Copy as Markdown. After the fifth run the owner reported that everything seemed to work — not
@@ -533,10 +533,10 @@ The outside-click watch runs while the popover is open and ends on a press outsi
 
   | Where | Tree | Result |
   |---|---|---|
-  | Development machine | `16308c1` on the applied chain | exit 0 — FocusCore 89, FocusData 83, app bundle 798 (797 passed, 1 skipped), no test-host restart |
+  | Development machine | `5e0e35c` on the applied chain | exit 0 — FocusCore 89, FocusData 83, app bundle 798 (797 passed, 1 skipped), no test-host restart |
   | Development machine | `sdd/today-worklog` after the last fix | exit 0: 89 + 83; 797 of 798 passed, 1 skipped |
-  | CI, PR #10 | `97ed4f9`, `0ae56ff`, `05ce0ac`, `ebc9107`, `9a352ba` — runs 50278712134, 50286458982, 50289561048, 50291785713, 50294070613 | success, both jobs, each |
-  | CI, `main` | `18d2dea`, the merge commit — run 50294796769 | success, both jobs |
+  | CI, PR #10 | `181ab42`, `c24df3c`, `e3360d7`, `ef32db8`, `26457a6` — runs 50278712134, 50286458982, 50289561048, 50291785713, 50294070613 | success, both jobs, each |
+  | CI, `main` | `e6936d2`, the merge commit — run 50294796769 | success, both jobs |
 
 **Measured outside the app** (a throwaway AppKit program on the development machine, with a real
 status item, popover or window, hosting layouts shaped like the app's):
@@ -565,8 +565,8 @@ SDD `fix` procedure recommends a review. It was not run.
 
 ## 8. Verification — it actually runs
 
-**Run against the real app, by the owner, 2026-12-18** (builds of `8ed52cf`, `97ed4f9`,
-`0ae56ff`, `05ce0ac`, `ebc9107`, by `make run`, after backing the store up):
+**Run against the real app, by the owner, 2026-12-18** (builds of `cccc2a7`, `181ab42`,
+`c24df3c`, `e3360d7`, `ef32db8`, by `make run`, after backing the store up):
 
 - **Seen working, one by one:** the popover's "Quit FocusBar" ends the app (second run); the
   popover opens directly under the menu-bar item (fourth run's screenshot); Copy as Markdown puts
@@ -587,7 +587,7 @@ its action; the watch ending when the popover closes by other means.
 - **The flush-before-exit path** ran in the real app for the first time with these builds; that
   the session survived a Quit was not reported separately.
 - **The squashed commit ran on one host.** CI ran the feature branch and `main`, whose `App` and
-  `Packages` are identical to `16308c1`; the commit itself has not run on the CI runner.
+  `Packages` are identical to `5e0e35c`; the commit itself has not run on the CI runner.
 - **The earlier parts' gates were not re-run** (§9).
 
 ---
@@ -596,20 +596,20 @@ its action; the watch ending when the popover closes by other means.
 
 | Step | State |
 |---|---|
-| Implementation | ✅ `4b942c1`, `537eee7`, `e30aebb`, `9c81a21`, `1432ac2`, `28cb90f` on `sdd/today-worklog` |
+| Implementation | ✅ `b6d7da4`, `d1de6de`, `bf6d24c`, `c60c28f`, `8a74fdb`, `9598dcf` on `sdd/today-worklog` |
 | Review | ⚠️ none (§7) |
-| Gate (`make vet && make test`) | ✅ at `16308c1`; ✅ CI on every carrying commit and on `main` |
+| Gate (`make vet && make test`) | ✅ at `5e0e35c`; ✅ CI on every carrying commit and on `main` |
 | Changelog | ✅ `CHANGELOG.md` `[v0.5.0]`; `docs/features/today-worklog/changelog.md` |
 | PR | ✅ PR #10 — the same PR as the feature |
-| Merge to `main` | ✅ `18d2dea`, 2026-12-18, at the owner's request |
-| Tag | ✅ `v0.5.0`, annotated, on `18d2dea` |
+| Merge to `main` | ✅ `e6936d2`, 2026-12-18, at the owner's request |
+| Tag | ✅ `v0.5.0`, annotated, on `e6936d2` |
 | Patch series | ✅ structure verified through this part (`verify-patch-series.sh --skip-gate`); earlier parts' gates not re-run |
 
 - **Migration / rollback:** none of its own. The release's `SchemaV3 → SchemaV4` migration is the
   preceding parts'; once a v4 build has opened a store, an older build cannot open it.
-- **About this part's commit:** `16308c1` carries the source change from `8ed52cf` to `18d2dea`
-  for `App`, `Packages`, `project.yml` and the `Makefile`'s run comment, based on `4253e99`. `App`,
-  `Packages` and `project.yml` are byte-identical to `main` at `18d2dea`. It does not carry `main`'s
+- **About this part's commit:** `5e0e35c` carries the source change from `cccc2a7` to `e6936d2`
+  for `App`, `Packages`, `project.yml` and the `Makefile`'s run comment, based on `3126c51`. `App`,
+  `Packages` and `project.yml` are byte-identical to `main` at `e6936d2`. It does not carry `main`'s
   report-tooling `Makefile` targets or `.github/workflows/ci.yml`, as before.
 
 ---
@@ -618,9 +618,9 @@ its action; the watch ending when the popover closes by other means.
 
 | Item | Value |
 |------|-------|
-| Milestone | `v0.5.0`: Today view & worklog — merged (`18d2dea`), tagged |
-| Source commits | `4b942c1`, `537eee7`, `e30aebb`, `9c81a21`, `1432ac2`, `28cb90f` on `sdd/today-worklog` |
-| This part's commit | `16308c1` (base `4253e99`), 13 files, +775 / −33 |
+| Milestone | `v0.5.0`: Today view & worklog — merged (`e6936d2`), tagged |
+| Source commits | `b6d7da4`, `d1de6de`, `bf6d24c`, `c60c28f`, `8a74fdb`, `9598dcf` on `sdd/today-worklog` |
+| This part's commit | `5e0e35c` (base `3126c51`), 13 files, +775 / −33 |
 | **Archived patch** | [`../patches/part12.patch`](../patches/part12.patch) · [`../diffs/code.diff`](../diffs/code.diff) · [`../15-patch.md`](../15-patch.md) |
 | Fix records | the five listed in §3 |
 | Spec change | `docs/features/menu-bar-mvp/spec.md` AC-08, marked `added-by-fix` |

@@ -15,7 +15,7 @@ table). This feature adds no new external interface of any kind:
 conflating the (true) `TimerEngine` claim above with the whole `Packages/FocusCore` public surface.
 It is false at that broader scope: this feature adds `SessionStoring.updateSessionTitle(_:for:)` —
 a new requirement on `FocusCore`'s public `SessionStoring` protocol — and a new public
-`PendingNotice` case, `.enrichmentWriteFailure` (`git show e9f07ab7` has 8 cases; the shipped port
+`PendingNotice` case, `.enrichmentWriteFailure` (`git show a5f56084` has 8 cases; the shipped port
 has 9). Both are narrow, in-repo-only extensions of an existing port — every conformer and consumer
 lives in this repo, though both are `public` API of the `FocusCore` package, not of the app target
 (corrected, review round 7, R7-F7: this read "internal-to-the-app-target") — not the kind of

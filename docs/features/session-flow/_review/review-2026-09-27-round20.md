@@ -6,12 +6,12 @@ round-19 docs overstate what was run.
 
 | | |
 |---|---|
-| Scope | `git diff e9f07ab7..HEAD` on `sdd/session-flow` at `7ac7086` — round 20, re-reviewing the whole feature diff after the round-19 fix pass (`004b597..7ac7086`: `5e7e290`, `2e770d8`, `a99fef7`, `7f030ae`, `7ac7086`, each read individually) |
+| Scope | `git diff a5f56084..HEAD` on `sdd/session-flow` at `940fc68` — round 20, re-reviewing the whole feature diff after the round-19 fix pass (`7ecd9d4..940fc68`: `0012652`, `fd79ce2`, `f5967fc`, `dd3afe8`, `940fc68`, each read individually) |
 | Reviewers | three clean-context `sdd:reviewer` passes (opus, parallel, independent) — the round-19 fixes were written in the orchestrating session, so the verdict rests on these: (1) stage-1 AC-level trace of the whole chain + **clause-by-clause for the eight ACs the pass touched** (AC-01/05/07/10/12/13/14/15), per-finding verdicts, gate; (2) stage-2 quality/concurrency/doc honesty (read-only); (3) adequacy by execution — 19 mutants + 5 probe runs, each run's test count asserted (round 19's zero-test lesson), 4 clean runs, 15 flake runs |
 | Gate | `make vet` → exit 0 (2 s); `make test` → exit 0 (37 s; app testing phase 29.7 s). **FocusCore 89 / 16 · FocusData 63 / 12 · app bundle 514 tests / 75 suites / 609 cases** (30 parameterised / 125 cases), from `.build/app-tests.xcresult`; `check-test-run: no test-host restart`. Delta from round 19: +5 tests / +5 cases, all five named and passing (`removedNameIsNoLongerSuggestedAfterTheNextPopoverOpen`, `failedStatusReadOffersNoPromptAndKeepsTheNote`, `titleNeverCarriesTheIntent`, `inheritedIntentSurvivesASecondHop`, `rhythmEditDuringTheChainedFocusKeepsItsIntentAndFlagsTheNextSegment`) |
 | Gate stability | 5/5 clean runs (stage-1 1/1; adequacy 4/4 — 50 s cold, 35 / 33 / 32 s), 514 / 609 each, 0 restarts. Flake runs, one process each, each bundle asserted to hold exactly that one case: `removedNameIsNoLongerSuggestedAfterTheNextPopoverOpen` 5/5, `deniedPermissionNeverBlocksSoundOrNoteEligibility` 5/5, `inheritedIntentSurvivesASecondHop` 5/5 — 0 % |
 | NFR §6 | Not re-measured; round-7 values stand. Notification delivery still **unmeasured** |
-| Isolation proof | Worktree `wt20` at `7ac7086`; builds only through a script that aborts unless `pwd -P` and `git rev-parse --show-toplevel` equal it; direct `xcodebuild` with own `dd20`/`spm20` (no `make test-app`, so **no new `~/Library/Developer/Xcode/DerivedData` folder**); single-match mutants restored with `git checkout -- .` + asserted empty porcelain; probes appended only in the worktree; 9 `default.store*` + both `defaults export` md5s identical before/after; only `wt20` removed; main tree porcelain empty at `7ac7086`. Left behind: one `FocusBar-2026-09-27-124655.ips` (the deliberate ADD-tryBang crash) |
+| Isolation proof | Worktree `wt20` at `940fc68`; builds only through a script that aborts unless `pwd -P` and `git rev-parse --show-toplevel` equal it; direct `xcodebuild` with own `dd20`/`spm20` (no `make test-app`, so **no new `~/Library/Developer/Xcode/DerivedData` folder**); single-match mutants restored with `git checkout -- .` + asserted empty porcelain; probes appended only in the worktree; 9 `default.store*` + both `defaults export` md5s identical before/after; only `wt20` removed; main tree porcelain empty at `940fc68`. Left behind: one `FocusBar-2026-09-27-124655.ips` (the deliberate ADD-tryBang crash) |
 
 ## Trace summary
 
@@ -88,7 +88,7 @@ full bundle" — the recorded TITLE-appendIntent run also broke `RestoreLatencyT
 ### R20-Q2 — A checker result attributed to the wrong round (stage-2, low, doc)
 
 (Q; S observed.) `failedPostIsSwallowedAndTheNextCompletionStillPosts`' doc says, under "round 19's runs",
-that `check-test-run.sh` "flagged the restart as well". That was round 18's run (commit `0510ba9`);
+that `check-test-run.sh` "flagged the restart as well". That was round 18's run (commit `2cf6b3a`);
 round 19's ADD-tryBang runs went through `xcodebuild` only. (Round 20's ADD-tryBang run: check exit 1,
 restart logged — so the claim is true, just misattributed.) **Fix now:** attribute it.
 

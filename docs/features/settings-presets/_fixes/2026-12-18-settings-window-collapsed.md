@@ -15,7 +15,7 @@ In the running app the settings window opened as a narrow strip: the four durati
 labels beside them, toggle titles cut to "Auto-sta…" and "Mute co…", the section title cut to
 "Notifications &…", the window's own title reading "…". Expected: a window in which every field
 and toggle can be read. Reported by the owner with a screenshot from the second run of the real
-app on 2026-12-18 (a build of `97ed4f9`). Scope: every user. Since when is not known — nothing in
+app on 2026-12-18 (a build of `181ab42`). Scope: every user. Since when is not known — nothing in
 the repository records anyone having looked at this window in the running app, on this or an
 earlier macOS.
 

@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| Scope | `git diff 6d5870e..HEAD` on `sdd/session-persistence` — 55 commits, 55 files, +7148 / −65 |
+| Scope | `git diff 14e4984..HEAD` on `sdd/session-persistence` — 55 commits, 55 files, +7148 / −65 |
 | Reviewers | two clean-context `sdd:reviewer` passes (opus, effort high): stage-1 AC trace, stage-2 quality |
 | Baseline read | `spec.md`, `sad.md`, `data-model.md`, `test-plan.md`, `tasks.json`, `adr/0001`–`0005`, `CONTEXT.md`, review records rounds 1–7, `timer-core/contracts/public-api.md`, `Makefile` |
 | Findings | 8 (2 stage-1, 6 stage-2) — 8 fix now, 0 deferred, 0 dismissed |

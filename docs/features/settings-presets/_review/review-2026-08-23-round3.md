@@ -4,8 +4,8 @@
 
 | | |
 |---|---|
-| Scope | `git diff 70b784c..HEAD` on `sdd/settings-presets` — re-review of the eight fix commits `00a1358`, `b40fb49`, `a52bb12`, `b26ef31`, `1793e73`, `9625022`, `2ed9ee8`, `0d3d757` against the prior record, `_review/review-2026-08-23-round2.md` (round 4, F1–F24) |
-| Diff stat | 73 files, +8015 / −61 (whole feature, `70b784c..HEAD`); the eight fix commits touch `App/FocusBar`, `App/FocusBarTests`, `Packages/FocusData`, and every named artifact under `docs/features/settings-presets/` + `docs/user-guide/presets.md` |
+| Scope | `git diff 7ffbd12..HEAD` on `sdd/settings-presets` — re-review of the eight fix commits `6c66a22`, `911bc9c`, `20337b8`, `4003a0a`, `2a4291d`, `087ae94`, `9246804`, `7ab55b4` against the prior record, `_review/review-2026-08-23-round2.md` (round 4, F1–F24) |
+| Diff stat | 73 files, +8015 / −61 (whole feature, `7ffbd12..HEAD`); the eight fix commits touch `App/FocusBar`, `App/FocusBarTests`, `Packages/FocusData`, and every named artifact under `docs/features/settings-presets/` + `docs/user-guide/presets.md` |
 | Reviewers | three clean-context `sdd:reviewer` passes (opus, effort high, run in parallel), each in its own throwaway `git clone` (never the user's tree): (1) F1–F9 fix verification by mutation + a targeted hunt for new regressions in the fix commits themselves; (2) F10–F24 fix verification by mutation/read + a full artifact-honesty sweep against CLAUDE.md's citation and measured-vs-asserted rules; (3) whole §4 US + §5 AC end-to-end trace by mutation testing, independent of the F-finding verification |
 | Baseline read | `spec.md` (§4, §5, §6, §8), `sad.md` (§6, §8, §10, §11, frontmatter `target_surfaces`), all three Accepted `adr/`, `data-model.md`, `migrations/`, `test-plan.md`, `tasks.json`, `tasks/tracker.md`, all `tasks/T*.md`, `CONTEXT.md`, `docs/features/timer-core/contracts/public-api.md`, `CLAUDE.md`, `ROADMAP.md`, `docs/user-guide/presets.md`, all four prior `_review/` records |
 | Gate | `make vet` → clean; `make test` → **green**: FocusCore 88/88, FocusData 37/37, app bundle `xcodebuild test` exit 0 — re-run independently by all three reviewers (in clones) and once more by this pass with corrected exit-code capture, not read from a claim |
@@ -98,7 +98,7 @@ missing code or missing sequence coverage.
   fails it for every edit after that, in the same still-open window. Also falsifies the doc comment
   `windowShouldClose` carries after F12's rewrite ("a fresh visit — and any edit made during it —
   gets its own first kept-open attempt"): an edit made during *this* visit, after the failure, gets
-  no attempt. Introduced by `00a1358` (F1's fix). Mitigated but not closed: reopening the window and
+  no attempt. Introduced by `6c66a22` (F1's fix). Mitigated but not closed: reopening the window and
   closing again does retry, so the edit is recoverable if the Engineer happens to do that — but
   nothing tells them to.
 
@@ -118,7 +118,7 @@ missing code or missing sequence coverage.
   doc-comment claims F12's pass just wrote: `windowShouldClose`'s "the notice surface now showing
   `.settingsWriteFailure`" and `hasSurfacedCommitFailureSinceOpen`'s "has already failed and shown
   `.settingsWriteFailure`" — neither is true when a session notice outranks it. Introduced by
-  `0d3d757` (F15's fix). The single-notice case F15 was tested against still holds; the two-notices-
+  `7ab55b4` (F15's fix). The single-notice case F15 was tested against still holds; the two-notices-
   pending case does not.
 
 - **[NEW-1a] `SettingsView`'s and the composition root's seven interactive/visible surfaces can each
