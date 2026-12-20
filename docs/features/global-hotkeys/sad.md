@@ -94,3 +94,46 @@ name "the author, under the owner's standing instruction" as decider.
 - Security review: N/A, per spec §6.1 — no new authorization boundary; the privacy property is
   AC-08 and is structural (§8).
 
+## 3. Context and scope
+
+FocusBar is a single-user, local-only menu-bar timer. This feature lets the Engineer command it from
+any app through two key combinations that macOS delivers to FocusBar alone, and answers every
+delivered press with a short confirmation. The boundary that matters is the keyboard: macOS's
+hot-key service is the only party that sees the Engineer's typing and hands FocusBar exactly two
+combinations — FocusBar never sits on the path of any other key press.
+
+<!-- brownfield: explorer scan 2026-12-20 — no hot-key code exists; one global mouse-down monitor
+(`MenuBarController.watchOutsideClicks`) and one in-app key monitor (`LocalDataResetPrompt`), no
+global key monitor; system services wired in `AppComposition.wirePersistence` behind protocols. -->
+
+**External systems (in / out):**
+
+| Actor or system | Type | Interaction |
+|---|---|---|
+| Engineer | Person | Presses the two combinations in any app; reads or hears the confirmation; turns the shortcuts on or off in the settings window |
+| macOS hot-key service | System (external) | Grants or refuses each combination, delivers its key-down and key-up to FocusBar, withholds it during protected typing |
+| macOS input sources | System (external) | Report the Engineer's Latin keyboard layout, so the physical key can be labelled with the character it types |
+| macOS accessibility | System (external) | Speaks each confirmation through VoiceOver |
+| Other apps | System (external) | Receive the combinations whenever FocusBar does not hold them |
+
+**C4 Context (L1):**
+
+```mermaid
+C4Context
+    title global-hotkeys — System Context
+
+    Person(engineer, "Engineer", "Runs pomodoro sessions while working in other apps")
+    System(focusbar, "FocusBar", "Menu-bar timer; acts on two global shortcuts and confirms each press")
+    System_Ext(hotkeys, "macOS hot-key service", "Grants combinations and delivers their presses")
+    System_Ext(input, "macOS input sources", "Current and Latin keyboard layouts")
+    System_Ext(ax, "macOS accessibility", "VoiceOver announcements")
+    System_Ext(apps, "Other apps", "Get the combinations when FocusBar does not hold them")
+
+    Rel(engineer, hotkeys, "Presses Control-Option-Command-P / -F")
+    Rel(hotkeys, focusbar, "Delivers the two combinations only")
+    Rel(focusbar, hotkeys, "Claims and releases the combinations")
+    Rel(focusbar, input, "Reads the Latin layout for labels")
+    Rel(focusbar, ax, "Posts each confirmation")
+    Rel(hotkeys, apps, "Delivers combinations FocusBar does not hold")
+```
+
